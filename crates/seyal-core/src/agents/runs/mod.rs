@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 impl crate::runtime::Runtime {
-    /// Folders already observed for this exact run, for same-run hand-off scope checks.
+    /// Launch scope only. Repositories entered by subprocesses are evidence, never consent
+    /// for a later cross-folder transfer.
     pub(crate) fn run_folders(&self, run_id: &str) -> Vec<String> {
         use crate::sync::LockExt;
         let book = self.runs.locked();
@@ -15,7 +16,9 @@ impl crate::runtime::Runtime {
         if let Some(path) = row.home["path"].as_str() {
             paths.push(path.to_owned());
         }
-        paths.extend(row.repos.iter().cloned());
+        if let Some(repo) = row.home["repo"].as_str() {
+            paths.push(repo.to_owned());
+        }
         paths
     }
 }
@@ -115,7 +118,9 @@ mod actions;
 mod capture;
 mod changes;
 mod git;
+mod git_journal;
 mod git_scan;
+mod paths;
 mod push;
 mod record;
 mod retention;

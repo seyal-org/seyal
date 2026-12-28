@@ -44,6 +44,9 @@ pub(crate) fn change(
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let absent = after.iter().filter(|(name, _)| !before.contains_key(*name))
+        .map(|(name, id)| (name.clone(), id.len())).collect::<BTreeMap<_, _>>();
+    verify(common, run, before, &absent)?;
     // Input contains only generated ref paths and complete object ids. Git verifies the
     // previously recorded target of each name before any change within this repo commits.
     let mut batch = String::new();
@@ -56,7 +59,9 @@ pub(crate) fn change(
         });
     }
     for (name, new) in after.iter().filter(|(name, _)| !before.contains_key(*name)) {
-        batch.push_str(&format!("create refs/seyal/runs/{run}/{name} {new}\n"));
+        let reference = format!("refs/seyal/runs/{run}/{name}");
+        // create is still the atomic absent-key compare-and-swap after the explicit check.
+        batch.push_str(&format!("create {reference} {new}\n"));
     }
     if batch.is_empty() {
         return Ok(());
@@ -75,6 +80,37 @@ pub(crate) fn change(
         return Err(io::Error::other(
             "the private Git references could not be verified and updated",
         ));
+    }
+    Ok(())
+}
+
+/// Verify an exact bounded set of private names, including names required to be absent.
+pub(crate) fn verify(
+    common: &Path,
+    run: &str,
+    expected: &BTreeMap<String, String>,
+    absent: &BTreeMap<String, usize>,
+) -> io::Result<()> {
+    if run.len() != 32 || !run.bytes().all(|c| c.is_ascii_hexdigit())
+        || expected.iter().any(|(n, id)| !valid_leaf(n) || !oid(id))
+        || absent.iter().any(|(n, len)| !valid_leaf(n) || !matches!(len, 40 | 64))
+        || expected.keys().any(|n| absent.contains_key(n))
+    { return Err(io::ErrorKind::InvalidInput.into()); }
+    let mut batch = String::new();
+    for (name, old) in expected {
+        batch.push_str(&format!("verify refs/seyal/runs/{run}/{name} {old}\n"));
+    }
+    for name in absent.keys() {
+        batch.push_str(&format!("verify refs/seyal/runs/{run}/{name}\n"));
+    }
+    if batch.is_empty() { return Ok(()) }
+    let temp = super::TempIndex::new("ref-verify")?;
+    private::write(&temp.idx, batch.as_bytes())?;
+    let mut cmd = gitsafe::command(common, gitsafe::Profile::Read);
+    cmd.args(["update-ref", "--no-deref", "--stdin"]);
+    let output = childenv::run_output_from(cmd, File::open(&temp.idx)?.into(), childenv::LOCAL_TIMEOUT, 8192)?;
+    if !output.complete || !output.success() {
+        return Err(io::Error::other("the private Git references changed"));
     }
     Ok(())
 }
@@ -98,5 +134,28 @@ mod tests {
         assert!(valid_leaf("linked/1/end"));
         assert!(!oid(&"0".repeat(40)));
         assert!(oid(&"c".repeat(64)));
+    }
+
+    #[test]
+    fn create_checks_that_the_private_key_is_still_absent() {
+        let dir = crate::test_support::unique_dir("run-ref-absence");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::vcs::git(&dir, &["init", "-q"], None).unwrap();
+        crate::vcs::git(&dir, &["config", "user.name", "Test"], None).unwrap();
+        crate::vcs::git(&dir, &["config", "user.email", "test@example.invalid"], None).unwrap();
+        crate::vcs::git(&dir, &["commit", "--allow-empty", "-m", "one"], None).unwrap();
+        let first = crate::vcs::git(&dir, &["rev-parse", "HEAD"], None).unwrap();
+        crate::vcs::git(&dir, &["commit", "--allow-empty", "-m", "two"], None).unwrap();
+        let second = crate::vcs::git(&dir, &["rev-parse", "HEAD"], None).unwrap();
+        let run = "a".repeat(32);
+        let absent = BTreeMap::new();
+        let first_ref = BTreeMap::from([("base".to_owned(), first.clone())]);
+        change(&dir, &run, &absent, &first_ref).unwrap();
+        let second_ref = BTreeMap::from([("base".to_owned(), second)]);
+        assert!(change(&dir, &run, &absent, &second_ref).is_err());
+        verify(&dir, &run, &first_ref, &BTreeMap::new()).unwrap();
+        let gone = BTreeMap::from([("base".to_owned(), first.len())]);
+        assert!(verify(&dir, &run, &absent, &gone).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

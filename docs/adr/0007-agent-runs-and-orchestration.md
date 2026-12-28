@@ -100,3 +100,13 @@ The amended [ADR-0005](0005-agents-crate.md) is authoritative for placement: Tea
 The agent domain keeps the run projection and its bounded event tail together in a versioned, atomically replaced file. A durable write cannot pair one revision’s projection with another revision’s log. An abrupt exit can lose observations since the last flush. An unconfirmed outcome remains orphaned on cold restore. A tentative live successor neither settles nor rewrites the previous owner’s records before the handoff commits. Malformed, linked, unreadable and future records are counted and left alone.
 
 The history lock is a leaf. File commits use the same state-directory writer fence as the existing task and approval stores. Those stores retain their own authorities and recovery contracts. A run carries only a bounded display copy of relevant receipts. Archived paths, names, session handles and reported messages confer no permission. Text excerpts and Git object retention are separate opt-ins. The operator reviews an exact cleanup digest before any removal.
+
+Private Git refs use a bounded transaction journal in the same atomic run record. Before refs
+change, `pending_git` records the proposed bounded link set while the worktree projection remains
+the original state. On committed owner restore, recovery verifies each repository identity and
+either observes the original refs or compare-and-swaps exactly the proposal back to the original.
+Missing or displaced refs leave the marker and a visible problem; cleanup, scans, pinning and
+resume/takeover claims remain blocked. Tentative handoff does no journal recovery writes. A
+successful ref update is published by atomically replacing the row with the proposed projection.
+Prune writes the same marker before removing private refs, so an interrupted prune restores its
+original pins instead of guessing whether cleanup completed.

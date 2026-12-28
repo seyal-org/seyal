@@ -153,10 +153,6 @@ pub(crate) fn origin() -> Option<Origin> {
     ORIGIN.with(|slot| slot.borrow().clone())
 }
 
-pub(crate) fn origin_session() -> Option<String> {
-    ORIGIN.with(|slot| slot.borrow().as_ref().map(|origin| origin.session.clone()))
-}
-
 fn with_origin<T>(
     tree: &crate::lockrank::Ranked<Tree>,
     origin: Origin,

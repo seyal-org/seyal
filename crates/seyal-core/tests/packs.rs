@@ -293,6 +293,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "state, run_id?, message?",
     ),
     (
+        "agent.delegate",
+        "role?, lifetime?}",
+        "role?, lifetime?, cwd?, access?:read|write, worktree?:boolean, share?:boolean}",
+    ),
+    (
         "agent.task",
         "task, context?",
         "task, request_id?, access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?",

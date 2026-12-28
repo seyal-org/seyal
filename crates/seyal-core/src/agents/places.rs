@@ -48,6 +48,12 @@ impl Places {
                 worktree: None,
             });
         }
+        self.record_repo(root);
+    }
+
+    /// A descendant can establish observed evidence, but cannot replace the agent's
+    /// launch home, last foreground directory or task delivery folder.
+    fn record_repo(&mut self, root: Option<&str>) {
         let Some(root) = root else {
             return;
         };
@@ -154,6 +160,69 @@ impl Runtime {
             .and_then(|s| crate::runtime::state::verified_cwd(&s))
         {
             self.note_agent_dir(name, session, &dir);
+        }
+    }
+
+    /// Only a Git evidence scan takes the bounded process snapshots. Ordinary
+    /// status reads must not run ps or walk descendants. A second, independent
+    /// sample checks ancestry and OS process start identity after reading the OS working directories.
+    pub(super) fn observe_agent_descendants(&self, name: &str, session_id: &str) {
+        let Some(session) = self.session(session_id) else {
+            return;
+        };
+        let Some(root) = session.leader_pid() else {
+            return;
+        };
+        if session.exit_recorded() || crate::platform::process::session_of(root) != Some(root) {
+            return;
+        }
+        let Some(leader) = crate::platform::process::start_identity(root as u32) else {
+            return;
+        };
+        let Some(first) = crate::activity::process_rows() else {
+            return;
+        };
+        let candidates: Vec<_> = crate::activity::Tree::new(&first)
+            .descendants(root, 32)
+            .into_iter()
+            .filter(|child| crate::platform::process::session_of(child.pid) == Some(root))
+            .filter_map(|child| {
+                let start = crate::platform::process::start_identity(child.pid as u32)?;
+                let dir = crate::platform::process::cwd(child.pid as u32)?;
+                Some((child, start, dir))
+            })
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let Some(last) = crate::activity::process_rows() else {
+            return;
+        };
+        if session.leader_pid() != Some(root)
+            || crate::platform::process::start_identity(root as u32) != Some(leader)
+            || session.exit_recorded()
+            || crate::platform::process::session_of(root) != Some(root)
+        {
+            return;
+        }
+        let current = crate::activity::Tree::new(&last).descendants(root, 32);
+        let mut seen = std::collections::BTreeSet::new();
+        for (child, start, dir) in candidates {
+            let matches = current
+                .iter()
+                .any(|now| (now.pid, now.ppid, now.pgid) == (child.pid, child.ppid, child.pgid));
+            if matches
+                && crate::platform::process::session_of(child.pid) == Some(root)
+                && crate::platform::process::cwd(child.pid as u32).as_ref() == Some(&dir)
+                && crate::platform::process::start_identity(child.pid as u32) == Some(start)
+                && seen.insert(dir.clone())
+            {
+                self.record_observed_process_path(name, session_id, child.pid, &dir);
+                if let Some((repo, _)) = crate::vcs::repo_of(Path::new(&dir)) {
+                    self.x_per_of(name, session_id, |p| p.places.record_repo(repo.to_str()));
+                    self.run_places(name, session_id);
+                }
+            }
         }
     }
 

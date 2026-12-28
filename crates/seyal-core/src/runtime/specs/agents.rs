@@ -139,7 +139,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.delegate",
         description: "Start a child agent for a task (depth/fan-out limited), optionally submit its prompt",
         scope: "control",
-        params: "{parent, name, kind, argv?, prompt?, workspace?, role?, lifetime?}",
+        params: "{parent, name, kind, argv?, prompt?, workspace?, role?, lifetime?, cwd?, access?:read|write, worktree?:boolean, share?:boolean}",
     },
     ActionSpec {
         name: "agent.delegation",

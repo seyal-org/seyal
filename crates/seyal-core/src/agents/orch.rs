@@ -110,12 +110,13 @@ impl Runtime {
             return Err(err("busy", "too many delegation tasks"));
         }
         let mut sp = json!({"name": name, "kind": p["kind"]});
-        for k in ["argv", "workspace", "role", "lifetime"] {
+        for k in ["argv", "workspace", "role", "lifetime", "cwd"] {
             if !p[k].is_null() {
                 sp[k] = p[k].clone();
             }
         }
         let req = json!({"task": p["prompt"], "from": parent, "holder": p["holder"], "new": sp,
+            "access":p["access"],"worktree":p["worktree"],"share":p["share"],
             "delivery_timeout_secs": super::READY_TIMEOUT_MS / 1000});
         let launch_started = Instant::now();
         let started = self.start_task(&req, super::task_shape::Shape::Delegate)?;
@@ -128,7 +129,7 @@ impl Runtime {
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
-        let submitted = if p["prompt"].is_string() {
+        let submitted = if p["prompt"].as_str().is_some_and(|s| !s.trim().is_empty()) {
             let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS + 2_000);
             let session = self.get(&child_session)?;
             loop {
@@ -137,7 +138,13 @@ impl Runtime {
                     .unwrap_or_default();
                 match delivery.as_str() {
                     "delivered" => break Some(true),
-                    "undelivered" | "refused" | "agent_gone" | "timed_out" | "person_draft" => {
+                    "undelivered"
+                    | "refused"
+                    | "agent_gone"
+                    | "timed_out"
+                    | "person_draft"
+                    | "target_scope_changed"
+                    | "not_sent" => {
                         break Some(false);
                     }
                     _ => {}
@@ -152,7 +159,7 @@ impl Runtime {
                             && !super::task::is_terminal(&t.status)
                             && t.delivery != "delivered"
                         {
-                            t.status = "running".into();
+                            t.status = "undelivered".into();
                             t.delivery = "refused".into();
                         }
                     });

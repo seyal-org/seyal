@@ -47,6 +47,18 @@ fn fits(report: &Value) -> bool {
     seyal_protocol::frame::check_request("pane.report", report).is_ok()
 }
 
+const RECEIPT_FIELDS: &[&str] = &[
+    "cwd",
+    "file",
+    "tool_name",
+    "tool_use_id",
+    "tool_input.path",
+    "push_remote",
+    "push_branch",
+    "push_old",
+    "push_new",
+];
+
 /// The payload fields the rules of `event` read under `profile`, and the transcript path field:
 /// what a report has to carry for the event to mean something.
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
@@ -63,6 +75,16 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
                 names.extend(reply.clone());
             }
         }
+    }
+    // For a metadata-only event these fields are the receipt itself. For a mapped event
+    // state takes priority and the sender includes optional claims only when they fit.
+    if profile
+        .events
+        .iter()
+        .any(|declared| declared.event == event)
+        && !profile.rules.iter().any(|rule| rule.event == event)
+    {
+        names.extend(RECEIPT_FIELDS.iter().copied().map(str::to_owned));
     }
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| seen.insert(n.clone()));
@@ -177,7 +199,12 @@ fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
         Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
             Cut::Keep
         }
-        _ if compared || needs.exact.iter().any(|f| f == name) => Cut::Whole,
+        _ if compared
+            || RECEIPT_FIELDS.contains(&name)
+            || needs.exact.iter().any(|f| f == name) =>
+        {
+            Cut::Whole
+        }
         _ => Cut::Text,
     }
 }

@@ -479,9 +479,10 @@ impl Runtime {
             session.activate_after_handoff();
         }
         crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
-        self.reconcile_restored_runs();
+        self.recover_committed_pending_runs();
         self.adoption_pending
             .store(false, std::sync::atomic::Ordering::Release);
+        self.reconcile_restored_runs();
     }
 
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the
@@ -564,6 +565,15 @@ impl Runtime {
                 &h.fields,
                 &crate::hooks::fields_read(&profile, &h.event),
             ));
+            // Metadata receipts require a declared event and an existing pane occupant. They
+            // are inert evidence and are retained even when the event has no state mapping.
+            if profile
+                .events
+                .iter()
+                .any(|declared| declared.event == h.event)
+            {
+                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &h.fields);
+            }
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));
             }

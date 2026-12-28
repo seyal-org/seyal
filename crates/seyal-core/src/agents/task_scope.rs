@@ -45,7 +45,25 @@ pub(super) fn task_request_scope(from: &str, session: &str) -> String {
 
 pub(super) struct CrossFolder {
     pub canonical_target: Option<String>,
-    pub confirmed: bool,
+    approved: Option<(std::sync::Arc<Runtime>, String)>,
+}
+
+impl CrossFolder {
+    pub fn confirmed(&self) -> bool {
+        self.approved.is_some()
+    }
+
+    pub fn consume(&mut self) {
+        self.approved = None;
+    }
+}
+
+impl Drop for CrossFolder {
+    fn drop(&mut self) {
+        if let Some((runtime, request)) = self.approved.take() {
+            runtime.pane_spawn_refund(&request);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -53,6 +71,7 @@ pub(super) struct TaskScope {
     /// Canonical owning repository or non-Git folder.
     pub folder: Option<String>,
     pub target_path: Option<String>,
+    pub target_identity: Option<(u64, u64)>,
     pub repo: Option<String>,
     pub read_only: bool,
     pub separate_worktree: bool,
@@ -63,6 +82,7 @@ impl Runtime {
     pub(super) fn task_scope(
         &self,
         from: &str,
+        from_session: &str,
         p: &Value,
     ) -> Result<TaskScope, crate::proto::ErrorBody> {
         let access = p["access"].as_str().unwrap_or("write");
@@ -72,7 +92,13 @@ impl Runtime {
         if !p["share"].is_null() && !p["share"].is_boolean() {
             return Err(err("invalid_params", "share is true or false"));
         }
-        let separate_worktree = p["worktree"] == true;
+        let separate_worktree = p["worktree"] == true || !p["new"]["worktree"].is_null();
+        if p["worktree"] == false && separate_worktree {
+            return Err(err(
+                "invalid_params",
+                "worktree:false conflicts with new.worktree",
+            ));
+        }
         if !p["worktree"].is_null() && !p["worktree"].is_boolean() {
             return Err(err("invalid_params", "worktree is true or false"));
         }
@@ -80,16 +106,37 @@ impl Runtime {
             return Err(err("invalid_params", "worktree:true requires a new agent"));
         }
         let requested = if p["new"].is_object() {
-            p["new"]["cwd"]
-                .as_str()
-                .or_else(|| p["new"]["worktree"]["repo"].as_str())
-                .map(str::to_owned)
-                .or_else(|| {
-                    self.x_session(from)
-                        .ok()
-                        .and_then(|session| self.get(&session).ok())
-                        .and_then(|session| crate::runtime::state::verified_cwd(&session))
-                })
+            let requested = &p["new"];
+            for path in [&requested["cwd"], &requested["worktree"]["repo"]] {
+                if !path.is_null()
+                    && !path
+                        .as_str()
+                        .is_some_and(|s| std::path::Path::new(s).is_absolute())
+                {
+                    return Err(err("invalid_params", "task folders must be absolute paths"));
+                }
+            }
+            let cwd = p["new"]["cwd"].as_str();
+            let repo = p["new"]["worktree"]["repo"].as_str();
+            if let (Some(cwd), Some(repo)) = (cwd, repo) {
+                let directory = |s: &str| std::path::Path::new(s).canonicalize().ok();
+                let owner = |s: &str| directory(s).and_then(|d| crate::vcs::root_of(&d).ok());
+                if directory(cwd) != directory(repo)
+                    && (owner(cwd).is_none() || owner(cwd) != owner(repo))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "cwd and worktree.repo must select the same repository",
+                    ));
+                }
+            }
+            // Use the source session even if this is an ordinary shell without a registered agent.
+            // Worktree creation resolves an explicit repo before cwd. Admission must agree.
+            repo.or(cwd).map(str::to_owned).or_else(|| {
+                (self.setting_str("mux.cwd_inherit") == "source" && !from_session.is_empty())
+                    .then(|| target_cwd(self, from, from_session))
+                    .flatten()
+            })
         } else if let Some(name) = p["to"].as_str() {
             self.x_session(name)
                 .ok()
@@ -102,7 +149,6 @@ impl Runtime {
                     .and_then(|session| target_cwd(self, &name, &session))
             })
         } else {
-            let _ = from;
             None
         };
         let Some(requested) = requested else {
@@ -125,6 +171,11 @@ impl Runtime {
         let folder = repo.as_ref().unwrap_or(&canonical).display().to_string();
         Ok(TaskScope {
             folder: Some(folder),
+            target_identity: Some(
+                physical_identity(canonical.to_str().unwrap_or_default()).ok_or_else(|| {
+                    err("invalid_params", "task directory identity is unavailable")
+                })?,
+            ),
             target_path: Some(canonical.display().to_string()),
             repo: repo.map(|path| path.display().to_string()),
             read_only: access == "read",
@@ -133,16 +184,20 @@ impl Runtime {
         })
     }
 
-    fn outside_run_folders(&self, from: &str, requested: &str) -> bool {
+    fn outside_run_folders(&self, from: &str, from_session: &str, requested: &str) -> bool {
         let Ok(target) = std::path::Path::new(requested).canonicalize() else {
             return true;
         };
-        let run_id = self.agents.locked().get(from).map(|a| a.run.id.clone());
+        let run_id = self
+            .agents
+            .locked()
+            .get(from)
+            .filter(|a| a.session == from_session)
+            .map(|a| a.run.id.clone());
         let mut roots = run_id.map(|id| self.run_folders(&id)).unwrap_or_default();
         if roots.is_empty()
-            && let Ok(session) = self.x_session(from)
-            && let Ok(agent) = self.get(&session)
-            && let Some(cwd) = crate::runtime::state::verified_cwd(&agent)
+            && !from_session.is_empty()
+            && let Some(cwd) = target_cwd(self, from, from_session)
         {
             roots.push(cwd);
         }
@@ -163,20 +218,20 @@ impl Runtime {
     pub(super) fn check_cross_folder(
         self: &std::sync::Arc<Self>,
         from: &str,
+        from_session: &str,
         p: &Value,
+        scope: &TaskScope,
     ) -> Result<CrossFolder, crate::proto::ErrorBody> {
-        let scope = self.task_scope(from, p)?;
         let requested = scope.target_path.as_deref();
         let canonical_target = requested.map(str::to_owned);
-        let is_cross = if requested.is_none() && scope.read_only {
-            false
-        } else {
-            requested.is_none_or(|cwd| self.outside_run_folders(from, cwd))
+        let is_cross = match requested {
+            Some(cwd) => self.outside_run_folders(from, from_session, cwd),
+            None => !from_session.is_empty(),
         };
         if !is_cross {
             return Ok(CrossFolder {
                 canonical_target,
-                confirmed: false,
+                approved: None,
             });
         }
         let target = canonical_target
@@ -195,14 +250,20 @@ impl Runtime {
                 "agents.cross_workspace is off; this hand-off did not start an agent or send content",
             ));
         }
-        let mut confirmed = false;
+        let mut approved = None;
         if self.caller_agent().is_some() {
             let mut params = p.clone();
-            if let Some(canonical) = &canonical_target {
+            // The approval is scoped to this physical directory, including for existing
+            // workers. Replacing a folder at the same pathname invalidates the grant.
+            params["target_directory"] =
+                json!({"path":canonical_target,"identity":scope.target_identity});
+            if p["new"].is_object()
+                && let Some(canonical) = &canonical_target
+            {
                 params["new"]["cwd"] = json!(canonical);
             }
             match self.pane_spawn_approval_id("agent.task", &params)? {
-                crate::approvals::SpawnApproval::Spent(_) => confirmed = true,
+                crate::approvals::SpawnApproval::Spent(id) => approved = Some((self.clone(), id)),
                 crate::approvals::SpawnApproval::Pending(request) => {
                     let kind = p["new"]["kind"].as_str().unwrap_or("profiled agent");
                     let selected = p["context"]["files"].as_array().map_or_else(
@@ -231,7 +292,7 @@ impl Runtime {
         }
         Ok(CrossFolder {
             canonical_target,
-            confirmed,
+            approved,
         })
     }
 }

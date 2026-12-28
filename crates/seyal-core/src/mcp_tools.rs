@@ -50,6 +50,16 @@ fn obj(props: Value, required: &[&str]) -> Value {
     o
 }
 
+fn execution_driver() -> Value {
+    json!({"type":"string", "enum":["pty","acp","auto"],
+        "description":"A visible PTY by default. ACP needs a declared adapter. Auto chooses before launch only."})
+}
+
+fn task_access() -> Value {
+    json!({"type":"string", "enum":["read","write"],
+        "description":"Write by default. Read declares intent for scheduling and does not sandbox a tool."})
+}
+
 const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_pane_new",
@@ -208,7 +218,8 @@ const TOOLS: &[Tool] = &[
             obj(
                 json!({
                     "name": s("Unique agent name (lowercase letters, digits, - or _)."),
-                    "kind": s("Agent kind from the manifest, e.g. \"claude\" or \"codex\"."),
+                    "kind": s("Installed agent kind from the active manifest."),
+                    "driver": execution_driver(),
                     "argv": strs("Explicit command instead of a known kind."),
                     "placement": {"type": "string", "enum": ["tab", "split", "auto"], "description": "Where to put it: tab (default), split (right), auto (grid)."},
                     "anchor": s("Pane to split relative to (default: focused pane)."),
@@ -303,6 +314,10 @@ const TOOLS: &[Tool] = &[
                     "to": s("Target agent name."),
                     "new": json!({"type": "object", "description": "Start a new target instead: {kind, argv, name, placement, cwd, worktree}."}),
                     "task": s("What the target should do."),
+                    "access": task_access(),
+                    "worktree": b("Create an isolated worktree for a new target."),
+                    "share": b("Explicitly accept mixed changes with concurrent writers in the same folder."),
+                    "delivery_timeout_secs": i("Max time to wait for readiness before withdrawing the prompt."),
                     "context": json!({"type": "object", "description": "{notes, files:[path], git:path|true, recap}."}),
                 }),
                 &["task"],
@@ -312,7 +327,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_agent_task",
         how: How::Direct("agent.task"),
-        description: "Give a task to an existing agent (to), a new one of any kind (new) or the agent of an earlier task (thread). It runs in the agent's own visible pane. Flow: task, then seyal_agent_await in short calls, then follow up with thread, then close what you started.",
+        description: "Assign work to an existing agent (to), a new one (new) or the same worker as an earlier task (thread). Use separate worktrees for independent edits. Wait with seyal_agent_await, inspect the result and verification, then use thread for a follow-up.",
         schema: || {
             obj(
                 json!({
@@ -320,10 +335,17 @@ const TOOLS: &[Tool] = &[
                     "new": json!({"type": "object", "description": "Start a new agent: {kind|argv, name, placement: split|tab|auto, cwd, worktree}. It does not take focus."}),
                     "thread": s("An earlier task id: send to the same agent."),
                     "task": s("What the agent should do."),
+                    "request_id": s("Stable id for this exact request. Reuse unchanged only when reconciling the same retained task."),
+                    "driver": execution_driver(),
+                    "access": task_access(),
+                    "worktree": b("Create an isolated worktree for a new worker."),
+                    "share": b("Explicitly accept mixed changes with concurrent writers in the same folder."),
+                    "wake": b("Notify the idle sender on completion without including the result body."),
+                    "delivery_timeout_secs": i("Max time to wait for readiness before withdrawing the prompt."),
                     "after": strs("Task ids that must be done first."),
                     "context": json!({"type": "object", "description": "{notes, files:[path], git, recap, results:[task]}."}),
                     "reply": json!({"type": "string", "enum": ["auto", "result", "turn"], "description": "How completion is known."}),
-                    "verify": json!({"type": "object", "description": "{command, timeout_secs}: run in the child's directory when it finishes."}),
+                    "verify": json!({"type": "object", "description": "{command, timeout_secs}: check a detached candidate after the exact turn settles. Requires permission to run jobs."}),
                     "close": json!({"type": "string", "enum": ["never", "when_clean"]}),
                     "deadline_secs": i("Cancel the task after this many seconds."),
                 }),
@@ -696,6 +718,30 @@ mod tests {
             return Err(format!("{path}: enum not an array"));
         }
         Ok(())
+    }
+
+    #[test]
+    fn curated_schemas_let_callers_select_execution_and_isolation() {
+        let tools = curated_list();
+        let schema = |name: &str| {
+            &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["properties"]
+        };
+        for name in ["seyal_agent_handover", "seyal_agent_task"] {
+            let fields = schema(name);
+            assert_eq!(fields["access"]["enum"], json!(["read", "write"]));
+            for flag in ["share", "worktree"] {
+                assert_eq!(fields[flag]["type"], "boolean");
+            }
+            assert_eq!(fields["delivery_timeout_secs"]["type"], "integer");
+        }
+        for name in ["seyal_agent_start", "seyal_agent_task"] {
+            assert_eq!(
+                schema(name)["driver"]["enum"],
+                json!(["pty", "acp", "auto"])
+            );
+        }
+        assert_eq!(schema("seyal_agent_task")["request_id"]["type"], "string");
+        assert_eq!(schema("seyal_agent_task")["wake"]["type"], "boolean");
     }
 
     #[test]

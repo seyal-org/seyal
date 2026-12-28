@@ -211,7 +211,9 @@ fn bob_shaped_session_hooks_cannot_admit_a_prompt_or_end_a_turn() {
     let state = || ok(&rt, "agent.get", json!({"agent":"setup"}));
     let send = |event: &str| {
         let payload = json!({"hook_event_name":event,"session_id":"fixture-session",
-            "cwd":"/untrusted","last_assistant_message":"not a turn reply"});
+            "cwd":"/untrusted","last_assistant_message":"not a turn reply",
+            "tool_input":{"path":"/untrusted/receipt.rs","command":"never-retain-command"},
+            "private":"never-retain-value"});
         let (status, out) = hook(&sock, pane, "bob", event, payload.to_string().as_bytes());
         assert_eq!(status, 0, "{out}");
     };
@@ -240,6 +242,35 @@ fn bob_shaped_session_hooks_cannot_admit_a_prompt_or_end_a_turn() {
     send("SessionEnd");
     assert_eq!(state()["lifecycle_state"], "working");
     assert_ne!(state()["submission_settled"], true);
+    send("Undeclared");
+    let timeline = ok(
+        &rt,
+        "run.timeline",
+        json!({"run_id":target["run_id"],"limit":128}),
+    );
+    let receipts = timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "path_receipt" && row["source"] == "reported")
+        .collect::<Vec<_>>();
+    for name in ["SessionStart", "PostToolUse", "SessionEnd"] {
+        let claim = receipts
+            .iter()
+            .find(|row| row["data"]["event"] == name)
+            .unwrap_or_else(|| panic!("missing {name} in {receipts:?}"));
+        assert!(claim["data"]["generation"].is_null(), "{claim}");
+        assert_eq!(claim["data"]["paths"][0]["path"], "/untrusted");
+        assert_eq!(claim["data"]["paths"][1]["path"], "/untrusted/receipt.rs");
+    }
+    for absent in [
+        "Undeclared",
+        "never-retain-command",
+        "never-retain-value",
+        "not a turn reply",
+    ] {
+        assert!(!timeline.to_string().contains(absent), "{timeline}");
+    }
 }
 
 #[test]

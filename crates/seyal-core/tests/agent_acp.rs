@@ -384,6 +384,62 @@ fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
 }
 
 #[test]
+fn unresolved_git_journal_blocks_resume_after_restart() {
+    let (rt, dir) = fixture();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    fs::create_dir_all(&dir).unwrap();
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["commit", "--allow-empty", "-m", "baseline"]);
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.git_evidence","value":true}),
+    );
+    let first = start(&rt, &dir);
+    submit(&rt, "one");
+    wait(&rt, "idle");
+    close(&rt);
+    let run_id = first["run_id"].as_str().unwrap();
+    let record_path = dir.join("state/runs").join(run_id).join("run.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    let old_head = record["worktrees"][0]["anchor"]["head"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reference = format!("refs/seyal/runs/{run_id}/head");
+    git(&["commit", "--allow-empty", "-m", "displaced"]);
+    let displaced = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", &reference, &displaced, &old_head]);
+    record["pending_git"] = json!([]);
+    fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let _ = rt.shutdown(Duration::from_secs(3));
+    drop(rt);
+
+    let restarted = service(&dir);
+    let args = json!({"run_id":run_id});
+    assert!(restarted.call("run.resume", args).is_err());
+    assert_eq!(
+        call(&restarted, "run.get", json!({"run_id":run_id}))["git_transaction_pending"],
+        true
+    );
+    let _ = restarted.shutdown(Duration::from_secs(3));
+}
+
+#[test]
 fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     let (rt, dir) = fixture();
     let first = start(&rt, &dir);

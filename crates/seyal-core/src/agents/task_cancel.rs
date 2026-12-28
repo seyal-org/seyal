@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{now_ms, req_str, task::is_terminal};
 use crate::runtime::{CallResult, Runtime, err};
+use crate::sync::LockExt;
 
 /// A claim made under the task lock. Clear it on all exits, including unwind.
 pub(super) struct CancelClaim<'a>(pub(super) &'a Runtime, pub(super) &'a str);
@@ -22,6 +23,33 @@ impl Drop for CancelClaim<'_> {
 }
 
 impl Runtime {
+    /// Validate the original task before walking descendants. A later turn may already
+    /// have started its own children even when the worker name and session are unchanged.
+    fn replaced_task_turn(&self, id: &str) -> Option<Value> {
+        let (name, session, run, generation) = self.x_team(|i| {
+            let task = i.tasks.get(id)?;
+            let ext = task.ext.as_ref()?;
+            Some((
+                task.child.clone(),
+                task.child_session.clone(),
+                ext.run_id.clone()?,
+                ext.submission?,
+            ))
+        })?;
+        let current = self.agents.locked();
+        let agent = current.get(&name)?;
+        if agent.session == session
+            && agent.run.id == run
+            && agent.submission_generation == generation
+        {
+            return None;
+        }
+        Some(
+            json!({"agent":name,"requested":false,"confirmed":false,"code":"turn_replaced",
+            "error":"the original worker turn is no longer current","tasks":[id]}),
+        )
+    }
+
     /// Stops the work of a delivered task: what its agent started (children first, deepest first),
     /// then the agent. Only tasks given from inside that subtree, and the named one, are marked;
     /// tasks other callers gave the same agent are reported and left alone. Returns what was done
@@ -38,6 +66,9 @@ impl Runtime {
         }) else {
             return (vec![], vec![]);
         };
+        if let Some(refused) = self.replaced_task_turn(id) {
+            return (vec![refused], vec![]);
+        }
         let mut agents = if tree {
             self.descendants_deepest_first(&child, &child_session)
         } else {
@@ -51,6 +82,10 @@ impl Runtime {
         agents.push((child, child_session.clone()));
         let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
         for (agent, session) in agents {
+            if let Some(refused) = self.replaced_task_turn(id) {
+                order.push(refused);
+                break;
+            }
             let is_child = session == child_session;
             let (mine, others) = self.x_team(|i| {
                 let (mut m, mut o) = (vec![], vec![]);
@@ -167,8 +202,13 @@ impl Runtime {
         };
         match was {
             Was::Ended(status) => {
+                let order = if status == "orphaned" {
+                    self.replaced_task_turn(id).into_iter().collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
                 return Ok(
-                    json!({"task": id, "status": status, "changed": false, "order": [], "left_alone": [],
+                    json!({"task": id, "status": status, "changed": false, "order": order, "left_alone": [],
                     "note": "the task had already ended; nothing was stopped"}),
                 );
             }

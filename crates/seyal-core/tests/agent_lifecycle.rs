@@ -587,6 +587,10 @@ fn a_task_cancel_does_not_target_a_later_submission_in_the_same_session() {
             .contains("got: second turn")
             .then_some(())
     });
+    until("earlier assignment was orphaned", || {
+        let view = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":10}));
+        (view["done"][0]["status"] == "orphaned").then_some(())
+    });
     let cancel = ok(&rt, "agent.task_cancel", json!({"task":id}));
     assert_eq!(cancel["changed"], false, "{cancel}");
     assert_eq!(cancel["order"][0]["code"], "turn_replaced", "{cancel}");

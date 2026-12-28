@@ -408,7 +408,11 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     let t_ok = ok(
         &rt,
         "agent.task",
-        mk("vok", &clean, json!({"command": "basename \"$PWD\""})),
+        mk(
+            "vok",
+            &clean,
+            json!({"command": "basename \"$PWD\"; (echo denied > \"$PWD/blocked.txt\") 2>/dev/null || echo write-blocked; sh -c 'echo descendant > \"$PWD/child.txt\"' 2>/dev/null || echo child-blocked; printf allowed > \"$TMPDIR/verify-scratch\""}),
+        ),
     )["task"]
         .as_str()
         .unwrap()
@@ -429,24 +433,39 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     report(&rt, &sock, "vbad", &t_bad, "fine");
     let ok_r = await_rt(&rt, &t_ok, 15000);
     assert_eq!(ok_r["status"], "done", "{ok_r}");
-    assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
-    assert_eq!(ok_r["verified"], true);
+    assert!(
+        !cfg!(target_os = "macos") || ok_r["verify"]["isolation"]["enforced"] == true,
+        "macOS verification must fail closed if sandbox-exec write fencing cannot be proven: {ok_r}"
+    );
+    if ok_r["verify"]["isolation"]["enforced"] == true {
+        assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
+        assert_eq!(ok_r["verified"], true);
+    } else {
+        assert_eq!(ok_r["verify"]["passed"], Value::Null, "{ok_r}");
+        assert_eq!(ok_r["verify"]["ran"], false, "{ok_r}");
+        assert_eq!(ok_r["verified"], false);
+    }
     assert_eq!(ok_r["verify"]["task"], t_ok);
     assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
-    assert!(
-        ok_r["verify"]["output_tail"]
-            .as_str()
-            .unwrap()
-            .contains("candidate"),
-        "{ok_r}"
-    );
+    if ok_r["verify"]["isolation"]["enforced"] == true {
+        let output = ok_r["verify"]["output_tail"].as_str().unwrap();
+        assert!(output.contains("candidate"), "{ok_r}");
+        assert!(output.contains("write-blocked"), "{ok_r}");
+        assert!(output.contains("child-blocked"), "{ok_r}");
+        assert!(!clean.join("blocked.txt").exists());
+        assert!(!clean.join("child.txt").exists());
+    }
     let bad = await_rt(&rt, &t_bad, 15000);
     assert_eq!(
         bad["status"], "done",
         "a failed check keeps the task done: {bad}"
     );
-    assert_eq!(bad["verify"]["passed"], false, "{bad}");
-    assert_eq!(bad["verify"]["exit"], 3);
+    if bad["verify"]["isolation"]["enforced"] == true {
+        assert_eq!(bad["verify"]["passed"], false, "{bad}");
+        assert_eq!(bad["verify"]["exit"], 3);
+    } else {
+        assert_eq!(bad["verify"]["passed"], Value::Null, "{bad}");
+    }
     assert_eq!(bad["verified"], false);
     // Closing: the clean child goes away, the one with an uncommitted file stays and says why.
     until("clean child closed", || {
@@ -500,6 +519,29 @@ fn a_verified_dependency_is_not_released_after_its_candidate_changes() {
     });
     report(&rt, &sock, "gate-worker", &predecessor, "candidate ready");
     let finished = await_rt(&rt, &predecessor, 15000);
+    if finished["verify"]["passed"].is_null() {
+        assert_eq!(
+            finished["verify"]["isolation"]["enforced"], false,
+            "{finished}"
+        );
+        let successor = ok(
+            &rt,
+            "agent.task",
+            json!({
+                "from":"gate-boss", "new":tab_child("gate-next"), "task":"use checked result",
+                "after":[predecessor], "context":{"results":[predecessor]}
+            }),
+        )["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            await_rt(&rt, &successor, 15000)["status"],
+            "dependency_failed"
+        );
+        assert!(!screen(&rt, "gate-next").contains("use checked result"));
+        return;
+    }
     assert_eq!(finished["verify"]["passed"], true, "{finished}");
     std::fs::write(dir.join("late-change.txt"), "changed after verification").unwrap();
 
@@ -552,6 +594,26 @@ fn a_verified_dependency_changed_while_queued_refuses_the_claim_without_requeuei
     });
     report(&rt, &sock, "gate-first", &predecessor, "done");
     let first = await_rt(&rt, &predecessor, 15_000);
+    if first["verify"]["passed"].is_null() {
+        assert_eq!(first["verify"]["isolation"]["enforced"], false, "{first}");
+        let successor = ok(
+            &rt,
+            "agent.task",
+            json!({
+                "from":"gate-lead", "new":tab_child("gate-second"), "task":"never-send-this",
+                "after":[predecessor], "context":{"results":[predecessor]}
+            }),
+        )["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            await_rt(&rt, &successor, 15000)["status"],
+            "dependency_failed"
+        );
+        assert!(!screen(&rt, "gate-second").contains("never-send-this"));
+        return;
+    }
     assert_eq!(first["verify"]["passed"], true, "{first}");
 
     // Only the test controls the readiness transition. Put the readiness file outside
@@ -646,257 +708,6 @@ fn status_of(rt: &Arc<Runtime>, task: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("?")
         .to_string()
-}
-
-#[test]
-fn cancel_goes_children_first_and_says_requested_versus_confirmed() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss2"));
-    let t = given(&rt, "boss2", tab_with("mid", WORKS_FOREVER), "lead");
-    until("delivered", || {
-        screen(&rt, "mid").contains("Task t").then_some(())
-    });
-    let mut leaf = tab_with("leaf", BUSY);
-    leaf["parent"] = json!("mid");
-    ok(&rt, "agent.start", leaf);
-    let r = ok(&rt, "agent.task_cancel", json!({"task": t, "tree": true}));
-    let order: Vec<&str> = r["order"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|o| o["agent"].as_str())
-        .collect();
-    assert_eq!(order, ["leaf", "mid"], "children first: {r}");
-    // An agent that keeps working through the interrupt is only ever asked: requested, not confirmed,
-    // and the task reads cancel_requested, not cancelled.
-    assert_eq!(r["order"][1]["requested"], true, "{r}");
-    assert_eq!(r["order"][1]["confirmed"], false, "{r}");
-    assert_eq!(r["status"], "cancel_requested", "{r}");
-}
-
-#[test]
-fn an_agent_that_stops_when_asked_confirms_and_the_task_reads_cancelled() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss3"));
-    let t = given(&rt, "boss3", tab_with("stopper", STOPS_WHEN_ASKED), "work");
-    until("delivered and working", || {
-        (screen(&rt, "stopper").contains("esc to interrupt")
-            && ok(&rt, "agent.get", json!({"agent": "stopper"}))["state"] == "working")
-            .then_some(())
-    });
-    let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    assert_eq!(r["order"][0]["requested"], true, "{r}");
-    // Confirmed within the call's own window on an idle machine; on a loaded one the stand-in
-    // stops a little later and the task driver confirms it. Either way the agent really stopped:
-    // the record says confirmed (a driver that gave up after its window records confirmed false).
-    let v = until("the task reads cancelled and confirmed", || {
-        let v = await_rt(&rt, &t, 100);
-        (v["status"] == "cancelled" && v["cancel"]["confirmed"] == true).then_some(v)
-    });
-    assert_eq!(v["cancel"]["confirmed"], true, "{v}");
-}
-
-#[test]
-fn a_cancel_and_deadline_leave_an_approval_guarded_pty_untouched() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("approval-lead"));
-    for (worker, deadline) in [("guarded-cancel", None), ("guarded-deadline", Some(5))] {
-        let t = ok(
-            &rt,
-            "agent.task",
-            json!({"from":"approval-lead", "new":tab_with(worker, STOPS_WHEN_ASKED),
-                "task":"work", "deadline_secs":deadline}),
-        )["task"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        until("the worker is reading interrupts", || {
-            screen(&rt, worker)
-                .contains("esc to interrupt")
-                .then_some(())
-        });
-        let view = ok(&rt, "agent.get", json!({"agent":worker}));
-        let mut client = Client::connect(&sock).unwrap();
-        call(
-            &mut client,
-            "core.auth",
-            json!({"token":token_of(&rt, worker)}),
-        );
-        call(
-            &mut client,
-            "pane.report",
-            json!({"pane":view["pane"], "state":"blocked",
-            "wait":{"kind":"approval"}}),
-        );
-        let verdict = if deadline.is_some() {
-            let task = until("deadline recorded", || {
-                let task = await_rt(&rt, &t, 200);
-                (task["status"] == "deadline").then_some(task)
-            });
-            task["cancel"].clone()
-        } else {
-            let cancel = ok(&rt, "agent.task_cancel", json!({"task":t}));
-            assert_eq!(cancel["changed"], false, "{cancel}");
-            assert!(!matches!(
-                cancel["status"].as_str(),
-                Some("cancelled" | "cancel_requested")
-            ));
-            cancel
-        };
-        assert_eq!(verdict["order"][0]["code"], "blocked", "{verdict}");
-        assert_eq!(verdict["order"][0]["requested"], false, "{verdict}");
-        assert_eq!(verdict["order"][0]["confirmed"], false, "{verdict}");
-        assert!(verdict["requested_ms"].is_null(), "{verdict}");
-        assert!(!screen(&rt, worker).contains("standin-stopped"));
-    }
-}
-
-#[test]
-fn cancelling_a_task_that_was_never_delivered_does_not_interrupt_or_deliver_it() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss4"));
-    // The child is busy from the start, so the task stays queued.
-    let t = given(&rt, "boss4", tab_with("slow", BUSY), "never sent");
-    thread::sleep(Duration::from_millis(600));
-    let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    assert_eq!(r["status"], "cancelled", "{r}");
-    assert!(
-        r["order"].as_array().unwrap().is_empty(),
-        "no interrupt: {r}"
-    );
-    thread::sleep(Duration::from_millis(800));
-    assert!(
-        !screen(&rt, "slow").contains("never sent"),
-        "{}",
-        screen(&rt, "slow")
-    );
-    let v = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":100}));
-    assert_eq!(v["done"][0]["delivery"], "not_sent", "{v}");
-    assert_eq!(v["done"][0]["status"], "cancelled");
-}
-
-#[test]
-fn a_deadline_stops_delivery_of_a_task_still_queued() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss5"));
-    let t = ok(
-        &rt,
-        "agent.task",
-        json!({"from":"boss5","new": tab_with("lazy", BUSY), "task": "too late", "deadline_secs": 1}),
-    )["task"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let v = until("deadline", || {
-        let v = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":200}));
-        (v["done"][0]["status"] == "deadline").then_some(v)
-    });
-    assert_eq!(
-        v["done"][0]["delivery"], "not_sent",
-        "never marked delivered: {v}"
-    );
-    thread::sleep(Duration::from_millis(700));
-    assert!(!screen(&rt, "lazy").contains("too late"));
-}
-
-#[test]
-fn cancelling_a_finished_task_changes_nothing_and_it_stops_counting() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss6"));
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.max_parallel_turns","value":1}),
-    );
-    let t = given(&rt, "boss6", tab_child("fin"), "quick");
-    until("delivered", || {
-        screen(&rt, "fin").contains("got: Task").then_some(())
-    });
-    report(&rt, &sock, "fin", &t, "all done");
-    let d = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":5000}));
-    assert_eq!(d["done"][0]["status"], "done", "{d}");
-    idle(&rt, "fin");
-    let before = screen(&rt, "fin");
-    let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    assert_eq!(r["changed"], false, "{r}");
-    assert_eq!(r["status"], "done");
-    assert!(r["order"].as_array().unwrap().is_empty());
-    let d = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":100}));
-    assert_eq!(
-        d["done"][0]["status"], "done",
-        "still done, still returned: {d}"
-    );
-    assert_eq!(screen(&rt, "fin"), before, "the agent was not interrupted");
-    // It no longer counts toward the parallel limit (1): a new task is accepted.
-    given(&rt, "boss6", tab_child("fin2"), "next");
-}
-
-#[test]
-fn a_cancel_leaves_other_callers_tasks_on_the_same_agent_alone() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("pa"));
-    ok(&rt, "agent.start", tab_child("pb"));
-    let mine = given(&rt, "pa", tab_with("shared", WORKS_FOREVER), "first");
-    until("first delivered", || {
-        screen(&rt, "shared").contains("Task t").then_some(())
-    });
-    // A second caller gives the same agent a task; it waits (the agent is working).
-    let theirs = ok(
-        &rt,
-        "agent.task",
-        json!({"from":"pb","to":"shared","task":"second"}),
-    )["task"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let r = ok(&rt, "agent.task_cancel", json!({"task": mine}));
-    let left = r["left_alone"].as_array().unwrap();
-    assert!(
-        left.iter()
-            .any(|l| l["task"] == theirs.as_str() && l["from"] == "pb"),
-        "{r}"
-    );
-    let v = ok(&rt, "agent.await", json!({"tasks":[theirs],"timeout_ms":1}));
-    let st = v["pending"][0]["status"].as_str().unwrap_or("?");
-    assert!(
-        matches!(st, "queued" | "working"),
-        "the other caller's task is untouched: {v}"
-    );
-}
-
-#[test]
-fn a_pane_token_cannot_cancel_or_await_a_task_it_did_not_give() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("other"));
-    let theirs = given(&rt, "other", tab_child("theirkid"), "theirs");
-    let mut c = orchestrator(&rt, &sock);
-    for m in ["agent.task_cancel", "agent.await"] {
-        let p = if m == "agent.await" {
-            json!({"tasks":[theirs],"timeout_ms":50})
-        } else {
-            json!({"task": theirs})
-        };
-        let e = c.call(m, p).unwrap_err().to_string();
-        assert!(e.starts_with("denied"), "{m}: {e}");
-    }
-    // `from` cannot be used to speak as someone else.
-    let e = c
-        .call(
-            "agent.await",
-            json!({"tasks":[theirs],"from":"other","timeout_ms":50}),
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(e.starts_with("denied"), "{e}");
-    assert_ne!(status_of(&rt, &theirs), "cancelled");
 }
 
 #[test]
@@ -1045,77 +856,6 @@ fn parallel_turns_are_reserved_so_a_race_cannot_exceed_the_limit() {
             .iter()
             .filter_map(|r| r.as_ref().err())
             .all(|e| e.code == "approval_required")
-    );
-}
-
-#[test]
-fn a_persons_yes_lets_the_identical_retry_through_once() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.spawn_max_children","value":1}),
-    );
-    let mut c = orchestrator(&rt, &sock);
-    call(
-        &mut c,
-        "agent.task",
-        json!({"new": new_child("one"), "task": "a"}),
-    );
-    let second = json!({"new": new_child("two"), "task": "b", "access":"read"});
-    let e = c
-        .call("agent.task", second.clone())
-        .unwrap_err()
-        .to_string();
-    assert!(e.starts_with("approval_required"), "{e}");
-    let req = e
-        .split("request ")
-        .nth(1)
-        .and_then(|x| x.split([' ', ',', ';', ')']).next())
-        .unwrap()
-        .to_string();
-    ok(&rt, "request.answer", json!({"id": req, "approve": true}));
-    let r = call(&mut c, "agent.task", second.clone());
-    assert_eq!(r["to"], "two");
-    // The yes is spent: a third identical-limit call asks again.
-    let e = c
-        .call(
-            "agent.task",
-            json!({"new": new_child("three"), "task": "c", "access":"read"}),
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(e.starts_with("approval_required"), "{e}");
-}
-
-#[test]
-fn a_failed_task_start_gives_back_the_place_and_the_yes() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.spawn_max_children","value":1}),
-    );
-    let mut c = orchestrator(&rt, &sock);
-    call(
-        &mut c,
-        "agent.task",
-        json!({"new": new_child("keep"), "task": "a"}),
-    );
-    // A start that cannot run (a name already taken) fails before anything is created: the place
-    // it reserved is not left behind.
-    let dup = json!({"new": new_child("keep"), "task": "again"});
-    assert!(c.call("agent.task", dup).is_err());
-    let list = ok(&rt, "agent.list", json!({}));
-    assert_eq!(
-        list.as_array()
-            .unwrap()
-            .iter()
-            .filter(|a| a["agent"] == "keep")
-            .count(),
-        1
     );
 }
 
@@ -1576,193 +1316,6 @@ fn request_in(e: &str) -> String {
 }
 
 #[test]
-fn a_start_that_fails_after_the_reservation_gives_back_the_place_and_the_yes() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("boss9"));
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.max_parallel_turns","value":1}),
-    );
-    given(
-        &rt,
-        "boss9",
-        tab_with("holder", BUSY),
-        "occupies the only place",
-    );
-    // Over the limit: asks. The retry spends the yes, and the start fails on a name that is taken.
-    let dup = json!({"from":"boss9","new": tab_with("holder", BUSY), "task":"x", "access":"read"});
-    let e = rt.call("agent.task", dup.clone()).unwrap_err();
-    assert_eq!(e.code, "approval_required", "{}", e.message);
-    ok(
-        &rt,
-        "request.answer",
-        json!({"id": request_in(&e.message), "approve": true}),
-    );
-    let seen = requests(&rt);
-    for _ in 0..2 {
-        let e = rt.call("agent.task", dup.clone()).unwrap_err();
-        assert_eq!(
-            e.code, "conflict",
-            "the start failed, not the limit again: {}",
-            e.message
-        );
-    }
-    assert_eq!(
-        requests(&rt),
-        seen,
-        "the yes came back each time: nobody was asked again"
-    );
-}
-
-#[test]
-fn a_yes_is_not_given_back_once_a_program_ran() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("bossa"));
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.max_parallel_turns","value":1}),
-    );
-    given(
-        &rt,
-        "bossa",
-        tab_with("holder2", BUSY),
-        "occupies the only place",
-    );
-    // The program starts, then the call fails (a file that is not there cannot be packed).
-    let call = json!({"from":"bossa","new": tab_with("runner", BUSY), "task":"x",
-        "share": true, "context": {"files": ["/nonexistent/seyal-orch-file"]}});
-    let e = rt.call("agent.task", call.clone()).unwrap_err();
-    assert_eq!(e.code, "approval_required");
-    ok(
-        &rt,
-        "request.answer",
-        json!({"id": request_in(&e.message), "approve": true}),
-    );
-    let e = rt.call("agent.task", call.clone()).unwrap_err();
-    assert_ne!(
-        e.code, "approval_required",
-        "the retry ran and failed later: {}",
-        e.message
-    );
-    let e = rt.call("agent.task", call).unwrap_err();
-    assert_eq!(
-        e.code, "approval_required",
-        "the program ran, so the yes was spent and cannot start it again: {}",
-        e.message
-    );
-}
-
-#[test]
-fn a_pane_over_both_limits_is_asked_once_and_the_retry_goes_through() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.spawn_max_children","value":1}),
-    );
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.max_parallel_turns","value":1}),
-    );
-    let mut c = orchestrator(&rt, &sock);
-    call(
-        &mut c,
-        "agent.task",
-        json!({"new": new_child("l1"), "task": "a"}),
-    );
-    let second = json!({"new": new_child("l2"), "task": "b", "access":"read"});
-    let e = c
-        .call("agent.task", second.clone())
-        .unwrap_err()
-        .to_string();
-    assert!(e.starts_with("approval_required"), "{e}");
-    ok(
-        &rt,
-        "request.answer",
-        json!({"id": request_in(&e), "approve": true}),
-    );
-    let r = call(&mut c, "agent.task", second);
-    assert_eq!(r["to"], "l2", "one yes covers the whole call: {r}");
-}
-
-#[test]
-fn a_deadline_on_a_working_agent_reads_deadline_and_says_requested_versus_confirmed() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("bossb"));
-    let t = ok(
-        &rt,
-        "agent.task",
-        json!({"from":"bossb","new": tab_with("working", WORKS_FOREVER), "task":"long", "deadline_secs": 2}),
-    )["task"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    until("delivered", || {
-        screen(&rt, "working").contains("Task t").then_some(())
-    });
-    let v = until("deadline and the stop recorded", || {
-        let v = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":200}));
-        (v["done"][0]["status"] == "deadline" && !v["done"][0]["cancel"]["order"].is_null())
-            .then_some(v)
-    });
-    assert_eq!(v["done"][0]["cancel"]["why"], "deadline", "{v}");
-    assert_eq!(v["done"][0]["cancel"]["order"][0]["requested"], true, "{v}");
-    assert_eq!(
-        v["done"][0]["cancel"]["order"][0]["confirmed"], false,
-        "{v}"
-    );
-}
-
-#[test]
-fn a_cancel_does_not_interrupt_a_descendant_another_callers_task_runs_on() {
-    let rt = Runtime::new();
-    let _sock = tmp_sock(rt.clone());
-    ok(&rt, "agent.start", tab_child("bossc"));
-    ok(&rt, "agent.start", tab_child("bossd"));
-    let t = given(&rt, "bossc", tab_with("midc", WORKS_FOREVER), "lead");
-    until("delivered", || {
-        screen(&rt, "midc").contains("Task t").then_some(())
-    });
-    let mut leaf = tab_with("leafc", BUSY);
-    leaf["parent"] = json!("midc");
-    ok(&rt, "agent.start", leaf);
-    // Someone else has a task on the grandchild.
-    let theirs = ok(
-        &rt,
-        "agent.task",
-        json!({"from":"bossd","to":"leafc","task":"theirs"}),
-    )["task"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    let order: Vec<&str> = r["order"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|o| o["agent"].as_str())
-        .collect();
-    assert_eq!(
-        order,
-        ["midc"],
-        "the grandchild with another caller's task was not interrupted: {r}"
-    );
-    let left = r["left_alone"].as_array().unwrap();
-    assert!(
-        left.iter().any(|l| l["task"] == theirs.as_str()
-            && l["why"].as_str().unwrap().contains("not interrupted")),
-        "{r}"
-    );
-}
-
-#[test]
 fn a_follow_up_that_waits_in_a_cycle_is_refused() {
     let rt = Runtime::new();
     let _sock = tmp_sock(rt.clone());
@@ -1784,102 +1337,6 @@ fn a_follow_up_that_waits_in_a_cycle_is_refused() {
         )
         .unwrap_err();
     assert_eq!(e.code, "would_deadlock", "{}", e.message);
-}
-
-#[test]
-fn a_yes_the_pane_gate_spent_comes_back_when_the_call_fails_before_anything_ran() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.spawn_max_children","value":1}),
-    );
-    let mut c = orchestrator(&rt, &sock);
-    call(
-        &mut c,
-        "agent.task",
-        json!({"new": new_child("g1"), "task": "a"}),
-    );
-    // Over the pane limit: asked. The name is taken, so the call fails before a program starts.
-    let dup = json!({"new": new_child("g1"), "task": "b"});
-    let e = c.call("agent.task", dup.clone()).unwrap_err().to_string();
-    assert!(e.starts_with("approval_required"), "{e}");
-    assert!(
-        e.contains("max_parallel_turns"),
-        "the request names every limit it lifts: {e}"
-    );
-    ok(
-        &rt,
-        "request.answer",
-        json!({"id": request_in(&e), "approve": true}),
-    );
-    let seen = requests(&rt);
-    for _ in 0..2 {
-        let e = c.call("agent.task", dup.clone()).unwrap_err().to_string();
-        assert!(
-            !e.starts_with("approval_required"),
-            "the yes came back: {e}"
-        );
-    }
-    assert_eq!(requests(&rt), seen, "nobody was asked again");
-}
-
-#[test]
-fn a_yes_spent_at_the_pane_gate_comes_back_on_every_early_failure() {
-    let rt = Runtime::new();
-    let sock = tmp_sock(rt.clone());
-    ok(
-        &rt,
-        "settings.set",
-        json!({"key":"agents.spawn_max_children","value":1}),
-    );
-    let mut c = orchestrator(&rt, &sock);
-    call(
-        &mut c,
-        "agent.task",
-        json!({"new": new_child("e1"), "task": "a"}),
-    );
-    let variants = [
-        (
-            "verify is a command this pane token may not run",
-            "agent.task",
-            json!({"new": new_child("e4"), "task": "b", "verify": {"command": "true"}}),
-            "job.start",
-        ),
-        (
-            "the name is taken (refused inside agent.start)",
-            "agent.start",
-            new_child("e1"),
-            "e1",
-        ),
-    ];
-    for (what, method, params, mentions) in variants {
-        let e = c.call(method, params.clone()).unwrap_err().to_string();
-        assert!(
-            e.starts_with("approval_required"),
-            "{what}: asked first: {e}"
-        );
-        ok(
-            &rt,
-            "request.answer",
-            json!({"id": request_in(&e), "approve": true}),
-        );
-        let seen = requests(&rt);
-        for _ in 0..2 {
-            let e = c.call(method, params.clone()).unwrap_err().to_string();
-            assert!(
-                !e.starts_with("approval_required"),
-                "{what}: the yes came back, nobody is asked again: {e}"
-            );
-            assert!(
-                e.starts_with("denied") || e.starts_with("conflict"),
-                "{what}: the intended refusal: {e}"
-            );
-            assert!(e.contains(mentions), "{what}: names {mentions}: {e}");
-        }
-        assert_eq!(requests(&rt), seen, "{what}: no new request");
-    }
 }
 
 #[test]
@@ -1920,3 +1377,11 @@ fn an_early_explicit_result_waits_for_the_exact_turn_before_verification() {
     assert_eq!(done["result"]["text"], "still checking");
     assert_eq!(done["result"]["source"], "result");
 }
+
+#[path = "orch_tasks/cancellation.rs"]
+mod cancellation;
+#[path = "orch_tasks/consent.rs"]
+mod consent;
+
+#[path = "orch_tasks/scope.rs"]
+mod scope;

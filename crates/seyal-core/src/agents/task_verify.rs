@@ -15,6 +15,56 @@ use crate::runtime::{CallResult, Runtime};
 
 static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+fn materialization_safe(root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else { return false };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
+        if meta.file_type().is_symlink() {
+            return false;
+        } else if meta.is_dir() {
+            if !materialization_safe(&path) { return false; }
+        } else if !meta.is_file() {
+            return false;
+        }
+    }
+    true
+}
+
+fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
+    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-z", tree], None) else { return false };
+    let mut expected = 0usize;
+    for entry in listing.split('\0').filter(|e| !e.is_empty()) {
+        let Some((meta, raw_path)) = entry.split_once('\t') else { return false };
+        let mut fields = meta.split_whitespace();
+        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next()) else { return false };
+        if kind != "blob" || !matches!(mode, "100644" | "100755") { return false; }
+        let path = Path::new(raw_path);
+        if path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) { return false; }
+        let Ok(meta) = std::fs::symlink_metadata(candidate.join(path)) else { return false };
+        if !meta.is_file() || meta.file_type().is_symlink() { return false; }
+        let Some(path_arg) = path.to_str() else { return false };
+        let Ok(actual) = crate::vcs::git(candidate, &["hash-object", "--no-filters", "--", path_arg], None) else { return false };
+        if actual.trim() != oid { return false; }
+        expected += 1;
+    }
+    fn count_files(dir: &Path, candidate: &Path) -> Option<usize> {
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).ok()? {
+            let p = e.ok()?.path();
+            if dir == candidate && p.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            let m = std::fs::symlink_metadata(&p).ok()?;
+            if m.file_type().is_symlink() { return None; }
+            if m.is_dir() { n += count_files(&p, candidate)?; } else if m.is_file() { n += 1; } else { return None; }
+        }
+        Some(n)
+    }
+    count_files(candidate, candidate) == Some(expected)
+}
+
 /// Directory identities survive edits inside a checkout but not replacement of its
 /// working folder, worktree, Git metadata or linked-worktree common directory.
 pub(super) struct VerificationSource {
@@ -29,7 +79,7 @@ impl Runtime {
         self.authorize_repo(&cwd).ok()?;
         let root = crate::vcs::root_of(&cwd).ok()?;
         self.authorize_repo(&root).ok()?;
-        if !cwd.starts_with(&root) {
+        if root.canonicalize().ok().as_deref() != Some(root.as_path()) || !cwd.starts_with(&root) {
             return None;
         }
         let git_path = |arg: &str| {
@@ -111,6 +161,9 @@ impl Runtime {
         if verified["passed"] != true {
             return Err(stale("verification did not pass"));
         }
+        if verified["isolation"]["enforced"] != true {
+            return Err(stale("verification did not use enforced write isolation"));
+        }
         let Some(tree) = verified["candidate_tree"].as_str() else {
             return Err(stale("verification has no immutable candidate identity"));
         };
@@ -150,11 +203,13 @@ impl Runtime {
     ) -> Value {
         let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) else {
             return json!({"passed": null, "ran": false,
-                "reason": "the child's working directory is not known, so nothing was checked"});
+                "reason": "the child's working directory is not known, so nothing was checked",
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
         };
         let Some(source) = self.check_verification_source(id, dir, command, caller) else {
             return json!({"passed":null,"ran":false,
-                "reason":"the original checkout cannot be confirmed or the verification authority changed"});
+                "reason":"the original checkout cannot be confirmed or the verification authority changed",
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
         };
         let VerificationSource {
             cwd: path,
@@ -167,6 +222,17 @@ impl Runtime {
                 return json!({"passed": null, "ran": false, "reason": format!("could not snapshot candidate: {e}")});
             }
         };
+        let listing = match crate::vcs::git(&root, &["ls-tree", "-r", candidate_tree.as_str()], None) {
+            Ok(listing) => listing,
+            Err(e) => return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+                "reason":format!("could not validate candidate tree entries: {e}"),
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}}),
+        };
+        if listing.lines().any(|line| line.starts_with("160000 commit ")) {
+            return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+                "reason":"candidate contains a Git submodule link that cannot be verified as materialized",
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
+        }
         let serial = VERIFY_WORKTREE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let parent = std::env::temp_dir().join(format!(
             "seyal-verify-{}-{id}-{}-{serial}",
@@ -205,10 +271,27 @@ impl Runtime {
                 "reason": format!("could not materialize immutable candidate: {e}")})
         } else {
             let actual = super::git_out(&candidate, &["rev-parse", "HEAD^{tree}"]);
-            if actual.as_deref() != Ok(candidate_tree.as_str()) {
+            if actual.as_deref() != Ok(candidate_tree.as_str())
+                || !raw_tree_matches(&root, &candidate, &candidate_tree)
+                || !materialization_safe(&candidate)
+            {
                 json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
                     "reason": "materialized worktree did not match the recorded candidate tree"})
             } else {
+                let scratch = parent.join("scratch");
+                let scratch_ready = std::fs::DirBuilder::new().mode(0o700).create(&scratch).is_ok();
+                let scratch_text = scratch.canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
+                let Some((sandbox, profile)) = scratch_text.as_deref()
+                    .and_then(crate::security::secure::verification_sandbox)
+                    .filter(|_| scratch_ready)
+                else {
+                    let _ = super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
+                    let _ = std::fs::remove_dir_all(&parent);
+                    return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+                        "reason":"write-fenced verification is unsupported on this host",
+                        "isolation":{"mechanism":"unsupported","enforced":false,"scope":"unrestricted check not run"}});
+                };
+                let scratch_text = scratch_text.unwrap_or_default();
                 let relative = path.strip_prefix(&root).unwrap_or(std::path::Path::new(""));
                 let cwd = if relative.as_os_str().is_empty() {
                     candidate.clone()
@@ -230,7 +313,10 @@ impl Runtime {
                     }
                     let started = self.call(
                         "job.start",
-                        json!({"argv": ["/bin/sh", "-c", command], "cwd": cwd_text}),
+                        json!({"argv": [sandbox, "-p", profile, "/bin/sh", "-c", command],
+                            "cwd": cwd_text,
+                            "env":{"TMPDIR":scratch_text,"TMP":scratch_text,"TEMP":scratch_text,
+                                "PATH":"/usr/bin:/bin:/usr/sbin:/sbin"}}),
                     )?;
                     let job = started["job"].as_str().unwrap_or("").to_string();
                     loop {
@@ -273,7 +359,9 @@ impl Runtime {
                             "output_tail": tail, "candidate_tree": candidate_tree,
                             "candidate_changed_by_check": changed, "candidate_scope": "tracked and non-ignored untracked files",
                             "scope_limits": ["ignored files", "external dependencies", "host environment", "network inputs"],
-                            "repo": repo, "source": "observed"})
+                            "repo": repo, "source": "observed",
+                            "isolation":{"mechanism":"sandbox-exec","enforced":true,
+                                "scope":"writes limited to private scratch; network denied; candidate and Git metadata outside write scope"}})
                     }
                     Err(e) => {
                         json!({"passed": null, "ran": false, "candidate_tree": candidate_tree, "reason": e.message})

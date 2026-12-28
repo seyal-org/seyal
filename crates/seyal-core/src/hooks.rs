@@ -199,8 +199,8 @@ fn bound_tasks(list: &[Value]) -> Value {
 /// The part of a hook's JSON a profile can read, bounded: top-level string fields (cut to 8 KiB)
 /// and lists of tasks (unfinished ones only, at most 32, keeping only their short `type`,
 /// `status`, `description` and `summary` strings), at most 32 fields. Nothing else of a payload
-/// (tool input, transcript contents) is carried on; a transcript's path is a string field like
-/// any other.
+/// (raw tool input, transcript contents) is carried on. A nested tool path is promoted to the
+/// scalar `tool_input.path`. A transcript's path is a string field like any other.
 pub fn bound_fields(payload: &Value) -> Value {
     Value::Object(bounded(payload).0)
 }
@@ -220,7 +220,25 @@ fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
             out.insert(k.clone(), b);
         }
     }
+    if let Some(path) = nested_path(payload) {
+        if out.len() >= MAX_FIELDS {
+            return (out, false);
+        }
+        out.insert("tool_input.path".into(), json!(path));
+    }
     (out, true)
+}
+
+// Never forward the raw tool input. Use the same projection on the full and fitted paths.
+fn nested_path(payload: &Value) -> Option<&str> {
+    if payload.get("tool_input.path").is_some() {
+        return None;
+    }
+    payload
+        .get("tool_input")?
+        .get("path")?
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control))
 }
 
 /// The fields `names` of a hook payload, bounded like `bound_fields` but with no field cap: what
@@ -229,7 +247,16 @@ fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
 pub fn bound_named(payload: &Value, names: &[String]) -> Map<String, Value> {
     names
         .iter()
-        .filter_map(|name| Some((name.clone(), bound_value(payload.get(name.as_str())?)?)))
+        .filter_map(|name| {
+            let v = if name == "tool_input.path"
+                && let Some(path) = nested_path(payload)
+            {
+                json!(path)
+            } else {
+                bound_value(payload.get(name.as_str())?)?
+            };
+            Some((name.clone(), v))
+        })
         .collect()
 }
 

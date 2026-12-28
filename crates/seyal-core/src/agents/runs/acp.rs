@@ -48,6 +48,7 @@ impl Runtime {
             ));
         };
         if snapshot.driver != "acp"
+            || snapshot.pending_git.is_some()
             || session.claimed
             || !matches!(
                 snapshot.disposition,
@@ -157,6 +158,7 @@ impl Runtime {
                 .get_mut(id)
                 .ok_or_else(|| err("conflict", "takeover run disappeared after PTY attach"))?;
             if row.driver != "acp"
+                || row.pending_git.is_some()
                 || row.disposition != Disposition::Live
                 || !row.acp.as_ref().is_some_and(|s| s.claimed && s.stopped)
             {
@@ -250,6 +252,12 @@ impl Runtime {
     pub(crate) fn record_acp_update(&self, id: &str, generation: u64, label: &Value) {
         let payload = &label["payload"];
         let kind = label["type"].as_str().unwrap_or_default();
+        if matches!(kind, "tool_call" | "tool_call_update") {
+            super::paths::append_acp_path(self, id, generation, &payload["locations"][0]["path"]);
+            if payload.get("push").is_some() {
+                super::paths::append_reported_push(self, id, generation, &payload["push"]);
+            }
+        }
         // Keep no raw parameters, reasoning, command output, content chunks or full tool payload.
         let field = |s: &Value| {
             s.as_str()
@@ -372,6 +380,7 @@ impl Runtime {
             ));
         };
         if !session.stopped
+            || snapshot.pending_git.is_some()
             || session.claimed
             || snapshot.disposition != Disposition::Closed
             || (snapshot.submission_generation.is_some() && !snapshot.submission_settled)

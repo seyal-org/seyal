@@ -166,10 +166,11 @@ impl Runtime {
                             "{method}: a tool in a pane may hand over to its own agent's descendants only"
                         ));
                     }
-                    if method != "agent.task" && (params["context"]["files"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                        || !params["context"]["git"].is_null())
+                    if method != "agent.task"
+                        && (params["context"]["files"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                            || !params["context"]["git"].is_null())
                     {
                         return denied(format!(
                             "{method}: a pane token cannot attach files or repository context"

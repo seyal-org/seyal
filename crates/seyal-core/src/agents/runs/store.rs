@@ -135,6 +135,7 @@ impl Runtime {
     /// A tentative successor must leave the predecessor's history untouched. On commit, retain
     /// only the validated live occupancies. All others are history with unknown outcome.
     pub(crate) fn reconcile_restored_runs(&self) {
+        self.recover_pending_runs();
         let agents = self.agents.locked();
         let mut book = self.runs.locked();
         for row in book.rows.values_mut().filter(|r| r.is_live()) {
@@ -157,7 +158,7 @@ impl Runtime {
             .locked()
             .rows
             .values()
-            .filter(|r| r.dirty)
+            .filter(|r| r.dirty && r.pending_git.is_none())
             .map(|r| r.run_id.clone())
             .collect::<Vec<_>>();
         for id in ids {
@@ -181,7 +182,7 @@ impl Runtime {
                 .locked()
                 .rows
                 .get(id)
-                .filter(|r| r.dirty && r.persistent)
+                .filter(|r| r.dirty && r.persistent && r.pending_git.is_none())
                 .cloned()
             else {
                 return;

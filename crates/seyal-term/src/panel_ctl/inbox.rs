@@ -1,0 +1,366 @@
+//! Notifications, approval actions and keyboard navigation for the inbox.
+
+use super::*;
+
+impl App {
+    /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
+    /// The badge on the bell and the inbox's Needs-you group count the same things.
+    pub(in crate::app) fn attention_count(&self) -> usize {
+        crate::app::panels::needs_you_count(
+            self.agent_status
+                .values()
+                .filter(|(_, state, _)| state == "blocked")
+                .count(),
+            self.pending_total.max(self.pending_requests.len()),
+            self.notices.open_errors(),
+        )
+    }
+
+    /// Opens the inbox, or closes it when it is open.
+    pub(in crate::app) fn show_notifications(&mut self) {
+        if self.overlay == Overlay::Bell {
+            self.set_overlay(Overlay::None);
+            return;
+        }
+        // The inbox: everything that needs a person, set-aside requests included, then what is
+        // working and what finished. A request opens from its row.
+        self.reload_pending(false);
+        self.open_bell();
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn open_bell(&mut self) {
+        self.read_inbox();
+        self.notices.mark_all_seen();
+        self.selected = 0;
+        self.inbox_first = 0;
+        self.inbox_act = 0;
+        self.menu_lens = false;
+        self.set_overlay(Overlay::Bell);
+    }
+
+    /// Reads the rows the inbox groups: requests and notices, then agents.
+    fn read_inbox(&mut self) {
+        self.panels.bell = self.centre_rows();
+        let agents = self.bell_items();
+        let agents = self.with_attention_keys(agents);
+        self.panels.bell.extend(agents);
+        // Background work (processes and jobs an agent or a tab started) is working too.
+        let background: Vec<Value> = self
+            .panels
+            .activity
+            .background
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                json!({"type":"background","bg":i,"label":b.label,"program":b.program,
+                    "foreground":b.foreground,"agent":b.owner,"secs":b.secs})
+            })
+            .collect();
+        self.panels.bell.extend(background);
+        let finished = self.finished_turn_rows();
+        self.panels.bell.extend(finished);
+    }
+
+    /// The inbox's entries in the order they are drawn and walked with the keys.
+    pub(in crate::app) fn inbox_entries(&self) -> Vec<crate::app::panels::InboxEntry> {
+        let mut entries =
+            crate::app::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names);
+        // An agent's tile is the one its sidebar row shows (its pane's tile token), not a generic
+        // run glyph from the kind of agent.
+        for entry in &mut entries {
+            if let Some(tile) = self
+                .panels
+                .bell
+                .get(entry.source)
+                .and_then(|row| row["pane"].as_str())
+                .and_then(|pane| self.panels.pane_tile(pane))
+            {
+                entry.retile(tile);
+            }
+        }
+        entries
+    }
+
+    /// Does what button `act` of entry `index` says.
+    pub(in crate::app) fn inbox_act(&mut self, index: usize, act: crate::app::panels::Act) {
+        use crate::app::panels::Act;
+        let entries = self.inbox_entries();
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let Some(row) = self.panels.bell.get(entry.source).cloned() else {
+            return;
+        };
+        if matches!(act, Act::Clear | Act::Snooze) && self.motion_allowed() {
+            // The row slides out while the list closes up (the design's 200 ms exit).
+            let g = self.geometry().viewport;
+            let layout = crate::app::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
+            if let Some(laid) = layout.rows.iter().find(|r| r.entry == index) {
+                self.inbox_leaving = Some((entry.clone(), laid.rect, Instant::now()));
+            }
+        }
+        match act {
+            Act::Review | Act::Answer => {
+                // Reaching a request puts it first in line again, on the card that shows all of
+                // it: Allow is answered there, never from a row that shows only a headline.
+                let id = row["request_id"].as_str().unwrap_or("").to_owned();
+                self.set_overlay(Overlay::None);
+                self.replace_pending(|app| {
+                    app.dismissed_approvals.remove(&id);
+                    if let Some(at) = app
+                        .pending_requests
+                        .iter()
+                        .position(|r| r["id"] == id.as_str())
+                    {
+                        let request = app.pending_requests.remove(at);
+                        app.pending_requests.insert(0, request);
+                    }
+                });
+                self.attention_shown_at = Some(Instant::now());
+                self.open_attention(true);
+                self.sync();
+            }
+            Act::Reject => {
+                let id = row["request_id"].as_str().unwrap_or("").to_owned();
+                let Some(request) = self
+                    .pending_requests
+                    .iter()
+                    .find(|r| r["id"] == id.as_str())
+                    .cloned()
+                else {
+                    return;
+                };
+                let (method, params) =
+                    crate::app::request_card::Card::from_request(&request).deny_call();
+                self.answer_with(&id, &method, params);
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+            Act::Show => {
+                let pane = row["pane"].as_str().map(str::to_owned);
+                self.set_overlay(Overlay::None);
+                match row["type"].as_str() {
+                    Some("background") => {
+                        let place = row["bg"]
+                            .as_u64()
+                            .and_then(|i| self.panels.activity.background.get(i as usize))
+                            .and_then(|b| b.place.clone());
+                        if let Some(place) = place {
+                            self.goto_place(&place);
+                        }
+                    }
+                    Some("request") => {
+                        if let Some(pane) = pane {
+                            self.reveal_pane(pane);
+                        }
+                    }
+                    _ => {
+                        let agent = row["agent"].clone();
+                        self.action("agent.focus", json!({"agent": agent}));
+                        // Its tab (and workspace) come to the front too.
+                        if let Some(pane) = pane {
+                            self.reveal_pane(pane);
+                        }
+                    }
+                }
+                self.sync();
+            }
+            Act::Snooze | Act::Clear if row["attention_key"].is_string() => {
+                let pane = row["pane"].as_str().unwrap_or("").to_owned();
+                let key = row["attention_key"].as_str().unwrap_or("").to_owned();
+                self.hide_attention(&pane, &key, act == Act::Snooze);
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+            Act::Snooze => {}
+            Act::Clear => {
+                if let Some(id) = row["notice_id"].as_u64() {
+                    self.notices.clear(id);
+                }
+                if let Some(id) = row["alert_id"].as_str() {
+                    // Seen: Core keeps the alert, no longer unread.
+                    self.action("alert.ack", json!({"id": id}));
+                }
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+        }
+    }
+
+    /// Reads the list again after an entry went away and keeps the selection on a real row.
+    fn refresh_inbox_after_answer(&mut self) {
+        self.read_inbox();
+        let last = self.inbox_entries().len().saturating_sub(1);
+        self.selected = self.selected.min(last);
+        self.inbox_act = 0;
+        self.force_dirty = true;
+    }
+
+    /// A press while the inbox is open. True when it was used.
+    pub(in crate::app) fn bell_click(&mut self, toolbar_hit: bool) -> bool {
+        let point = self.logical_pointer();
+        let [_, _, width, height] = self.geometry().viewport;
+        let entries = self.inbox_entries();
+        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
+        for row in &layout.rows {
+            if let Some((_, act)) = row.acts.iter().find(|(r, _)| contains(*r, point)) {
+                self.selected = row.entry;
+                self.inbox_act(row.entry, *act);
+                return true;
+            }
+            if contains(row.rect, point) {
+                self.selected = row.entry;
+                self.inbox_act(row.entry, entries[row.entry].primary);
+                return true;
+            }
+        }
+        if contains(layout.frame, point) {
+            return true;
+        }
+        if !toolbar_hit {
+            self.set_overlay(Overlay::None);
+            self.sync();
+            return true;
+        }
+        false
+    }
+
+    /// Keys in the inbox: Up and Down walk the entries, Left and Right (or Tab) the buttons of
+    /// the one selected, Enter presses the focused button, Escape closes.
+    pub(in crate::app) fn bell_key(&mut self, key: &WinitKey) {
+        let entries = self.inbox_entries();
+        let count = entries.len().min(crate::app::panels::BELL_MAX_ROWS);
+        let height = self.geometry().viewport[3];
+        let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
+        self.menu_lens = true;
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+            WinitKey::Named(NamedKey::ArrowDown) => {
+                self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                self.inbox_act = 0;
+            }
+            WinitKey::Named(NamedKey::ArrowUp) => {
+                self.selected = self.selected.saturating_sub(1);
+                self.inbox_act = 0;
+            }
+            WinitKey::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
+                if buttons > 0 {
+                    self.inbox_act = (self.inbox_act + 1) % buttons;
+                }
+            }
+            WinitKey::Named(NamedKey::ArrowLeft) => {
+                if buttons > 0 {
+                    self.inbox_act = (self.inbox_act + buttons - 1) % buttons;
+                }
+            }
+            WinitKey::Named(NamedKey::Enter) => {
+                if let Some(entry) = entries.get(self.selected) {
+                    let act = entry
+                        .acts
+                        .get(self.inbox_act)
+                        .copied()
+                        .unwrap_or(entry.primary);
+                    self.inbox_act(self.selected, act);
+                }
+            }
+            _ => {}
+        }
+        // The selected entry stays in view.
+        self.inbox_first =
+            crate::app::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
+    pub(in crate::app) fn bell_wheel(&mut self, rows: isize) -> bool {
+        let [_, _, width, height] = self.geometry().viewport;
+        let entries = self.inbox_entries();
+        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
+        if !contains(layout.frame, self.logical_pointer()) {
+            return false;
+        }
+        self.inbox_first =
+            crate::app::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the
+    /// entry's main action, and the row says what that is) and one row per extra button.
+    pub(in crate::app) fn accessible_inbox(&self) -> crate::app::panels::AccessiblePanel {
+        let entries = self.inbox_entries();
+        let mut rows = Vec::new();
+        for (i, entry) in entries
+            .iter()
+            .enumerate()
+            .take(crate::app::panels::BELL_MAX_ROWS)
+        {
+            let base = crate::app::accessibility::A11Y_INBOX + 1 + 4 * i as u64;
+            let age = if entry.age.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", entry.age)
+            };
+            rows.push((
+                base,
+                format!(
+                    "{}: {}. {}{age}. Press to {}.",
+                    entry.group.title(),
+                    entry.title,
+                    if entry.evidence.is_empty() {
+                        entry.detail.clone()
+                    } else {
+                        format!("{} ({})", entry.detail, entry.evidence)
+                    },
+                    entry.primary.label().to_lowercase()
+                ),
+                i == self.selected,
+            ));
+            // The first button is the row's own action; the others get their own rows.
+            for (j, act) in entry.acts.iter().enumerate().skip(1).take(2) {
+                rows.push((
+                    base + j as u64,
+                    format!("{}: {}", act.label(), entry.title),
+                    i == self.selected && j == self.inbox_act,
+                ));
+            }
+        }
+        crate::app::panels::AccessiblePanel {
+            id: crate::app::accessibility::A11Y_INBOX,
+            label: format!("Notifications, {} need you", self.attention_count()),
+            rows,
+        }
+    }
+
+    /// An assistive technology pressing button `act` (0 = the row's own action) of entry `index`.
+    pub(in crate::app) fn accessible_inbox_click(&mut self, index: usize, act: usize) {
+        let entries = self.inbox_entries();
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let act = if act == 0 {
+            entry.primary
+        } else {
+            match entry.acts.get(act) {
+                Some(a) => *a,
+                None => return,
+            }
+        };
+        self.selected = index;
+        self.inbox_act(index, act);
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Presses the main button of the inbox entry made from source row `source`.
+    pub(in crate::app) fn bell_activate(&mut self, source: usize) {
+        let entries = self.inbox_entries();
+        if let Some(i) = entries.iter().position(|e| e.source == source) {
+            self.inbox_act(i, entries[i].primary);
+        }
+    }
+}
