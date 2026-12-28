@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use super::history_blocks::{Block, Mark};
 use super::*;
 use crate::engine::api::Engine;
 use crate::engine::vt::VtEngine;
@@ -23,6 +24,126 @@ impl Random {
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 % n as u64) as usize
+    }
+}
+
+struct LegacyScreen {
+    lines: Vec<String>,
+    screen: history_blocks::Screen,
+}
+
+#[derive(Default)]
+struct LegacyHistory {
+    clearance: HistoryWrites,
+    others: HashMap<String, Vec<Block>>,
+    put: u64,
+}
+
+impl LegacyHistory {
+    fn own_legacy(&mut self, session: &str, text: LegacyScreen, read: u64) -> Vec<String> {
+        let LegacyScreen { mut lines, screen } = text;
+        if let Some(blocks) = self.others.get_mut(session) {
+            blocks.retain(|block| {
+                block.cut(&mut lines, &screen) || !screen.whole || block.seq > read
+            });
+        }
+        lines
+    }
+
+    /// What of `screen` a Reconnect of `session` shows again, and whose lines those are: of a
+    /// session whose history was cleared since, none, and every other line stays.
+    fn carried(
+        &self,
+        session: &str,
+        screen: LegacyScreen,
+        deleted_through: u64,
+    ) -> (Vec<String>, Vec<String>) {
+        if self.clearance.is_gone(session, deleted_through) {
+            return Default::default();
+        }
+        let LegacyScreen { mut lines, screen } = screen;
+        let mut from = vec![session.to_owned()];
+        for block in self.others.get(session).into_iter().flatten() {
+            if block
+                .from
+                .iter()
+                .any(|f| self.clearance.is_gone(f, deleted_through))
+            {
+                block.cut(&mut lines, &screen);
+            } else {
+                from.extend(block.from.iter().cloned());
+            }
+        }
+        (lines, from)
+    }
+}
+
+/// What is passed on of `blocks` with the screen's `rows`.
+fn handed_blocks(mut blocks: Vec<Block>, rows: &[String]) -> Vec<Block> {
+    let on_screen: std::collections::HashSet<u64> = rows
+        .iter()
+        .map(|row| history_blocks::line_of(row))
+        .collect();
+    for block in &mut blocks {
+        block.lines.retain(|line| on_screen.contains(line));
+        // A wrapped line arrives as several.
+        block.count += rows.len();
+        block.trimmed = true;
+        if let Mark::Above(line) = &mut block.mark {
+            // Scrolled off with the lines it stood under: there is nothing left to cut at.
+            line.take_if(|line| !rows.contains(line));
+        }
+    }
+    blocks
+}
+
+/// Bytes of history limit for one cell at which the history counts as at its limit: the engine
+/// keeps about one cell for every nine bytes, and half that many already counts.
+const BYTES_PER_CELL_AT_LIMIT: u64 = 20;
+
+fn screen_text_of(
+    text: &str,
+    rows: u64,
+    size: (u16, u16),
+    limit: usize,
+    alt: bool,
+) -> LegacyScreen {
+    let (cols, high) = size;
+    LegacyScreen {
+        lines: text.lines().map(shown).collect(),
+        screen: history_blocks::Screen {
+            full: rows.saturating_mul(u64::from(cols)) >= limit as u64 / BYTES_PER_CELL_AT_LIMIT,
+            whole: !alt,
+            scrolled: rows > u64::from(high),
+        },
+    }
+}
+
+fn reconnect_block(from: Vec<String>, lines: &[String], line: &str) -> Block {
+    Block {
+        from,
+        mark: Mark::Above(Some(line.to_owned())),
+        count: lines.len(),
+        lines: lines
+            .iter()
+            .map(|l| history_blocks::line_of(&shown(l)))
+            .collect(),
+        seq: 0,
+        trimmed: false,
+    }
+}
+
+fn restored_block(from: &str, lines: &[String], tag: &str) -> Block {
+    Block {
+        from: vec![from.to_owned()],
+        mark: Mark::Restored(tag.to_owned()),
+        count: lines.len(),
+        lines: lines
+            .iter()
+            .map(|l| history_blocks::line_of(&shown(l)))
+            .collect(),
+        seq: 0,
+        trimmed: false,
     }
 }
 
@@ -82,7 +203,7 @@ impl Pane {
             .collect()
     }
 
-    fn screen(&mut self) -> ScreenText {
+    fn screen(&mut self) -> LegacyScreen {
         let (text, rows) = self
             .engine
             .history_text(0, usize::MAX, false, true)
@@ -118,7 +239,7 @@ fn coloured(bytes: &[u8], owners: &[(usize, bool)]) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn put(history: &mut HistoryWrites, id: &str, mut block: Block) {
+fn put(history: &mut LegacyHistory, id: &str, mut block: Block) {
     history.put += 1;
     block.seq = history.put;
     history.others.entry(id.to_owned()).or_default().push(block);
@@ -132,7 +253,7 @@ fn texts<'a>(lines: impl IntoIterator<Item = &'a (String, Owner)>) -> Vec<String
 /// One program. Returns how many saves and Reconnects it checked.
 fn program(seed: u64) -> usize {
     let mut random = Random(seed * 2_654_435_761 + 1);
-    let mut history = HistoryWrites::default();
+    let mut history = LegacyHistory::default();
     let mut panes: Vec<Pane> = (1..=3)
         .map(|number| Pane {
             number,
@@ -255,7 +376,7 @@ fn program(seed: u64) -> usize {
                     _ => panes[at].number,
                 };
                 cleared.insert(number);
-                history.remember_cleared(number as u64);
+                history.clearance.remember_cleared(number as u64);
                 saved.remove(&number);
             }
             12 => {
@@ -308,9 +429,14 @@ fn saving_after_a_program_repaints_one_restored_row_keeps_the_repaint() {
         .feed_history(&restored_text(&lines, &json!(1), tag, Some(1)));
     pane.engine.feed(b"\x1b[3;1H\x1b[2Knew output\r\n");
 
-    let mut screen = pane.screen();
-    screen.owned = pane.engine.owned_history().expect("owned text");
-    let saved = own_lines(&pane.id(), screen);
+    let owned = pane.engine.owned_history().expect("owned text");
+    let saved = own_lines(
+        &pane.id(),
+        ScreenText {
+            lines: Vec::new(),
+            owned,
+        },
+    );
     assert!(saved.iter().any(|line| line == "new output"), "{saved:?}");
     assert!(
         !saved.iter().any(|line| line.contains("restored")),

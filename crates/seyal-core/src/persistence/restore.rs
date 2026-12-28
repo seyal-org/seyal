@@ -17,8 +17,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::history_blocks;
-#[cfg(test)]
-use super::history_blocks::{Block, Mark};
 use super::history_owned::{self, Lines, PRESENTATION};
 use crate::engine::vt::history::{self as cell_history, Span};
 use crate::platform::clip;
@@ -239,11 +237,6 @@ struct HistoryWrites {
     /// memory: a pane that can be reconnected never outlives this process.
     cleared: std::collections::BTreeSet<u64>,
     cleared_through: u64,
-    /// Legacy descriptors used by the historical position-based test model.
-    #[cfg(test)]
-    others: std::collections::HashMap<String, Vec<Block>>,
-    #[cfg(test)]
-    put: u64,
 }
 
 /// The most cleared sessions remembered one by one; past it, all up to the oldest count as
@@ -257,45 +250,6 @@ impl HistoryWrites {
 
     fn source_gone(&self, source: u64, deleted_through: u64) -> bool {
         source <= deleted_through.max(self.cleared_through) || self.cleared.contains(&source)
-    }
-
-    #[cfg(test)]
-    fn own_legacy(&mut self, session: &str, text: ScreenText, read: u64) -> Vec<String> {
-        let ScreenText {
-            mut lines, screen, ..
-        } = text;
-        if let Some(blocks) = self.others.get_mut(session) {
-            blocks.retain(|block| {
-                block.cut(&mut lines, &screen) || !screen.whole || block.seq > read
-            });
-        }
-        lines
-    }
-
-    /// What of `screen` a Reconnect of `session` shows again, and whose lines those are: of a
-    /// session whose history was cleared since, none, and every other line stays.
-    #[cfg(test)]
-    fn carried(
-        &self,
-        session: &str,
-        screen: ScreenText,
-        deleted_through: u64,
-    ) -> (Vec<String>, Vec<String>) {
-        if self.is_gone(session, deleted_through) {
-            return Default::default();
-        }
-        let ScreenText {
-            mut lines, screen, ..
-        } = screen;
-        let mut from = vec![session.to_owned()];
-        for block in self.others.get(session).into_iter().flatten() {
-            if block.from.iter().any(|f| self.is_gone(f, deleted_through)) {
-                block.cut(&mut lines, &screen);
-            } else {
-                from.extend(block.from.iter().cloned());
-            }
-        }
-        (lines, from)
     }
 
     fn remember_cleared(&mut self, session: u64) {
@@ -412,26 +366,6 @@ fn empty_legacy_blocks(blocks: &Value) -> bool {
     blocks.as_array().is_some_and(Vec::is_empty)
 }
 
-#[cfg(test)]
-/// What is passed on of `blocks` with the screen's `rows`.
-fn handed_blocks(mut blocks: Vec<Block>, rows: &[String]) -> Vec<Block> {
-    let on_screen: std::collections::HashSet<u64> = rows
-        .iter()
-        .map(|row| history_blocks::line_of(row))
-        .collect();
-    for block in &mut blocks {
-        block.lines.retain(|line| on_screen.contains(line));
-        // A wrapped line arrives as several.
-        block.count += rows.len();
-        block.trimmed = true;
-        if let Mark::Above(line) = &mut block.mark {
-            // Scrolled off with the lines it stood under: there is nothing left to cut at.
-            line.take_if(|line| !rows.contains(line));
-        }
-    }
-    blocks
-}
-
 /// A message without the history field comes from an older predecessor and holds nothing
 /// back. Clearance that cannot be read is treated as cleared.
 pub(crate) fn history_from_wire(rt: &Runtime, message: &Value, adopted: &[String]) {
@@ -474,8 +408,6 @@ fn shown(line: &str) -> String {
 struct ScreenText {
     lines: Vec<String>,
     owned: Option<Lines>,
-    #[cfg(test)]
-    screen: history_blocks::Screen,
 }
 
 fn own_lines(session: &str, text: ScreenText) -> Vec<String> {
@@ -489,25 +421,6 @@ fn own_lines(session: &str, text: ScreenText) -> Vec<String> {
         .collect()
 }
 
-/// Bytes of history limit for one cell at which the history counts as at its limit: the engine
-/// keeps about one cell for every nine bytes, and half that many already counts.
-#[cfg(test)]
-const BYTES_PER_CELL_AT_LIMIT: u64 = 20;
-
-#[cfg(test)]
-fn screen_text_of(text: &str, rows: u64, size: (u16, u16), limit: usize, alt: bool) -> ScreenText {
-    let (cols, high) = size;
-    ScreenText {
-        lines: text.lines().map(shown).collect(),
-        owned: None,
-        screen: history_blocks::Screen {
-            full: rows.saturating_mul(u64::from(cols)) >= limit as u64 / BYTES_PER_CELL_AT_LIMIT,
-            whole: !alt,
-            scrolled: rows > u64::from(high),
-        },
-    }
-}
-
 /// `None` when the terminal does not answer.
 fn raw_lines(
     session: &crate::session::Session,
@@ -515,8 +428,6 @@ fn raw_lines(
     Ok(session.shown()?.map(|read| ScreenText {
         lines: read.text.lines().map(shown).collect(),
         owned: read.owned,
-        #[cfg(test)]
-        screen: Default::default(),
     }))
 }
 
@@ -623,21 +534,6 @@ fn reconnect_owned(lines: &Lines, line: &str, current: u64) -> Vec<u8> {
     cell_history::push(&mut out, line, PRESENTATION);
     out.push_str("\x1b[0m\r\n");
     out.into_bytes()
-}
-
-#[cfg(test)]
-fn reconnect_block(from: Vec<String>, lines: &[String], line: &str) -> Block {
-    Block {
-        from,
-        mark: Mark::Above(Some(line.to_owned())),
-        count: lines.len(),
-        lines: lines
-            .iter()
-            .map(|l| history_blocks::line_of(&shown(l)))
-            .collect(),
-        seq: 0,
-        trimmed: false,
-    }
 }
 
 /// Puts `old` above everything the new session `id`, held at its start, will print, then
@@ -757,21 +653,6 @@ fn restored_text(lines: &[String], saved_at_ms: &Value, tag: &str, source: Optio
     put(&mut out, &end, presentation);
     out.push_str("\x1b[0m\r\n");
     out.into_bytes()
-}
-
-#[cfg(test)]
-fn restored_block(from: &str, lines: &[String], tag: &str) -> Block {
-    Block {
-        from: vec![from.to_owned()],
-        mark: Mark::Restored(tag.to_owned()),
-        count: lines.len(),
-        lines: lines
-            .iter()
-            .map(|l| history_blocks::line_of(&shown(l)))
-            .collect(),
-        seq: 0,
-        trimmed: false,
-    }
 }
 
 /// Shows saved history in `session` between boundary lines. Output only.
