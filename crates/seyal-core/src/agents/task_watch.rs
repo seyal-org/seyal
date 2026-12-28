@@ -1,9 +1,8 @@
 //! What the task driver does for a handover or a delegation, and how a turn that settled with no
 //! report becomes an inferred result.
 //!
-//! A handover's or delegation's statuses and result handling stay what they were (the receiver
-//! mails its result back; `result_ready` and `closed` are theirs), so the driver here only
-//! watches; it never completes or closes them.
+//! A handover's mail can arrive while the worker is still busy. The mailbox exposes the
+//! claim immediately, and the driver settles its turn before callers can rely on it.
 
 use std::sync::Arc;
 
@@ -98,13 +97,14 @@ impl Runtime {
 
     /// One look at a handover or delegation. Returns true when there is nothing left to watch.
     pub(super) fn tick_borrowed(self: &Arc<Self>, id: &str) -> bool {
-        let Some((status, child, session, ext)) = self.x_team(|i| {
+        let Some((status, child, session, ext, reported)) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.status.clone(),
                     t.child.clone(),
                     t.child_session.clone(),
                     t.ext.clone().unwrap_or_default(),
+                    t.result.is_some(),
                 )
             })
         }) else {
@@ -115,13 +115,39 @@ impl Runtime {
         {
             return true;
         }
-        if status == "running"
-            && let Ok((view, _)) = self.x_state_in_session(&child, Some(&session))
-        {
-            self.track_attention(id, &ext, &view, false);
-            if ext.inferred.is_none() {
-                self.note_inferred(id, &child, &session, &ext, &view);
+        if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
+            return false;
+        }
+        let view = match self.x_state_in_session(&child, Some(&session)) {
+            Ok((view, _)) => view,
+            Err(e) if super::transient_state_error(&e) => return false,
+            Err(_) => {
+                self.set_status(id, "orphaned", Some("the recipient is gone"));
+                return true;
             }
+        };
+        if self.resolve_task_turn(id, &ext, &view, reported, &status) {
+            if self.x_team(|i| {
+                let Some(t) = i.tasks.get_mut(id) else {
+                    return true;
+                };
+                if !is_terminal(&t.status) {
+                    return false;
+                }
+                if let Some(e) = t.ext.as_mut() {
+                    e.finished = true;
+                }
+                true
+            }) {
+                return true;
+            }
+        } else if super::ended(&view) {
+            self.set_status(id, "orphaned", Some("the recipient ended without settling"));
+            return true;
+        }
+        self.track_attention(id, &ext, &view, false);
+        if !reported && ext.inferred.is_none() {
+            self.note_inferred(id, &child, &session, &ext, &view);
         }
         false
     }
