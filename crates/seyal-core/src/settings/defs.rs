@@ -822,7 +822,7 @@ pub const DEFS: &[Def] = &[
         key: "runs.max_bytes",
         kind: Kind::Int(65536, 1073741824),
         default: || json!(33554432),
-        description: "Retain at most this many bytes of unpinned run records when pruning. Git object sizes are separate.",
+        description: "Limit retained run metadata to this many bytes when pruning. Live and pinned runs count but stay protected. Git object sizes are separate.",
     },
     Def {
         key: "runs.quiet_secs",

@@ -156,6 +156,44 @@ fn archive_survives_alias_reuse_and_restart_without_replaying_effects() {
 }
 
 #[test]
+fn retention_counts_protected_runs_toward_total_limits_without_ever_pruning_them() {
+    let dir = common::unique_dir("run-pressure");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.max_records","value":1}),
+    );
+    let keep = start(&rt, "pinned", None);
+    close(&rt, "pinned");
+    call(
+        &rt,
+        "run.pin",
+        json!({"run_id":keep["run_id"],"pinned":true}),
+    );
+    let old = start(&rt, "prunable", None);
+    close(&rt, "prunable");
+    let live = start(&rt, "busy", None);
+    let preview = call(&rt, "run.prune", json!({}));
+    assert_eq!(preview["run_ids"], json!([old["run_id"]]), "{preview}");
+    assert_eq!(preview["protected"]["records"], 2);
+    assert!(preview["protected"]["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        preview["over_limit_after"], true,
+        "cannot prune below pinned and live pressure"
+    );
+    let result = call(&rt, "run.prune", json!({"digest":preview["digest"]}));
+    assert_eq!(result["run_ids"], preview["run_ids"]);
+    for id in [&keep["run_id"], &live["run_id"]] {
+        assert!(rt.call("run.get", json!({"run_id":id})).is_ok());
+    }
+    close(&rt, "busy");
+    let last = call(&rt, "run.prune", json!({}));
+    assert_eq!(last["run_ids"], json!([live["run_id"]]));
+    assert_eq!(last["over_limit_after"], false);
+}
+
+#[test]
 fn prune_requires_fresh_exact_plan_and_skips_live_and_pinned_runs() {
     let dir = common::unique_dir("run-retention");
     let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
