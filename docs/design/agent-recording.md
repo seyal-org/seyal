@@ -65,7 +65,7 @@ JSON Lines, UTF-8. First line the header, last line the footer.
 | daemon | event kind, or `<action>.result` | event data plus `daemon_seq` |
 | marker | `step` | `step`, `scenario_step` |
 
-`seq` starts at 1 and rises by one and is arrival order; `mono_ms` never decreases (it is clamped to the previous event). A hook event also carries `data.shim_ms` and `data.shim_wall`: the shim's true timestamp (milliseconds since the recording started, and wall time), which can be earlier than the previous event's `mono_ms` when the spool is read late. Footer `result` is `completed`, `aborted` or `blocked`. A missing binary is `blocked: not installed`; a login screen is `blocked: not signed in`. A blocked scenario is never a pass. `python3 -I scripts/agent-recorder.py validate FILE...` checks a file. A synthetic recording has `"synthetic": true` and a label starting `SYNTHETIC`.
+`seq` starts at 1 and rises by one and is arrival order; `mono_ms` never decreases (it is clamped to the previous event). A hook event also carries `data.shim_ms` and `data.shim_wall`: the shim's true timestamp (milliseconds since the recording started, and wall time), which can be earlier than the previous event's `mono_ms` when the spool is read late. Footer `result` is `completed`, `aborted` or `blocked`. A missing binary is `blocked: not installed`; a login screen is `blocked: not signed in`. A prompt or queue submission that the service refuses ends the scenario as blocked. A blocked scenario is never a pass. `python3 -I scripts/agent-recorder.py validate FILE...` checks a file. A synthetic recording has `"synthetic": true` and a label starting `SYNTHETIC`.
 
 ## Adding an agent or a scenario
 
@@ -86,6 +86,12 @@ The approval scenario sends a **raw Escape** on the waiting request, records wha
 - **Hooks are skipped until trusted.** Codex runs a hook only after it is trusted, and asks on first use.
 - **Claude hooks arrive** (`UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd`). With Claude in auto mode and Codex at its defaults, neither asked for permission in the approval scenario, so the raw Escape step did not run and **whether Escape declines an approval is still unanswered**.
 - **Hook payloads carry** a session ID; Codex's also carry a `turn_id`.
+
+## Two-turn PTY check on 2026-12-28
+
+On macOS, Claude Code 2.1.352 and Codex CLI 0.180.0 each received two prompts through Seyal at candidate `e0b7ebba`. The first asked for `pong`. The second asked the agent to append `-two` to its preceding answer. Both returned the expected text on screen under distinct submission generations. The isolated recorder captured two `UserPromptSubmit` and two `Stop` hooks per provider, and Core emitted two finished turns for each. The recorder validated both files.
+
+The run used a temporary repository and service socket. Codex used `--no-daemon` with project-local hooks. Claude used a per-session settings file with the same two hook commands and its tools disabled. The test exercised PTY prompt delivery, screen output and hooks. It did not exercise lead delegation, a permission decision, or ACP.
 
 ## Limits
 

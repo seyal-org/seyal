@@ -893,6 +893,8 @@ class Runner:
             self.rec.emit("input", verb, {"text": text, "prompt_id": st["prompt"]})
             rc, r = self.d.ctl(action, {"agent": self.name, "text": text, **({"force": True} if verb == "prompt" else {})})
             self.rec.emit("daemon", action + ".result", {"exit": rc, "result": redact_secrets(r)})
+            if rc:
+                raise Blocked(f"{action} was refused (exit {rc})")
         elif verb == "paste":
             text = self.a["prompts"][st["prompt"]]
             self.rec.emit("input", "paste", {"text": text, "prompt_id": st["prompt"]})
@@ -1436,6 +1438,23 @@ def _selftest(tmp, check):
     check(redact_secrets({"ctx": {"token": "abc", "client": "c1"}}) == {"ctx": {"token": "<redacted>", "client": "c1"}}, "token fields must be redacted at record time")
 
     check(abs(rows[3]["data"].get("shim_ms", -99) - 15) <= 1 and rows[3]["mono_ms"] >= rows[3]["data"].get("shim_ms", 0), f"the shim's true time must be kept as data.shim_ms: {rows[3]}")
+
+    # A rejected prompt must not turn a later idle screen into a completed scenario.
+    refused_path = os.path.join(tmp, "refused-prompt.jsonl")
+    refused = Recording(refused_path, make_header("short", "kind-a", "1", "c"))
+    fake_prompt_daemon = argparse.Namespace(spool=spool, ctl=lambda *_: (4, {"error": "blocked"}))
+    runner = Runner(
+        fake_prompt_daemon, agents["standin"], {"steps": [
+            {"verb": "prompt", "prompt": "short"},
+            {"verb": "marker", "label": "unreachable"},
+        ]}, refused, tmp, "standin", False,
+    )
+    result, why = runner.run()
+    refused.close(result, [why])
+    with open(refused_path, encoding="utf-8") as f:
+        recorded = f.read()
+    check(result == "blocked" and "exit 4" in why and "unreachable" not in recorded,
+          "a refused prompt must stop the scenario after recording the refusal")
 
     # masking additions (S4)
     mk = Masker([], [], ["Jane Q Public"])
