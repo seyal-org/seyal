@@ -1296,6 +1296,104 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
 }
 
 #[test]
+fn mail_full_evicts_only_the_first_acknowledged_message() {
+    let r = rt();
+    start(&r, "mailbox", "fake", "sleep 60");
+    let first = ok(&r, "agent.mail_send", json!({"to":"mailbox","body":"m0"}));
+    for n in 1..64 {
+        ok(
+            &r,
+            "agent.mail_send",
+            json!({"to":"mailbox","body":format!("m{n}")}),
+        );
+    }
+    let messages = ok(&r, "agent.mail_read", json!({"agent":"mailbox","limit":32}))["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let first_id = messages.iter().find(|m| m["body"] == "m0").unwrap()["id"].clone();
+    ok(
+        &r,
+        "agent.mail_ack",
+        json!({"agent":"mailbox","ids":[first_id]}),
+    );
+    ok(&r, "agent.mail_send", json!({"to":"mailbox","body":"m64"}));
+    let all = ok(&r, "agent.mail_read", json!({"agent":"mailbox","limit":32}));
+    let unread = all["messages"].as_array().unwrap();
+    assert_eq!(unread.len(), 32);
+    assert!(unread.iter().all(|m| m["body"] != "m0"));
+    let ids = unread.iter().map(|m| m["id"].clone()).collect::<Vec<_>>();
+    ok(&r, "agent.mail_ack", json!({"agent":"mailbox","ids":ids}));
+    let last = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent":"mailbox","limit":32,"unread_only":true}),
+    );
+    assert!(
+        last["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["body"] == "m64")
+    );
+    assert_eq!(first["id"], 1);
+}
+
+#[test]
+fn local_owner_delegation_result_is_receipt_only_and_awaitable() {
+    let r = rt();
+    let created = ok(
+        &r,
+        "agent.task",
+        json!({
+            "task":"return a local result",
+            "new":{"name":"local-result","kind":"fake","placement":"tab",
+                "argv":["sh","-c","echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; while IFS= read -r line; do printf '> '; done"]}
+        }),
+    );
+    let task = created["task"].as_str().unwrap();
+    let token = until("local worker token", 30, || {
+        screen(&r, "local-result")
+            .split("TOK=")
+            .nth(1)
+            .and_then(|text| text.split_whitespace().next())
+            .map(String::from)
+    });
+    until("local task delivery", 30, || {
+        screen(&r, "local-result")
+            .contains("return a local result")
+            .then_some(())
+    });
+    let empty = r
+        .call(
+            "agent.delegation_result",
+            json!({"task":task,"token":token,"result":"   "}),
+        )
+        .unwrap_err();
+    assert_eq!(empty.code, "invalid_params");
+    let accepted = ok(
+        &r,
+        "agent.delegation_result",
+        json!({"task":task,"token":token,"result":"owner result"}),
+    );
+    assert_eq!(accepted["accepted"], true);
+    assert_eq!(
+        accepted["notification"]["reason"],
+        "local_owner_uses_agent_await"
+    );
+    let duplicate = ok(
+        &r,
+        "agent.delegation_result",
+        json!({"task":task,"token":token,"result":"second result"}),
+    );
+    assert_eq!(duplicate["accepted"], false);
+    assert_eq!(duplicate["notification"]["reason"], "duplicate_result");
+    let delegation = ok(&r, "agent.delegation", json!({"task":task}));
+    assert_eq!(delegation["result"]["text"], "owner result");
+    assert_eq!(delegation["result"]["source"], "claimed");
+}
+
+#[test]
 fn legacy_work_and_approval_reports_are_ordered_within_one_second() {
     let r = rt();
     let snippet = ok(&r, "integration.hook_snippet", json!({"kind":"claude"}));

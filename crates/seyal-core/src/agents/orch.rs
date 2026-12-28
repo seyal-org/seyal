@@ -240,6 +240,9 @@ impl Runtime {
         let id = req_str(p, "task")?;
         let token = req_str(p, "token")?;
         let text = sanitize(&self.scrub_text(req_str(p, "result")?), 8192, true);
+        if text.trim().is_empty() {
+            return Err(err("invalid_params", "empty result"));
+        }
         let (parent, child, parent_session, child_session, task_run, task_submission) = self
             .x_team(|i| {
                 i.tasks.get(id).map(|t| {
@@ -321,7 +324,16 @@ impl Runtime {
         }
         drop(agents);
         if first {
-            self.persist_task(id);
+            if let Err(error) = self.persist_task_checked(id) {
+                return Ok(json!({
+                    "task": id,
+                    "delivered": Value::Null,
+                    "accepted": true,
+                    "source": "claimed",
+                    "persisted": false,
+                    "notification": {"outcome":"not_attempted", "reason":"result_persistence_uncertain", "detail":error.to_string()}
+                }));
+            }
         }
         if !first {
             self.x_team(|i| {
@@ -334,8 +346,24 @@ impl Runtime {
                 json!({"task": id, "child": child, "reason": ignored_reason}),
             );
             return Ok(
-                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": ignored_reason, "source": "claimed"}),
+                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": ignored_reason, "source": "claimed", "notification":{"outcome":"not_attempted","reason":"duplicate_result"}}),
             );
+        }
+        if parent == "client" && parent_session.is_empty() {
+            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":true,
+                "notification":{"outcome":"not_attempted","reason":"local_owner_uses_agent_await"}}));
+        }
+        let parent_outcome = {
+            let current = self.agents.locked();
+            match current.get(&parent) {
+                None => Some("parent_unavailable"),
+                Some(agent) if agent.session != parent_session => Some("parent_session_changed"),
+                Some(_) => None,
+            }
+        };
+        if let Some(reason) = parent_outcome {
+            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":true,
+                "notification":{"outcome":"unavailable","reason":reason}}));
         }
         // Return through authorized mail: the child must be allowed to write to its parent.
         let mail = self.mail_deliver(super::workflow::Outgoing {
@@ -347,8 +375,13 @@ impl Runtime {
             thread: id,
             subject: "delegation result",
             body: &text,
-        })?;
-        Ok(json!({"task": id, "delivered": mail, "source": "claimed"}))
+        });
+        match mail {
+            Ok(mail) => Ok(json!({"task": id, "delivered": mail, "accepted":true,"source":"claimed","persisted":true,
+                "notification":{"outcome":"sent"}})),
+            Err(error) => Ok(json!({"task": id, "delivered": Value::Null, "accepted":true,"source":"claimed","persisted":true,
+                "notification":{"outcome":"unavailable","reason":error.code,"detail":error.message}})),
+        }
     }
 
     fn x_children(self: &Arc<Self>, p: &Value) -> CallResult {

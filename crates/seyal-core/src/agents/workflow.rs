@@ -247,20 +247,20 @@ impl Runtime {
                 return Err(err("not_found", "the mail recipient's session changed"));
             }
             self.x_team(|g| {
-                g.next_mail += 1;
-                let id = g.next_mail;
-                let thread = if thread.is_empty() {
-                    format!("m{id}")
-                } else {
-                    thread
-                };
                 let q = g.mail.entry(to.to_string()).or_default();
                 if q.len() >= MAILBOX_CAP {
-                    return Err(err(
-                        "mailbox_full",
-                        format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
-                    ));
+                    if let Some(first_seen) = q.iter().position(|message| message.seen) {
+                        q.remove(first_seen);
+                    } else {
+                        return Err(err(
+                            "mailbox_full",
+                            format!("{to} has {MAILBOX_CAP} unread messages; read and acknowledge one first"),
+                        ));
+                    }
                 }
+                g.next_mail += 1;
+                let id = g.next_mail;
+                let thread = if thread.is_empty() { format!("m{id}") } else { thread };
                 q.push_back(Mail {
                     id,
                     thread: thread.clone(),
