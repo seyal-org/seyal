@@ -176,21 +176,32 @@ impl TeamState {
     pub(crate) fn agent_closed(&mut self, name: &str, session: &str) -> AgentClosed {
         let mut out = AgentClosed::default();
         for (id, t) in self.tasks.iter_mut() {
-            if !LIVE_TASK.contains(&t.status.as_str()) {
+            let live = LIVE_TASK.contains(&t.status.as_str());
+            if !live && !super::task_table::writer_held(id, t) {
                 continue;
             }
             if t.child_session == session {
-                t.status = if t.status == "suspended" {
-                    "orphaned"
-                } else {
-                    "closed"
-                }
-                .into();
                 if let Some(e) = t.ext.as_mut() {
                     e.finished = true;
+                    e.writer_held = Some(false);
+                    let mut receipt = e.cancel.take().unwrap_or_else(|| json!({}));
+                    receipt["confirmed"] = json!(true);
+                    receipt["why"] = json!("exact_child_session_closed");
+                    receipt["session"] = json!(session);
+                    receipt["run_id"] = json!(e.run_id);
+                    receipt["submission"] = json!(e.submission);
+                    e.cancel = Some(receipt);
                 }
-                out.as_child.push(json!({"task": id, "parent": t.parent}));
-            } else if t.parent_session == session {
+                if live {
+                    t.status = if t.status == "suspended" {
+                        "orphaned"
+                    } else {
+                        "closed"
+                    }
+                    .into();
+                    out.as_child.push(json!({"task": id, "parent": t.parent}));
+                }
+            } else if live && t.parent_session == session {
                 t.status = if t.status == "suspended" {
                     "orphaned"
                 } else {
@@ -232,14 +243,24 @@ impl TeamState {
     pub(crate) fn agent_cancelled(&mut self, session: &str, task: &str, confirmed: bool) {
         if let Some(t) = self.tasks.get_mut(task)
             && t.child_session == session
-            && !task::is_terminal(&t.status)
+            && (!task::is_terminal(&t.status) || super::task_table::writer_held(task, t))
         {
-            t.status = if confirmed {
-                "cancelled"
-            } else {
-                "cancel_requested"
+            if confirmed {
+                if let Some(ext) = t.ext.as_mut() {
+                    ext.writer_held = Some(false);
+                    let mut receipt = ext.cancel.take().unwrap_or_else(|| json!({}));
+                    receipt["confirmed"] = json!(true);
+                    receipt["session"] = json!(session);
+                    receipt["run_id"] = json!(ext.run_id);
+                    receipt["submission"] = json!(ext.submission);
+                    ext.cancel = Some(receipt);
+                }
+                if !task::is_terminal(&t.status) {
+                    t.status = "cancelled".into();
+                }
+            } else if !task::is_terminal(&t.status) {
+                t.status = "cancel_requested".into();
             }
-            .into();
         }
     }
 

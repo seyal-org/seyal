@@ -62,6 +62,11 @@ fn words(s: &str) -> BTreeSet<String> {
 const SPAWNS_KNOWN: &[&str] = &[
     "tool.discover",
     "notify.test",
+    "run.resume",
+    "run.changes",
+    "run.scan",
+    "run.prune",
+    "privacy.delete",
     "diff.view",
     "agent.handover",
     "workspace.activate_slot",
@@ -201,6 +206,18 @@ fn names(table: &[(&'static str, &[&'static str])]) -> BTreeMap<&'static str, &'
 /// is a read-scope action; moving it off `read` would break read-only clients, so the owner decides
 /// (PR notes) whether any should require `control`. None takes a program from the caller.
 const OBSERVE_REVIEWED: Reviewed = &[
+    (
+        "run names an occupancy. These actions read stored state only. Export returns a redacted value to the caller without writing a file",
+        &["run.list", "run.get", "run.timeline", "run.export"],
+    ),
+    (
+        "reads local Git objects using fixed read-only commands against the recorded repository and private refs",
+        &["run.changes"],
+    ),
+    (
+        "panel and activity views read the current state of agents, background jobs and their runs",
+        &["panel.state", "activity.state"],
+    ),
     (
         "fixed system probe (ps, ss, lsof, tailscale, sandbox-exec); no caller argv, nothing written",
         &[
@@ -439,6 +456,14 @@ const AUTHORITY_AT_CONTROL: Reviewed = &[
 
 /// Rule 3. An action that starts a process but is not `Execute` or `Authority`: reviewed.
 const SPAWN_NOT_EXECUTE: Reviewed = &[
+    (
+        "pin only changes retention metadata for a stored run",
+        &["run.pin"],
+    ),
+    (
+        "fixed local Git operations for private run snapshots and refs. A scan can add evidence, while pruning and privacy deletion need the reviewed removal digest",
+        &["run.scan", "run.prune", "privacy.delete"],
+    ),
     (
         "host.copy_cancel: sets the stop flag of a running copy in this process; it runs no process and contacts no host (the copy call it stops is the one that does)",
         &["host.copy_cancel"],
@@ -730,10 +755,18 @@ const SITES: &[Site] = &[
         why: "a new tab, or an empty quick slot (create:true), starts a shell; the others do not",
     },
     Site {
+        file: "agents/acp/managed.rs",
+        spawns: &["agent.start", "agent.task", "agent.handover", "run.resume"],
+        complete: None,
+        why: "start or resume the profile's configured local ACP adapter, including for a new task recipient",
+    },
+    Site {
         file: "agents/lifecycle.rs",
         spawns: &[
             "agent.start",
             "agent.start_preset",
+            "agent.task",
+            "run.takeover",
             "agent.delegate",
             "agent.handover",
             "fan.start",

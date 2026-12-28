@@ -74,6 +74,14 @@ fn rollback(id: &str, original: &[Link], proposed: &[Link]) -> io::Result<()> {
     first_error.map_or(Ok(()), Err)
 }
 
+/// Confirm every expected private link before evidence is presented as final.
+pub(super) fn verify(row: &Record) -> io::Result<()> {
+    for (common, refs) in groups(&row.worktrees)? {
+        run_refs::verify(&common, &row.run_id, &refs, &RefsAbsent::new())?;
+    }
+    Ok(())
+}
+
 type RefsAbsent = BTreeMap<String, usize>;
 
 /// Commit one proposal while the caller holds the shared runs writer fence.
@@ -175,10 +183,12 @@ pub(super) fn recover(root: &std::path::Path, row: &mut Record) -> io::Result<bo
         return Ok(false);
     };
     rollback(&row.run_id, &row.worktrees, &proposed)?;
-    row.pending_git = None;
-    super::store::save(root, row)?;
-    row.problem = None;
-    row.dirty = false;
+    let mut cleared = row.clone();
+    cleared.pending_git = None;
+    cleared.problem = None;
+    cleared.dirty = false;
+    super::store::save(root, &cleared)?;
+    *row = cleared;
     Ok(true)
 }
 
@@ -220,11 +230,16 @@ impl Runtime {
                 .collect::<Vec<_>>();
             for (id, mut row) in pending {
                 match recover(&root, &mut row) {
-                    Ok(_) => {}
-                    Err(error) => row.problem = Some(format!("Git transaction recovery: {error}")),
-                }
-                if let Some(current) = self.runs.locked().rows.get_mut(&id) {
-                    *current = row;
+                    Ok(_) => {
+                        if let Some(current) = self.runs.locked().rows.get_mut(&id) {
+                            *current = row;
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(current) = self.runs.locked().rows.get_mut(&id) {
+                            current.problem = Some(format!("Git transaction recovery: {error}"));
+                        }
+                    }
                 }
             }
         });
@@ -401,6 +416,35 @@ mod tests {
             run_refs::verify(&path, &id, &refs, &BTreeMap::new()).unwrap();
         }
         drop(restarted);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn failed_journal_clear_keeps_the_pending_fence_and_problem() {
+        let dir = crate::test_support::unique_dir("run-git-journal-clear-failure");
+        let rt = Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
+        let id = rt
+            .call(
+                "agent.start",
+                json!({"kind":"generic","argv":["/bin/cat"],"name":"journal-clear"}),
+            )
+            .unwrap()["run_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let root_file = dir.join("not-a-directory");
+        std::fs::write(&root_file, b"occupied").unwrap();
+        let mut row = rt.run_record(&id).unwrap();
+        row.pending_git = Some(Vec::new());
+        row.problem = Some("previous recovery problem".into());
+        let before = row.clone();
+
+        assert!(recover(&root_file, &mut row).is_err());
+        assert!(row.pending_git.is_some());
+        assert_eq!(row.worktrees.len(), before.worktrees.len());
+        assert_eq!(row.problem, before.problem);
+
+        drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
 }

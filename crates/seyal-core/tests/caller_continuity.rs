@@ -341,7 +341,7 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
             &rt,
             c,
             "agent.handover",
-            json!({"from": from, "to": "to", "task": task}),
+            json!({"from": from, "to": "to", "task": task, "access": "read"}),
         )
         .unwrap()["task"]
             .clone()
@@ -431,7 +431,7 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     as_caller(&rt, &c, "agent.start", start).unwrap();
     let reply = json!({"agent": "q", "text": "from-expired"});
     as_caller(&rt, &c, "agent.queue_reply", reply).unwrap();
-    let task = json!({"from": "from", "to": "to", "task": "expired-task"});
+    let task = json!({"from": "from", "to": "to", "task": "expired-task", "access": "read"});
     let task = as_caller(&rt, &c, "agent.handover", task).unwrap()["task"].clone();
     let last = json!({"agent": "q", "text": "from-person"});
     ok(&rt, "agent.queue_reply", last);

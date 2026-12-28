@@ -27,6 +27,8 @@ use crate::{
 #[serde(deny_unknown_fields)]
 struct Scan {
     run_id: String,
+    #[serde(default)]
+    candidate: Option<String>,
 }
 
 struct Projection {
@@ -54,6 +56,15 @@ impl Projection {
 }
 
 impl Runtime {
+    fn under_launch_authorized_root(&self, row: &Record, candidate: &Path) -> bool {
+        let current = self.read_roots();
+        row.launch_roots.iter().any(|root| {
+            candidate.starts_with(&root.path)
+                && current.iter().any(|path| path == &root.path)
+                && git::identity(&root.path).ok() == Some(root.identity)
+        })
+    }
+
     fn publish_evidence(&self, id: &str, project: &Projection) -> Result<(), ErrorBody> {
         if project.links.len() > MAX_LINKS || !project.links.iter().all(Link::valid) {
             return Err(err("limit", "Git evidence exceeded its bound"));
@@ -81,8 +92,15 @@ impl Runtime {
                 super::git_journal::PublishState::CommittedUncertain(row, problem) => {
                     let mut book = self.runs.locked();
                     if let Some(latest) = book.rows.get_mut(id) {
-                        *latest = row;
+                        if latest.revision == row.revision {
+                            *latest = row;
+                        } else {
+                            // Keep lifecycle events observed while the Git transaction was
+                            // committed, just as the durable branch does.
+                            project.install(latest);
+                        }
                         latest.problem = Some(problem);
+                        latest.dirty = true;
                     }
                     return Err(err(
                         "persistence_unavailable",
@@ -133,9 +151,15 @@ impl Runtime {
     }
 
     pub(crate) fn install_run_git(&self, id: &str, initial: Option<Prepared>) {
-        let Some(Prepared(initial)) = initial else {
+        let Some(Prepared {
+            link: initial,
+            launch_roots,
+        }) = initial
+        else {
             return;
         };
+        self.update_run(id, |row| row.launch_roots = launch_roots);
+        self.flush_run(id);
         let Ok(row) = self.run_record(id) else {
             return;
         };
@@ -214,6 +238,7 @@ impl Runtime {
         row: &Record,
         final_scan: bool,
         allow_new_links: bool,
+        approved: Option<&Path>,
     ) -> io::Result<Projection> {
         let mut links = row.worktrees.clone();
         let mut events = Vec::new();
@@ -233,6 +258,13 @@ impl Runtime {
                     continue;
                 }
                 let path = Path::new(place);
+                // Reported paths are inert. Automatic additions must be lexically under an
+                // already pinned launch checkout before any filesystem or Git access.
+                if !links.iter().any(|link| link.anchor.is_some() && path.starts_with(&link.path))
+                    && !self.under_launch_authorized_root(row, path)
+                {
+                    continue;
+                }
                 let prior = links.iter().position(|l| l.path == path);
                 if prior.is_some_and(|i| links[i].anchor.is_some())
                     || (prior.is_none() && links.len() >= MAX_LINKS)
@@ -253,12 +285,34 @@ impl Runtime {
                 }
             }
         }
+        if let Some(path) = approved {
+            if !path.is_absolute() || !path.to_str().is_some_and(|s| s.len() <= git::MAX_PATH) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let canonical = path.canonicalize()?;
+            let (root, _) = vcs::repo_of(&canonical).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            if !links.iter().any(|link| link.path == root && link.anchor.is_some()) {
+                if links.len() >= MAX_LINKS {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                let link = self.first_link(&root, Kind::Observed)?;
+                events.push(("worktree", json!({"link_kind":"observed","path":root,"earlier_changes":"untracked","approved":true})));
+                links.push(link);
+            }
+        }
         let mut scanned = std::collections::BTreeSet::new();
         for (index, link) in links.iter_mut().enumerate() {
             let Some(a) = &mut link.anchor else {
                 continue;
             };
             let path = &link.path;
+            let pinned_launch_checkout = matches!(link.kind, Kind::Created | Kind::Started)
+                && row.worktrees.iter().any(|original| {
+                    original.anchor.is_some() && original.path == *path
+                });
+            if !pinned_launch_checkout && !self.under_launch_authorized_root(row, path) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             a.verify_root(path)?;
             let head = vcs::resolve(path, "HEAD").map_err(io::Error::other)?;
             let tree = vcs::snapshot_tree(path).map_err(io::Error::other)?;
@@ -325,8 +379,9 @@ impl Runtime {
         id: &str,
         final_scan: bool,
         allow_new_links: bool,
+        approved: Option<&Path>,
     ) -> Result<(), ErrorBody> {
-        if allow_new_links {
+        if allow_new_links || approved.is_some() {
             self.require_run_owner()?;
         }
         let row = self.run_record(id)?;
@@ -353,7 +408,7 @@ impl Runtime {
             return Err(err("conflict", "run is no longer eligible for this scan"));
         }
         let result = self
-            .scan_projection(&current, final_scan, allow_new_links)
+            .scan_projection(&current, final_scan, allow_new_links, approved)
             .map_err(|_| {
                 err(
                     "evidence_unavailable",
@@ -384,13 +439,34 @@ impl Runtime {
             .get(id)
             .is_some_and(|r| !r.worktrees.is_empty() && !r.git_final)
         {
-            let _ = self.refresh_evidence(id, true, false);
+            let _ = self.refresh_evidence(id, true, false, None);
         }
     }
 
     pub(super) fn scan_action(&self, p: &Value, quiet: u64) -> CallResult {
         let a: Scan = params(p.clone())?;
-        self.refresh_evidence(&a.run_id, false, true)?;
+        if let Some(candidate) = a.candidate.as_deref() {
+            let path = Path::new(candidate);
+            let roots = self.read_roots();
+            let Some(root) = roots.iter().find(|root| path.starts_with(root)) else {
+                return Err(err("denied", "candidate is outside the owner's configured roots"));
+            };
+            let root_identity = git::identity(root)
+                .map_err(|_| err("denied", "candidate root is no longer available"))?;
+            if !path.is_absolute() {
+                return Err(err("invalid_params", "candidate must be an absolute path"));
+            }
+            let canonical = path.canonicalize()
+                .map_err(|_| err("evidence_unavailable", "candidate path is unavailable"))?;
+            if !canonical.starts_with(root)
+                || git::identity(root).ok() != Some(root_identity)
+            {
+                return Err(err("denied", "candidate resolved outside its authorized root"));
+            }
+            self.refresh_evidence(&a.run_id, false, false, Some(&canonical))?;
+        } else {
+            self.refresh_evidence(&a.run_id, false, true, None)?;
+        }
         let saved = self.run_record(&a.run_id)?;
         Ok(self.redact_value(&saved.view(quiet)))
     }
@@ -434,7 +510,7 @@ impl Runtime {
                 return;
             };
             let _scope = admission.enter();
-            let _ = rt.refresh_evidence(&id, final_scan, false);
+            let _ = rt.refresh_evidence(&id, final_scan, false, None);
         });
     }
 }
@@ -485,7 +561,7 @@ mod tests {
         let lock = rt.run_record(&peer).unwrap().git_scan;
         let guard = lock.locked();
         std::thread::scope(|threads| {
-            let scan = threads.spawn(|| rt.refresh_evidence(&source, false, false));
+            let scan = threads.spawn(|| rt.refresh_evidence(&source, false, false, None));
             let end = Instant::now() + Duration::from_secs(20);
             while !rt
                 .run_record(&source)
@@ -533,9 +609,10 @@ mod tests {
             json!({"key":"runs.git_evidence","value":true}),
         )
         .unwrap();
+        rt.call("files.roots", json!({"set":[dir]})).unwrap();
         let run = rt.call("agent.start", json!({"kind":"generic","argv":["/bin/sh","-c",format!("cd '{}' && sleep 30", second.display())],"name":"paths","cwd":first}))
             .unwrap()["run_id"].as_str().unwrap().to_owned();
-        rt.refresh_evidence(&run, false, true).unwrap();
+        rt.refresh_evidence(&run, false, false, Some(&second)).unwrap();
         let before = rt.run_record(&run).unwrap().worktrees.len();
 
         // A path receipt is inert and cannot make a baseline from an untrusted absolute hint.
@@ -565,9 +642,9 @@ mod tests {
                 .iter()
                 .any(|p| p == second.to_str().unwrap())
         );
-        rt.refresh_evidence(&run, false, false).unwrap();
+        rt.refresh_evidence(&run, false, false, None).unwrap();
         assert_eq!(rt.run_record(&run).unwrap().worktrees.len(), before);
-        rt.refresh_evidence(&run, false, true).unwrap();
+        rt.refresh_evidence(&run, false, true, None).unwrap();
         assert!(
             rt.run_record(&run)
                 .unwrap()
@@ -577,5 +654,36 @@ mod tests {
         );
         rt.call("agent.close", json!({"agent":"paths","confirm":true}))
             .unwrap();
+    }
+
+    #[test]
+    fn candidate_approval_checks_owner_root_before_following_a_symlink() {
+        let dir = crate::test_support::unique_dir("candidate-root-symlink");
+        let allowed = dir.join("allowed");
+        let outside = dir.join("outside");
+        for repo in [&allowed, &outside] {
+            std::fs::create_dir(repo).unwrap();
+            vcs::git(repo, &["init", "-q"], None).unwrap();
+            vcs::git(repo, &["commit", "--allow-empty", "-m", "base"], None).unwrap();
+        }
+        let link = allowed.join("escape");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let rt = Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
+        rt.call("settings.set", json!({"key":"runs.git_evidence","value":true})).unwrap();
+        rt.call("files.roots", json!({"set":[allowed]})).unwrap();
+        let run = rt.call("agent.start", json!({"kind":"generic","argv":["/bin/cat"],"name":"candidate","cwd":allowed}))
+            .unwrap()["run_id"].as_str().unwrap().to_owned();
+
+        let denied = rt.call("run.scan", json!({"run_id":run,"candidate":outside})).unwrap_err();
+        assert_eq!(denied.code, "denied");
+        let escaped = rt.call("run.scan", json!({"run_id":run,"candidate":link})).unwrap_err();
+        assert_eq!(escaped.code, "denied");
+        assert!(rt.run_record(&run).unwrap().worktrees.iter().all(|worktree| worktree.path != outside));
+        rt.call("files.roots", json!({"set":[]})).unwrap();
+        let revoked = rt.call("run.scan", json!({"run_id":run,"candidate":allowed})).unwrap_err();
+        assert_eq!(revoked.code, "denied");
+
+        rt.call("agent.close", json!({"agent":"candidate","confirm":true})).unwrap();
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

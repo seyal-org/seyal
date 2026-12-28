@@ -263,10 +263,13 @@ impl Runtime {
                             e.request_id.as_deref() == Some(*request_id)
                                 && e.request_scope.as_deref() == Some(scope.as_str())
                         })
-                        .map(|e| (id.clone(), e.request_fingerprint.clone()))
+                        .map(|e| (id.clone(), e.request_fingerprint.clone(), e.admission_pending))
                 })
             });
-            if let Some((id, prior_fingerprint)) = prior {
+            if let Some((id, prior_fingerprint, pending)) = prior {
+                if pending {
+                    return Err(err("persistence_unavailable", format!("task {id} admission is still pending durable sync")));
+                }
                 if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(err(
                         "request_conflict",
@@ -287,6 +290,29 @@ impl Runtime {
         let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
         let cross_confirmed = cross_folder.confirmed();
         let canonical_target = cross_folder.canonical_target.take();
+        let ctx = &p["context"];
+        let packs_more = shape != Shape::Delegate && ctx["recap"] == true
+            || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
+            || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
+        if packs_more
+            && !cross_confirmed
+            && !crate::access::current().allows_action("context.pack")
+        {
+            return Err(err("denied", shape.no_pack_message()));
+        }
+        let git_dir = match &ctx["git"] {
+            Value::String(d) => Some(d.clone()),
+            Value::Bool(true) => p["new"]["cwd"].as_str().map(String::from),
+            _ => None,
+        };
+        let git = git_dir
+            .as_deref()
+            .map(|dir| {
+                self.authorize_repo(std::path::Path::new(dir))
+                    .map_err(|e| err("denied", e.message))?;
+                self.git_state(dir)
+            })
+            .transpose()?;
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -323,6 +349,15 @@ impl Runtime {
             return Ok(json!({"task": id, "status": "existing", "replayed": true,
                 "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
         }
+        if let Err(why) = self.persist_task_checked(&id) {
+            if let Some(yes) = &budget.spent {
+                self.pane_spawn_refund(yes);
+            }
+            return Err(err(
+                "persistence_unavailable",
+                format!("task {id} admission could not be synced; no effect was attempted: {why}"),
+            ));
+        }
         let (shared_writer, mixed_changes, writer_warning) = self.x_team(|i| {
             i.tasks
                 .get(&id)
@@ -348,22 +383,6 @@ impl Runtime {
                     "the approved task directory changed before launch",
                 ));
             }
-            let ctx = &p["context"];
-            let packs_more = shape != Shape::Delegate && ctx["recap"] == true
-                || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
-                || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-            if packs_more
-                && !cross_confirmed
-                && !crate::access::current().allows_action("context.pack")
-            {
-                return Err(err("denied", shape.no_pack_message()));
-            }
-            let git_dir = match &ctx["git"] {
-                Value::String(d) => Some(d.clone()),
-                Value::Bool(true) => p["new"]["cwd"].as_str().map(String::from),
-                _ => None,
-            };
-            let git = git_dir.as_deref().map(|d| self.git_state(d)).transpose()?;
             let waiting = !after.is_empty();
             // A delegation without a prompt only starts the child and records the task.
             let no_delivery = shape == Shape::Delegate && task_text.trim().is_empty();
@@ -569,7 +588,9 @@ impl Runtime {
             let verify_source = cwd
                 .as_deref()
                 .filter(|_| verify.is_some())
-                .and_then(|d| self.verification_source(d))
+                .and_then(|d| {
+                    self.verification_source(d, std::time::Instant::now() + Duration::from_secs(30))
+                })
                 .map(|s| s.stamp);
             // The cycle check and the record of what this task waits on are one step.
             let cycle = self.x_team(|i| {
@@ -680,10 +701,22 @@ impl Runtime {
                     e.text = text.clone();
                 }
             });
-            self.persist_task_checked(&id).map_err(|why| err(
-                "persistence_unavailable",
-                format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
-            ))?;
+            self.x_team(|i| {
+                if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
+                    e.admission_pending = false;
+                }
+            });
+            if let Err(why) = self.persist_task_checked(&id) {
+                self.x_team(|i| {
+                    if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
+                        e.admission_pending = true;
+                    }
+                });
+                return Err(err(
+                    "persistence_unavailable",
+                    format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
+                ));
+            }
             if !waiting && !no_delivery {
                 self.deliver_when_ready(&to, &to_session, &text, Some(id.clone()), secs);
             }
@@ -776,6 +809,12 @@ impl Runtime {
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
             if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
+            if matches!(t.delivery.as_str(), "queued" | "waiting" | "none" | "reserving") {
+                t.delivery = "not_sent".into();
+                if let Some(e) = t.ext.as_mut() {
+                    e.writer_held = Some(false);
+                }
+            }
             t.status = "suspended".into();
             if let Some(e) = t.ext.as_mut() {
                 e.finished = false;
@@ -789,6 +828,27 @@ impl Runtime {
                 "agent.task_suspended",
                 json!({"task": id, "reason": "teamwork_off"}),
             );
+        }
+    }
+
+    /// The handover worker calls this only at its guarded pre-send boundary.
+    pub(super) fn suspend_task_not_sent(&self, id: &str) {
+        let changed = self.x_team(|i| {
+            let Some(t) = i.tasks.get_mut(id) else { return false };
+            if t.status != "running" || t.delivery != "delivering" {
+                return false;
+            }
+            t.status = "suspended".into();
+            t.delivery = "not_sent".into();
+            if let Some(e) = t.ext.as_mut() {
+                e.writer_held = Some(false);
+                e.finished = false;
+                e.close_note = Some(json!({"why":"Teamwork was switched off before delivery. No prompt was sent; submit an explicit follow-up after re-enabling."}));
+            }
+            true
+        });
+        if changed {
+            self.persist_task(id);
         }
     }
 
@@ -1080,73 +1140,9 @@ impl Runtime {
         self.persist_task(id);
     }
 
-    /// The child finished the task: verify it, then record the final status. The status stays
-    /// non-terminal until the verification has run, so an await never sees `done` early; a cancel
-    /// that arrives meanwhile wins.
+    /// Settles a completed child through the verification module's deadline and cancellation gate.
     pub(super) fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self
-            .x_team(|i| {
-                i.tasks.get_mut(id).map(|t| {
-                    let e = t.ext.get_or_insert_with(Default::default);
-                    e.source = source.into();
-                    (
-                        e.verify.clone(),
-                        e.cwd.clone(),
-                        e.verify_grant.clone(),
-                        e.verify_caller.clone(),
-                        e.run_id.clone(),
-                        e.submission,
-                        t.child.clone(),
-                        t.child_session.clone(),
-                    )
-                })
-            })
-        else {
-            return;
-        };
-        let verified = verify.map(|(cmd, secs)| {
-            // The command was allowed by the creator's grant, so it runs only while that grant
-            // stands; a revoked token cannot leave a command waiting to run later.
-            if grant.as_deref().is_some_and(|g| !self.grant_alive(g)) {
-                return json!({"passed": null, "ran": false, "cancelled": true, "revoked": true,
-                    "reason": "revoked: the grant that created this task no longer stands, so the verify command did not run"});
-            }
-            let current = self.agents.locked().get(&child).is_some_and(|a| {
-                a.session == child_session
-                    && run_id.as_ref().is_none_or(|run| &a.run.id == run)
-                    && submission.is_some_and(|generation| a.submission_generation == generation)
-            });
-            if !current {
-                return json!({"passed": null, "ran": false,
-                    "reason": "the task's worker run or turn changed before verification"});
-            }
-            match caller.as_ref() {
-                Some(caller) => self.run_verify(id, &cmd, secs, cwd.as_deref(), caller),
-                None => json!({"passed": null, "ran": false,
-                    "reason": "the caller authority for verification is no longer available"}),
-            }
-        });
-        let verified = verified.map(|mut result| {
-            if let Some(object) = result.as_object_mut() {
-                object.insert("task".into(), json!(id));
-                object.insert("run_id".into(), json!(run_id));
-                object.insert("session".into(), json!(child_session));
-                object.insert("submission_generation".into(), json!(submission));
-            }
-            result
-        });
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id) {
-                if is_terminal(&t.status) || t.status == "cancel_requested" {
-                    return;
-                }
-                if let Some(e) = t.ext.as_mut() {
-                    e.verified = verified;
-                }
-                t.status = status.into();
-            }
-        });
-        self.persist_task(id);
+        self.complete_task(id, status, source);
     }
 
     /// True when the task was cancelled or ended, or its deadline has passed.
@@ -1335,7 +1331,10 @@ impl Runtime {
         let changes = ext.cwd.as_deref().and_then(|d| {
             let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
             if let Some(expected) = &ext.verify_source
-                && self.verification_source(d)?.stamp != *expected
+                && self
+                    .verification_source(d, std::time::Instant::now() + Duration::from_secs(30))?
+                    .stamp
+                    != *expected
             {
                 return None;
             }

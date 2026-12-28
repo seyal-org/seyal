@@ -148,17 +148,18 @@ fn a_handover_cannot_pack_files_or_a_recap_for_a_grant_without_context_pack() {
     }
     let mut grant = Caller::full();
     grant.actions = Some(vec!["agent.handover".into()]);
-    let params = json!({"from": "boss", "to": "kid", "task": "do it", "context": {"recap": true}});
-    assert_eq!(
-        code(with_caller(Some(grant.clone()), || rt
-            .call("agent.handover", params.clone()))),
-        "denied"
-    );
+    let params = json!({"from": "boss", "to": "kid", "task": "do it", "share": true, "context": {"recap": true}});
+    let refused = with_caller(Some(grant.clone()), || {
+        rt.call("agent.handover", params.clone())
+    })
+    .expect_err("the handover must check context.pack");
+    assert_eq!(refused.code, "denied", "{refused:?}");
     // Notes alone need nothing more; with context.pack listed, the recap goes through.
     let plain = json!({"from": "boss", "to": "kid", "task": "do it", "context": {"notes": "hi"}});
     assert!(with_caller(Some(grant.clone()), || rt.call("agent.handover", plain)).is_ok());
     grant.actions = Some(vec!["agent.handover".into(), "context.pack".into()]);
-    assert!(with_caller(Some(grant), || rt.call("agent.handover", params)).is_ok());
+    with_caller(Some(grant), || rt.call("agent.handover", params))
+        .unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 #[test]

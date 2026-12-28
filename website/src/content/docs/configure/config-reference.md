@@ -249,6 +249,13 @@ Set these limits in the config file. The development Settings window exposes som
 | --- | --- | --- |
 | `activity.min_age_secs` | `2` | Minimum runtime for a foreground program to appear in **Activity**. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
+| `runs.enabled` | `true` | Save bounded run metadata in the private service state directory. Turn off to keep new run history in memory. Changing this setting requires approval. |
+| `runs.save_text` | `false` | Save up to 500 characters of a prompt or reported reply after redaction. Does not retain terminal screen or transcript text. Changing this setting requires approval. |
+| `runs.git_evidence` | `false` | Keep private Git refs and snapshots for verified checkouts. This may retain uncommitted files until pruning. Changing this setting requires approval. |
+| `runs.max_age_days` | `30` | Offer unpinned ended runs older than this many days for pruning. Accepts 1 to 3,650. Changing this setting requires approval. |
+| `runs.max_records` | `256` | Target number of recent run records after pruning. Live and pinned runs count and stay protected. Accepts 1 to 2,048. Changing this setting requires approval. |
+| `runs.max_bytes` | `33554432` | Run metadata byte limit used by pruning, excluding Git objects. Live and pinned runs stay protected. Accepts 65,536 to 1,073,741,824. Changing this setting requires approval. |
+| `runs.quiet_secs` | `900` | Flag a working run after this many seconds without activity. The run keeps going. Accepts 30 to 86,400. |
 | `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
 | `agent.settle_ms` | `1500` | A recognised idle prompt counts as idle after the screen has stopped changing for this long. Unrecognised output stays unknown. (Not in release 2026.12.16) |
 | `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |

@@ -253,6 +253,9 @@ impl Runtime {
                     && let Some((id, t)) = i.tasks.iter().find(|(_, t)| t.ext.as_ref().is_some_and(|e| {
                         e.request_id.as_deref() == Some(request_id) && e.request_scope.as_deref() == Some(scope)
                     })) {
+                        if t.ext.as_ref().is_some_and(|e| e.admission_pending) {
+                            return Err(format!("request_id {request_id} admission is still pending durable sync"));
+                        }
                         let matches = t.ext.as_ref().and_then(|e| e.request_fingerprint.as_deref()) == Some(fingerprint);
                         return if matches { Ok((id.clone(), true)) } else {
                             Err(format!("request_id {request_id} was already used for different arguments"))
@@ -367,6 +370,7 @@ impl Runtime {
                             folder_identity: if scope.separate_worktree { None } else { candidate_identity },
                             access_read: scope.read_only,
                             writer_held: Some(!scope.read_only),
+                            admission_pending: true,
                             shared_writer: scope.share,
                             mixed_changes: !scope.read_only && (has_writer || has_live_writer || lead_overlap),
                             writer_warning,

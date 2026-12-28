@@ -24,7 +24,7 @@ python3 -I scripts/agent-recorder.py mask "$HOME/Library/Application Support/sey
 
 Add `--install-hooks` to `run` to let the recorder add Seyal's report hooks to the agent's **real** settings file in your home directory (`hooks.install`, backed up first as `*.before-seyal`). `run` prints the dry-run diff of exactly what would be written in the plan, before you type `yes`. If the Seyal hooks are already there (your own install) they are used as they are and never changed or removed. Otherwise the recorder removes what it installed again at the end of the run, through the same isolated daemon that holds the ownership record, before that daemon's state is deleted, and checks with a dry run that nothing of ours remains. If it cannot (or it was killed hard), it prints a warning with the exact manual cleanup: delete the hook commands ending in `# seyal-hook` from that file. A failed install stops the run before any scenario starts. Without `--install-hooks` nothing is installed and no hook events are recorded; the footer says so. `plan` shows whether the hooks are present and the dry-run diff.
 
-**Ctrl-C or SIGTERM stops the whole run**: the current recording ends as `aborted`, no further scenario or agent starts, hooks are removed, the daemon is stopped, temporary folders are removed, the summary is printed and the exit code is 130. The summary shows timeouts next to each result (`completed (2 timeouts)`).
+**Ctrl-C or SIGTERM stops the whole run**: the current recording ends as `aborted`, no further scenario or agent starts, hooks are removed, the daemon is stopped, temporary folders are removed, the summary is printed and the exit code is 130. A required wait that expires blocks the scenario before any further input. The summary lists missed optional observations separately in the notes. The exit code is 1 for incomplete runs and 3 for cleanup warnings.
 
 The agents also write their usual history, session and trust state in your real home directory; the recorder neither isolates nor removes that. `<agent> --version` is run before you confirm, to print the version.
 
@@ -79,6 +79,17 @@ The approval scenario sends a **raw Escape** on the waiting request, records wha
 
 `crates/seyal-core/tests/agent_replay.rs` replays recordings from `crates/seyal-core/tests/fixtures/agents/<kind>/*.jsonl` by running the real `seyalctl` with each recorded hook's argv and stdin. Until real recordings exist the fixtures are synthetic, labelled so, and never count as live evidence. A masked real recording can be added to that folder after review.
 
+To check an untracked, masked two-turn capture locally on Apple Silicon, set the path below. For a different host, use the corresponding Cargo target runner variable.
+
+```sh
+CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="$PWD/scripts/test-runner.sh" \
+SEYAL_TEST_AGENT_RECORDING=/absolute/path/to/recording.masked.jsonl \
+cargo test --locked -p seyal-core --test agent_replay -- \
+  --ignored --exact replay_a_masked_provider_session --nocapture
+```
+
+The local check needs a completed capture with a successful prompt receipt, hooks and an exact finished-turn event for each of at least two distinct submissions. A stand-in PTY supplies work and readiness independently. The test replays only the validated hook verbs and payloads, never recorded screen content or prompt commands. It checks hook delivery and lifecycle correlation. Screen recognition and the actual reply still require live evidence.
+
 ## What the first live run showed
 
 - **Core ignores `cwd` on a fresh service.** `agent.start {cwd}` started the agent in the home directory. The recorder now starts every agent through a wrapper that enters the throwaway repository and exits if it cannot.
@@ -105,5 +116,5 @@ At `09834a0a`, Codex led the same scoped journey with Claude and Codex workers. 
 
 - The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.
 - Screen patterns and interrupt keys are first guesses that worked for the versions above; the answer to "does Escape decline an approval" is still unverified for both agents.
-- Output is timing-dependent; a wait that times out is noted in the footer and the scenario continues.
+- A missed optional observation is recorded and the scenario continues. Check that the action under test actually occurred before using a completed recording as evidence.
 - Real agents may ask for something the scenario did not expect (such as an approval in a long-running prompt); the recording shows it.

@@ -236,7 +236,8 @@ impl App {
                     .map(|text| format!(": {}", super::panels::plain(text, 120)))
                     .unwrap_or_default();
                 Some(format!(
-                    "{} · {}{text}",
+                    "#{} · {} · {}{text}",
+                    event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
                     super::panels::plain(source, 24)
                 ))
@@ -244,11 +245,118 @@ impl App {
             .collect::<Vec<_>>();
         if let Some(run) = self.panels.run_evidence.as_mut() {
             run.timeline.append(&mut items);
-            run.timeline.truncate(128);
+            if run.timeline.len() > 128 {
+                let drop = run.timeline.len() - 128;
+                run.timeline.drain(..drop);
+                run.timeline_gap = true;
+            }
             run.timeline_next = result["next"].as_u64().unwrap_or(after);
-            run.timeline_more = result["more"] == true && run.timeline.len() < 128;
+            run.timeline_more = result["more"] == true;
         }
         self.force_dirty = true;
+    }
+
+    /// Explicitly refreshes Git evidence for the currently selected run/worktree.
+    pub(in crate::app) fn refresh_run_evidence(&mut self) {
+        let Some(current) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        let run_id = current.run_id.clone();
+        let worktree = current.worktree;
+        let live = current.disposition == "live";
+        if live {
+            let scanned = self.call("run.scan", json!({"run_id":run_id}));
+            if scanned.get("error").is_some() {
+                if let Some(current) = self.panels.run_evidence.as_mut()
+                    && current.run_id == run_id
+                    && current.worktree == worktree
+                {
+                    current.git_error = scanned["error"].as_str().map(str::to_owned);
+                }
+                self.force_dirty = true;
+                return;
+            }
+            if let Some(current) = self.panels.run_evidence.as_mut()
+                && current.run_id == run_id
+                && current.worktree == worktree
+            {
+                current.worktrees = scanned["worktrees"]
+                    .as_array()
+                    .map_or(current.worktrees, Vec::len);
+            }
+        }
+        let changes = self.call("run.changes", json!({"run_id":run_id,"worktree":worktree}));
+        if let Some(current) = self.panels.run_evidence.as_mut()
+            && current.run_id == run_id
+            && current.worktree == worktree
+        {
+            if changes.get("error").is_some() {
+                current.git_error = changes["error"].as_str().map(str::to_owned);
+                self.force_dirty = true;
+                return;
+            }
+            let path = changes["path"].as_str().unwrap_or("").to_owned();
+            self.panels.changes = Changes {
+                repo: path.clone(),
+                files: changes["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(500)
+                    .filter_map(|file| {
+                        let path = file["path"].as_str()?;
+                        let added = file["added"].as_u64().unwrap_or(0);
+                        let deleted = file["deleted"].as_u64().unwrap_or(0);
+                        Some(ChangedFile {
+                            path: super::panels::plain(path, 1024),
+                            status: if added > 0 && deleted == 0 {
+                                'A'
+                            } else if deleted > 0 && added == 0 {
+                                'D'
+                            } else {
+                                'M'
+                            },
+                        })
+                    })
+                    .collect(),
+                diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+                truncated: changes["truncated"] == true,
+                error: None,
+            };
+            if let Some(current) = self.panels.run_evidence.as_mut() {
+                current.path = path;
+                current.link_kind = changes["link_kind"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .to_owned();
+                current.base = changes["base"].as_str().unwrap_or("").to_owned();
+                current.head = changes["head"].as_str().unwrap_or("").to_owned();
+                current.initial = changes["initial"].as_str().unwrap_or("").to_owned();
+                current.end = changes["end"].as_str().unwrap_or("").to_owned();
+                current.commits = changes["commits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(100)
+                    .filter_map(|commit| {
+                        Some(format!(
+                            "{} {}",
+                            super::panels::plain(commit["id"].as_str()?, 24),
+                            super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
+                        ))
+                    })
+                    .collect();
+                current.earlier_changes = changes["earlier_changes"].as_str().map(str::to_owned);
+                current.exclusive_writer_verified = changes["exclusive_writer_verified"] == true;
+                current.stale = false;
+                current.git_error = None;
+                current.git_loaded = true;
+            }
+            self.panels.selected = 0;
+            self.panels.first = 0;
+            self.panels.diff_first = 0;
+            self.force_dirty = true;
+        }
     }
 
     /// Opens retained run evidence in the existing Changes panel.
@@ -259,21 +367,22 @@ impl App {
             .runs
             .iter()
             .any(|run| run.run_id == run_id && run.disposition == "live");
-        let scan = live;
-        let mut fresh = false;
-        if scan {
-            let value = self.call("run.scan", json!({"run_id":run_id}));
-            if value.get("error").is_some() {
-                self.note_action_result("run.scan", &value);
-            } else {
-                fresh = true;
-            }
-        }
         let run = self.call("run.get", json!({"run_id":run_id}));
         if run.get("error").is_some() {
             self.note_action_result("run.get", &run);
             return;
         }
+        let current_task = if live {
+            let agent = run["agent"].as_str().unwrap_or("");
+            let view = self.call("agent.get", json!({"agent":agent}));
+            if view["run_id"] == run_id && view["current_task"]["run_id"] == run_id {
+                view["current_task"].clone()
+            } else {
+                Value::Null
+            }
+        } else {
+            Value::Null
+        };
         let timeline = self.call("run.timeline", json!({"run_id":run_id,"limit":64}));
         let timeline_items = timeline["items"]
             .as_array()
@@ -289,7 +398,8 @@ impl App {
                     .map(|text| format!(": {}", super::panels::plain(text, 120)))
                     .unwrap_or_default();
                 Some(format!(
-                    "{} · {}{text}",
+                    "#{} · {} · {}{text}",
+                    event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
                     super::panels::plain(source, 24)
                 ))
@@ -298,79 +408,86 @@ impl App {
         let timeline_next = timeline["next"].as_u64().unwrap_or(0);
         let timeline_more = timeline["more"] == true;
         let worktrees = run["worktrees"].as_array().map_or(0, Vec::len);
-        let mut request = json!({"run_id":run_id});
-        if worktrees > 0 {
-            request["worktree"] = json!(0);
-        }
-        let changes = self.call("run.changes", request);
-        if changes.get("error").is_some() {
-            self.note_action_result("run.changes", &changes);
-            return;
-        }
-        let path = changes["path"].as_str().unwrap_or("").to_owned();
-        let files = changes["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| {
-                let path = file["path"].as_str()?;
-                let added = file["added"].as_u64().unwrap_or(0);
-                let deleted = file["deleted"].as_u64().unwrap_or(0);
-                let status = if added > 0 && deleted == 0 {
-                    'A'
-                } else if deleted > 0 && added == 0 {
-                    'D'
-                } else {
-                    'M'
-                };
-                Some(ChangedFile {
-                    path: super::panels::plain(path, 1024),
-                    status,
-                })
-            })
-            .take(500)
-            .collect();
-        let commits = changes["commits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(100)
-            .filter_map(|commit| {
-                Some(format!(
-                    "{} {}",
-                    super::panels::plain(commit["id"].as_str()?, 24),
-                    super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
-                ))
-            })
-            .collect();
+        let first = run["worktrees"].as_array().and_then(|v| v.first());
+        let path = first
+            .and_then(|w| w["path"].as_str())
+            .unwrap_or("")
+            .to_owned();
         self.panels.changes = Changes {
-            repo: path.clone(),
-            files,
-            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
-            truncated: changes["truncated"] == true,
-            error: None,
+            repo: if path.is_empty() {
+                "Run evidence".into()
+            } else {
+                path.clone()
+            },
+            ..Changes::default()
         };
         self.panels.run_evidence = Some(RunEvidence {
             run_id: run_id.to_owned(),
             worktree: 0,
             worktrees,
             path,
-            link_kind: changes["link_kind"]
-                .as_str()
+            link_kind: first
+                .and_then(|w| w["link_kind"].as_str())
                 .unwrap_or("unknown")
                 .to_owned(),
-            base: changes["base"].as_str().unwrap_or("").to_owned(),
-            head: changes["head"].as_str().unwrap_or("").to_owned(),
-            initial: changes["initial"].as_str().unwrap_or("").to_owned(),
-            end: changes["end"].as_str().unwrap_or("").to_owned(),
-            commits,
+            base: first
+                .and_then(|w| w["base"].as_str())
+                .unwrap_or("")
+                .to_owned(),
+            head: first
+                .and_then(|w| w["head"].as_str())
+                .unwrap_or("")
+                .to_owned(),
+            initial: first
+                .and_then(|w| w["initial"].as_str())
+                .unwrap_or("")
+                .to_owned(),
+            end: first
+                .and_then(|w| w["end"].as_str())
+                .unwrap_or("")
+                .to_owned(),
+            commits: Vec::new(),
             timeline: timeline_items,
             timeline_next,
             timeline_more,
             timeline_view: false,
-            earlier_changes: changes["earlier_changes"].as_str().map(str::to_owned),
-            exclusive_writer_verified: changes["exclusive_writer_verified"] == true,
-            stale: live && !fresh,
+            earlier_changes: first
+                .and_then(|w| w["earlier_changes"].as_str())
+                .map(str::to_owned),
+            exclusive_writer_verified: false,
+            stale: live,
+            run_state: run["state"].as_str().unwrap_or("unknown").to_owned(),
+            source: run["source"].as_str().unwrap_or("unknown").to_owned(),
+            disposition: run["disposition"].as_str().unwrap_or("unknown").to_owned(),
+            pinned: run["pinned"] == true,
+            parent_run_id: run["parent_run_id"].as_str().map(str::to_owned),
+            root_run_id: run["root_run_id"].as_str().unwrap_or(run_id).to_owned(),
+            tasks: run["tasks"]
+                .as_object()
+                .map(|tasks| {
+                    tasks
+                        .iter()
+                        .take(8)
+                        .map(|(id, task)| {
+                            format!(
+                                "{} {}",
+                                super::panels::plain(id, 32),
+                                super::panels::plain(
+                                    task["status"].as_str().unwrap_or("unknown"),
+                                    24
+                                )
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            attention: current_task["needs_attention"]["kind"]
+                .as_str()
+                .map(|s| super::panels::plain(s, 96)),
+            wait: run["wait"].as_str().unwrap_or("").to_owned(),
+            git_error: None,
+            git_loaded: false,
+            timeline_gap: timeline["gap"] == true,
         });
         self.panels.agent_changes = None;
         self.panels.selected = 0;

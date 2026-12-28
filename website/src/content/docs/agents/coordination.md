@@ -109,6 +109,19 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
 - At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.
 - An agent can await only the tasks it sent.
 
+### Verification checks
+
+An optional `verify.command` runs after the child turn against a separate materialization of the
+candidate tree. Preparation rejects more than 4,096 files, 8,192 path nodes, 256 MiB of file data,
+or 1 MiB of combined path bytes; it also rejects Git submodules, conflicts, symlinks, special
+files and selected content filters. Candidate preparation has a 30-second Git budget, and the
+configured verification timeout applies to the check command. The post-check tree comparison has
+its own 30-second preparation budget. On macOS, Seyal qualifies its write fence before running the
+check; the candidate and Git metadata are read-only, only private scratch is writable, and
+network access is denied for descendants too. Where that fence is unavailable (including the
+current Linux verification path), the command is not run and `verify.passed` is `null`. A check result does
+not settle a task whose cancellation or deadline won before the result was recorded.
+
 ## Take over a pane
 
 Use `agent.focus` to bring the terminal into view. For a longer intervention, `agent.attach` reserves the agent for a named holder and holds back automated input. Return control with `agent.release` using that same holder.
@@ -151,7 +164,16 @@ seyal --ctl run.scan '{"run_id":"<run-id>"}'
 seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 ```
 
-A scan refreshes the live run’s checkout snapshots. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
+In the desktop **Activity** panel, open any live or retained run to see its identity, source,
+lineage, task status and retained timeline in the existing **Changes** panel. This works for
+ACP and runs without Git evidence too. Press **T** to view the timeline and **Page Down** for
+older events; if the bounded run history has a gap, the panel says so. Press **R** to request
+Git evidence for the selected worktree. For a live run, this explicitly scans first. Use the
+left and right arrows to choose another recorded worktree. Ended runs are read-only. Any text
+shown in the timeline comes only from text Core retained under its configured privacy policy;
+the panel does not reopen a transcript.
+
+A scan refreshes the live run’s checkout snapshots. Automatic additions are limited to observed directories inside a pinned launch checkout. To accept one additional checkout, supply its exact path with `candidate` in `run.scan`; the path must be in the owner’s configured roots. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 
 The results include file counts, commits and a bounded diff. Check `truncated`, `git_error` and the final snapshot flag. Review is possible after a branch moves or a linked worktree disappears while the common Git object directory survives. The timeline records pushes visible in the local remote-tracking reflog. For a detected history rewrite the previous commit gets a private ref. A direct URL push, an API update or an expired reflog may leave no evidence.
 

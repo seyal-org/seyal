@@ -443,11 +443,15 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     } else {
         assert_eq!(ok_r["verify"]["passed"], Value::Null, "{ok_r}");
         assert_eq!(ok_r["verify"]["ran"], false, "{ok_r}");
+        assert!(
+            ok_r["verify"]["candidate_tree"].is_null(),
+            "unsupported isolation does not inspect or materialize the candidate: {ok_r}"
+        );
         assert_eq!(ok_r["verified"], false);
     }
     assert_eq!(ok_r["verify"]["task"], t_ok);
-    assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
     if ok_r["verify"]["isolation"]["enforced"] == true {
+        assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
         let output = ok_r["verify"]["output_tail"].as_str().unwrap();
         assert!(output.contains("candidate"), "{ok_r}");
         assert!(output.contains("write-blocked"), "{ok_r}");
@@ -1120,13 +1124,12 @@ fn configured_task_store_failure_blocks_before_child_launch() {
     std::fs::create_dir_all(&dir).unwrap();
     let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
     std::fs::write(dir.join("runs"), "not a directory").unwrap();
-    let error = rt
-        .call(
-            "agent.task",
-            json!({"new": tab_child("must-not-start"), "task": "x"}),
-        )
-        .unwrap_err();
+    let intent =
+        json!({"new": tab_child("must-not-start"), "task": "x", "request_id": "failed-sync-1"});
+    let error = rt.call("agent.task", intent.clone()).unwrap_err();
     assert_eq!(error.code, "persistence_unavailable", "{}", error.message);
+    let retry = rt.call("agent.task", intent).unwrap_err();
+    assert_eq!(retry.code, "persistence_unavailable", "{retry}");
     assert!(
         ok(&rt, "agent.list", json!({}))
             .as_array()

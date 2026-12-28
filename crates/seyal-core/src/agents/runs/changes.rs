@@ -102,6 +102,18 @@ impl Runtime {
     pub(super) fn run_changes(&self, p: &Value) -> CallResult {
         let get: Get = params(p.clone())?;
         let row = self.run_record(&get.run_id)?;
+        if row.pending_git.is_some() {
+            return Err(err(
+                "evidence_unavailable",
+                "this run has an unresolved Git transaction",
+            ));
+        }
+        super::git_journal::verify(&row).map_err(|_| {
+            err(
+                "evidence_unavailable",
+                "the run's private Git references are missing or have changed",
+            )
+        })?;
         let index = get.worktree.unwrap_or_default();
         let link = row
             .worktrees

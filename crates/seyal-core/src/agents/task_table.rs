@@ -26,10 +26,7 @@ pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
     }) {
         return false;
     }
-    if matches!(
-        t.status.as_str(),
-        "done" | "dependency_failed" | "undelivered"
-    ) {
+    if matches!(t.status.as_str(), "done" | "dependency_failed") {
         return false;
     }
     true
@@ -290,5 +287,25 @@ mod tests {
         table.tasks.insert("held".into(), held);
         evict_finished(&mut table);
         assert!(table.tasks.contains_key("held"));
+    }
+
+    #[test]
+    fn legacy_undelivered_is_held_until_an_exact_stop_receipt_arrives() {
+        let mut task = task("undelivered", 1, true);
+        task.delivery = "undelivered".into();
+        task.child_session = "session-1".into();
+        task.ext.as_mut().unwrap().writer_held = None;
+        assert!(
+            writer_held("t1", &task),
+            "legacy delivery errors are ambiguous"
+        );
+
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
+            "confirmed": true,
+            "session": "session-1",
+            "run_id": "run-1",
+            "submission": 9
+        }));
+        assert!(!writer_held("t1", &task), "later exact stop releases it");
     }
 }
