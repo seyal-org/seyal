@@ -441,10 +441,12 @@ impl Runtime {
             (live_observed, snap.screen.scroll.offset == 0),
             snap.exited,
             generation != 0,
-            input_echo
-                || awaiting_reported_idle
-                || (!shell_back
-                    && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
+            awaiting_reported_idle
+                || (!turn.confirmed_end()
+                    && (input_echo
+                        || (!shell_back
+                            && reported_work
+                                .is_some_and(|work| work.awaits_live_output(&text, &snap))))),
             lim,
         );
         if (action_state, action_source) == (State::Idle, Source::Reported) {
@@ -584,6 +586,19 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|r| r.is_fresh(now, lim)),
         });
+        // The turn record is the observed completion receipt. Once this exact generation has a
+        // live idle sample, retire only the submit-work barrier that was present in the sample
+        // and still belongs to this occupant/report generation. A newer report may have replaced
+        // it while the screen was being read; that newer barrier must remain active.
+        if decision.settled
+            && generation != 0
+            && live_observed == State::Idle
+            && ag.submission_generation == generation
+            && ag.reported_work == reported_work
+        {
+            ag.reported_work = None;
+            ag.turn_record.retire_echo();
+        }
         let submission_settled = decision.settled;
         let idle_prompt = live && raw_observed == State::Idle;
         let settling = idle_prompt
