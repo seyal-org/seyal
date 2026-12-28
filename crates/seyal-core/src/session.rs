@@ -457,6 +457,12 @@ impl Session {
         Some((pty.raw_fd()?, cols, rows, i32::try_from(pid).ok()?))
     }
 
+    /// A live reference to the reader's master duplicate, plus the current size and child pid.
+    pub(crate) fn live_handoff_parts(&self) -> Option<(Arc<std::os::fd::OwnedFd>, u16, u16, i32)> {
+        let (_, cols, rows, pid) = self.handoff_parts()?;
+        Some((self.reader_control.poll_fd.upgrade()?, cols, rows, pid))
+    }
+
     fn from_spawned(
         spawned: pty::Spawned,
         login_shell: bool,
@@ -498,9 +504,10 @@ impl Session {
         let engine_interest = interest.clone();
         let engine_input_control = input_control.clone();
         let reader_state = shared.clone();
-        let poll_fd = spawned.pty.duplicate_poll_fd()?;
+        let poll_fd = Arc::new(spawned.pty.duplicate_poll_fd()?);
         let (wake_read, wake_write) = UnixStream::pair()?;
         let reader_control = Arc::new(ReaderControl {
+            poll_fd: Arc::downgrade(&poll_fd),
             active: std::sync::atomic::AtomicBool::new(!defer_io),
             paused_ack: Mutex::new(false),
             cv: Condvar::new(),

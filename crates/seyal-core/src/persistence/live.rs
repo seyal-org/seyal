@@ -1,20 +1,18 @@
 //! Live daemon handoff (STATE-009/025, ADR-0004): the running daemon passes each terminal master
 //! descriptor to a successor process over a private socket with SCM_RIGHTS. The children never
 //! notice: same pids, same controlling terminals. The successor redraws each screen from a VT
-//! replay and takes over the public socket; any failed step leaves the old daemon serving.
+//! replay and takes over the public socket. The old daemon pauses terminal I/O before capture and
+//! resumes it on failure before socket takeover. The successor waits for release before it reads.
 //!
-//! Limits (stated, not hidden): terminal modes beyond the visible screen other than bracketed
-//! paste (mouse, scrollback) are not carried; output printed in the instant between the successor starting to
-//! read and the old daemon exiting can be read by the old daemon and is lost; exit codes of
-//! adopted children are unknown; running jobs are not handed off, so a handoff is refused while
-//! any run.
+//! The handoff carries visible screens and bracketed paste mode. It cannot preserve all terminal
+//! modes or scrollback. Adopted child exit codes are unknown. Running jobs prevent handoff.
 
 use crate::sync::LockExt;
 use std::{
     io::{IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -371,7 +369,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if snap.exited {
             continue;
         }
-        let Some((fd, cols, rows, pid)) = s.handoff_parts() else {
+        let Some((fd, cols, rows, pid)) = s.live_handoff_parts() else {
             continue;
         };
         parts.push(fd);
@@ -483,12 +481,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
-        // SAFETY: each descriptor is a session's PTY master; the sessions are held in `live`,
-        // which outlives this closure, so none can be closed while it is borrowed here.
-        let borrowed: Vec<BorrowedFd<'_>> = parts
-            .iter()
-            .map(|fd| unsafe { BorrowedFd::borrow_raw(*fd) })
-            .collect();
+        let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_ref().as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
         conn.write_all(&body).map_err(|e| e.to_string())?;
@@ -574,25 +567,26 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
 }
 
 /// Connects and rejects incompatible handoff frames before the successor claims shared state.
-pub fn preflight(hs: &Path) -> Result<PendingAdoption, String> {
-    let mut conn = UnixStream::connect(hs).map_err(|e| format!("connect {}: {e}", hs.display()))?;
+pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
+    use anyhow::Context;
+    let mut conn = UnixStream::connect(hs).with_context(|| format!("connect {}", hs.display()))?;
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
-    let fail = |conn: &mut UnixStream, why: String| {
+    let fail = |conn: &mut UnixStream, why: &str| {
         let _ = write_msg(conn, &json!({"error": why}));
-        why
+        anyhow::Error::msg(why.to_owned())
     };
-    write_msg(&mut conn, &json!({"hello": SCHEMA})).map_err(|e| e.to_string())?;
+    write_msg(&mut conn, &json!({"hello": SCHEMA}))?;
     let mut h = [0u8; 4];
-    let (n, fds) = recv_with_fds(&conn, &mut h).map_err(|e| e.to_string())?;
+    let (n, fds) = recv_with_fds(&conn, &mut h)?;
     if n != 4 {
-        return Err(fail(&mut conn, "short header".into()));
+        return Err(fail(&mut conn, "short header"));
     }
-    let msg = read_body(&mut conn, u32::from_be_bytes(h) as usize).map_err(|e| e.to_string())?;
+    let msg = read_body(&mut conn, u32::from_be_bytes(h) as usize)?;
     if let Some(error) = msg["error"].as_str() {
-        return Err(error.to_owned());
+        anyhow::bail!("{error}");
     }
-    check_compat(&msg).map_err(|e| fail(&mut conn, e))?;
+    check_compat(&msg).map_err(|why| fail(&mut conn, &why))?;
     Ok(PendingAdoption { conn, msg, fds })
 }
 

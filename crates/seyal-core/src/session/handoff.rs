@@ -16,6 +16,8 @@ use crate::sync::LockExt;
 use super::{Msg, READ_CHUNK, Session, Shared, Tap, reap_after_eof};
 
 pub(super) struct ReaderControl {
+    /// A running reader owns this duplicate, which the handoff can retain while it is parked.
+    pub(super) poll_fd: std::sync::Weak<std::os::fd::OwnedFd>,
     pub(super) active: std::sync::atomic::AtomicBool,
     pub(super) paused_ack: Mutex<bool>,
     pub(super) cv: Condvar,
@@ -65,7 +67,7 @@ impl ReaderControl {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_pty_reader(
     mut reader: Box<dyn Read + Send>,
-    poll_fd: std::os::fd::OwnedFd,
+    poll_fd: Arc<std::os::fd::OwnedFd>,
     mut wake_read: UnixStream,
     control: Arc<ReaderControl>,
     out: SyncSender<Msg>,
@@ -91,7 +93,10 @@ pub(super) fn spawn_pty_reader(
                     continue;
                 }
                 let mut fds = [
-                    PollFd::new(&poll_fd, PollFlags::IN | PollFlags::HUP | PollFlags::ERR),
+                    PollFd::new(
+                        poll_fd.as_ref(),
+                        PollFlags::IN | PollFlags::HUP | PollFlags::ERR,
+                    ),
                     PollFd::new(&wake_read, PollFlags::IN),
                 ];
                 if poll(&mut fds, None).is_err() {

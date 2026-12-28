@@ -210,7 +210,7 @@ fn run_on_socket(
         .as_deref()
         .map(seyal_core::daemon::preflight_adoption)
         .transpose()
-        .map_err(ServiceError)?;
+        .map_err(|error| ServiceError(error.to_string()))?;
     detach_from_terminal();
     eprintln!(
         "seyal service {} starting on {}",
