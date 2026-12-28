@@ -373,7 +373,9 @@ fn verify_refuses_a_replacement_checkout_at_the_same_path() {
     assert_eq!(reply["status"], "done", "{reply}");
     assert_eq!(reply["verify"]["ran"], false, "{reply}");
     assert!(reply["verify"]["candidate_tree"].is_null(), "{reply}");
-    if reply["verify"]["isolation"]["enforced"] == true {
+    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file() {
+        assert_eq!(reply["verify"]["isolation"]["enforced"], false, "{reply}");
+        assert_eq!(reply["verify"]["isolation"]["mechanism"], "none", "{reply}");
         assert!(
             reply["verify"]["reason"]
                 .as_str()
@@ -382,6 +384,10 @@ fn verify_refuses_a_replacement_checkout_at_the_same_path() {
             "{reply}"
         );
     } else {
+        assert_eq!(
+            reply["verify"]["isolation"]["mechanism"], "unsupported",
+            "{reply}"
+        );
         assert_eq!(reply["verify"]["passed"], Value::Null, "{reply}");
         assert_eq!(reply["verify"]["ran"], false, "{reply}");
         assert!(reply["verify"]["candidate_tree"].is_null(), "{reply}");
