@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(crate) enum SubmissionText<'a> {
+    Prompt(&'a str),
+    Internal(&'a str),
+}
+
 impl Runtime {
     /// Publish the submission record and enqueue input under the occupant lock. Report
     /// producers can read the stamp once the input has been queued.
@@ -10,7 +15,7 @@ impl Runtime {
         name: &str,
         session: &str,
         evidence: StateEvidence,
-        typed: Option<&str>,
+        text: Option<SubmissionText<'_>>,
         merge: bool,
         send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
@@ -36,11 +41,18 @@ impl Runtime {
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let screen = self.get(session)?.snapshot().screen;
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
+        let typed = text.as_ref().map(|text| match text {
+            SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
+        });
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
         if crate::runtime::lifecycle::cancelled() {
             return Err(err("not_ready", "caller cancelled before input was sent"));
         }
         let result = send()?;
+        // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
+        if let Some(SubmissionText::Prompt(text)) = text {
+            crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);
+        }
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
         agent.submission_report = None;
@@ -60,7 +72,6 @@ impl Runtime {
             result,
         ))
     }
-
 
     pub(super) fn sample_prompt_state(
         self: &Arc<Self>,
@@ -171,7 +182,8 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), force, || {
+            let text = Some(SubmissionText::Prompt(&a.text));
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, || {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
                         .and_then(|per| per.holder.as_deref());

@@ -167,10 +167,63 @@ fn a_late_stop_from_the_previous_turn_does_not_complete_the_new_one() {
     let done = waiter.join().unwrap();
     assert_eq!(done["outcome"], "settled_after_activity", "{done}");
     assert_eq!(done["reply"]["text"], "current reply", "{done}");
-    let thread = ok(&r, "thread.get", json!({"agent": "late", "role": "reply"}));
-    let replies = thread["entries"].as_array().unwrap();
-    assert_eq!(replies.len(), 1, "{thread}");
-    assert_eq!(replies[0]["text"], "current reply", "{thread}");
+    let thread = ok(&r, "thread.get", json!({"agent": "late"}));
+    let entries = thread["entries"].as_array().unwrap();
+    let messages: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["role"].as_str().unwrap(),
+                entry["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            ("prompt", "first task"),
+            ("prompt", "next task"),
+            ("reply", "current reply")
+        ],
+        "{thread}"
+    );
+}
+
+#[test]
+fn a_replaced_wait_keeps_its_already_submitted_prompt_in_the_thread() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "late", "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
+    );
+    let waiter = {
+        let r = r.clone();
+        thread::spawn(move || {
+            r.call(
+                "agent.prompt",
+                json!({"agent": "late", "text": "first task", "wait": true, "timeout_ms": 40_000}),
+            )
+        })
+    };
+    let first = submission(&r, "late", &Value::Null);
+    let second = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "late", "text": "next task"}),
+    );
+    assert_ne!(second["submission"], first);
+    until("the replaced wait to end", || waiter.is_finished());
+    assert_eq!(waiter.join().unwrap().unwrap_err().code, "turn_replaced");
+
+    let thread = ok(&r, "thread.get", json!({"agent": "late", "role": "prompt"}));
+    let prompts: Vec<_> = thread["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(prompts, ["first task", "next task"], "{thread}");
 }
 
 #[test]

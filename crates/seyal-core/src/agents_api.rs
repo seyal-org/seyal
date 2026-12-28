@@ -174,10 +174,12 @@ struct AgentReports {
 mod blocked_input;
 mod prompt;
 mod state_evidence;
+pub(crate) use prompt::SubmissionText;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
-    ApprovalAnswerEvidence, approval_answered_on_screen, approval_terminal_matches_guard, capture_report_screen,
-    live_screen_fingerprint, report_identity, report_in_force, session_exit_failure,
+    ApprovalAnswerEvidence, approval_answered_on_screen, approval_terminal_matches_guard,
+    capture_report_screen, live_screen_fingerprint, report_identity, report_in_force,
+    session_exit_failure,
 };
 
 impl Runtime {
@@ -977,7 +979,9 @@ impl Runtime {
             occupant.is_some() && x.submission_generation == 0 && submission.is_none();
         let reply = reply.filter(|_| correlated || initial_pane_reply);
         let approval = a.state == State::Blocked
-            && wait.as_ref().is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval);
+            && wait
+                .as_ref()
+                .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval);
         let (screen_gen, work_screen, approval_screen) =
             capture_report_screen(session_handle.as_deref(), a.state, approval);
         let report = Report {
@@ -993,7 +997,13 @@ impl Runtime {
             via,
         };
         let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
-        x.record_report(report, correlated, submission.is_none(), work_screen, approval_screen);
+        x.record_report(
+            report,
+            correlated,
+            submission.is_none(),
+            work_screen,
+            approval_screen,
+        );
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session

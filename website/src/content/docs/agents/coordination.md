@@ -64,6 +64,8 @@ Use the `id` of each message in the first reply. Until you acknowledge a message
 
 ## Read an agent’s reply
 
+**Not in release 2026.12.16.** Seyal adds a managed prompt to the agent’s thread when it queues the input. The prompt stays in the thread if a later submission replaces the wait.
+
 **Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.
 
 **Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. When that report ends the prompt wait, `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. Replies stay with the agent: a renamed agent keeps them, and an agent that later takes a freed name starts with none. A reply is what the agent said, not proof the work is correct: check tests and diffs.
