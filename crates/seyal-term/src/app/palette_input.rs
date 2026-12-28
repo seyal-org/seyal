@@ -965,7 +965,9 @@ impl App {
         self.confirm = Some(super::confirm::Confirm {
             title: "Hand off work to another folder?".into(),
             subject: canonical_cwd,
-            detail: "Review the destination, kind, brief and selected content before creating the task.".into(),
+            detail:
+                "Review the destination, kind, brief and selected content before creating the task."
+                    .into(),
             agents: None,
             action: "agent.handover".into(),
             params,
@@ -974,7 +976,12 @@ impl App {
             remember: None,
             dont_ask: false,
             confirm_value: None,
-            rich: Some(super::confirm::Rich { lead: "This starts a new agent in the selected folder. The folder is not modified by this form.".into(), rows, note: Some("Only the text in Selected content is attached. Nothing is copied unless you entered it here.".into()), typed: None }),
+            rich: Some(super::confirm::Rich {
+                lead: "Start a new agent in this folder.".into(),
+                rows,
+                note: Some("Only the reviewed brief and notes are sent.".into()),
+                typed: None,
+            }),
         });
         self.set_overlay(Overlay::Confirm);
     }

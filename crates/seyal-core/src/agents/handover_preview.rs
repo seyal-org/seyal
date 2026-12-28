@@ -43,6 +43,14 @@ struct Reply {
     source: String,
 }
 
+/// Identity evidence carried from preview consumption into the task admission boundary.
+/// These fields stay internal to the handover path and are rechecked by task admission.
+#[derive(Debug)]
+pub(crate) struct ConsumedPreview {
+    pub(crate) destination_identity: (u64, u64),
+    pub(crate) source_identity: Value,
+}
+
 impl Runtime {
     pub(crate) fn handover_preview_call(&self, p: &Value) -> CallResult {
         self.require_run_owner()?;
@@ -214,7 +222,7 @@ impl Runtime {
     pub(crate) fn consume_handover_preview(
         &self,
         p: &Value,
-    ) -> Result<(u64, u64), crate::proto::ErrorBody> {
+    ) -> Result<ConsumedPreview, crate::proto::ErrorBody> {
         self.require_run_owner()?;
         let id = required(p, "preview_id")?;
         let cwd = required(&p["new"], "cwd")?;
@@ -254,11 +262,24 @@ impl Runtime {
                     "destination, brief, or selected content changed after review",
                 ));
             }
-            let identity = preview
+            let destination_identity = preview
                 .destination_identity
                 .ok_or_else(|| err("stale_preview", "the hand-off destination was not bound"))?;
+            let source_identity = json!({
+                "agent": preview.agent,
+                "pane": preview.pane,
+                "session": preview.session,
+                "run_id": preview.run_id,
+                "submission_generation": preview.submission_generation,
+                "reply_task": preview.source_task,
+                "reply_source": if preview.source_task.is_some() { preview.reply_source.clone() } else { "unavailable".to_owned() },
+                "reply_digest": preview.reply_digest,
+            });
             team.handover_previews.remove(id);
-            Ok(identity)
+            Ok(ConsumedPreview {
+                destination_identity,
+                source_identity,
+            })
         })
     }
 }

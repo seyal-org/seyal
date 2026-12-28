@@ -52,9 +52,13 @@ impl Runtime {
                             "preview_id must be a non-empty string",
                         )));
                     }
-                    self.consume_handover_preview(p).and_then(|(dev, ino)| {
+                    self.consume_handover_preview(p).and_then(|receipt| {
                         let mut bound = p.clone();
-                        bound["expected_target_identity"] = json!([dev, ino]);
+                        bound["expected_target_identity"] = json!([
+                            receipt.destination_identity.0,
+                            receipt.destination_identity.1
+                        ]);
+                        bound["expected_source_identity"] = receipt.source_identity;
                         run(&bound)
                     })
                 } else {
@@ -134,7 +138,8 @@ impl Runtime {
         let mut req = json!({"task": p["task"], "from": from, "context": p["context"],
             "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"],
             "access": p["access"], "share": p["share"], "worktree": p["worktree"],
-            "expected_target_identity": p["expected_target_identity"]});
+            "expected_target_identity": p["expected_target_identity"],
+            "expected_source_identity": p["expected_source_identity"]});
         match (p["to"].as_str(), p["new"].is_object()) {
             (Some(to), false) => {
                 if to == from {
