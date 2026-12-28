@@ -106,10 +106,19 @@ pub(crate) struct CurrentTask {
 #[derive(Default)]
 pub(crate) struct AgentFacts {
     pub unread_mail: usize,
+    /// Metadata-only unread/wake summary. Message content stays in Teamwork.
+    pub mail: Option<MailFacts>,
     pub queued_replies: usize,
     /// Ids of open tasks at either end of which the agent is.
     pub open_tasks: Vec<String>,
     pub current_task: Option<CurrentTask>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MailFacts {
+    pub unread_count: usize,
+    pub unwoken_count: usize,
+    pub last_unwoken_reason: Option<String>,
 }
 
 /// One entry a pack adds to the person's inbox (`inbox.list`).
@@ -489,6 +498,9 @@ impl PackRegistry {
                 crate::runtime::state::contain(rt, h.id(), || h.agent_facts(name, session, slots))
                     .unwrap_or_default();
             all.unread_mail += one.unread_mail;
+            if all.mail.is_none() {
+                all.mail = one.mail;
+            }
             all.queued_replies += one.queued_replies;
             all.open_tasks.extend(one.open_tasks);
             all.current_task = all.current_task.or(one.current_task);

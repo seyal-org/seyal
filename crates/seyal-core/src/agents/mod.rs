@@ -409,6 +409,16 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
+        if let Some(session) = view["session"].as_str() {
+            let facts = self.packs.agent_facts(self, name, session, None);
+            if let Some(mail) = facts.mail {
+                view["mail"] = json!({
+                    "unread_count": mail.unread_count,
+                    "unwoken_count": mail.unwoken_count,
+                    "last_unwoken_reason": mail.last_unwoken_reason,
+                });
+            }
+        }
         if view["driver"] == "acp" {
             return Ok(view);
         }
@@ -1000,12 +1010,9 @@ impl Runtime {
         } else {
             None
         };
-        let launch = match launch_override
-            .map(Ok)
-            .unwrap_or_else(|| {
-                active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
-            })
-        {
+        let launch = match launch_override.map(Ok).unwrap_or_else(|| {
+            active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
+        }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
                 Some(launch)

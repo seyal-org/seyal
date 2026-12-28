@@ -199,6 +199,19 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
         json!({"to": name, "body": "for the first"}),
     )
     .expect("mail");
+    let projection = rt
+        .call("agent.get", json!({"agent": name}))
+        .expect("agent.get");
+    assert_eq!(projection["mail"]["unread_count"], 1);
+    assert_eq!(projection["mail"]["unwoken_count"], 1);
+    assert_eq!(projection["mail"]["last_unwoken_reason"], "hook_event_only");
+    assert!(projection["mail"].get("body").is_none());
+    let listed = rt.call("agent.list", json!({})).expect("agent.list");
+    let listed_mail = listed
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["agent"] == name))
+        .expect("recipient remains in agent.list");
+    assert_eq!(listed_mail["mail"], projection["mail"]);
     let (shell, foreground) = rt.get(&sid).unwrap().pids();
     let shell = i32::try_from(shell.expect("shell PID")).expect("valid shell PID");
     let program = foreground.expect("foreground job");
@@ -223,6 +236,14 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
         kept.to_string().contains("for the first"),
         "a suspended agent keeps its mail: {kept}"
     );
+    let id = kept["messages"][0]["id"].clone();
+    rt.call("agent.mail_ack", json!({"agent": name, "ids": [id]}))
+        .expect("acknowledge the exact mail");
+    let acknowledged = rt
+        .call("agent.get", json!({"agent": name}))
+        .expect("agent.get");
+    assert_eq!(acknowledged["mail"]["unread_count"], 0);
+    assert_eq!(acknowledged["mail"]["unwoken_count"], 0);
     crate::platform::sys::signal_group(program, Signal::KILL).expect("end the agent job");
     wait_until("the record goes with the program", || {
         sweep(&rt);
