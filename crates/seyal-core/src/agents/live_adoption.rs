@@ -481,6 +481,12 @@ mod tests {
         };
         let wrong_sessions = vec!["some-other-session".to_string()];
         assert!(restore_for_accepted_sessions(&rt, receipt.clone(), &wrong_sessions).is_err());
+        let mut replaced_process = receipt.clone();
+        replaced_process.agents[0].child_pid += 1;
+        assert!(
+            restore_for_accepted_sessions(&rt, replaced_process, &["adopt-session".into()])
+                .is_err()
+        );
         assert!(rt.agents.locked().is_empty());
         restore_for_accepted_sessions(&rt, receipt, &["adopt-session".into()]).unwrap();
         let agents = rt.agents.locked();
