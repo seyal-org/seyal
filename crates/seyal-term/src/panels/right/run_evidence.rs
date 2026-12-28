@@ -11,14 +11,15 @@ pub(super) fn draw(
     colors: ChromeColors,
 ) {
     let title = match run.view {
-        RunView::Now => "Run now",
-        RunView::Timeline => "Run timeline",
-        RunView::Changes => "Run changes",
-        RunView::Tasks => "Run tasks and approvals",
+        RunView::Now if !run.agent.is_empty() => format!("Now · {}", plain(&run.agent, 20)),
+        RunView::Now => "Run now".into(),
+        RunView::Timeline => "Run timeline".into(),
+        RunView::Changes => "Run changes".into(),
+        RunView::Tasks => "Run tasks and approvals".into(),
     };
     let id = run.run_id.chars().take(12).collect::<String>();
     let hint = match run.view {
-        RunView::Now => format!("Run {id} · T timeline · C changes · K tasks"),
+        RunView::Now => format!("#{id} · T timeline · C changes · K tasks"),
         RunView::Timeline => format!(
             "Run {id} · T changes{}{}{}",
             if run.timeline_more {
@@ -38,7 +39,33 @@ pub(super) fn draw(
             },
         ),
         RunView::Changes => format!("Run {id} · R refresh Git evidence"),
-        RunView::Tasks => format!("Run {id} · Enter opens the exact task or pending approval"),
+        RunView::Tasks => format!(
+            "Run {id} · Enter opens exact task or approval{}",
+            if run.tasks_truncated {
+                if run.unresolved_tasks_included > 0 {
+                    format!(
+                        " · newest 8 + {} unresolved{}",
+                        run.unresolved_tasks_included,
+                        if run.unresolved_tasks_omitted > 0 {
+                            format!(
+                                " · {} older unresolved hidden",
+                                run.unresolved_tasks_omitted
+                            )
+                        } else {
+                            String::new()
+                        }
+                    )
+                } else {
+                    format!(
+                        " · newest {} of {} task receipts",
+                        run.tasks.len(),
+                        run.task_count.unwrap_or(run.tasks.len())
+                    )
+                }
+            } else {
+                String::new()
+            }
+        ),
     };
     kit::section_header(
         scene,
@@ -48,12 +75,12 @@ pub(super) fn draw(
             layout.title[2] + 8.0,
             layout.title[3],
         ],
-        title,
-        Some(match run.view {
-            RunView::Timeline => run.timeline.len(),
-            RunView::Tasks => run.tasks.len() + run.approvals.len(),
-            _ => 0,
-        }),
+        &title,
+        match run.view {
+            RunView::Timeline => Some(run.timeline.len()),
+            RunView::Tasks => Some(run.task_count.unwrap_or(run.tasks.len()) + run.approvals.len()),
+            _ => None,
+        },
         Some(&hint),
         kit::HeaderStyle::Group,
         colors,
@@ -73,19 +100,41 @@ fn draw_now(
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    let mut rows = vec![format!(
-        "{} · {} · {} · {}",
-        plain(&run.run_state, 24),
-        plain(&run.disposition, 24),
-        plain(&run.source, 24),
-        if run.pinned { "pinned" } else { "not pinned" }
-    )];
-    rows.push(format!(
-        "Driver {} · {} turns · {} tools",
-        plain(&run.link_kind, 32),
-        run.turns,
-        run.tools
-    ));
+    let mut state_parts = vec![
+        (!run.run_state.is_empty()).then(|| plain(&run.run_state, 24)),
+        (!run.disposition.is_empty()).then(|| plain(&run.disposition, 24)),
+        (!run.source.is_empty()).then(|| plain(&run.source, 24)),
+        (run.pinned_known && run.pinned).then(|| "pinned".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    if state_parts.is_empty() {
+        state_parts.push("Run state not recorded".into());
+    }
+    let mut rows = vec![state_parts.join(" · ")];
+    if let Some(age) = run.state_since_ms.map(elapsed_label) {
+        rows.push(format!("In this state for {age}"));
+    }
+    if let Some(age) = run.last_activity_ms.map(elapsed_label) {
+        rows.push(format!("Last activity {age} ago"));
+    }
+    if run.stalled == Some(true) {
+        rows.push("Stalled · no recent progress recorded".into());
+    }
+    let mut run_stats = Vec::new();
+    if let Some(driver) = &run.driver {
+        run_stats.push(format!("Driver {}", plain(driver, 24)));
+    }
+    if let Some(turns) = run.turns {
+        run_stats.push(format!("{turns} turns"));
+    }
+    if let Some(tools) = run.tools {
+        run_stats.push(format!("{tools} tools"));
+    }
+    if !run_stats.is_empty() {
+        rows.push(run_stats.join(" · "));
+    }
     rows.push(if let Some(parent) = &run.parent_run_id {
         format!(
             "Parent {} · root {}",
@@ -98,15 +147,75 @@ fn draw_now(
             run.root_run_id.chars().take(12).collect::<String>()
         )
     });
-    rows.push(if run.worktrees == 0 {
-        "No linked Git worktree".into()
-    } else {
-        format!(
-            "{} linked worktree{} · C opens recorded changes",
-            run.worktrees,
-            if run.worktrees == 1 { "" } else { "s" }
-        )
-    });
+    if run.worktrees_known {
+        if run.worktrees == 0 {
+            rows.push("Git evidence not recorded".into());
+        } else {
+            let path = std::path::Path::new(&run.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            rows.push(format!(
+                "Worktree {}/{}{}",
+                run.worktree + 1,
+                run.worktrees,
+                if path.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {path}")
+                }
+            ));
+            rows.push(if run.link_kind.is_empty() {
+                "Git evidence recorded".into()
+            } else {
+                format!("Git evidence recorded · link {}", plain(&run.link_kind, 20))
+            });
+        }
+    }
+    if let Some(home) = &run.home_path {
+        let name = std::path::Path::new(home)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(home);
+        rows.push(format!("Run home · {name}"));
+    }
+    if let Some(count) = run.repo_count {
+        rows.push(format!(
+            "{} repo{} recorded",
+            count,
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+    if let Some(count) = run.task_count {
+        let status = run
+            .tasks
+            .iter()
+            .find(|task| !task.status.is_empty())
+            .map(|task| format!(" · recent status {}", plain(&task.status, 20)))
+            .unwrap_or_default();
+        rows.push(format!(
+            "{count} task receipt{} recorded{status}",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+    if !run.known_files.is_empty() {
+        let names = run
+            .known_files
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push(format!(
+            "Known files · {}{}",
+            names,
+            if run.known_files.len() > 3 {
+                " · more"
+            } else {
+                ""
+            }
+        ));
+    }
     if let Some(activity) = &run.reported_activity {
         rows.push(format!("Activity · {activity}"));
     }
@@ -144,6 +253,24 @@ fn draw_now(
         "Conversation excerpts appear in Timeline only when retained by Core's text policy.".into(),
     );
     draw_rows(scene, layout, rows, state.first, state.selected, colors);
+}
+
+fn elapsed_label(since_ms: u64) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            duration.as_millis().min(u128::from(u64::MAX)) as u64
+        });
+    let seconds = now_ms.saturating_sub(since_ms) / 1_000;
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3_600 {
+        format!("{}m", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{}h", seconds / 3_600)
+    } else {
+        format!("{}d", seconds / 86_400)
+    }
 }
 
 fn draw_timeline(
@@ -274,27 +401,40 @@ fn draw_unloaded_changes(
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    empty(
-        scene,
-        layout,
-        if run.details_loading {
-            "Loading run details"
-        } else if run.worktrees == 0 {
-            "No Git evidence"
+    let title = if run.details_loading {
+        "Loading run details"
+    } else if run.worktrees_known && run.worktrees == 0 {
+        "No recorded Git evidence"
+    } else if !run.worktrees_known {
+        "Git evidence unavailable"
+    } else {
+        "Changes not loaded"
+    };
+    let message = if run.details_loading {
+        "Run history and timeline are loading.".to_owned()
+    } else if let Some(error) = &run.git_error {
+        error.clone()
+    } else if run.worktrees_known && run.worktrees == 0 {
+        if let Some(home) = &run.home_path {
+            format!(
+                "Core recorded a working location at {} but has no Git evidence for this run. History and tasks remain available.",
+                plain(
+                    std::path::Path::new(home)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(home),
+                    48
+                )
+            )
         } else {
-            "Changes not loaded"
-        },
-        if run.details_loading {
-            "Run history and timeline are loading."
-        } else if let Some(error) = &run.git_error {
-            error
-        } else if run.worktrees == 0 {
-            "This run has no linked Git worktree. Its history and tasks remain available."
-        } else {
-            "Press R to refresh this run's recorded Git evidence."
-        },
-        colors,
-    );
+            "Core has no Git evidence for this run. History and tasks remain available.".into()
+        }
+    } else if !run.worktrees_known {
+        "Core did not return Git evidence metadata. History and tasks remain available.".into()
+    } else {
+        "Press R to refresh this run's recorded Git evidence.".into()
+    };
+    empty(scene, layout, title, &message, colors);
 }
 
 fn draw_rows(

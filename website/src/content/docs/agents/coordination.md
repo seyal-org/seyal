@@ -166,12 +166,13 @@ seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 
 In the desktop **Activity** panel, open any live or retained run to see its identity, source,
 lineage, task status and retained timeline in the existing **Changes** panel. This works for
-ACP and runs without Git evidence too. Press **T** to view the timeline and **Page Down** for
-older events; if the bounded run history has a gap, the panel says so. Press **R** to request
-Git evidence for the selected worktree. For a live run, this explicitly scans first. Use the
-left and right arrows to choose another recorded worktree. Ended runs are read-only. Any text
-shown in the timeline comes only from text Core retained under its configured privacy policy;
-the panel does not reopen a transcript.
+ACP and runs without Git evidence too. Press **N** for current state and context, **T** for the
+timeline, **K** for task receipts and pending approvals, and **C** for recorded worktree changes.
+Press **Page Down** for older timeline events; if the bounded history has a gap, the panel says
+so. Press **R** to refresh Git evidence for the selected worktree. For a live run, this explicitly
+scans first. Use the left and right arrows to choose another recorded worktree. Ended runs are
+read-only. Any text shown in the timeline comes only from text Core retained under its configured
+privacy policy; the panel does not reopen a transcript.
 
 A scan refreshes the live run’s checkout snapshots. Automatic additions require an OS-verified agent or descendant directory inside the launch directory or an owner-configured root captured at launch. A non-Git launch can therefore gain a checkout link later when its process enters an authorized Git directory. Hook, ACP, and terminal-reported paths remain inert receipts. To accept one additional checkout, supply its exact path with `candidate` in `run.scan`; the path must be inside a currently configured owner root. The scan records that root’s identity, and removing the root or replacing its directory prevents later scans. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 

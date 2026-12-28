@@ -43,6 +43,72 @@ fn value_summary(value: &Value, max: usize) -> Option<String> {
     (!text.is_empty()).then(|| super::panels::plain(&text, max))
 }
 
+fn task_number(id: &str) -> Option<u64> {
+    id.strip_prefix('t')?.parse().ok()
+}
+
+fn ordered_task_entries(tasks: &serde_json::Map<String, Value>) -> Vec<(&str, &Value)> {
+    let mut entries = tasks
+        .iter()
+        .map(|(id, task)| (id.as_str(), task))
+        .collect::<Vec<_>>();
+    entries.sort_by(|(left, _), (right, _)| {
+        task_number(right)
+            .unwrap_or(0)
+            .cmp(&task_number(left).unwrap_or(0))
+            .then_with(|| right.cmp(left))
+    });
+    entries
+}
+
+fn unresolved_task(status: &str) -> bool {
+    !matches!(
+        status,
+        "done"
+            | "failed"
+            | "cancelled"
+            | "deadline"
+            | "undelivered"
+            | "dependency_failed"
+            | "child_finished_without_result"
+    )
+}
+
+fn visible_task_entries(
+    tasks: &serde_json::Map<String, Value>,
+) -> (Vec<(&str, &Value)>, usize, usize) {
+    const RECENT: usize = 8;
+    const MAX_VISIBLE: usize = 16;
+    let ordered = ordered_task_entries(tasks);
+    let mut visible = ordered.iter().take(RECENT).copied().collect::<Vec<_>>();
+    let mut unresolved_included = 0;
+    let older_unresolved = ordered
+        .iter()
+        .skip(RECENT)
+        .filter(|entry| unresolved_task(entry.1["status"].as_str().unwrap_or("")))
+        .count();
+    for entry in ordered.iter().skip(RECENT) {
+        if visible.len() == MAX_VISIBLE {
+            break;
+        }
+        if unresolved_task(entry.1["status"].as_str().unwrap_or("")) {
+            visible.push(*entry);
+            unresolved_included += 1;
+        }
+    }
+    visible.sort_by(|(left, _), (right, _)| {
+        task_number(right)
+            .unwrap_or(0)
+            .cmp(&task_number(left).unwrap_or(0))
+            .then_with(|| right.cmp(left))
+    });
+    (
+        visible,
+        unresolved_included,
+        older_unresolved.saturating_sub(unresolved_included),
+    )
+}
+
 pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -> Confirm {
     Confirm {
         title: "Prune retained run evidence?".into(),
@@ -317,7 +383,9 @@ impl App {
                         .panels
                         .run_evidence
                         .as_ref()
-                        .filter(|run| run.run_id == reply.ticket.run_id)
+                        .filter(|run| {
+                            run.run_id == reply.ticket.run_id && run.disposition == "live"
+                        })
                         .and_then(|run| {
                             run.approvals
                                 .iter()
@@ -444,6 +512,24 @@ impl App {
             self.panels.run_evidence = None;
             return;
         }
+        let selected_target = self
+            .panels
+            .run_evidence
+            .as_ref()
+            .filter(|previous| {
+                previous.run_id == run["run_id"].as_str().unwrap_or("")
+                    && previous.view == RunView::Tasks
+            })
+            .and_then(|previous| {
+                if let Some(task) = previous.tasks.get(self.panels.selected) {
+                    Some((false, task.id.clone()))
+                } else {
+                    previous
+                        .approvals
+                        .get(self.panels.selected.saturating_sub(previous.tasks.len()))
+                        .map(|approval| (true, approval.id.clone()))
+                }
+            });
         let timeline = &result["timeline"];
         let timeline_items = timeline["items"]
             .as_array()
@@ -479,6 +565,7 @@ impl App {
                         .is_some_and(|text| !text.trim().is_empty())
                 });
         let worktrees = run["worktrees"].as_array().map_or(0, Vec::len);
+        let worktrees_known = run["worktrees"].is_array();
         let first = run["worktrees"].as_array().and_then(|v| v.first());
         let path = first
             .and_then(|w| w["path"].as_str())
@@ -493,6 +580,31 @@ impl App {
             ..Changes::default()
         };
         let current_task = &result["agent"]["current_task"];
+        let tasks = run["tasks"].as_object();
+        let task_count = run["task_count"]
+            .as_u64()
+            .map(|count| count as usize)
+            .or_else(|| tasks.map(serde_json::Map::len));
+        let (visible_tasks, unresolved_tasks_included, unresolved_tasks_omitted) =
+            tasks.map(visible_task_entries).unwrap_or_default();
+        let tasks_truncated = tasks.is_some_and(|tasks| visible_tasks.len() < tasks.len());
+        let repo_count = run["repos"].as_array().map(Vec::len);
+        let home_path = run["home"]["path"]
+            .as_str()
+            .map(|path| super::panels::plain(path, 1024));
+        let mut known_files = Vec::new();
+        for worktree in run["worktrees"].as_array().into_iter().flatten().take(16) {
+            for file in worktree["files"].as_array().into_iter().flatten().take(8) {
+                let path = file.as_str().or_else(|| file["path"].as_str());
+                if let Some(path) = path
+                    && !path.is_empty()
+                    && !known_files.iter().any(|known| known == path)
+                    && known_files.len() < 6
+                {
+                    known_files.push(super::panels::plain(path, 64));
+                }
+            }
+        }
         let run_pane = run["pane"].as_str();
         let run_agent = run["agent"].as_str().unwrap_or("");
         let approvals = result["requests"]["items"]
@@ -500,7 +612,8 @@ impl App {
             .into_iter()
             .flatten()
             .filter(|request| {
-                request["status"] == "pending"
+                run["disposition"] == "live"
+                    && request["status"] == "pending"
                     && if let Some(pane) = run_pane {
                         request["return_pane"] == pane
                     } else {
@@ -526,11 +639,16 @@ impl App {
             pane: run_pane.map(str::to_owned),
             worktree: 0,
             worktrees,
+            worktrees_known,
             path,
+            home_path,
             link_kind: first
                 .and_then(|w| w["link_kind"].as_str())
-                .unwrap_or("unknown")
+                .unwrap_or("")
                 .to_owned(),
+            driver: run["driver"]
+                .as_str()
+                .map(|driver| super::panels::plain(driver, 40)),
             base: first
                 .and_then(|w| w["base"].as_str())
                 .unwrap_or("")
@@ -562,21 +680,20 @@ impl App {
                 .map(str::to_owned),
             exclusive_writer_verified: false,
             stale: run["disposition"] == "live",
-            run_state: run["state"].as_str().unwrap_or("unknown").to_owned(),
-            source: run["source"].as_str().unwrap_or("unknown").to_owned(),
-            disposition: run["disposition"].as_str().unwrap_or("unknown").to_owned(),
+            run_state: run["state"].as_str().unwrap_or("").to_owned(),
+            source: run["source"].as_str().unwrap_or("").to_owned(),
+            disposition: run["disposition"].as_str().unwrap_or("").to_owned(),
             pinned: run["pinned"] == true,
+            pinned_known: run.get("pinned").is_some(),
             parent_run_id: run["parent_run_id"].as_str().map(str::to_owned),
             root_run_id: run["root_run_id"]
                 .as_str()
                 .unwrap_or(run["run_id"].as_str().unwrap_or(""))
                 .to_owned(),
-            tasks: run["tasks"]
-                .as_object()
-                .map(|tasks| {
-                    tasks
+            tasks: tasks
+                .map(|_| {
+                    visible_tasks
                         .iter()
-                        .take(8)
                         .map(|(id, task)| RunTask {
                             id: super::panels::plain(id, 96),
                             status: super::panels::plain(
@@ -599,9 +716,13 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default(),
+            tasks_truncated,
+            unresolved_tasks_included,
+            unresolved_tasks_omitted,
             approvals,
-            approvals_error: result["requests"]["error"]["message"]
+            approvals_error: result["requests"]["message"]
                 .as_str()
+                .or_else(|| result["requests"]["error"]["message"].as_str())
                 .map(|message| super::panels::plain(message, 120)),
             subagents: run["subagents"]
                 .as_object()
@@ -628,8 +749,13 @@ impl App {
             reported_plan: value_summary(&run["plan"], 160),
             usage: value_summary(&run["usage"], 120),
             adapter_health: value_summary(&run["adapter_health"], 96),
-            turns: run["turns"].as_u64().unwrap_or(0),
-            tools: run["tools"].as_u64().unwrap_or(0),
+            turns: run["turns"].as_u64(),
+            tools: run["tools"].as_u64(),
+            task_count,
+            repo_count,
+            known_files,
+            state_since_ms: run["state_since_ms"].as_u64(),
+            stalled: run["stalled"].as_bool(),
             last_activity_ms: run["last_activity_ms"].as_u64(),
             ended_ms: run["ended_ms"].as_u64(),
             attention: current_task["needs_attention"]["kind"]
@@ -639,8 +765,20 @@ impl App {
             git_error: None,
             git_loaded: false,
         });
-        self.panels.selected = 0;
-        self.panels.first = 0;
+        self.panels.selected = selected_target
+            .and_then(|(approval, id)| {
+                let run = self.panels.run_evidence.as_ref()?;
+                if approval {
+                    run.approvals
+                        .iter()
+                        .position(|approval| approval.id == id)
+                        .map(|index| run.tasks.len() + index)
+                } else {
+                    run.tasks.iter().position(|task| task.id == id)
+                }
+            })
+            .unwrap_or(0);
+        self.panels.first = self.panels.first.min(self.panels.selected);
         self.panels.diff_first = 0;
     }
 
@@ -770,10 +908,7 @@ impl App {
         {
             run.worktree = worktree;
             run.path = path;
-            run.link_kind = changes["link_kind"]
-                .as_str()
-                .unwrap_or("unknown")
-                .to_owned();
+            run.link_kind = changes["link_kind"].as_str().unwrap_or("").to_owned();
             run.base = changes["base"].as_str().unwrap_or("").to_owned();
             run.head = changes["head"].as_str().unwrap_or("").to_owned();
             run.initial = changes["initial"].as_str().unwrap_or("").to_owned();
