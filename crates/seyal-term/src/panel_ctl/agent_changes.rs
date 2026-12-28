@@ -239,10 +239,14 @@ impl App {
     ) -> bool {
         let is_update = operation == RunIoOperation::Update;
         if is_update && self.panels.run_update_inflight {
-            self.panels.run_update_pending = true;
+            self.panels.run_update_pending = Some(run_id.to_owned());
             return true;
         }
         if self.panels.run_io_tickets.len() >= 4 {
+            if is_update {
+                self.panels.run_update_pending = Some(run_id.to_owned());
+                return true;
+            }
             return false;
         }
         self.panels.run_io_next_ticket = self.panels.run_io_next_ticket.wrapping_add(1);
@@ -307,6 +311,7 @@ impl App {
                     .as_ref()
                     .is_none_or(|run| run.path != reply.ticket.checkout))
         {
+            self.start_pending_run_update();
             return;
         }
         match reply.ticket.operation {
@@ -466,14 +471,24 @@ impl App {
                 }
             }
         }
-        if is_update
-            && std::mem::take(&mut self.panels.run_update_pending)
-            && let Some(run) = self.panels.run_evidence.as_ref()
+        self.start_pending_run_update();
+        self.force_dirty = true;
+    }
+
+    fn start_pending_run_update(&mut self) {
+        if self.panels.run_update_inflight {
+            return;
+        }
+        if let Some(pending_run_id) = self.panels.run_update_pending.take()
+            && let Some(run) = self
+                .panels
+                .run_evidence
+                .as_ref()
+                .filter(|run| run.disposition == "live" && run.run_id == pending_run_id)
         {
             let (run_id, path) = (run.run_id.clone(), run.path.clone());
             let _ = self.start_run_io(&run_id, &path, None, RunIoOperation::Update);
         }
-        self.force_dirty = true;
     }
 
     fn refresh_live_run_finished(&mut self, result: Value) {

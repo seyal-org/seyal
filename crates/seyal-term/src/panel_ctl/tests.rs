@@ -970,6 +970,48 @@ fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
 }
 
 #[test]
+fn run_update_refreshes_now_and_tasks_without_changing_view() {
+    let mut app = sidebar_app();
+    app.panels.run_view_generation = 4;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-live".into(),
+        agent: "worker".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Tasks,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 8,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-live".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 4,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.panels.run_update_inflight = true;
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{
+            "run_id":"run-live","agent":"worker","disposition":"live",
+            "state":"working","source":"observed","turns":1,"tools":2,
+            "task_count":1,"tasks":{"t9":{"status":"running","delivery":"pending","source":"hook"}}
+        },"agent":null}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.view, crate::app::panels::RunView::Tasks);
+    assert_eq!(run.run_state, "working");
+    assert_eq!(run.turns, Some(1));
+    assert_eq!(run.tasks.len(), 1);
+    assert_eq!(run.tasks[0].id, "t9");
+    assert_eq!(run.tasks[0].status, "running");
+}
+
+#[test]
 fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 9;

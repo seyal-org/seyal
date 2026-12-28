@@ -12,6 +12,8 @@ fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
                     ..Cell::default()
                 })
                 .collect();
+            let mut cells = cells;
+            cells.resize(36, Cell::default());
             cells
         })
         .collect();
@@ -66,6 +68,10 @@ fn idle_tail_rejects_hidden_scrolled_or_draft_rows() {
 
     let hidden = screen(&["›"], None, 0);
     assert_eq!(loaded.detect_live("generic", &hidden).state, "unknown");
+    let edge = screen(&["›"], Some((36, 0)), 0);
+    assert_eq!(loaded.detect_live("generic", &edge).state, "idle");
+    let outside = screen(&["›"], Some((37, 0)), 0);
+    assert_eq!(loaded.detect_live("generic", &outside).state, "unknown");
     let working = screen(&["output", "esc to interrupt"], None, 0);
     assert_eq!(loaded.detect_live("generic", &working).state, "working");
     let blocked = screen(&["output", "Press enter to confirm"], None, 0);

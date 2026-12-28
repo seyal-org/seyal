@@ -273,7 +273,13 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn show_file(r: &Arc<Runtime>, agent: &str, kind: &str, file: &Path, wrap: bool) {
-    let script = if wrap {
+    let script = if kind == "codex"
+        && file
+            .file_name()
+            .is_some_and(|name| name == "codex-first.txt")
+    {
+        format!("cat '{}'; printf '\\033[19;2H'; sleep 60", file.display())
+    } else if wrap {
         // a launcher in front: banner lines and a gutter on every line, as a container or VM
         // wrapper would draw them
         format!(
