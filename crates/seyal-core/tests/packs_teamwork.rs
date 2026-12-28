@@ -149,7 +149,7 @@ fn with_the_pack_off_its_actions_refuse_and_the_data_stays() {
         ("agent.mail_read", json!({})),
         ("dispatch.status", json!({})),
         ("fan.status", json!({})),
-        ("thread.list", json!({})),
+        ("thread.get", json!({"agent":"solo"})),
     ] {
         let e = r.call(m, p).unwrap_err();
         assert_eq!(e.code, "disabled", "{m}: {}", e.message);
