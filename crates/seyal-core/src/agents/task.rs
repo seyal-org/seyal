@@ -38,6 +38,7 @@ fn task_request_scope(from: &str, session: &str) -> String {
 /// Statuses after which a task never changes again.
 pub(crate) const TERMINAL: &[&str] = &[
     "done",
+    "failed",
     "undelivered",
     "orphaned",
     "cancelled",
@@ -164,6 +165,41 @@ pub(super) fn bounded(text: &str) -> String {
 }
 
 impl Runtime {
+    fn is_outside_run_folders(&self, from: &str, requested: &str) -> bool {
+        let Ok(target) = std::path::Path::new(requested).canonicalize() else {
+            return true;
+        };
+        let run_id = self.agents.locked().get(from).map(|a| a.run.id.clone());
+        let mut roots = run_id.map(|id| self.run_folders(&id)).unwrap_or_default();
+        if roots.is_empty()
+            && let Ok(session) = self.x_session(from)
+            && let Ok(agent) = self.get(&session)
+            && let Some(cwd) = agent.snapshot().screen.cwd.clone()
+        {
+            roots.push(cwd);
+        }
+        if roots.is_empty() {
+            let source_session = crate::pane_spawn::origin_session().or_else(|| {
+                let focused = {
+                    let model = self.model.locked();
+                    model.workspaces.get(model.active_workspace)
+                        .and_then(|w| w.tabs.get(w.active_tab))
+                        .and_then(|tab| tab.focus.clone())
+                };
+                focused.and_then(|pane| self.pane_session(&pane))
+            });
+            if let Some(session) = source_session
+                && let Ok(agent) = self.get(&session)
+                && let Some(cwd) = agent.snapshot().screen.cwd.clone()
+            {
+                roots.push(cwd);
+            }
+        }
+        roots.into_iter().all(|root| {
+            std::path::Path::new(&root).canonicalize().is_ok_and(|root| !target.starts_with(root))
+        })
+    }
+
     pub(crate) fn task_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.guide" => self.agent_guide(p),
@@ -187,9 +223,15 @@ impl Runtime {
     /// and `agent.delegate` build a task request and call it with their own shape (their reply,
     /// limits and result handling stay what they were).
     pub(super) fn start_task(self: &Arc<Self>, p: &Value, shape: Shape) -> CallResult {
-        let request_id = p["request_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let request_id = p["request_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if request_id.is_some_and(|s| s.len() > 128 || s.chars().any(char::is_control)) {
-            return Err(err("invalid_params", "request_id must be at most 128 characters and contain no control characters"));
+            return Err(err(
+                "invalid_params",
+                "request_id must be at most 128 characters and contain no control characters",
+            ));
         }
         let task_text = match (shape, p["task"].as_str()) {
             (Shape::Delegate, None) => String::new(),
@@ -218,28 +260,21 @@ impl Runtime {
                 ));
             }
         };
-        // Headless children need a driver this build does not have for any kind.
-        let driver = p["new"]["driver"].as_str().unwrap_or("pty");
-        let mut driver_note = None;
-        match driver {
-            "pty" => {}
-            "auto" => {
-                driver_note =
-                    Some("auto used pty: no kind has a headless driver in this build".to_string())
-            }
-            "acp" => {
-                return Err(err(
-                    "unsupported_driver",
-                    "headless (acp) children are not available for any kind in this build; omit driver (the agent's own pane) or use auto",
-                ));
-            }
-            o => {
-                return Err(err(
-                    "invalid_params",
-                    format!("driver {o}: use pty, acp or auto"),
-                ));
-            }
+        if !p["driver"].is_null()
+            && (!p["new"].is_object()
+                || (!p["new"]["driver"].is_null() && p["driver"] != p["new"]["driver"]))
+        {
+            return Err(err(
+                "invalid_params",
+                "choose one driver for the new worker",
+            ));
         }
+        let requested = if p["driver"].is_null() {
+            &p["new"]["driver"]
+        } else {
+            &p["driver"]
+        };
+        let (driver, driver_note) = self.choose_driver(&p["new"], requested)?;
         let verify = match &p["verify"] {
             Value::Null => None,
             v => {
@@ -278,10 +313,15 @@ impl Runtime {
             .unwrap_or_default();
         let mut after = after;
         for result in &results {
-            if !after.contains(result) { after.push(result.clone()); }
+            if !after.contains(result) {
+                after.push(result.clone());
+            }
         }
         if after.len() > MAX_AWAIT_TASKS {
-            return Err(err("invalid_params", format!("after plus context.results takes at most {MAX_AWAIT_TASKS} tasks")));
+            return Err(err(
+                "invalid_params",
+                format!("after plus context.results takes at most {MAX_AWAIT_TASKS} tasks"),
+            ));
         }
         for t in after.iter().chain(&results) {
             if !self.x_team(|i| i.tasks.contains_key(t)) {
@@ -344,24 +384,72 @@ impl Runtime {
                 format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
             ));
         }
-        let request = (shape == Shape::Task).then(|| {
-            request_id.map(|request_id| {
-                let scope = task_request_scope(&from, &from_session);
-                let fingerprint = task_request_fingerprint(p);
-                (request_id, scope, fingerprint)
+        let request = (shape == Shape::Task)
+            .then(|| {
+                request_id.map(|request_id| {
+                    let scope = task_request_scope(&from, &from_session);
+                    let fingerprint = task_request_fingerprint(p);
+                    (request_id, scope, fingerprint)
+                })
             })
-        }).flatten();
+            .flatten();
         if let Some((request_id, scope, fingerprint)) = &request {
-            let prior = self.x_team(|i| i.tasks.iter().find_map(|(id, t)| {
-                t.ext.as_ref().filter(|e| e.request_id.as_deref() == Some(*request_id) && e.request_scope.as_deref() == Some(scope.as_str()))
-                    .map(|e| (id.clone(), e.request_fingerprint.clone()))
-            }));
+            let prior = self.x_team(|i| {
+                i.tasks.iter().find_map(|(id, t)| {
+                    t.ext
+                        .as_ref()
+                        .filter(|e| {
+                            e.request_id.as_deref() == Some(*request_id)
+                                && e.request_scope.as_deref() == Some(scope.as_str())
+                        })
+                        .map(|e| (id.clone(), e.request_fingerprint.clone()))
+                })
+            });
             if let Some((id, prior_fingerprint)) = prior {
                 if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
-                    return Err(err("request_conflict", format!("request_id {request_id} was already used for different arguments")));
+                    return Err(err(
+                        "request_conflict",
+                        format!("request_id {request_id} was already used for different arguments"),
+                    ));
                 }
                 return Ok(json!({"task": id, "status": "existing", "replayed": true,
                     "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+            }
+        }
+        let mut cross_confirmed = false;
+        let agent_requested = self.caller_agent().is_some();
+        let canonical_target = p["new"]["cwd"].as_str().and_then(|cwd| {
+            std::path::Path::new(cwd).canonicalize().ok().map(|path| path.display().to_string())
+        });
+        if let Some(target_cwd) = p["new"]["cwd"].as_str()
+            && self.is_outside_run_folders(&from, target_cwd)
+        {
+            let enabled = self.settings.locked().get("agents.cross_workspace")
+                .and_then(|value| value.as_bool()).unwrap_or(true);
+            if !enabled {
+                return Err(err("cross_workspace_disabled", "agents.cross_workspace is off; this hand-off did not start an agent or send content"));
+            }
+            if agent_requested {
+                let mut approval_params = p.clone();
+                if let Some(canonical) = &canonical_target {
+                    approval_params["new"]["cwd"] = json!(canonical);
+                }
+                match self.pane_spawn_approval_id("agent.task", &approval_params)? {
+                    crate::approvals::SpawnApproval::Spent(_) => cross_confirmed = true,
+                    crate::approvals::SpawnApproval::Pending(request) => {
+                        let kind = p["new"]["kind"].as_str().unwrap_or("profiled agent");
+                        let selected = p["context"]["files"].as_array().map_or_else(
+                            || usize::from(p["context"]["files"].as_str().is_some_and(|s| !s.is_empty())),
+                            |files| files.len(),
+                        ) + usize::from(p["context"]["notes"].as_str().is_some_and(|s| !s.is_empty()))
+                            + usize::from(!p["context"]["git"].is_null())
+                            + usize::from(p["context"]["recap"] == true);
+                        return Err(err("approval_required", format!(
+                            "cross-folder hand-off needs the person's confirmation (request {request}): folder {}, kind {kind}, task text and {selected} explicitly selected content item(s); retry the exact request after approval",
+                            canonical_target.as_deref().unwrap_or(target_cwd)
+                        )));
+                    }
+                }
             }
         }
         // The usage ledger's budget, before anything is taken or started.
@@ -380,7 +468,9 @@ impl Runtime {
             creates,
             depth,
             p,
-            request.as_ref().map(|(id, scope, fingerprint)| (*id, scope.as_str(), fingerprint.as_str())),
+            request
+                .as_ref()
+                .map(|(id, scope, fingerprint)| (*id, scope.as_str(), fingerprint.as_str())),
         ) {
             Ok(r) => r,
             Err(e) => {
@@ -391,7 +481,9 @@ impl Runtime {
             }
         };
         if replay {
-            if let Some(yes) = &budget.spent { self.pane_spawn_refund(yes); }
+            if let Some(yes) = &budget.spent {
+                self.pane_spawn_refund(yes);
+            }
             return Ok(json!({"task": id, "status": "existing", "replayed": true,
                 "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
         }
@@ -402,7 +494,7 @@ impl Runtime {
             let packs_more = shape != Shape::Delegate && ctx["recap"] == true
                 || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
                 || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-            if packs_more && !crate::access::current().allows_action("context.pack") {
+            if packs_more && !cross_confirmed && !crate::access::current().allows_action("context.pack") {
                 return Err(err("denied", shape.no_pack_message()));
             }
             let git_dir = match &ctx["git"] {
@@ -471,8 +563,9 @@ impl Runtime {
                 }
                 (None, None, true) => {
                     let mut sp = p["new"].clone();
-                    if let Some(o) = sp.as_object_mut() {
-                        o.remove("driver");
+                    sp["driver"] = json!(driver.label());
+                    if let Some(canonical) = &canonical_target {
+                        sp["cwd"] = json!(canonical);
                     }
                     if !person_or_client {
                         sp["parent"] = json!(from);
@@ -487,8 +580,8 @@ impl Runtime {
                     started.set(true);
                     crate::pane_spawn::mark_started();
                     placement = json!({"pane": r["pane"], "tab": r["tab"], "placement": p["new"]["placement"]});
-                    if cwd.is_none() {
-                        cwd = r["worktree"]["path"].as_str().map(String::from);
+                    if let Some(path) = r["worktree"]["path"].as_str() {
+                        cwd = Some(path.to_owned());
                     }
                     (
                         req_str(&r, "agent")?.to_string(),
@@ -503,22 +596,52 @@ impl Runtime {
                     ));
                 }
             };
-            let run_id = self.agents.locked().get(&to)
+            let structured = self.is_acp(&to);
+            let driver = if structured { "acp" } else { "pty" };
+            let reply = if structured { "turn" } else { reply };
+            if structured
+                && let Some(path) = self.agent_places(&to, &to_session)["home"]["path"].as_str()
+            {
+                cwd = Some(path.to_owned());
+            }
+            let run_id = self
+                .agents
+                .locked()
+                .get(&to)
                 .filter(|agent| agent.session == to_session)
                 .map(|agent| agent.run.id.clone());
             if run_id.is_none() {
-                return Err(err("agent_replaced", format!("task {id} target {to} no longer matches session {to_session}; no prompt was sent")));
+                return Err(err(
+                    "agent_replaced",
+                    format!(
+                        "task {id} target {to} no longer matches session {to_session}; no prompt was sent"
+                    ),
+                ));
             }
-            self.x_team(|i| if let Some(t) = i.tasks.get_mut(&id) {
-                t.child = to.clone();
-                t.child_session = to_session.clone();
-                if let Some(e) = t.ext.as_mut() { e.run_id = run_id.clone(); }
+            self.x_team(|i| {
+                if let Some(t) = i.tasks.get_mut(&id) {
+                    t.child = to.clone();
+                    t.child_session = to_session.clone();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.run_id = run_id.clone();
+                    }
+                }
             });
             if let Err(why) = self.persist_task_checked(&id) {
                 if created {
-                    return Err(err("partial_effect", format!("task {id}: child {to} started in session {to_session}, but its correlation record could not be synced ({why}); inspect this child before continuing")));
+                    return Err(err(
+                        "partial_effect",
+                        format!(
+                            "task {id}: child {to} started in session {to_session}, but its correlation record could not be synced ({why}); inspect this child before continuing"
+                        ),
+                    ));
                 }
-                return Err(err("persistence_unavailable", format!("task {id} was not delivered because its run correlation could not be synced: {why}")));
+                return Err(err(
+                    "persistence_unavailable",
+                    format!(
+                        "task {id} was not delivered because its run correlation could not be synced: {why}"
+                    ),
+                ));
             }
             if let Some(c) = &unrecorded {
                 self.register_pane_agent(&c.pane, &c.session);
@@ -672,7 +795,7 @@ impl Runtime {
             Ok(
                 json!({"_pack": {"included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"]},
                 "task": id, "to": to, "run": to, "from": from, "created": created, "depth": depth,
-            "driver": "pty", "driver_note": driver_note,
+            "driver": driver, "driver_note": driver_note,
             "status": if waiting { "waiting" } else { "queued" }, "delivery": if waiting { "waiting" } else { "queued" },
             "placement": placement, "thread": thread_task, "after": after,
             "run_id": run_id, "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
@@ -691,7 +814,9 @@ impl Runtime {
         });
         if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
-            self.x_team(|i| { i.tasks.remove(&id); });
+            self.x_team(|i| {
+                i.tasks.remove(&id);
+            });
             if let Some(yes) = &budget.spent
                 && !started.get()
                 && !crate::pane_spawn::started()
@@ -706,9 +831,11 @@ impl Runtime {
                 self.pane_spawn_refund(&yes);
             }
         } else if res.is_err() {
-            self.x_team(|i| if let Some(t) = i.tasks.get_mut(&id) {
-                t.status = "uncertain".into();
-                t.delivery = "uncertain".into();
+            self.x_team(|i| {
+                if let Some(t) = i.tasks.get_mut(&id) {
+                    t.status = "uncertain".into();
+                    t.delivery = "uncertain".into();
+                }
             });
             self.persist_task(&id);
         }
@@ -749,15 +876,27 @@ impl Runtime {
         });
         if changed {
             self.persist_task(id);
-            self.emit("agent.task_suspended", json!({"task": id, "reason": "teamwork_off"}));
+            self.emit(
+                "agent.task_suspended",
+                json!({"task": id, "reason": "teamwork_off"}),
+            );
         }
     }
 
     pub(crate) fn suspend_teamwork_tasks(&self) {
-        let ids = self.x_team(|i| i.tasks.iter()
-            .filter(|(_, t)| !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed"))
-            .map(|(id, _)| id.clone()).collect::<Vec<_>>());
-        for id in ids { self.suspend_task(&id); }
+        let ids = self.x_team(|i| {
+            i.tasks
+                .iter()
+                .filter(|(_, t)| {
+                    !is_terminal(&t.status)
+                        && !matches!(t.status.as_str(), "closed" | "parent_closed")
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        });
+        for id in ids {
+            self.suspend_task(&id);
+        }
     }
 
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
@@ -786,16 +925,11 @@ impl Runtime {
         }) else {
             return true;
         };
-        // The agent was closed (or its sender): finished if it had reported, else orphaned.
+        // A result can precede the terminal response. Losing its writer is not settlement.
         if matches!(status.as_str(), "closed" | "parent_closed") {
             self.x_team(|i| {
                 if let Some(t) = i.tasks.get_mut(id) {
-                    if result.is_some() {
-                        t.status = "done".into();
-                        t.ext.get_or_insert_with(Default::default).source = "result".into();
-                    } else {
-                        t.status = "orphaned".into();
-                    }
+                    t.status = "orphaned".into();
                 }
             });
             self.persist_task(id);
@@ -933,8 +1067,6 @@ impl Runtime {
             Err(_) => {
                 if status == "cancel_requested" {
                     self.set_cancel(id, self.get(&child_session).is_ok_and(|s| s.has_exited()));
-                } else if result.is_some() {
-                    self.complete(id, "done", "result");
                 } else {
                     self.set_status(id, "orphaned", Some("the agent is gone"));
                 }
@@ -955,15 +1087,17 @@ impl Runtime {
                 c.get("submission")
                     .is_some_and(|s| *s == view["submission"])
             });
-            if same_submission && super::ops::cancel_finished(&view) {
+            if same_submission
+                && super::ops::cancel_finished(&view)
+                && (view["driver"] != "acp" || view["stop_reason"] == "cancelled")
+            {
                 self.set_cancel(id, true);
             } else if now.saturating_sub(since) > CANCEL_CONFIRM_MS {
                 self.set_cancel(id, false);
             }
             return false;
         }
-        if result.is_some() {
-            self.complete(id, "done", "result");
+        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
             return false;
         }
         if super::ended(&view) {
@@ -999,7 +1133,7 @@ impl Runtime {
         false
     }
 
-    fn set_status(&self, id: &str, status: &str, why: Option<&str>) {
+    pub(super) fn set_status(&self, id: &str, status: &str, why: Option<&str>) {
         self.x_team(|i| {
             if let Some(t) = i.tasks.get_mut(id)
                 && !is_terminal(&t.status)
@@ -1036,14 +1170,25 @@ impl Runtime {
     /// The child finished the task: verify it, then record the final status. The status stays
     /// non-terminal until the verification has run, so an await never sees `done` early; a cancel
     /// that arrives meanwhile wins.
-    fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self.x_team(|i| {
-            i.tasks.get_mut(id).map(|t| {
-                let e = t.ext.get_or_insert_with(Default::default);
-                e.source = source.into();
-                (e.verify.clone(), e.cwd.clone(), e.verify_grant.clone(), e.verify_caller.clone(), e.run_id.clone(), e.submission, t.child.clone(), t.child_session.clone())
+    pub(super) fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
+        let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self
+            .x_team(|i| {
+                i.tasks.get_mut(id).map(|t| {
+                    let e = t.ext.get_or_insert_with(Default::default);
+                    e.source = source.into();
+                    (
+                        e.verify.clone(),
+                        e.cwd.clone(),
+                        e.verify_grant.clone(),
+                        e.verify_caller.clone(),
+                        e.run_id.clone(),
+                        e.submission,
+                        t.child.clone(),
+                        t.child_session.clone(),
+                    )
+                })
             })
-        }) else {
+        else {
             return;
         };
         let verified = verify.map(|(cmd, secs)| {
@@ -1265,6 +1410,8 @@ impl Runtime {
             t;
         let shown = self.shown_status(id).unwrap_or_else(|| status.clone());
         let live = !child_session.is_empty();
+        let provisional = result.is_some() && shown != "done";
+        let result = result.filter(|_| !provisional);
         let now = if (is_terminal(&status) && status != "done") || !live {
             None
         } else {
@@ -1291,8 +1438,9 @@ impl Runtime {
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
-            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at,
+            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result" | "acp"), "untrusted": true, "at_ms": at,
                 "task": id, "submission": ext.submission.map(|g| json!({"run_id": ext.run_id, "session": child_session, "generation": g}))})),
+            "result_pending_settlement":provisional,
             "ignored_reports": ext.ignored_reports,
             "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
                 "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),

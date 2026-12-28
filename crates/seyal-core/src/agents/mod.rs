@@ -31,6 +31,7 @@ pub(crate) mod approval;
 pub mod attrib;
 pub mod discover;
 pub mod dispatch;
+mod drivers;
 mod handover;
 pub mod identify;
 pub mod integ;
@@ -56,8 +57,8 @@ mod task_limits;
 mod task_ready;
 mod task_shape;
 mod task_store;
-mod task_verify;
 mod task_table;
+mod task_verify;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod transcript;
@@ -74,6 +75,7 @@ pub(crate) const NAMES: &[&str] = &[
     "run.scan",
     "run.export",
     "run.pin",
+    "run.resume",
     "run.prune",
     // wrapped existing actions (guards, report-file polling, env injection)
     "agent.start",
@@ -393,6 +395,9 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
+        if view["driver"] == "acp" {
+            return Ok(view);
+        }
         view["approval_pending"] = json!(
             self.agents
                 .locked()
@@ -482,6 +487,13 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
+        if self.is_acp(name) {
+            let sid = self.x_session(name)?;
+            self.check_agent_session(name, &sid, expected)?;
+            return self
+                .structured_view(name, Some(&sid), true)
+                .map(|v| (v, sid));
+        }
         self.x_state_with_evidence(name, expected)
             .map(|(view, session, _)| (view, session))
     }
@@ -694,6 +706,11 @@ impl Runtime {
         holder: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
+        if self.is_acp(name) {
+            let (view, sid) = self.x_state_in_session(name, expected)?;
+            self.x_check_holder(name, &sid, holder)?;
+            return Ok((view, sid));
+        }
         self.x_guard_with_evidence(name, holder, expected)
             .map(|(view, session, _)| (view, session))
     }
@@ -762,6 +779,10 @@ impl Runtime {
     }
 
     pub(crate) fn ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        if m == "run.resume" {
+            self.require_run_owner()?;
+            return self.resume_acp(&json!({"run_id":p["run_id"],"agent":p["agent"]}));
+        }
         if m.starts_with("run.") {
             return self.run_call(m, &p);
         }
@@ -813,7 +834,13 @@ impl Runtime {
                         .iter()
                         .filter_map(|n| self.x_view(n).ok())
                         .map(|mut v| {
-                            v.as_object_mut().map(|o| o.remove("text"));
+                            if let Some(o) = v.as_object_mut() {
+                                o.remove("text");
+                                if o.get("driver").and_then(Value::as_str) == Some("acp") {
+                                    o.remove("events");
+                                    o.remove("reply");
+                                }
+                            }
                             v
                         })
                         .collect::<Vec<_>>()
@@ -830,6 +857,9 @@ impl Runtime {
             }
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
+                if let Some(name) = p["agent"].as_str().filter(|a| self.is_acp(a)) {
+                    return self.structured_cancel(name, &p, None, None);
+                }
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
                 return self.agent_call(m, p);
             }
@@ -869,9 +899,16 @@ impl Runtime {
     }
 
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
+        let (driver, decision) = self.choose_driver(&p, &p["driver"])?;
         self.start_defaults(&mut p)?;
+        if driver == drivers::Driver::Acp {
+            return self.launch_structured(p);
+        }
         let made = p["worktree_created"].clone();
-        let started = self.ext_start_made(p);
+        let mut started = self.ext_start_made(p);
+        if let (Ok(reply), Some(note)) = (&mut started, decision) {
+            reply["driver_note"] = json!(note);
+        }
         // A worktree made for a start that then failed goes again (it is new and clean; its
         // branch stays), so the same request can be retried as it is.
         if started.is_err()
@@ -1078,6 +1115,9 @@ impl Runtime {
         self.poll_reports();
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
+        if self.is_acp(&name) {
+            return self.structured_prompt(p, &sid, grant);
+        }
         let turn_before = self.x_inner(|inner| {
             inner
                 .per

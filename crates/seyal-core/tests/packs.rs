@@ -295,7 +295,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "agent.task",
         "task, context?",
-        "task, request_id?, context?",
+        "task, request_id?, driver?:pty|acp|auto, context?",
     ),
     // #147: recovery can bind the restore to the pane's expected missing session.
     (
@@ -326,6 +326,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "layout.scheme.set",
         "scheme}",
         "scheme:alternating|spiral|longest_side|aspect_sensitive}",
+    ),
+    (
+        "agent.start",
+        "argv?, placement?:tab|split|auto",
+        "argv?, driver?:pty|acp|auto, placement?:tab|split|auto",
     ),
     (
         "agent.start",

@@ -13,6 +13,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -25,6 +26,12 @@ pub(crate) const SCHEMA_VERSION: &str = "1.39.1";
 const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 const MESSAGE_QUEUE: usize = 64;
 const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(not(test))]
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
+const MAX_TURN_MESSAGES: usize = 16_384;
+const MAX_TURN_BYTES: usize = 64 * 1024 * 1024;
 
 /// ACP command from a validated profile. Arguments are literal argv entries, never shell text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +155,6 @@ pub(crate) struct PermissionDecision {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PermissionError {
-    Expired,
     RunEnded,
     CoreUnavailable,
 }
@@ -209,14 +215,17 @@ enum Incoming {
 }
 struct Transport {
     writer: Arc<Mutex<ChildStdin>>,
+    writer_busy: Arc<AtomicBool>,
     rx: Mutex<Receiver<Incoming>>,
-    child: Mutex<Child>,
+    child: Arc<Mutex<Child>>,
     next_id: Mutex<u64>,
     operation: Mutex<()>,
 }
 #[derive(Clone)]
 pub(crate) struct CancelHandle {
     writer: Arc<Mutex<ChildStdin>>,
+    writer_busy: Arc<AtomicBool>,
+    child: Arc<Mutex<Child>>,
 }
 pub(crate) struct Driver {
     transport: Arc<Transport>,
@@ -265,7 +274,8 @@ impl Driver {
             transport: Arc::new(Transport {
                 writer: Arc::new(Mutex::new(stdin)),
                 rx: Mutex::new(rx),
-                child: Mutex::new(child),
+                writer_busy: Arc::new(AtomicBool::new(false)),
+                child: Arc::new(Mutex::new(child)),
                 next_id: Mutex::new(1),
                 operation: Mutex::new(()),
             }),
@@ -277,6 +287,8 @@ impl Driver {
     pub(crate) fn cancel_handle(&self) -> CancelHandle {
         CancelHandle {
             writer: self.transport.writer.clone(),
+            writer_busy: self.transport.writer_busy.clone(),
+            child: self.transport.child.clone(),
         }
     }
     pub(crate) fn process_id(&self) -> u32 {
@@ -353,6 +365,7 @@ impl Driver {
         serde_json::to_value(&self.meta).unwrap_or_else(|_| json!({}))
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt<F>(
         &self,
         binding: &Binding,
@@ -390,11 +403,26 @@ impl Driver {
             json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
         )?;
         on_admitted();
+        let mut turn_messages = 0usize;
+        let mut turn_bytes = 0usize;
         loop {
             let message = self.receive()?;
+            turn_messages = turn_messages.saturating_add(1);
+            turn_bytes = turn_bytes
+                .saturating_add(serde_json::to_vec(&message).map_or(MAX_MESSAGE, |v| v.len()));
+            if turn_messages > MAX_TURN_MESSAGES || turn_bytes > MAX_TURN_BYTES {
+                return Err(Error::Protocol(
+                    "ACP prompt exceeded its bounded response stream".into(),
+                ));
+            }
             if message.get("id") == Some(&json!(id))
                 && (message.get("result").is_some() || message.get("error").is_some())
             {
+                if message.get("result").is_some() == message.get("error").is_some() {
+                    return Err(Error::Protocol(
+                        "response must contain exactly one of result or error".into(),
+                    ));
+                }
                 if let Some(e) = message.get("error") {
                     return Err(Error::Protocol(format!(
                         "session/prompt failed: {}",
@@ -552,6 +580,7 @@ impl Driver {
         self.call("session/resume", json!({"sessionId":session,"cwd":cwd}))
             .map(|_| ())
     }
+    #[cfg(test)]
     pub(crate) fn load(&self, session: &str, cwd: &str) -> Result<(), Error> {
         let caps = self
             .capabilities
@@ -616,12 +645,23 @@ impl Driver {
                 return Ok(message["result"].clone());
             }
             if let Some(m) = message["method"].as_str() {
+                if m == "session/update" && message.get("id").is_some() {
+                    return Err(Error::Protocol(
+                        "session/update must be a notification".into(),
+                    ));
+                }
                 if m == "session/request_permission" {
                     let id = message["id"].clone();
                     self.write(&json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"cancelled"}}}))?;
                 } else if message.get("id").is_some() {
                     self.write(&json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Method not found"}}))?;
                 }
+            } else if message.get("id").is_some() {
+                return Err(Error::Protocol(
+                    "unsolicited or stale response during ACP call".into(),
+                ));
+            } else {
+                return Err(Error::Protocol("invalid ACP JSON-RPC envelope".into()));
             }
         }
     }
@@ -653,7 +693,12 @@ impl Driver {
         }
     }
     fn write(&self, v: &Value) -> Result<(), Error> {
-        write_message(&self.transport.writer, v)
+        write_message(
+            &self.transport.writer,
+            &self.transport.writer_busy,
+            &self.transport.child,
+            v,
+        )
     }
 }
 
@@ -666,21 +711,79 @@ impl CancelHandle {
         }
         write_message(
             &self.writer,
+            &self.writer_busy,
+            &self.child,
             &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}),
         )
     }
 }
 
-fn write_message(writer: &Arc<Mutex<ChildStdin>>, v: &Value) -> Result<(), Error> {
+fn write_message(
+    writer: &Arc<Mutex<ChildStdin>>,
+    busy: &Arc<AtomicBool>,
+    child: &Arc<Mutex<Child>>,
+    v: &Value,
+) -> Result<(), Error> {
     let mut bytes = serde_json::to_vec(v).map_err(|e| Error::Protocol(e.to_string()))?;
     if bytes.len() > MAX_MESSAGE {
         return Err(Error::Protocol("outgoing ACP message exceeds 8 MiB".into()));
     }
     bytes.push(b'\n');
-    let mut w = writer.lock().unwrap_or_else(|p| p.into_inner());
-    w.write_all(&bytes)
-        .and_then(|_| w.flush())
-        .map_err(|e| Error::Io(e.to_string()))
+    if busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        let _ = terminate_child(child);
+        return Err(Error::TimedOut);
+    }
+    let busy_worker = busy.clone();
+    let writer = writer.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let spawned = thread::Builder::new()
+        .name("seyal-acp-writer".into())
+        .spawn(move || {
+            struct BusyReset(Arc<AtomicBool>);
+            impl Drop for BusyReset {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
+            let _reset = BusyReset(busy_worker);
+            let result = {
+                let mut writer = writer.lock().unwrap_or_else(|p| p.into_inner());
+                writer
+                    .write_all(&bytes)
+                    .and_then(|_| writer.flush())
+                    .map_err(|error| error.to_string())
+            };
+            let _ = tx.send(result);
+        });
+    if let Err(error) = spawned {
+        busy.store(false, Ordering::Release);
+        return Err(Error::Io(error.to_string()));
+    }
+    match rx.recv_timeout(WRITE_TIMEOUT) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(Error::Io(error)),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _ = terminate_child(child);
+            Err(Error::TimedOut)
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Exited),
+    }
+}
+
+fn terminate_child(child: &Arc<Mutex<Child>>) -> Result<(), Error> {
+    let mut child = child.lock().unwrap_or_else(|p| p.into_inner());
+    if child
+        .try_wait()
+        .map_err(|e| Error::Io(e.to_string()))?
+        .is_none()
+    {
+        child.kill().map_err(|e| Error::Io(e.to_string()))?;
+        child.wait().map_err(|e| Error::Io(e.to_string()))?;
+    }
+    Ok(())
 }
 
 fn read_messages(stdout: impl Read, tx: SyncSender<Incoming>) {
@@ -725,7 +828,7 @@ fn read_messages(stdout: impl Read, tx: SyncSender<Incoming>) {
             line.pop();
         }
         let value: Value = match serde_json::from_slice::<Value>(&line) {
-            Ok(v) if v.is_object() && v["jsonrpc"] == "2.0" => v,
+            Ok(v) if valid_rpc_message(&v) => v,
             _ => {
                 let _ = tx.send(Incoming::Failed("malformed ACP JSON-RPC message".into()));
                 return;
@@ -733,6 +836,37 @@ fn read_messages(stdout: impl Read, tx: SyncSender<Incoming>) {
         };
         if tx.send(Incoming::Message(value)).is_err() {
             return;
+        }
+    }
+}
+
+fn valid_rpc_id(value: &Value) -> bool {
+    match value {
+        Value::String(id) => !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control),
+        Value::Number(number) => number.is_i64() || number.is_u64(),
+        _ => false,
+    }
+}
+
+fn valid_rpc_message(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if value["jsonrpc"] != "2.0" {
+        return false;
+    }
+    match value.get("method") {
+        Some(Value::String(method)) if !method.is_empty() && method.len() <= 128 => {
+            !object.contains_key("result")
+                && !object.contains_key("error")
+                && value.get("params").is_none_or(Value::is_object)
+                && value.get("id").is_none_or(valid_rpc_id)
+        }
+        Some(_) => false,
+        None => {
+            object.contains_key("id")
+                && value.get("id").is_some_and(valid_rpc_id)
+                && object.contains_key("result") != object.contains_key("error")
         }
     }
 }
@@ -842,6 +976,90 @@ mod tests {
         assert!(matches!(rx.recv().unwrap(), Incoming::Failed(_)));
     }
 
+    #[test]
+    fn reader_validates_rpc_shapes_and_rejects_fractional_ids() {
+        assert!(valid_rpc_message(
+            &json!({"jsonrpc":"2.0","id":1,"result":{}})
+        ));
+        assert!(valid_rpc_message(
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{}})
+        ));
+        assert!(!valid_rpc_message(
+            &json!({"jsonrpc":"2.0","id":1,"result":{},"error":{}})
+        ));
+        assert!(!valid_rpc_message(
+            &json!({"jsonrpc":"2.0","id":1.5,"result":{}})
+        ));
+        assert!(!valid_rpc_message(
+            &json!({"jsonrpc":"2.0","method":"session/update","id":null,"params":{}})
+        ));
+    }
+
+    #[test]
+    fn stale_or_duplicate_response_id_fails_the_handshake() {
+        let d = fixture(
+            "read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}'",
+        );
+        assert!(matches!(d.initialize(), Err(Error::Protocol(_))));
+    }
+
+    #[test]
+    fn cancel_while_permission_waits_returns_cancelled_without_approval() {
+        let d = Arc::new(fixture(&format!(
+            "{INIT} read prompt; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"session/request_permission\",\"params\":{{\"sessionId\":\"fixture-session\",\"toolCall\":{{}},\"options\":[{{\"optionId\":\"allow-once\",\"name\":\"Allow once\",\"kind\":\"allow_once\"}}]}}}}'; read cancel; read decision; case $decision in *'\"outcome\":\"cancelled\"'*) ;; *) exit 8 ;; esac; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"cancelled\"}}}}'"
+        )));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let binding = Binding {
+            run_id: "run-permission-cancel".into(),
+            connection_id: "conn-permission-cancel".into(),
+            session: sid.clone(),
+            provider_session: sid.clone(),
+            generation: 7,
+        };
+        let cancel = d.cancel_handle();
+        let (seen_tx, seen_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let worker = d.clone();
+        let join = thread::spawn(move || {
+            worker.prompt(&binding, "hello", |event| {
+                if let Event::PermissionRequest(request) = event {
+                    seen_tx.send(request).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(None)
+                } else {
+                    Ok(None)
+                }
+            })
+        });
+        seen_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
+        cancel.cancel(&sid).unwrap();
+        release_tx.send(()).unwrap();
+        assert_eq!(join.join().unwrap().unwrap().stop_reason, "cancelled");
+    }
+
+    #[test]
+    fn child_that_stops_reading_stdin_is_killed_after_bounded_write() {
+        let d = fixture(&format!("{INIT} while :; do :; done"));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let binding = Binding {
+            run_id: "run-stalled-writer".into(),
+            connection_id: "conn-stalled-writer".into(),
+            session: sid.clone(),
+            provider_session: sid,
+            generation: 1,
+        };
+        let prompt = "x".repeat(256 * 1024);
+        assert!(matches!(
+            d.prompt(&binding, &prompt, |_| Ok(None)),
+            Err(Error::TimedOut)
+        ));
+        assert!(!d.process_is_running().unwrap());
+    }
+
     fn fixture(script: &str) -> Driver {
         let profile = Profile {
             command: vec!["/bin/sh".into(), "-c".into(), script.into()],
@@ -877,10 +1095,16 @@ mod tests {
         let mut chunks = Vec::new();
         d.prompt(&binding, "continue", |event| {
             if let Event::Update { update, .. } = event {
-                chunks.push(update["content"]["text"].as_str().unwrap_or_default().to_owned());
+                chunks.push(
+                    update["content"]["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
             }
             Ok(None)
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(chunks, ["current"]);
     }
 
@@ -891,20 +1115,40 @@ mod tests {
         ));
         d.initialize().unwrap();
         let sid = d.new_session("/").unwrap();
-        let binding = Binding { run_id:"run-admit".into(),connection_id:"conn-admit".into(),session:sid.clone(),provider_session:sid.clone(),generation:1 };
+        let binding = Binding {
+            run_id: "run-admit".into(),
+            connection_id: "conn-admit".into(),
+            session: sid.clone(),
+            provider_session: sid.clone(),
+            generation: 1,
+        };
         let (tx, rx) = mpsc::sync_channel(1);
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let worker = Arc::new(d);
         let cancel = worker.cancel_handle();
         let cloned = worker.clone();
         let join = thread::spawn(move || {
-            let result = cloned.prompt_with_admission(&binding, "hello", || { let _ = tx.send(()); }, |_| Ok(None));
+            let result = cloned.prompt_with_admission(
+                &binding,
+                "hello",
+                || {
+                    let _ = tx.send(());
+                },
+                |_| Ok(None),
+            );
             let _ = done_tx.send(result.is_ok());
         });
         rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
-        assert_eq!(done_rx.recv_timeout(std::time::Duration::from_millis(10)), Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(
+            done_rx.recv_timeout(std::time::Duration::from_millis(10)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
         cancel.cancel(&sid).unwrap();
-        assert!(done_rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap());
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+        );
         join.join().unwrap();
     }
     #[test]

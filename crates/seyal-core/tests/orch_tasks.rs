@@ -263,6 +263,11 @@ fn a_dependent_task_waits_gets_the_results_and_fails_when_a_dependency_does() {
         !screen(&rt, "wc").contains("combine"),
         "not delivered before its dependencies"
     );
+    until("predecessors received their own tasks", || {
+        (screen(&rt, "wa").contains(&format!("got: Task {a}"))
+            && screen(&rt, "wb").contains(&format!("got: Task {b}")))
+        .then_some(())
+    });
     report(&rt, &sock, "wa", &a, "result-of-a");
     report(&rt, &sock, "wb", &b, "result-of-b");
     until("combine delivered with results", || {
@@ -1267,6 +1272,98 @@ fn configured_task_store_failure_blocks_before_child_launch() {
 }
 
 #[test]
+fn cross_workspace_off_refuses_a_new_folder_before_launch() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"scope-boss", "argv":standin(), "placement":"tab"}),
+    );
+    let outside = std::env::temp_dir().join(format!("seyal-cross-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.cross_workspace", "value":false, "confirm":true}),
+    );
+    let mut child = new_child("cross-denied");
+    child["cwd"] = json!(outside);
+    let error = rt
+        .call(
+            "agent.task",
+            json!({"from":"client", "new":child, "task":"selected request"}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "cross_workspace_disabled", "{error}");
+    assert!(
+        rt.call("agent.get", json!({"agent":"cross-denied"}))
+            .is_err()
+    );
+    let mut same = new_child("cross-same");
+    let same_folder =
+        rt.call("agent.get", json!({"agent":"scope-boss"})).unwrap()["home"]["path"].clone();
+    same["cwd"] = same_folder;
+    let accepted = rt
+        .call(
+            "agent.task",
+            json!({"from":"scope-boss", "new":same, "task":"same folder work"}),
+        )
+        .unwrap();
+    assert_eq!(accepted["task"].as_str().is_some(), true, "{accepted}");
+}
+
+#[test]
+fn agent_cross_workspace_request_is_bound_to_the_exact_handoff() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"cross-boss", "argv":standin(), "placement":"tab"}),
+    );
+    let outside = std::env::temp_dir().join(format!("seyal-cross-approved-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut child_spec = new_child("cross-approved");
+    child_spec["cwd"] = json!(outside);
+    let request = json!({"from":"cross-boss", "new":child_spec, "task":"selected task", "context":{"notes":"selected context"}});
+    let mut child = Client::connect(&sock).unwrap();
+    child
+        .call("core.auth", json!({"token":token_of(&rt,"cross-boss")}))
+        .unwrap();
+    let pending = child.call("agent.task", request.clone()).unwrap_err();
+    assert!(
+        pending.to_string().starts_with("approval_required:"),
+        "{pending}"
+    );
+    let rows = ok(&rt, "request.list", json!({"status":"pending"}));
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["review"]["action"] == "agent.task")
+        .unwrap_or_else(|| panic!("no exact hand-off request in {rows}"));
+    assert!(
+        row["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&outside.to_string_lossy().to_string())
+    );
+    assert!(row["detail"].as_str().unwrap().contains("selected task"));
+    assert!(row["detail"].as_str().unwrap().contains("selected context"));
+    let mut changed = request.clone();
+    changed["task"] = json!("different task");
+    let conflict = child.call("agent.task", changed).unwrap_err();
+    assert!(
+        conflict.to_string().starts_with("approval_required:"),
+        "{conflict}"
+    );
+    let id = row["id"].as_str().unwrap();
+    ok(&rt, "request.answer", json!({"id":id, "approve":true}));
+    let started = child.call("agent.task", request).unwrap();
+    assert_eq!(started["status"], "queued", "{started}");
+}
+
+#[test]
 fn a_pane_token_cannot_use_a_task_to_run_a_verify_command() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
@@ -1658,4 +1755,43 @@ fn a_yes_spent_at_the_pane_gate_comes_back_on_every_early_failure() {
         }
         assert_eq!(requests(&rt), seen, "{what}: no new request");
     }
+}
+
+#[test]
+fn an_early_explicit_result_waits_for_the_exact_turn_before_verification() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("early-lead"));
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"early-lead","new":tab_child("early-worker"),"task":"finish the work"}),
+    );
+    let id = task["task"].as_str().unwrap();
+    let stamp = until("task submission", || {
+        let view = ok(&rt, "agent.get", json!({"agent":"early-worker"}));
+        (view["submission"]["generation"]
+            .as_u64()
+            .is_some_and(|g| g > 0)
+            && screen(&rt, "early-worker").contains("got: Task "))
+        .then(|| view["submission"].clone())
+    });
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent":"early-worker","state":"working","submission":stamp,"seq":1}),
+    );
+    report(&rt, &sock, "early-worker", id, "still checking");
+    let pending = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":750}));
+    assert!(pending["done"].as_array().unwrap().is_empty(), "{pending}");
+    assert_eq!(pending["pending"][0]["status"], "working", "{pending}");
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent":"early-worker","state":"idle","submission":stamp,"seq":2,"reply":"lower priority reply"}),
+    );
+    let done = await_rt(&rt, id, 5000);
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"]["text"], "still checking");
+    assert_eq!(done["result"]["source"], "result");
 }

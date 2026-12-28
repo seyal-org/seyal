@@ -606,6 +606,13 @@ impl Runtime {
 
     pub(crate) fn agent_lifecycle_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
+            "agent.close_impact" if p["agent"].as_str().is_some_and(|n| self.is_acp(n)) => self
+                .structured_view(p["agent"].as_str().unwrap_or_default(), None, false)
+                .map(|v| {
+                    let running =
+                        matches!(v["state"].as_str(), Some("working" | "blocked" | "unknown"));
+                    json!({"running":running,"agents":[v],"panes":[]})
+                }),
             "agent.close_impact" => self.impact(p),
             "agent.close" => self.x_close(p, None),
             _ => return None,
@@ -616,6 +623,19 @@ impl Runtime {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
+        if self.is_acp(&name) {
+            if p["detach"] == true {
+                return Err(err(
+                    "unsupported_driver",
+                    "a headless session cannot be detached as a terminal",
+                ));
+            }
+            let closed = self.close_acp(p, Some(&sid))?;
+            if let Some(id) = closed["run_id"].as_str() {
+                self.finish_run_git(id);
+            }
+            return Ok(closed);
+        }
         let impact = self.impact(&json!({"agent": name}))?;
         let detach = p["detach"] == true;
         if impact["running"] == true && p["confirm"] != true && !detach {

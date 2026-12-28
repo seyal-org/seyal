@@ -39,6 +39,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{run_id, tree?, format?:json|markdown}",
     },
     ActionSpec {
+        name: "run.resume",
+        description: "Resume a stopped structured conversation after verifying the saved binding and negotiated session capability",
+        scope: "control",
+        params: "{run_id, agent?}",
+    },
+    ActionSpec {
         name: "run.pin",
         description: "Keep a run and its private refs through retention pruning",
         scope: "control",

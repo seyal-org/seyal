@@ -198,7 +198,10 @@ impl Runtime {
         let (parent, child, parent_session, child_session, mut status, result, depth, created) = t;
         let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
-        if status == "running"
+        let pending_settlement = result.is_some() && status != "done";
+        if result.is_some() && matches!(status.as_str(), "running" | "done") {
+            status = "result_ready".into();
+        } else if status == "running"
             && child_state
                 .as_ref()
                 .is_some_and(|(v, _)| crate::agents::ended(v))
@@ -220,7 +223,7 @@ impl Runtime {
             json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
-            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
+            "result_pending_settlement":pending_settlement, "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"}),
         )
@@ -229,7 +232,7 @@ impl Runtime {
     fn x_delegation_result(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "task")?;
         let token = req_str(p, "token")?;
-        let text = sanitize(req_str(p, "result")?, 8192, true);
+        let text = sanitize(&self.scrub_text(req_str(p, "result")?), 8192, true);
         let (parent, child, parent_session, child_session, task_run, task_submission) = self
             .x_team(|i| {
                 i.tasks.get(id).map(|t| {
@@ -250,7 +253,8 @@ impl Runtime {
                 .get(&child)
                 .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
-        let valid_run = self.agents.locked().get(&child).is_some_and(|a| {
+        let mut agents = self.agents.locked();
+        let valid_run = agents.get(&child).is_some_and(|a| {
             a.session == child_session
                 && task_run.as_ref().is_none_or(|run| &a.run.id == run)
                 && task_submission.is_none_or(|generation| a.submission_generation == generation)
@@ -258,23 +262,60 @@ impl Runtime {
         if sid != child_session || !valid_token {
             return Err(err(
                 "bad_token",
-                format!("token does not belong to the current child of this task (session_match={}, token_match={valid_token})", sid == child_session),
+                format!(
+                    "token does not belong to the current child of this task (session_match={}, token_match={valid_token})",
+                    sid == child_session
+                ),
             ));
         }
         if !valid_run {
-            return Err(err("stale_submission", "task result is not from the task's current run and submitted turn"));
+            return Err(err(
+                "stale_submission",
+                "task result is not from the task's current run and submitted turn",
+            ));
         }
+        let mut ignored_reason = "already_reported";
         // One result per task: a second report for the same submission is ignored and logged.
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
-            Some(t) if t.result.is_none() => {
+            Some(t)
+                if t.result.is_none()
+                    && !(t.kind == "delegate" && t.delivery == "none")
+                    && (task_submission.is_none() || t.delivery != "delivered") =>
+            {
+                ignored_reason = "not_delivered";
+                false
+            }
+            Some(t)
+                if t.result.is_none()
+                    && !super::task::is_terminal(&t.status)
+                    && !matches!(
+                        t.status.as_str(),
+                        "cancel_requested" | "closed" | "parent_closed"
+                    ) =>
+            {
                 t.result = Some((text.clone(), now_ms()));
-                if t.status == "running" || t.status == "cancel_requested" {
-                    t.status = "result_ready".into();
+                // A delegation without a prompt has no turn to settle. Every submitted
+                // turn stays live until the same driver's settlement is observed.
+                if t.kind == "delegate" && t.delivery == "none" {
+                    t.status = "done".into();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.finished = true;
+                    }
                 }
                 true
             }
             _ => false,
         });
+        if first
+            && task_submission.is_some()
+            && let Some(ag) = agents.get_mut(&child)
+        {
+            ag.turn_record.note_result_activity();
+        }
+        drop(agents);
+        if first {
+            self.persist_task(id);
+        }
         if !first {
             self.x_team(|i| {
                 if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
@@ -283,10 +324,10 @@ impl Runtime {
             });
             self.emit(
                 "agent.result_ignored",
-                json!({"task": id, "child": child, "reason": "already_reported"}),
+                json!({"task": id, "child": child, "reason": ignored_reason}),
             );
             return Ok(
-                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": "already_reported", "source": "claimed"}),
+                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": ignored_reason, "source": "claimed"}),
             );
         }
         // Return through authorized mail: the child must be allowed to write to its parent.

@@ -474,6 +474,9 @@ impl Runtime {
     ) -> CallResult {
         let name = req_str(p, "agent")?;
         let holder = p["holder"].as_str();
+        if self.is_acp(name) {
+            return self.structured_cancel(name, p, task_session, task_generation);
+        }
         let (v, sid, evidence) = self.x_guard_with_evidence(name, holder, task_session)?;
         if task_generation.is_some_and(|generation| generation != evidence.generation) {
             return Err(err(

@@ -266,8 +266,7 @@ impl PackHooks for TeamworkPack {
         let state = self.team.locked();
         let unfinished = state.tasks.values().any(|task| {
             !(is_terminal(&task.status)
-                || matches!(task.status.as_str(), "closed" | "parent_closed")
-                || (task.kind != "task" && task.result.is_some()))
+                || matches!(task.status.as_str(), "closed" | "parent_closed"))
         });
         let live_fan = state.fans.values().any(|fan| {
             fan.advancing

@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "agent.start",
-        description: "Start an agent (known kind or explicit argv) in its own PTY. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. worktree is a name, or {repo, name, branch?}: a new git worktree (and branch) made first, which becomes cwd. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
+        description: "Start an agent in a PTY by default. A profile with a structured command may use driver acp and an explicit cwd or worktree. Auto chooses only before launch. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. worktree is a name, or {repo, name, branch?}: a new git worktree (and branch) made first, which becomes cwd. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
         scope: "control",
-        params: "{name?, kind?, argv?, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:string|object, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
+        params: "{name?, kind?, argv?, driver?:pty|acp|auto, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:string|object, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
     },
     ActionSpec {
         name: "agent.list",
@@ -71,9 +71,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.task",
-        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). It runs in the agent's own visible pane; a new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
+        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
         scope: "control",
-        params: "{to?, new?, thread?, task, request_id?, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+        params: "{to?, new?, thread?, task, request_id?, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
     },
     ActionSpec {
         name: "agent.await",

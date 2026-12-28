@@ -67,6 +67,7 @@ pub const WAITING_METHODS: &[&str] = &[
     "agent.wait",
     "agent.await",
     "run.scan",
+    "run.resume",
     "run.changes",
     // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
     "agent.task_cancel",

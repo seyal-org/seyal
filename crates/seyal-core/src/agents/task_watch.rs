@@ -1,9 +1,8 @@
 //! What the task driver does for a handover or a delegation, and how a turn that settled with no
 //! report becomes an inferred result.
 //!
-//! A handover's or delegation's statuses and result handling stay what they were (the receiver
-//! mails its result back; `result_ready` and `closed` are theirs), so the driver here only
-//! watches; it never completes or closes them.
+//! A handover's mail can arrive while the worker is still busy. The mailbox exposes the
+//! claim immediately, and the driver settles its turn before callers can rely on it.
 
 use std::sync::Arc;
 
@@ -11,21 +10,101 @@ use serde_json::{Value, json};
 
 use super::{
     now_ms,
-    task::{Attention, Inferred},
+    task::{Attention, Inferred, TaskExt, bounded, is_terminal},
 };
 use crate::runtime::Runtime;
 use crate::sync::LockExt;
 
 impl Runtime {
+    /// An explicit result proves the worker participated. Only the current driver's
+    /// correlated settlement can turn it into a completed task or release verification.
+    pub(super) fn resolve_task_turn(
+        self: &Arc<Self>,
+        id: &str,
+        ext: &TaskExt,
+        view: &Value,
+        has_result: bool,
+        status: &str,
+    ) -> bool {
+        let Some(generation) = ext.submission else {
+            return false;
+        };
+        if view["submission"]["generation"] != generation
+            || view["run_id"].as_str() != ext.run_id.as_deref()
+        {
+            self.set_status(
+                id,
+                "orphaned",
+                Some("the original worker turn is no longer available"),
+            );
+            return true;
+        }
+        if view["driver"] != "acp" {
+            if !has_result {
+                return false;
+            }
+            if view["submission_settled"] == true
+                && matches!(
+                    view["lifecycle_state"].as_str(),
+                    Some("done" | "idle" | "failed")
+                )
+            {
+                if view["lifecycle_state"] == "failed" {
+                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
+                } else {
+                    self.complete(id, "done", "result");
+                }
+                return true;
+            }
+            return false;
+        }
+        let state = view["lifecycle_state"].as_str().unwrap_or("unknown");
+        if view["submission_settled"] == true {
+            match view["stop_reason"].as_str() {
+                Some("cancelled") => self.set_status(id, "cancelled", None),
+                Some("end_turn") => {
+                    let text = view["reply"]["text"].as_str().unwrap_or_default();
+                    self.x_team(|i| {
+                        if let Some(t) = i
+                            .tasks
+                            .get_mut(id)
+                            .filter(|t| !is_terminal(&t.status) && t.status != "cancel_requested")
+                        {
+                            t.result = Some((bounded(text), now_ms()));
+                        }
+                    });
+                    self.complete(id, "done", "acp");
+                }
+                _ => self.set_status(
+                    id,
+                    "failed",
+                    Some("the structured turn did not complete normally"),
+                ),
+            }
+        } else if super::ended(view) {
+            self.set_status(
+                id,
+                "orphaned",
+                Some("adapter exited without a terminal response"),
+            );
+        } else if state == "blocked" && status != "blocked" {
+            self.set_status(id, "blocked", None);
+        } else if state != "blocked" && status == "blocked" {
+            self.set_status(id, "running", None);
+        }
+        true
+    }
+
     /// One look at a handover or delegation. Returns true when there is nothing left to watch.
     pub(super) fn tick_borrowed(self: &Arc<Self>, id: &str) -> bool {
-        let Some((status, child, session, ext)) = self.x_team(|i| {
+        let Some((status, child, session, ext, reported)) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.status.clone(),
                     t.child.clone(),
                     t.child_session.clone(),
                     t.ext.clone().unwrap_or_default(),
+                    t.result.is_some(),
                 )
             })
         }) else {
@@ -36,13 +115,39 @@ impl Runtime {
         {
             return true;
         }
-        if status == "running"
-            && let Ok((view, _)) = self.x_state_in_session(&child, Some(&session))
-        {
-            self.track_attention(id, &ext, &view, false);
-            if ext.inferred.is_none() {
-                self.note_inferred(id, &child, &session, &ext, &view);
+        if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
+            return false;
+        }
+        let view = match self.x_state_in_session(&child, Some(&session)) {
+            Ok((view, _)) => view,
+            Err(e) if super::transient_state_error(&e) => return false,
+            Err(_) => {
+                self.set_status(id, "orphaned", Some("the recipient is gone"));
+                return true;
             }
+        };
+        if self.resolve_task_turn(id, &ext, &view, reported, &status) {
+            if self.x_team(|i| {
+                let Some(t) = i.tasks.get_mut(id) else {
+                    return true;
+                };
+                if !is_terminal(&t.status) {
+                    return false;
+                }
+                if let Some(e) = t.ext.as_mut() {
+                    e.finished = true;
+                }
+                true
+            }) {
+                return true;
+            }
+        } else if super::ended(&view) {
+            self.set_status(id, "orphaned", Some("the recipient ended without settling"));
+            return true;
+        }
+        self.track_attention(id, &ext, &view, false);
+        if !reported && ext.inferred.is_none() {
+            self.note_inferred(id, &child, &session, &ext, &view);
         }
         false
     }

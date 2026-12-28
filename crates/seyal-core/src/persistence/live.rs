@@ -344,6 +344,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             ),
         ));
     }
+    if rt.has_live_acp() {
+        return Err(err(
+            "busy",
+            "a structured agent still owns its adapter connection. Stop the agent before handing off the service",
+        ));
+    }
     if let Some(why) = rt.packs.handoff_blockers(rt).first() {
         return Err(err("busy", why.clone()));
     }

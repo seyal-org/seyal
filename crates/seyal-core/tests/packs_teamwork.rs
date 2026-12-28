@@ -42,6 +42,41 @@ fn row(r: &Arc<Runtime>) -> Value {
 }
 
 #[test]
+fn individual_start_and_first_prompt_work_with_teamwork_off() {
+    let r = runtime("solo");
+    set(&r, "off", false).unwrap();
+    let started = ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"solo-test","kind":"standin","prompt":"solo-first-prompt",
+            "argv":["/bin/sh","-c","printf 'standin-ready\\n> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done"]
+        }),
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let screen = ok(&r, "session.read", json!({"session":started["session"]}));
+        if screen["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("got: solo-first-prompt")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "individual prompt was lost: {screen}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    ok(
+        &r,
+        "agent.close",
+        json!({"agent":"solo-test","confirm":true}),
+    );
+}
+
+#[test]
 fn with_the_pack_on_tasks_the_ledger_and_mail_policy_work_as_before() {
     let r = runtime("on");
     set(&r, "on", false).unwrap();
