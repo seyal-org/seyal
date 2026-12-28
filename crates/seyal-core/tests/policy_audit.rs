@@ -208,7 +208,11 @@ fn names(table: &[(&'static str, &[&'static str])]) -> BTreeMap<&'static str, &'
 const OBSERVE_REVIEWED: Reviewed = &[
     (
         "run names an occupancy. These actions read stored state only. Export returns a redacted value to the caller without writing a file",
-        &["run.list", "run.get", "run.timeline", "run.export"],
+        &["run.list", "run.get", "run.export"],
+    ),
+    (
+        "agent.guide previews declared launch metadata and worker eligibility without starting a worker or consuming an approval",
+        &["agent.guide"],
     ),
     (
         "reads local Git objects using fixed read-only commands against the recorded repository and private refs",

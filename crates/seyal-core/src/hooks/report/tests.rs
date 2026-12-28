@@ -268,7 +268,7 @@ fn correlated_submit_is_digested_before_any_payload_is_forwarded() {
     };
     send_hook_report(
         "pane-1",
-        "claude",
+        "fixture-agent",
         "UserPromptSubmit",
         &payload,
         &mut call,
@@ -407,7 +407,7 @@ fn a_failed_needs_probe_never_sends_the_raw_payload() {
     assert!(matches!(
         send_hook_report(
             "pane",
-            "codex",
+            "other-fixture",
             "UserPromptSubmit",
             &payload,
             &mut call,

@@ -6,6 +6,8 @@
 //! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark and not real-provider
 //! qualification (docs/performance.md, "Agent scale gate").
 mod common;
+#[path = "agent_scale_smoke/resources.rs"]
+mod resources;
 
 use std::{
     sync::Arc,
@@ -236,38 +238,6 @@ fn sample(r: &Arc<Runtime>, m: &str, names: &[String], p: impl Fn(&str) -> Value
     t
 }
 
-/// User plus system CPU time of this process in clock ticks, and ticks per second (Linux only).
-fn cpu_ticks() -> Option<(u64, f64)> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-    // Fields after the command name, which may hold spaces and parentheses: state is the first.
-    let rest = stat.get(stat.rfind(')')? + 1..)?;
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    let used = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
-    let hz = std::process::Command::new("getconf")
-        .arg("CLK_TCK")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<f64>().ok())
-        .unwrap_or(100.0);
-    Some((used, hz))
-}
-
-/// Cores this process used over `secs` with nothing changing; `None` where /proc is absent.
-fn cpu_cores(secs: u64) -> Option<f64> {
-    let (a, hz) = cpu_ticks()?;
-    let at = Instant::now();
-    thread::sleep(Duration::from_secs(secs));
-    let (b, _) = cpu_ticks()?;
-    Some((b - a) as f64 / hz / at.elapsed().as_secs_f64())
-}
-
-fn threads() -> Option<usize> {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("Threads:")?.trim().parse().ok())
-}
-
 fn list_len(r: &Arc<Runtime>) -> usize {
     ok(r, "agent.list", json!({})).as_array().unwrap().len()
 }
@@ -309,6 +279,7 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     let r = Runtime::new();
     let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
 
+    resources::report(n, "baseline");
     // 1. Every start succeeds and the list shows them all.
     let begun = Instant::now();
     for name in &names {
@@ -319,7 +290,8 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
 
     // 4a. CPU with nothing waiting.
     thread::sleep(Duration::from_secs(1));
-    let quiet = cpu_cores(5);
+    resources::report(n, "agents");
+    let quiet = resources::cpu_cores(5);
 
     // 2. One wait per agent plus one for all of them, all outstanding.
     let singles: Vec<_> = names
@@ -332,7 +304,7 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         singles.iter().all(|w| !w.is_finished()) && !everyone.is_finished(),
         "a wait returned while every agent was working"
     );
-    let waiting_threads = threads();
+    resources::report(n, "waiters");
 
     // 3. Ordinary calls stay quick with every wait outstanding.
     let mut worst = Duration::ZERO;
@@ -351,19 +323,20 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     }
 
     // 4b. CPU with every wait outstanding.
-    let busy = cpu_cores(5);
+    let busy = resources::cpu_cores(5);
     match (quiet, busy) {
         (Some(q), Some(b)) => {
             eprintln!(
-                "scale gate: n={n} cpu no waiters {q:.3} cores, {} waiters {b:.3} cores, ratio {:.2}, threads with waiters {:?}",
+                "scale gate: n={n} cpu no waiters {q:.3} cores, {} waiters {b:.3} cores, ratio {:.2}",
                 n + 1,
-                b / q.max(0.001),
-                waiting_threads
+                b / q.max(0.001)
             );
             assert!(q < 0.5, "{q:.3} cores with no waiters");
             assert!(b < 0.5, "{b:.3} cores with {} waiters", n + 1);
         }
-        _ => common::skipped("scale gate: CPU needs /proc (Linux); CPU assertions skipped"),
+        _ => common::skipped(
+            "scale gate: process CPU unavailable or non-monotonic; CPU assertions skipped",
+        ),
     }
     for (m, p99, max) in rows {
         assert!(p99 < Duration::from_millis(250), "{m} p99 {p99:?}");
@@ -466,7 +439,10 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     }
     lag.sort();
     let (p50, p99) = (pct(&lag, 50.0), pct(&lag, 99.0));
-    eprintln!("scale gate: n={n} completion-to-return p50 {p50:?} p99 {p99:?}");
+    eprintln!(
+        "scale gate: n={n} completion-to-return p50 {p50:?} p95 {:?} p99 {p99:?}",
+        pct(&lag, 95.0)
+    );
     assert!(p50 < Duration::from_millis(300), "p50 {p50:?}");
     assert!(p99 < Duration::from_secs(1), "p99 {p99:?}");
 
@@ -521,9 +497,10 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         thread::sleep(Duration::from_millis(50));
     }
     r.shutdown(Duration::from_secs(5));
+    let teardown = begun.elapsed();
+    resources::report(n, "shutdown");
     eprintln!(
-        "scale gate: n={n} ok, starts {started:?} ({:?} each), teardown {:?}, worst sampled call {worst:?}",
-        started / n as u32,
-        begun.elapsed()
+        "scale gate: n={n} ok, starts {started:?} ({:?} each), teardown {teardown:?}, worst sampled call {worst:?}",
+        started / n as u32
     );
 }

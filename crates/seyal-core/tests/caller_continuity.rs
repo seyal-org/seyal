@@ -351,9 +351,18 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
     ok(&rt, "token.revoke", json!({"token_id": id}));
     std::fs::write(&go, "").unwrap();
     let delivery = |t: &Value| ok(&rt, "agent.handovers", json!({"task": t}))["delivery"].clone();
-    until("both handovers to settle", || {
-        delivery(&refused) == "refused" && delivery(&delivered) == "delivered"
-    });
+    let end = Instant::now() + Duration::from_secs(30);
+    while delivery(&refused) != "refused" || delivery(&delivered) != "delivered" {
+        let lost = ok(&rt, "agent.handovers", json!({"task": refused}));
+        let kept = ok(&rt, "agent.handovers", json!({"task": delivered}));
+        assert!(
+            Instant::now() < end
+                && kept["status"] != "undelivered"
+                && lost["delivery"] != "delivered",
+            "revoked handover {lost}, current handover {kept}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(delivery(&refused), "refused");
     assert_eq!(delivery(&delivered), "delivered");
     let text = agent_text(&rt, "to");

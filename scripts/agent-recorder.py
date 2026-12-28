@@ -4,6 +4,8 @@
   python3 -I scripts/agent-recorder.py plan     [--agent K ...] [--scenario S ...] [--seyal-bin DIR]
   python3 -I scripts/agent-recorder.py run      [--agent K ...] [--scenario S ...] [--out DIR]
                                                 [--seyal-bin DIR] [--install-hooks] [--yes]
+  python3 -I scripts/agent-recorder.py acp --agent K --manifest FILE --scenario tasks|resume|decline
+                                            [--seyal-bin DIR] --yes
   python3 -I scripts/agent-recorder.py mask     RUN_DIR|recording.jsonl [--out DIR] [--mask-regex RE ...]
   python3 -I scripts/agent-recorder.py validate FILE...
   python3 -I scripts/agent-recorder.py selftest          (pure: no daemon, no network, no agent)
@@ -12,7 +14,7 @@ Records, per scenario and agent, hook events, screen states, process state and t
 into one JSON Lines file written by a single writer that assigns `seq`. Agent differences are data
 (scripts/agent-recorder/agents/*.json); scenarios are data (scripts/agent-recorder/scenarios/*.json).
 This file contains no agent names. Recordings stay on this computer, outside any git checkout.
-Nothing is sent anywhere. Environment values and tokens are never recorded.
+Live runs send synthetic prompts to the selected provider. Recordings stay local.
 """
 import argparse, base64, contextlib, datetime, getpass, io, json, os, platform, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
@@ -1292,7 +1294,26 @@ def sample_recording(path, synthetic=False, label="", text="hello"):
     return path
 
 
+def acp_checks():
+    import runpy
+    return runpy.run_path(os.path.join(DATA, "acp.py"))
+
+
 def _selftest(tmp, check):
+    acp = acp_checks()
+    marker = acp["final_marker"]
+    check(marker("ok-123", "ok-123") and marker("progress.ok-123", "ok-123", verified_write=True),
+          "a unique final marker identifies a response")
+    for text in ("yes-ok-123", "ok-123\ncontinued", "ok-123\nok-123", ""):
+        check(not marker(text, "ok-123"), "ambiguous or missing ACP result rejected")
+    check(not marker("ok-123\nok-123", "ok-123", verified_write=True),
+          "duplicate marker in an otherwise verified result rejected")
+    args = build_parser().parse_args(["acp", "--agent", "fixture", "--manifest", "absent", "--scenario", "resume"])
+    try:
+        acp["run"](args, sys.modules[__name__])
+        check(False, "ACP requires explicit opt-in")
+    except Aborted as error:
+        check("--yes" in str(error), "opt-in checked before reading profile or starting provider")
     agents, scenarios = load_agents(), load_scenarios()
     errs = validate_data(agents, scenarios)
     check(not errs, f"shipped data invalid: {errs[:3]}")
@@ -1644,6 +1665,12 @@ def build_parser():
         if name == "run":
             p.add_argument("--out")
             p.add_argument("--yes", action="store_true", help="skip typing the confirmation; the plan is still printed")
+    p = sub.add_parser("acp", help="qualify an authenticated local ACP profile in a throwaway repository")
+    p.add_argument("--agent", required=True, help="kind declared in the profile")
+    p.add_argument("--manifest", required=True, help="local ACP profile without credentials")
+    p.add_argument("--scenario", choices=("tasks", "resume", "decline"), required=True)
+    p.add_argument("--seyal-bin")
+    p.add_argument("--yes", action="store_true", help="confirm live model usage and synthetic worktree checks")
     p = sub.add_parser("mask")
     p.add_argument("path")
     p.add_argument("--out")
@@ -1661,6 +1688,8 @@ def main(argv=None):
         return shim_main(argv[1:])
     args = build_parser().parse_args(argv)
     try:
+        if args.cmd == "acp":
+            return acp_checks()["run"](args, sys.modules[__name__])
         return {"plan": cmd_plan, "run": cmd_run, "mask": cmd_mask, "validate": cmd_validate, "selftest": lambda _a: selftest()}[args.cmd](args)
     except Aborted as e:
         print(f"error: {e}", file=sys.stderr)
