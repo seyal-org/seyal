@@ -71,6 +71,7 @@ mod task_view;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod transcript;
+mod view;
 pub(crate) mod workflow;
 
 /// Automation will not type into a prompt a person touched this recently.
@@ -388,116 +389,6 @@ impl Runtime {
         // Sampling may already hold the registry. The exact session, including a headless
         // one, must pass the same caller-ownership check without re-entering that lock.
         self.check_spawn_session(sid)
-    }
-
-    /// The existing `agent.get` view (state, source, text); no ext hooks.
-    /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
-    pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        let mut view = match self.agent_json(name, true, None) {
-            Ok(view) => view,
-            Err(error) if error.code == "foreground_changed" => {
-                let agents = self.agents.locked();
-                let agent = agents
-                    .get(name)
-                    .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-                let mut view = self.agent_view_identity(agent);
-                view["text"] = json!("");
-                view["state"] = json!(State::Unknown);
-                view["source"] = json!(Source::Observed);
-                view["lifecycle_state"] = json!(State::Unknown);
-                view["lifecycle_source"] = json!(Source::Observed);
-                view["process"] = json!({"exited": false});
-                view["submission_settled"] = json!(false);
-                view["wait"] = agent
-                    .report
-                    .as_ref()
-                    .and_then(|report| report.wait.as_ref())
-                    .map(|wait| wait.to_json(0))
-                    .unwrap_or(Value::Null);
-                view
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(session) = view["session"].as_str() {
-            let facts = self.packs.agent_facts(self, name, session, None);
-            if let Some(mail) = facts.mail {
-                view["mail"] = json!({
-                    "unread_count": mail.unread_count,
-                    "unwoken_count": mail.unwoken_count,
-                    "last_unwoken_reason": mail.last_unwoken_reason,
-                });
-            }
-        }
-        if view["driver"] == "acp" {
-            self.add_initial_prompt(&mut view);
-            return Ok(view);
-        }
-        view["approval_pending"] = json!(
-            self.agents
-                .locked()
-                .get(name)
-                .is_some_and(|agent| agent.approval_guard.is_some())
-        );
-        self.add_reported_turn(name, &mut view);
-        self.add_initial_prompt(&mut view);
-        self.add_blocked_request(&mut view);
-        Ok(view)
-    }
-
-    fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        self.retry_agent_sample(name, expected, |sid| {
-            self.x_view_with_evidence(name, Some(sid))
-                .map(|(view, _)| view)
-        })
-    }
-
-    fn x_view_with_evidence(
-        self: &Arc<Self>,
-        name: &str,
-        expected: Option<&str>,
-    ) -> Result<(Value, StateEvidence), ErrorBody> {
-        let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
-        self.add_reported_turn(name, &mut v);
-        self.add_initial_prompt(&mut v);
-        self.add_blocked_request(&mut v);
-        Ok((v, evidence))
-    }
-
-    fn add_initial_prompt(&self, view: &mut Value) {
-        let (Some(name), Some(session), Some(run_id)) = (
-            view["agent"].as_str(),
-            view["session"].as_str(),
-            view["run_id"].as_str(),
-        ) else {
-            return;
-        };
-        let receipt = self
-            .ext
-            .inner
-            .locked()
-            .per
-            .get(name)
-            .filter(|per| per.session == session)
-            .and_then(|per| per.initial_prompt.as_ref())
-            .filter(|receipt| receipt.run_id == run_id)
-            .cloned();
-        if let Some(receipt) = receipt {
-            view["initial_prompt"] = json!({"status": receipt.status, "reason": receipt.reason});
-        }
-    }
-
-    fn add_reported_turn(&self, name: &str, v: &mut Value) {
-        let turn = self
-            .ext
-            .inner
-            .locked()
-            .per
-            .get(name)
-            .filter(|p| v["session"].as_str() == Some(p.session.as_str()))
-            .and_then(|p| p.turn.clone());
-        if let Some(t) = turn {
-            v["turn"] = json!({"id": t, "source": "reported"});
-        }
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
