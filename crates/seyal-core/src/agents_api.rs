@@ -79,6 +79,8 @@ struct Wait {
     mode: Option<String>,
     timeout_ms: Option<u64>,
 }
+type WaitSignature = (u64, String, u64, State, Instant);
+type WaitSample = (WaitSignature, State, Source, Instant);
 #[derive(Deserialize)]
 struct Interrupt {
     agent: String,
@@ -1126,7 +1128,8 @@ impl Runtime {
                 let begun = Instant::now();
                 let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
                 let mut first = true;
-                let mut sampled: std::collections::HashMap<String, ((u64, String, u64, State, Instant), State, Source)> = std::collections::HashMap::new();
+                let mut sampled: std::collections::HashMap<String, WaitSample> =
+                    std::collections::HashMap::new();
                 loop {
                     // Taken before the states are read, so a change while they are computed
                     // wakes the next wait at once instead of after the tick.
@@ -1152,34 +1155,77 @@ impl Runtime {
                             continue;
                         }
                         let screen_gen = self.get(sid)?.generation();
-                        let signature = self.agents.locked().get(name)
+                        let signature = self
+                            .agents
+                            .locked()
+                            .get(name)
                             .filter(|agent| agent.session == *sid)
-                            .map(|agent| (screen_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
-                        let cached = signature.and_then(|sig| sampled.get(name).filter(|(old, _, _)| *old == sig).map(|(_, state, source)| (*state, *source)));
+                            .map(|agent| {
+                                (
+                                    screen_gen,
+                                    agent.run.id.clone(),
+                                    agent.report_generation,
+                                    agent.last_state,
+                                    agent.state_since,
+                                )
+                            });
+                        let cached = signature.and_then(|sig| {
+                            sampled
+                                .get(name)
+                                .filter(|(old, _, _, at)| *old == sig && at.elapsed() < Duration::from_millis(200))
+                                .map(|(_, state, source, _)| (*state, *source))
+                        });
                         let (st, src) = if let Some(cached) = cached {
                             cached
                         } else {
                             self.poll_report(name, Some(sid))?;
                             let before_gen = self.get(sid)?.generation();
-                            let before_view = self.agents.locked().get(name)
+                            let before_view = self
+                                .agents
+                                .locked()
+                                .get(name)
                                 .filter(|agent| agent.session == *sid)
-                                .map(|agent| (before_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
+                                .map(|agent| {
+                                    (
+                                        before_gen,
+                                        agent.run.id.clone(),
+                                        agent.report_generation,
+                                        agent.last_state,
+                                        agent.state_since,
+                                    )
+                                });
                             match self.agent_state(name, Some(sid)) {
                                 Ok(view) => {
                                     let (st, src) = view.lifecycle;
                                     let after_gen = self.get(sid)?.generation();
-                                    let after_view = self.agents.locked().get(name)
+                                    let after_view = self
+                                        .agents
+                                        .locked()
+                                        .get(name)
                                         .filter(|agent| agent.session == *sid)
-                                        .map(|agent| (after_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
+                                        .map(|agent| {
+                                            (
+                                                after_gen,
+                                                agent.run.id.clone(),
+                                                agent.report_generation,
+                                                agent.last_state,
+                                                agent.state_since,
+                                            )
+                                        });
                                     if before_view == after_view
-                                        && before_view.as_ref().is_some_and(|sig| sig.0 == view.evidence.generation)
+                                        && before_view
+                                            .as_ref()
+                                            .is_some_and(|sig| sig.0 == view.evidence.generation)
                                         && !view.reports_pending
+                                        && let Some(sig) = after_view
                                     {
-                                        if let Some(sig) = after_view { sampled.insert(name.clone(), (sig, st, src)); }
+                                        sampled.insert(name.clone(), (sig, st, src, Instant::now()));
                                     }
                                     (st, src)
                                 }
-                                Err(ref e) if crate::agents::transient_state_error(e) => (State::Unknown, Source::Observed),
+                                Err(ref e) if crate::agents::transient_state_error(e) => {
+                                    (State::Unknown, Source::Observed)
+                                }
                                 Err(e) => return Err(e),
                             }
                         };
