@@ -558,7 +558,7 @@ impl Runtime {
         let event_pane_task = pane_task.clone();
         let event_task_id = task_id.clone();
         let (admitted_tx, admitted_rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name(format!("seyal-acp-{}", &run_id[..8]))
             .spawn(move || {
                 let mut admitted_tx = Some(admitted_tx);
@@ -595,60 +595,19 @@ impl Runtime {
                 }
                 match result {
                     Ok(turn) => {
-                        let (cancel_requested, ignore_outcome, reason, reply) = {
-                            let mut registry =
-                                runtime.acp.lock().unwrap_or_else(|p| p.into_inner());
-                            let Some(m) = registry.by_run.get_mut(&run_id).filter(|m| {
-                                m.connection_id == event_binding.connection_id
-                                    && m.session == event_binding.session
-                                    && m.provider_session == event_binding.provider_session
-                                    && m.generation == generation
-                            }) else {
-                                return;
-                            };
-                            if matches!(
-                                m.status,
-                                Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
-                            ) || m.status.terminal()
-                            {
-                                (false, true, turn.stop_reason, String::new())
-                            } else if m.status == Status::CancelRequested {
-                                (true, false, turn.stop_reason, String::new())
-                            } else {
-                                m.stop_reason = Some(turn.stop_reason.clone());
-                                m.status = match turn.stop_reason.as_str() {
-                                    "cancelled" => Status::Cancelled,
-                                    "refusal" => Status::Refused,
-                                    _ => Status::Settled,
-                                };
-                                m.updated_ms = crate::agents::now_ms();
-                                (false, false, turn.stop_reason, m.reply.clone())
+                        match runtime.publish_acp_turn(&worker_name, &event_binding, &turn) {
+                            managed_events::TurnCompletion::Ignore => {}
+                            managed_events::TurnCompletion::CancelRequested => {
+                                runtime.finish_cancelled_acp_prompt(
+                                    &worker_name,
+                                    &event_binding,
+                                    &worker_driver,
+                                    event_task_id.as_deref(),
+                                    turn.stop_reason != "cancelled",
+                                );
                             }
-                        };
-                        if ignore_outcome {
-                            return;
+                            managed_events::TurnCompletion::Published => {}
                         }
-                        if cancel_requested {
-                            runtime.finish_cancelled_acp_prompt(
-                                &worker_name,
-                                &event_binding,
-                                &worker_driver,
-                                event_task_id.as_deref(),
-                                reason != "cancelled",
-                            );
-                            return;
-                        }
-                        runtime.record_acp_stop(&run_id, generation, &reason, &reply);
-                        runtime.set_agent_state(
-                            &worker_name,
-                            &event_binding,
-                            if reason == "refusal" {
-                                State::Failed
-                            } else {
-                                State::Idle
-                            },
-                            None,
-                        );
                     }
                     Err(Error::PromptFailed) => {
                         if runtime.finish_cancelled_acp_prompt(
@@ -661,7 +620,6 @@ impl Runtime {
                             return;
                         }
                         if runtime.settle_prompt_failed(&event_binding) {
-                            runtime.record_acp_stop(&run_id, generation, "prompt_error", "");
                             let stopped = worker_driver.stop_and_confirm().is_ok();
                             if stopped {
                                 runtime.confirm_stopped(&run_id);
@@ -674,13 +632,6 @@ impl Runtime {
                                     );
                                 }
                             }
-                            runtime.set_agent_state_if(
-                                &worker_name,
-                                &event_binding,
-                                Status::PromptFailed,
-                                State::Failed,
-                                Some(crate::agent::WaitKind::Error),
-                            );
                         }
                     }
                     Err(_) => {
@@ -693,76 +644,90 @@ impl Runtime {
                         ) {
                             return;
                         }
-                        let first = runtime.mark_error(&run_id, generation);
-                        let stopped = worker_driver.stop_and_confirm().is_ok();
+                        let first = runtime.publish_prompt_error(
+                            &worker_name,
+                            &event_binding,
+                            "adapter_error",
+                        );
                         if first {
+                            let stopped = worker_driver.stop_and_confirm().is_ok();
                             if stopped {
                                 runtime.confirm_stopped(&run_id);
+                                if let Some(task_id) = event_task_id.as_deref() {
+                                    runtime.release_task_writer_after_provider_stop(
+                                        task_id,
+                                        &event_binding.session,
+                                        &event_binding.run_id,
+                                        generation,
+                                    );
+                                }
                             }
-                            runtime.record_acp_stop(&run_id, generation, "adapter_error", "");
-                            runtime.set_agent_state(
-                                &worker_name,
-                                &event_binding,
-                                State::Failed,
-                                Some(crate::agent::WaitKind::Error),
-                            );
                         }
                     }
                 }
-            })
-            .map_err(|e| {
+            });
+        let _worker = match worker {
+            Ok(worker) => worker,
+            Err(e) => {
                 let first = self.mark_error(&run.id, generation);
-                let stopped = driver.stop_and_confirm().is_ok();
                 if first {
-                    if stopped {
-                        self.confirm_stopped(&run.id);
-                    }
-                    self.record_acp_stop(&run.id, generation, "adapter_error", "");
-                    self.set_agent_state(
-                        &name,
-                        &binding,
-                        State::Failed,
-                        Some(crate::agent::WaitKind::Error),
-                    );
+                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
                 }
-                err(
+                drop(_control);
+                if first && driver.stop_and_confirm().is_ok() {
+                    self.confirm_stopped(&run.id);
+                    if let Some(task_id) = task_id.as_deref() {
+                        self.release_task_writer_after_provider_stop(
+                            task_id,
+                            &binding.session,
+                            &binding.run_id,
+                            generation,
+                        );
+                    }
+                }
+                return Err(err(
                     "adapter_error",
                     format!("could not schedule ACP prompt: {e}"),
-                )
-            })?;
+                ));
+            }
+        };
         match admitted_rx.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(true) => {}
+            Ok(true) => drop(_control),
             Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 let first = self.mark_error(&run.id, generation);
-                let stopped = driver.stop_and_confirm().is_ok();
                 if first {
-                    if stopped {
-                        self.confirm_stopped(&run.id);
+                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
+                }
+                drop(_control);
+                if first && driver.stop_and_confirm().is_ok() {
+                    self.confirm_stopped(&run.id);
+                    if let Some(task_id) = task_id.as_deref() {
+                        self.release_task_writer_after_provider_stop(
+                            task_id,
+                            &binding.session,
+                            &binding.run_id,
+                            generation,
+                        );
                     }
-                    self.record_acp_stop(&run.id, generation, "adapter_error", "");
-                    self.set_agent_state(
-                        &name,
-                        &binding,
-                        State::Failed,
-                        Some(crate::agent::WaitKind::Error),
-                    );
                 }
                 return Err(err("adapter_error", "ACP prompt could not be dispatched"));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 let first = self.mark_error(&run.id, generation);
-                let stopped = driver.stop_and_confirm().is_ok();
                 if first {
-                    if stopped {
-                        self.confirm_stopped(&run.id);
+                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
+                }
+                drop(_control);
+                if first && driver.stop_and_confirm().is_ok() {
+                    self.confirm_stopped(&run.id);
+                    if let Some(task_id) = task_id.as_deref() {
+                        self.release_task_writer_after_provider_stop(
+                            task_id,
+                            &binding.session,
+                            &binding.run_id,
+                            generation,
+                        );
                     }
-                    self.record_acp_stop(&run.id, generation, "adapter_error", "");
-                    self.set_agent_state(
-                        &name,
-                        &binding,
-                        State::Failed,
-                        Some(crate::agent::WaitKind::Error),
-                    );
                 }
                 return Err(err("adapter_timeout", "ACP prompt dispatch timed out"));
             }
@@ -833,6 +798,7 @@ impl Runtime {
             )
         };
         if let Err(error) = cancel.cancel(&provider_session) {
+            drop(_control);
             self.finish_cancelled_acp_prompt(name, &binding, &driver, task_id.as_deref(), true);
             return Err(driver_error(error));
         }

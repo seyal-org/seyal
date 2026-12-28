@@ -4,7 +4,168 @@ use super::*;
 use crate::agent::State;
 use crate::agents::acp::PermissionRequest;
 
+pub(super) enum TurnCompletion {
+    Ignore,
+    CancelRequested,
+    Published,
+}
+
 impl Runtime {
+    pub(super) fn publish_prompt_error(
+        &self,
+        name: &str,
+        binding: &Binding,
+        reason: &'static str,
+    ) -> bool {
+        let control = self
+            .acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .get(&binding.run_id)
+            .filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+            })
+            .map(|managed| managed.control.clone());
+        let Some(control) = control else {
+            return false;
+        };
+        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+        self.publish_prompt_error_locked(name, binding, reason)
+    }
+
+    pub(super) fn publish_prompt_error_locked(
+        &self,
+        name: &str,
+        binding: &Binding,
+        reason: &'static str,
+    ) -> bool {
+        let status = if reason == "prompt_error" {
+            Status::PromptFailed
+        } else {
+            Status::AdapterError
+        };
+        let published = {
+            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+                    && !matches!(
+                        managed.status,
+                        Status::CancelRequested
+                            | Status::Stopping
+                            | Status::Revoking
+                            | Status::TakingOver
+                            | Status::StopUnconfirmed
+                    )
+                    && (!managed.status.terminal()
+                        || (reason == "adapter_error" && managed.status == Status::AdapterError))
+            }) else {
+                return false;
+            };
+            managed.status = status;
+            managed.stop_reason = Some(reason.into());
+            managed.reply.clear();
+            managed.reply_truncated = false;
+            managed.reply_message_id = None;
+            managed.seen_reply_message_ids.clear();
+            managed.updated_ms = crate::agents::now_ms();
+            true
+        };
+        if !published {
+            return false;
+        }
+        self.record_acp_stop(&binding.run_id, binding.generation, reason, "");
+        self.set_agent_state_if(
+            name,
+            binding,
+            status,
+            State::Failed,
+            Some(crate::agent::WaitKind::Error),
+        );
+        true
+    }
+
+    /// Publish a terminal provider outcome before another prompt or close can claim the run.
+    /// The control gate stays held across the registry update and run projection, but no process
+    /// I/O occurs under it.
+    pub(super) fn publish_acp_turn(
+        &self,
+        name: &str,
+        binding: &Binding,
+        turn: &crate::agents::acp::TurnResult,
+    ) -> TurnCompletion {
+        let control = {
+            let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(managed) = registry.by_run.get(&binding.run_id).filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+            }) else {
+                return TurnCompletion::Ignore;
+            };
+            managed.control.clone()
+        };
+        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+        let reply = {
+            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+            }) else {
+                return TurnCompletion::Ignore;
+            };
+            if matches!(
+                managed.status,
+                Status::Stopping | Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
+            ) || managed.status.terminal()
+            {
+                return TurnCompletion::Ignore;
+            }
+            if managed.status == Status::CancelRequested {
+                return TurnCompletion::CancelRequested;
+            }
+            managed.stop_reason = Some(turn.stop_reason.clone());
+            managed.status = match turn.stop_reason.as_str() {
+                "cancelled" => Status::Cancelled,
+                "refusal" => Status::Refused,
+                _ => Status::Settled,
+            };
+            managed.updated_ms = crate::agents::now_ms();
+            managed.reply.clone()
+        };
+        self.record_acp_stop(
+            &binding.run_id,
+            binding.generation,
+            &turn.stop_reason,
+            &reply,
+        );
+        self.set_agent_state_if(
+            name,
+            binding,
+            match turn.stop_reason.as_str() {
+                "cancelled" => Status::Cancelled,
+                "refusal" => Status::Refused,
+                _ => Status::Settled,
+            },
+            if turn.stop_reason == "refusal" {
+                State::Failed
+            } else {
+                State::Idle
+            },
+            None,
+        );
+        TurnCompletion::Published
+    }
+
     pub(super) fn finish_cancelled_acp_prompt(
         &self,
         name: &str,
@@ -13,63 +174,49 @@ impl Runtime {
         task_id: Option<&str>,
         stop_writer: bool,
     ) -> bool {
-        let requested = self
+        let control = self
             .acp
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .by_run
             .get(&binding.run_id)
-            .is_some_and(|managed| {
+            .filter(|managed| {
                 managed.connection_id == binding.connection_id
                     && managed.session == binding.session
                     && managed.provider_session == binding.provider_session
                     && managed.generation == binding.generation
                     && managed.status == Status::CancelRequested
-            });
-        if !requested {
+            })
+            .map(|managed| managed.control.clone());
+        let Some(control) = control else {
             return false;
-        }
-        if stop_writer {
-            if driver.stop_and_confirm().is_err() {
-                let marked = {
-                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                    let Some(managed) =
-                        registry.by_run.get_mut(&binding.run_id).filter(|managed| {
-                            managed.connection_id == binding.connection_id
-                                && managed.session == binding.session
-                                && managed.provider_session == binding.provider_session
-                                && managed.generation == binding.generation
-                                && managed.status == Status::CancelRequested
-                        })
-                    else {
-                        return true;
-                    };
-                    managed.status = Status::StopUnconfirmed;
-                    managed.updated_ms = crate::agents::now_ms();
-                    true
+        };
+        {
+            let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+            let claimed = {
+                let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+                let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+                    managed.connection_id == binding.connection_id
+                        && managed.session == binding.session
+                        && managed.provider_session == binding.provider_session
+                        && managed.generation == binding.generation
+                        && managed.status == Status::CancelRequested
+                }) else {
+                    return true;
                 };
-                if marked {
-                    self.set_agent_state_if(
-                        name,
-                        binding,
-                        Status::StopUnconfirmed,
-                        State::Unknown,
-                        None,
-                    );
-                }
+                managed.status = Status::Stopping;
+                managed.updated_ms = crate::agents::now_ms();
+                true
+            };
+            if !claimed {
                 return true;
             }
-            self.confirm_stopped(&binding.run_id);
-            if let Some(task_id) = task_id {
-                self.release_task_writer_after_provider_stop(
-                    task_id,
-                    &binding.session,
-                    &binding.run_id,
-                    binding.generation,
-                );
-            }
         }
-        let settled_status = if stop_writer {
+        let stopped = !stop_writer || driver.stop_and_confirm().is_ok();
+        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+        let settled_status = if !stopped {
+            Status::StopUnconfirmed
+        } else if stop_writer {
             Status::StoppedCancelled
         } else {
             Status::Cancelled
@@ -81,19 +228,44 @@ impl Runtime {
                     && managed.session == binding.session
                     && managed.provider_session == binding.provider_session
                     && managed.generation == binding.generation
-                    && managed.status == Status::CancelRequested
+                    && managed.status == Status::Stopping
             }) else {
                 return true;
             };
+            if stopped {
+                managed.stop_reason = Some("cancelled".into());
+                managed.reply.clear();
+                managed.reply_truncated = false;
+                managed.reply_message_id = None;
+                managed.seen_reply_message_ids.clear();
+            }
             managed.status = settled_status;
-            managed.stop_reason = Some("cancelled".into());
-            managed.reply.clear();
-            managed.reply_truncated = false;
-            managed.reply_message_id = None;
-            managed.seen_reply_message_ids.clear();
             managed.updated_ms = crate::agents::now_ms();
             true
         };
+        if !stopped {
+            if settled {
+                self.set_agent_state_if(
+                    name,
+                    binding,
+                    Status::StopUnconfirmed,
+                    State::Unknown,
+                    None,
+                );
+            }
+            return true;
+        }
+        if stop_writer {
+            self.confirm_stopped(&binding.run_id);
+            if let Some(task_id) = task_id {
+                self.release_task_writer_after_provider_stop(
+                    task_id,
+                    &binding.session,
+                    &binding.run_id,
+                    binding.generation,
+                );
+            }
+        }
         if settled {
             self.record_acp_stop(&binding.run_id, binding.generation, "cancelled", "");
             self.set_agent_state_if(name, binding, settled_status, State::Idle, None);
@@ -123,6 +295,7 @@ impl Runtime {
                     if matches!(
                         m.status,
                         Status::CancelRequested
+                            | Status::Stopping
                             | Status::Revoking
                             | Status::TakingOver
                             | Status::StopUnconfirmed
@@ -354,7 +527,10 @@ impl Runtime {
             if m.status.terminal()
                 || matches!(
                     m.status,
-                    Status::CancelRequested | Status::Revoking | Status::StopUnconfirmed
+                    Status::CancelRequested
+                        | Status::Stopping
+                        | Status::Revoking
+                        | Status::StopUnconfirmed
                 )
             {
                 return false;
@@ -368,52 +544,19 @@ impl Runtime {
     }
 
     pub(super) fn settle_prompt_failed(&self, binding: &Binding) -> bool {
-        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
-            managed.connection_id == binding.connection_id
-                && managed.session == binding.session
-                && managed.provider_session == binding.provider_session
-                && managed.generation == binding.generation
-                && !matches!(
-                    managed.status,
-                    Status::CancelRequested
-                        | Status::Revoking
-                        | Status::TakingOver
-                        | Status::StopUnconfirmed
-                )
-                && !managed.status.terminal()
-        }) else {
-            return false;
-        };
-        managed.status = Status::PromptFailed;
-        managed.stop_reason = Some("prompt_error".into());
-        managed.reply.clear();
-        managed.reply_truncated = false;
-        managed.reply_message_id = None;
-        managed.seen_reply_message_ids.clear();
-        managed.updated_ms = crate::agents::now_ms();
-        true
-    }
-
-    pub(super) fn set_agent_state(
-        &self,
-        name: &str,
-        binding: &Binding,
-        state: State,
-        wait: Option<crate::agent::WaitKind>,
-    ) {
-        let mut agents = self.agents.locked();
-        if let Some(agent) = agents.get_mut(name).filter(|agent| {
-            agent.run.id == binding.run_id
-                && agent.session == binding.session
-                && agent.submission_generation == binding.generation
-        }) {
-            if agent.last_state != state || agent.last_wait != wait {
-                agent.state_since = Instant::now();
-            }
-            agent.last_state = state;
-            agent.last_display_state = state;
-            agent.last_wait = wait;
-        }
+        let name = self
+            .acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .get(&binding.run_id)
+            .filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+            })
+            .map(|managed| managed.name.clone());
+        name.is_some_and(|name| self.publish_prompt_error(&name, binding, "prompt_error"))
     }
 }
