@@ -22,9 +22,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "run.scan",
-        description: "Refresh opt-in Git evidence for the live run's verified checkouts",
+        description: "Refresh opt-in Git evidence; optionally accept one owner-authorized candidate path",
         scope: "control",
-        params: "{run_id}",
+        params: "{run_id, candidate?:absolute_path}",
     },
     ActionSpec {
         name: "run.timeline",
