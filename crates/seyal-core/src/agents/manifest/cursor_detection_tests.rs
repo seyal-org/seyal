@@ -89,18 +89,46 @@ fn idle_tail_rejects_hidden_scrolled_or_draft_rows() {
 fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
     let loaded = loaded();
     let mut lines = vec!["output"; 250];
-    lines[215] = "esc to interrupt";
+    lines[30] = "long-tail-work-marker";
     lines[249] = "footer";
     let view = screen(&lines, Some((0, 220)), 0);
     let cursor_window = lines[21..=220].join("\n");
-    let expected = loaded.detect("generic", &cursor_window);
-    let got = loaded.detect_live("generic", &view);
+    let mut long_tail = loaded.clone();
+    long_tail
+        .manifest
+        .kinds
+        .get_mut("generic")
+        .expect("generic profile")
+        .rules
+        .push(Rule {
+            id: "long-tail-working".into(),
+            state: "working".into(),
+            contains: vec!["long-tail-work-marker".into()],
+            last_line: vec![],
+            tail: 200,
+            confidence: "high".into(),
+            approve_keys: vec![],
+            deny_keys: vec![],
+            auto: false,
+            wait: None,
+        });
+    let expected = long_tail.detect("generic", &cursor_window);
+    let got = long_tail.detect_live("generic", &view);
     assert_eq!(got.state, "working");
     assert_eq!(got.fingerprint, expected.fingerprint);
 
     let mut scrolled = view;
     scrolled.scroll.offset = 1;
-    let scrolled = loaded.detect_live("generic", &scrolled);
+    let scrolled = long_tail.detect_live("generic", &scrolled);
     assert_eq!(scrolled.state, "working");
     assert_eq!(scrolled.fingerprint, expected.fingerprint);
+}
+
+#[test]
+fn a_single_row_cursor_window_reuses_its_exact_detection() {
+    let loaded = loaded();
+    let view = screen(&["›"], Some((1, 0)), 0);
+    let expected = loaded.detect("generic", "›");
+    assert_eq!(expected.state, "idle");
+    assert_eq!(loaded.detect_live("generic", &view), expected);
 }

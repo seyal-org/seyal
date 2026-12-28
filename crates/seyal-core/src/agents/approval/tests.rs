@@ -79,6 +79,7 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
     assert_eq!(request["review"]["version"], 1);
     assert_eq!(request["review"]["session"], session);
     assert_eq!(request["review"]["pane"], pane);
+    rt.x_per("prompt-pane", &session, |per| per.unread = true);
     let focused = rt
         .call(
             "agent.focus",
@@ -86,6 +87,14 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
         )
         .unwrap();
     assert_eq!(focused["focused"], true);
+    assert_eq!(focused["marked_seen"], true);
+    let repeated = rt
+        .call(
+            "agent.focus",
+            json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+        )
+        .unwrap();
+    assert_eq!(repeated["marked_seen"], false);
 
     let stale = rt.call(
         "agent.focus",
