@@ -123,6 +123,52 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
 }
 
 #[test]
+fn replacement_with_the_same_agent_name_cannot_supply_run_task_or_approval() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 9;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-original".into(),
+        session: "session-original".into(),
+        agent: "worker".into(),
+        pane: Some("pane-reused".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Tasks,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 19,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-original".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 9,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "run":{"run_id":"run-original","session":"session-original","agent":"worker","pane":"pane-reused","disposition":"live","state":"working","tasks":{}},
+            "agent":{"agent":"worker","run_id":"run-replacement","session":"session-replacement","current_task":{"id":"t-replacement","status":"running"}},
+            "requests":{"items":[{"id":"replacement-approval","status":"pending","agent":"worker","session":"session-replacement","return_pane":"pane-reused","title":"Replacement approval"}]}
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(
+        run.tasks.is_empty(),
+        "replacement task is not attributed to the old run"
+    );
+    assert!(
+        run.approvals.is_empty(),
+        "same-name replacement approval is not attributed through a reused pane"
+    );
+}
+
+#[test]
 fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket_cap() {
     let mut app = sidebar_app();
     app.set_panel("changes", true, true);
