@@ -183,7 +183,13 @@ impl App {
             .unwrap_or("")
             .to_owned()
     }
-    fn ask_sidebar_name(&mut self, action: &str, field: &str, preset: Value, initial: String) {
+    pub(super) fn ask_sidebar_name(
+        &mut self,
+        action: &str,
+        field: &str,
+        preset: Value,
+        initial: String,
+    ) {
         self.set_overlay(Overlay::Palette);
         self.param_fields = parse_param_fields(&format!("{{{field}:string}}"));
         self.param_index = 0;
@@ -494,10 +500,10 @@ impl App {
             self.workspace_name_caret = 0;
         }
         // These byte bounds mirror Core's workspace name and pane title limits.
-        let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
-            256
-        } else {
-            128
+        let limit: usize = match self.pending_action.as_deref() {
+            Some("pane.title") => 256,
+            Some("pane.objective.set") => 1024,
+            _ => 128,
         };
         let mut remaining = limit.saturating_sub(self.query.len());
         let insertion: String = text

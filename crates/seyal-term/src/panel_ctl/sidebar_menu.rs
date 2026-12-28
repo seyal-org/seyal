@@ -127,7 +127,7 @@ impl App {
                 },
             ],
             NavigationTarget::Pane(id) => {
-                let mut actions = vec![RenamePane];
+                let mut actions = vec![RenamePane, SetObjective, ViewObjective, ClearObjective];
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
                 }
@@ -210,14 +210,16 @@ impl App {
             self.sync();
             return;
         }
-        let Some(index) = self
+        let index = self
             .panels
             .navigator
             .iter()
-            .position(|row| row.target() == target)
-        else {
+            .position(|row| row.target() == target);
+        if index.is_none()
+            && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
+        {
             return;
-        };
+        }
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
@@ -225,7 +227,7 @@ impl App {
         let row = layout
             .rows
             .iter()
-            .find(|(_, i)| *i == index)
+            .find(|(_, i)| Some(*i) == index)
             .map_or(layout.header, |(row, _)| *row);
         self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
         self.menu_lens = true;
@@ -328,6 +330,34 @@ impl App {
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (SetObjective, NavigationTarget::Pane(id)) => {
+                    self.ask_sidebar_name(
+                        "pane.objective.set",
+                        "objective",
+                        json!({"pane":id}),
+                        String::new(),
+                    );
+                }
+                (ViewObjective, NavigationTarget::Pane(id)) => {
+                    let value = self.call("pane.objective.get", json!({"pane":id}));
+                    let objective = value["objective"]
+                        .as_str()
+                        .unwrap_or("No objective retained");
+                    let historical = value["historical"] == true;
+                    self.confirm(format!(
+                        "Objective{}: {}",
+                        if historical { " · historical" } else { "" },
+                        super::panels::plain(objective, 1024)
+                    ));
+                }
+                (ClearObjective, NavigationTarget::Pane(id)) => {
+                    let result = self.call("pane.objective.clear", json!({"pane":id}));
+                    if result.get("error").is_none() {
+                        self.confirm("Objective cleared");
+                    } else {
+                        self.note_action_result("pane.objective.clear", &result);
+                    }
+                }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
                     if let Some(key) = self
@@ -449,11 +479,34 @@ impl App {
 
     /// Takes the person to the pane of the selected Activity row.
     fn open_selected_activity(&mut self) {
-        let place = self
-            .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.place.clone());
+        let selected = self.panels.act_rows().get(self.panels.act_sel).cloned();
+        if let Some(run_id) = selected.as_ref().and_then(|row| row.run_id.as_deref()) {
+            let run = self.call("run.get", json!({"run_id":run_id}));
+            let timeline = self.call("run.timeline", json!({"run_id":run_id,"limit":4}));
+            let events = timeline["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|event| {
+                    let kind = event["kind"].as_str()?;
+                    let source = event["source"].as_str().unwrap_or("unknown");
+                    Some(format!("{kind} ({source})"))
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let state = run["state"].as_str().unwrap_or("unknown");
+            let evidence = run["source"].as_str().unwrap_or("unverified");
+            self.confirm(format!(
+                "Run {run_id}: {state} · {evidence} · {}",
+                if events.is_empty() {
+                    "No timeline events"
+                } else {
+                    &events
+                }
+            ));
+            return;
+        }
+        let place = selected.and_then(|row| row.place);
         if let Some(place) = place {
             self.goto_place(&place);
         }

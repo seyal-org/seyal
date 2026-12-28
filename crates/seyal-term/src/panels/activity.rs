@@ -54,6 +54,40 @@ pub(in crate::app) struct BgItem {
     pub place: Option<Place>,
 }
 
+/// Bounded run history projected into the existing Activity panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct RunItem {
+    pub run_id: String,
+    pub agent: String,
+    pub state: String,
+    pub disposition: String,
+    pub source: String,
+    pub activity: String,
+    pub pinned: bool,
+    pub needs_attention: bool,
+}
+
+pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
+    value["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(20)
+        .filter_map(|item| {
+            Some(RunItem {
+                run_id: opt(&item["run_id"], 96)?,
+                agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
+                state: opt(&item["state"], 32).unwrap_or_else(|| "unknown".into()),
+                disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
+                source: opt(&item["source"], 24).unwrap_or_else(|| "unverified".into()),
+                activity: opt(&item["activity"], 120).unwrap_or_default(),
+                pinned: item["pinned"] == true,
+                needs_attention: item["wait"].is_object() || item["stalled"] == true,
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct Activity {
     pub agents: Vec<AgentNode>,
@@ -61,6 +95,7 @@ pub(in crate::app) struct Activity {
     /// Every background job and process Core reported (the Activity view and the inbox list all
     /// of them).
     pub background: Vec<BgItem>,
+    pub runs: Vec<RunItem>,
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
     /// urgent family first. Every agent is in it once.
     pub tree: Vec<usize>,
@@ -161,6 +196,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
         agents,
         background,
+        runs: Vec::new(),
         tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
