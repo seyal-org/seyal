@@ -606,7 +606,10 @@ impl Runtime {
                             }) else {
                                 return;
                             };
-                            if matches!(m.status, Status::Revoking | Status::TakingOver) {
+                            if matches!(
+                                m.status,
+                                Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
+                            ) {
                                 (false, true, turn.stop_reason, String::new())
                             } else if m.status == Status::CancelRequested {
                                 (true, false, turn.stop_reason, String::new())

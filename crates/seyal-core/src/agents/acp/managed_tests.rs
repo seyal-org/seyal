@@ -269,7 +269,8 @@ fn cancel_requested_cannot_be_reopened_by_a_late_provider_result() {
     assert!(!runtime.settle_prompt_failed(&binding));
     let registry = runtime.acp.lock().unwrap();
     let managed = &registry.by_run[&binding.run_id];
-    assert_eq!(managed.status, Status::Cancelled);
+    assert_eq!(managed.status, Status::StoppedCancelled);
+    assert!(!managed.status.can_prompt());
     assert_eq!(managed.stop_reason.as_deref(), Some("cancelled"));
     assert!(managed.reply.is_empty());
     drop(registry);

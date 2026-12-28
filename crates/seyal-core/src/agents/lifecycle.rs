@@ -519,9 +519,11 @@ impl Runtime {
             .collect();
         detached.sort();
         let ended = self.packs.on_agent_closed(self, name, expected);
+        drop(agents);
+        // x_forget rechecks the exact occupant under the agent -> extension lock order. Drop the
+        // removal guard first so it can distinguish a replacement published after this removal.
         self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
-        drop(agents);
         let mut persistence_debt = ended
             .persist_tasks
             .iter()

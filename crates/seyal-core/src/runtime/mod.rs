@@ -271,6 +271,7 @@ pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionStartCheckpoint {
     ProcessStarted,
+    PaneTokenGatesAcquired,
     ConsentChecked,
 }
 

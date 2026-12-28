@@ -3,6 +3,65 @@
 use super::*;
 
 #[test]
+fn session_publication_rejects_a_pane_credential_added_after_gate_snapshot() {
+    let rt = Runtime::new();
+    let session = "s900";
+    let first = rt
+        .tokens()
+        .issue_pane(
+            "first",
+            "test",
+            vec!["read".into()],
+            (None, None, None),
+            600,
+            session,
+        )
+        .unwrap();
+    let issued = Arc::new(std::sync::Mutex::new(None::<String>));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let issued = Arc::clone(&issued);
+        move |runtime, point, _| {
+            if point == crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired {
+                let second = runtime
+                    .tokens()
+                    .issue_pane(
+                        "second",
+                        "test",
+                        vec!["read".into()],
+                        (None, None, None),
+                        600,
+                        session,
+                    )
+                    .unwrap();
+                *issued.lock().unwrap() = Some(second.0);
+            }
+        }
+    }));
+
+    let error = rt
+        .spawn_session_for_with_meta_checked(
+            session,
+            &["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
+            None,
+            None,
+            None,
+            &[],
+            PaneRef::Uncredentialed,
+            crate::runtime::state::SessMeta::default(),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "conflict", "{error}");
+    assert!(rt.session(session).is_none());
+    let issued = issued.lock().unwrap().clone().unwrap();
+    let tokens = rt.tokens();
+    assert!(tokens.items.iter().any(|grant| grant.id == first.0));
+    assert!(tokens.items.iter().any(|grant| grant.id == issued));
+    drop(tokens);
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
 fn saved_host_placement_parser_owns_layout_direction_and_validation() {
     assert!(matches!(
         PanePlacement::parse("p1".into(), "split", None),

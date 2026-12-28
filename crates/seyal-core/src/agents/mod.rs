@@ -1261,16 +1261,35 @@ impl Runtime {
     /// Drops everything core keeps about a closed agent, with the slots of its record.
     pub(crate) fn x_forget(&self, name: &str, session: &str) {
         self.clear_hook_join(name, session);
-        let mut g = self.ext.inner.locked();
-        g.subagents.remove(session);
-        g.observed.remove(name);
-        if let Some(p) = g.per.remove(name)
-            && let Some(f) = p.report_path
-        {
-            let _ = std::fs::remove_file(f);
-            if let Some(c) = p.control_path {
-                let _ = std::fs::remove_file(c);
+        let (report, control) = {
+            let agents = self.agents.locked();
+            // A name may already belong to a replacement. Its `Per` and `observed` values
+            // have no session key of their own, so keep them intact while holding the same
+            // agent -> extension lock order used when an occupant is published.
+            let mut g = self.ext.inner.locked();
+            g.subagents.remove(session);
+            if agents.contains_key(name) {
+                return;
             }
+            if g.observed
+                .get(name)
+                .is_some_and(|observed| observed.session == session)
+            {
+                g.observed.remove(name);
+            }
+            let Some(per) = g.per.get(name).filter(|per| per.session == session) else {
+                return;
+            };
+            let report = per.report_path.clone();
+            let control = per.control_path.clone();
+            g.per.remove(name);
+            (report, control)
+        };
+        if let Some(path) = report {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(path) = control {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

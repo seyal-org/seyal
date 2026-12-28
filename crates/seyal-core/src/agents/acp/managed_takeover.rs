@@ -30,7 +30,7 @@ pub(super) fn claim_live_source(
     {
         return Err(err("agent_replaced", "ACP source binding changed"));
     }
-    if !managed.status.can_prompt() {
+    if !managed.status.can_prompt() && managed.status != Status::StopUnconfirmed {
         return Err(err("busy", "takeover requires a settled turn"));
     }
     managed.status = Status::TakingOver;
@@ -148,6 +148,7 @@ mod retirement_tests {
     use super::*;
     use crate::agents::acp::Profile;
     use crate::sync::LockExt;
+    use serde_json::json;
     use std::{
         collections::{HashMap, HashSet, VecDeque},
         sync::Arc,
@@ -240,6 +241,25 @@ mod retirement_tests {
                 updated_ms: 0,
             },
         );
+        assert!(runtime.mark_error(run_id, binding.generation));
+        {
+            let registry = runtime.acp.lock().unwrap();
+            let debt = &registry.by_run[run_id];
+            assert_eq!(debt.status, Status::StopUnconfirmed);
+            assert!(!debt.status.can_prompt());
+            assert!(!debt.status.submission_settled());
+        }
+        assert!(
+            claim_live_source(
+                &runtime,
+                run_id,
+                old_session,
+                &binding.provider_session,
+                binding.generation,
+            )
+            .unwrap()
+            .is_some()
+        );
         driver.stop_and_confirm().unwrap();
         assert!(retire_stopped_source(
             &runtime,
@@ -260,5 +280,60 @@ mod retirement_tests {
         let current = runtime.agents.locked();
         assert_eq!(current[name].run.id, replacement_run);
         assert_eq!(current[name].session, replacement_session);
+    }
+
+    #[test]
+    fn stale_forget_preserves_replacement_per_observation_and_files() {
+        let runtime = Runtime::new();
+        let name = "reuse";
+        let first = runtime
+            .call(
+                "agent.start",
+                json!({"name":name,"kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+            )
+            .unwrap();
+        let old_session = first["session"].as_str().unwrap().to_owned();
+        let old_paths = {
+            let ext = runtime.ext.inner.locked();
+            let per = &ext.per[name];
+            (
+                per.report_path.clone().unwrap(),
+                per.control_path.clone().unwrap(),
+            )
+        };
+        for path in [&old_paths.0, &old_paths.1] {
+            std::fs::write(path, "old").unwrap();
+        }
+        runtime.track_agent_states();
+        runtime.agents.locked().remove(name);
+        runtime.end_session(&old_session);
+
+        let replacement = runtime
+            .call(
+                "agent.start",
+                json!({"name":name,"kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+            )
+            .unwrap();
+        let replacement_session = replacement["session"].as_str().unwrap().to_owned();
+        let replacement_paths = {
+            let ext = runtime.ext.inner.locked();
+            let per = &ext.per[name];
+            (
+                per.report_path.clone().unwrap(),
+                per.control_path.clone().unwrap(),
+            )
+        };
+        for path in [&replacement_paths.0, &replacement_paths.1] {
+            std::fs::write(path, "replacement").unwrap();
+        }
+        runtime.track_agent_states();
+        runtime.x_forget(name, &old_session);
+        {
+            let ext = runtime.ext.inner.locked();
+            assert_eq!(ext.per[name].session, replacement_session);
+            assert_eq!(ext.observed[name].session, replacement_session);
+        }
+        assert!(replacement_paths.0.exists());
+        assert!(replacement_paths.1.exists());
     }
 }
