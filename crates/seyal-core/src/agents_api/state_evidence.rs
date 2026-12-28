@@ -260,13 +260,25 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
+        self.agent_json_with_current_dir(name, with_text, expected)
+            .map(|(view, _)| view)
+    }
+
+    pub(crate) fn agent_json_with_current_dir(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+    ) -> Result<(Value, Option<String>), crate::proto::ErrorBody> {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
+        let current_dir = self.observe_agent_dir(name, &sid);
         if self.is_acp(name) {
-            return self.structured_view(name, Some(&sid), with_text);
+            return self
+                .structured_view(name, Some(&sid), with_text)
+                .map(|view| (view, current_dir));
         }
-        self.observe_agent_dir(name, &sid);
-        match self.retry_agent_sample(name, Some(&sid), |sid| {
+        let view = match self.retry_agent_sample(name, Some(&sid), |sid| {
             self.agent_json_with_evidence(name, with_text, Some(sid))
                 .map(|(view, _)| view)
         }) {
@@ -274,7 +286,8 @@ impl Runtime {
                 self.pending_agent_view(name, &sid, with_text, e.code == "foreground_changed")
             }
             result => result,
-        }
+        }?;
+        Ok((view, current_dir))
     }
 
     pub(crate) fn agent_view_identity(&self, ag: &Agent) -> Value {
