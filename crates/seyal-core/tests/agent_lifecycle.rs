@@ -106,7 +106,7 @@ fn pane_ctl(sock: &PathBuf, pane: &str, token: &str, args: &[&str]) -> (bool, Va
 }
 
 /// Speaks MCP to the real `seyal-mcp` binary with a pane's own token, as a tool in that pane would.
-fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value) -> (bool, Value) {
+fn mcp_request_in_pane(sock: &PathBuf, pane: &str, token: &str, msg: Value) -> Value {
     use std::io::{BufRead, BufReader, Write};
     let mut child = Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
         .env("SEYAL_SOCKET", sock)
@@ -121,13 +121,21 @@ fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value)
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
-    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}});
     writeln!(stdin, "{msg}").unwrap();
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
     drop(stdin);
     let _ = child.wait();
-    let r: Value = serde_json::from_str(&line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value) -> (bool, Value) {
+    let r = mcp_request_in_pane(
+        sock,
+        pane,
+        token,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}}),
+    );
     let text = r["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or("")
@@ -273,6 +281,28 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
     assert!(rows.iter().all(|r| r["agent"] != "a"), "{own}");
     assert_eq!(rows.len(), 1, "exactly what this pane started: {own}");
     assert_eq!(rows[0]["parent"], "a", "{own}");
+
+    let tools = mcp_request_in_pane(
+        &sock,
+        &pa,
+        &ta,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "seyal_agent_task"));
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "seyal_settings_set")
+    );
+    let (err, v) = mcp_in_pane(
+        &sock,
+        &pb,
+        &tb,
+        "seyal_agent_task",
+        json!({"to":"a","task":"outside the worker's tree"}),
+    );
+    assert!(err && v.to_string().contains("denied"), "{v}");
 
     // The MCP tool does the same with the same pane token.
     let (err, v) = mcp_in_pane(

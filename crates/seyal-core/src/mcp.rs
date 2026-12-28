@@ -486,7 +486,7 @@ fn profile(call: &mut dyn FnMut(&str, Value) -> Result<Value, String>) -> Profil
 }
 
 /// Whether the grant (`core.info.caller`; absent: unknown, so no filtering) lets `action` be called.
-fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
+fn action_permitted(grant: &Value, pane_spawn: bool, action: &str, scope: &str) -> bool {
     if !grant.is_object() {
         return true;
     }
@@ -494,7 +494,13 @@ fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let scope_ok = scopes.contains(&scope) || (scope == "task" && scopes.contains(&"control"));
+    // The runtime authorizes these calls against the pane's own tree. Listing a tool
+    // does not validate a target or a specific call.
+    let scope_ok = scopes.contains(&scope)
+        || (scope == "task" && scopes.contains(&"control"))
+        || (pane_spawn
+            && !matches!(scope, "read" | "input")
+            && crate::agents::spawn::decided_by_spawn(action));
     let listed = match grant["actions"].as_array() {
         Some(l) => l.iter().any(|a| a == action),
         None => true,
@@ -504,7 +510,7 @@ fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
 
 /// Whether the tool named `tool` can be used under `grant`. A tool that is not a registry
 /// action (a plugin or application action) is judged by its listed scope, and stays when unknown.
-fn tool_permitted(grant: &Value, tool: &str) -> bool {
+fn tool_permitted(grant: &Value, pane_spawn: bool, tool: &str) -> bool {
     let curated = crate::mcp_tools::used_actions(tool);
     let actions: Vec<&'static str> = if curated.is_empty() {
         action_name(tool).into_iter().collect()
@@ -515,7 +521,7 @@ fn tool_permitted(grant: &Value, tool: &str) -> bool {
         ACTIONS
             .iter()
             .find(|s| s.name == *a)
-            .is_none_or(|s| action_permitted(grant, a, s.scope))
+            .is_none_or(|s| action_permitted(grant, pane_spawn, a, s.scope))
     })
 }
 
@@ -611,7 +617,11 @@ pub fn handle(
             // every call; this keeps the list honest.
             if let Ok(info) = call("core.info", json!({})) {
                 let grant = &info["caller"];
-                tools.retain(|t| tool_permitted(grant, t["name"].as_str().unwrap_or_default()));
+                let pane_spawn = serde_json::from_value::<crate::access::Caller>(grant.clone())
+                    .is_ok_and(|caller| crate::access::spawn_source(&caller).is_some());
+                tools.retain(|t| {
+                    tool_permitted(grant, pane_spawn, t["name"].as_str().unwrap_or_default())
+                });
             } else {
                 tools.retain(|t| t["name"] != "seyal_remote_open_session");
             }
