@@ -1144,28 +1144,42 @@ impl Runtime {
         l.events.iter().filter(|e| e.seq > after).cloned().collect()
     }
 
-    /// Event window that also wakes when a run projection changes. The wake generation is sampled
-    /// by the owner poller before draining pending run ids, closing the drain-to-wait race.
-    pub(crate) fn event_window_with_run_wake(
+    /// Wait without copying the retained event log. The wake generation is sampled by the owner
+    /// poller before draining pending run ids, closing the drain-to-wait race.
+    pub(crate) fn wait_for_event_or_run_update(
         &self,
         after: u64,
         timeout: Duration,
         observed_run_epoch: u64,
-    ) -> (Vec<Event>, u64, u64) {
-        let l = lifecycle::wait_timeout_while(&self.log, &self.log_cv, timeout, |l| {
-            l.seq == after
-                && self
-                    .run_update_epoch
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    == observed_run_epoch
-                && !self.life.stopping()
-        });
+    ) {
+        drop(lifecycle::wait_timeout_while(
+            &self.log,
+            &self.log_cv,
+            timeout,
+            |l| {
+                l.seq == after
+                    && self
+                        .run_update_epoch
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == observed_run_epoch
+                    && !self.life.stopping()
+            },
+        ));
+    }
+
+    /// Read a single event window, optionally omitting the event clone when its bounds already
+    /// prove that the caller must receive a gap response.
+    pub(crate) fn event_window_if(
+        &self,
+        after: u64,
+        skip_events: impl FnOnce(u64, u64) -> bool,
+    ) -> (Option<Vec<Event>>, u64, u64) {
+        let l = self.log.locked();
         let oldest = l.events.front().map_or(l.seq + 1, |e| e.seq);
-        (
-            l.events.iter().filter(|e| e.seq > after).cloned().collect(),
-            oldest,
-            l.seq,
-        )
+        let last = l.seq;
+        let events = (!skip_events(oldest, last))
+            .then(|| l.events.iter().filter(|e| e.seq > after).cloned().collect());
+        (events, oldest, last)
     }
 
     /// Like `events_after`, plus the oldest retained seq and the newest, read together.

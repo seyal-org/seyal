@@ -556,7 +556,7 @@ impl Runtime {
                     self.publish_pending_run_updates();
                 }
                 let ev = if let Some(epoch) = epoch {
-                    let _ = self.event_window_with_run_wake(after, timeout, epoch);
+                    self.wait_for_event_or_run_update(after, timeout, epoch);
                     self.publish_pending_run_updates();
                     self.event_window(after, Duration::ZERO).0
                 } else {
