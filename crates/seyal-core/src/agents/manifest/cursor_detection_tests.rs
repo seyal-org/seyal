@@ -84,3 +84,23 @@ fn idle_tail_rejects_hidden_scrolled_or_draft_rows() {
     let blocked = screen(&["output", "Press enter to confirm"], None, 0);
     assert_eq!(loaded.detect_live("generic", &blocked).state, "blocked");
 }
+
+#[test]
+fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
+    let loaded = loaded();
+    let mut lines = vec!["output"; 250];
+    lines[215] = "esc to interrupt";
+    lines[249] = "footer";
+    let view = screen(&lines, Some((0, 220)), 0);
+    let cursor_window = lines[21..=220].join("\n");
+    let expected = loaded.detect("generic", &cursor_window);
+    let got = loaded.detect_live("generic", &view);
+    assert_eq!(got.state, "working");
+    assert_eq!(got.fingerprint, expected.fingerprint);
+
+    let mut scrolled = view;
+    scrolled.scroll.offset = 1;
+    let scrolled = loaded.detect_live("generic", &scrolled);
+    assert_eq!(scrolled.state, "working");
+    assert_eq!(scrolled.fingerprint, expected.fingerprint);
+}

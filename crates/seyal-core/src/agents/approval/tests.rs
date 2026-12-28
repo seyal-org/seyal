@@ -128,6 +128,18 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
         .session = old_pane_session;
 
     rt.agents.locked().get_mut("prompt-pane").unwrap().session = "replacement-session".into();
+    rt.x_per("prompt-pane", "replacement-session", |per| {
+        per.unread = true
+    });
+    let old_seen = rt.x_per_of("prompt-pane", &session, |per| {
+        std::mem::take(&mut per.unread)
+    });
+    assert!(old_seen.is_none());
+    assert_eq!(
+        rt.x_per_of("prompt-pane", "replacement-session", |per| per.unread),
+        Some(true),
+        "an old focus cannot clear the replacement occupant's unread state"
+    );
     let replaced_focus = rt.call(
         "agent.focus",
         json!({"agent":"prompt-pane", "session":session, "pane":pane}),

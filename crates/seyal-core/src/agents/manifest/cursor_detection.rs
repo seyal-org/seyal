@@ -32,11 +32,10 @@ impl Loaded {
         let cursor_status = screen.cursor.and_then(|cursor| {
             let y = cursor.y as usize;
             (y < screen.rows.len() && y != last_content).then(|| {
-                if y >= start && y <= last_content {
-                    let end = y - start + 1;
-                    self.detect(kind, &physical[..end].join("\n"))
+                let cursor_start = y.saturating_sub(199);
+                if cursor_start >= start && y <= last_content {
+                    self.detect(kind, &physical[cursor_start - start..=y - start].join("\n"))
                 } else {
-                    let cursor_start = y.saturating_sub(199);
                     let rows = screen.rows[cursor_start..=y]
                         .iter()
                         .map(row_text)
