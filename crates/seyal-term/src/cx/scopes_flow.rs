@@ -432,6 +432,7 @@ fn read_commands(app: &mut App, query: &str) {
 
 /// Asks what a changed text needs: how it reads as an address, and matching commands.
 pub(super) fn text_changed(app: &mut App) {
+    super::context_text_changed(app);
     let query = field(app).to_owned();
     if app.scopes.asked.as_deref() == Some(query.as_str()) {
         return;
@@ -1081,6 +1082,11 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     if app.pick.is_some() || app.form_prep.is_some() {
         return false;
     }
+    if matches!(key, WinitKey::Named(NamedKey::Tab)) {
+        app.scopes.held = None;
+        app.scopes.waiting = None;
+        app.cx.quick.return_for = None;
+    }
     if !app.cx.quick.moved.key(key, app.modifiers) {
         return true;
     }
@@ -1262,6 +1268,7 @@ impl App {
 
     /// The palette is about to search. True when a pill holds the list, which needs no search.
     pub(in crate::app) fn scopes_search(&mut self) -> bool {
+        super::context_text_changed(self);
         // An edit takes back a Return that was waiting.
         if self
             .scopes

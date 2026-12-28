@@ -89,6 +89,55 @@ fn called(app: &App, key: &str) -> Option<String> {
     found.reduce(|_, last| last)
 }
 
+#[test]
+fn scrolled_forwards_do_not_draw_over_the_page_menu_in_a_low_window() {
+    let rules = many(40, |name, i| {
+        json!({"rule_id": name, "kind": "local", "listen_port": 7000 + i,
+            "target_port": 80, "label": name, "state": "closed"})
+    });
+    let mut app = app_with(
+        stub()
+            .with("host.list", json!([host("h1", "db", "connected", 40)]))
+            .with("forward.rule_list h1", rules),
+    );
+    app.viewport_size = (900, 360);
+    app.cx.view.page = Page::Forwards;
+    page(&mut app, Page::Forwards);
+    let draw = |app: &App| {
+        let mut scene = UiScene::default();
+        crate::app::cx::view::draw(app, &mut scene, 900.0, 360.0);
+        scene
+    };
+    draw(&app);
+    // Move by fractions of the row height so a row crosses the top of the page.
+    let top = app.cx.pages.0.borrow().area[1];
+    let mut crossing = false;
+    for _ in 0..30 {
+        wheel(
+            &mut app,
+            Page::Forwards,
+            winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                0.0, -7.0,
+            )),
+        );
+        let scene = draw(&app);
+        for text in scene
+            .texts()
+            .into_iter()
+            .filter(|text| text.text.starts_with("row-"))
+        {
+            let clip = text.clip.unwrap_or(text.rect);
+            crossing |= text.rect[1] < top;
+            assert!(
+                clip[3] == 0.0 || clip[1] >= top,
+                "{} clips to {clip:?}, page starts at {top}",
+                text.text
+            );
+        }
+    }
+    assert!(crossing, "fixture must draw a row crossing the page top");
+}
+
 /// A forwards list of 40 rules, on the page or in a host's tab, scrolled to the end.
 pub(in crate::app::cx) fn forwards_probe(in_tab: bool) -> (String, bool) {
     let rules = many(40, |name, i| {
@@ -177,4 +226,37 @@ pub(in crate::app::cx) fn activity_probe() -> (String, bool) {
         format!("{before:?} to {after:?}"),
         !filters && before == after,
     )
+}
+
+#[test]
+fn refreshing_keys_keeps_the_selected_file_and_never_activates_a_replacement() {
+    let key_row = |name: &str| {
+        json!({"file": format!("/keys/{name}"), "in_agent": false, "passphrase": "set",
+            "hosts": [], "fingerprint": "SHA256:x"})
+    };
+    let key_list = |names: &[&str]| {
+        let keys: Vec<_> = names.iter().map(|name| key_row(name)).collect();
+        json!({"dir": "/keys", "usage": false, "keys": keys})
+    };
+    let on_page = |app: &mut App, names: &[&str]| {
+        answered(app, "sshkey.list", &key_list(names));
+        page(app, Page::Keys);
+    };
+    let mut app = app_with(stub());
+    on_page(&mut app, &["b", "c"]);
+    key(&mut app, Page::Keys, NamedKey::ArrowDown);
+    on_page(&mut app, &["a", "b", "c"]);
+    key(&mut app, Page::Keys, NamedKey::Enter);
+    assert_eq!(called(&app, "file").as_deref(), Some("/keys/c"));
+
+    for key_press in [NamedKey::Enter, NamedKey::Space] {
+        let mut app = app_with(stub());
+        on_page(&mut app, &["a", "b"]);
+        key(&mut app, Page::Keys, NamedKey::ArrowDown);
+        key(&mut app, Page::Keys, NamedKey::ArrowDown);
+        key(&mut app, Page::Keys, key_press);
+        assert_eq!(launched(&app), [("sshkey.list".to_owned(), json!({}))]);
+        key(&mut app, Page::Keys, key_press);
+        assert_eq!(called(&app, "file"), None, "{key_press:?}");
+    }
 }

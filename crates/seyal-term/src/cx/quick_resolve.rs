@@ -159,10 +159,18 @@ fn address_rank(want: &Parts, host: &str, user: Option<&str>, port: u16) -> Opti
     })
 }
 
-/// A text with a user or a port is an address: it says which machine, and no nickname, alias or
-/// context of the same spelling says otherwise.
+/// A literal IP or a text with a user or port names a machine itself.
 fn names_machine(query: &str, want: &Parts) -> bool {
-    (want.user.is_some() || want.port.is_some()) && !query.contains(char::is_whitespace)
+    !query.contains(char::is_whitespace)
+        && (want.user.is_some() || want.port.is_some() || literal_ip(want.host))
+}
+
+/// An IPv6 scope can name the interface of a link-local address.
+fn literal_ip(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || host.split_once('%').is_some_and(|(ip, scope)| {
+            !scope.is_empty() && ip.parse::<std::net::Ipv6Addr>().is_ok()
+        })
 }
 
 /// Whether a text that reads as an address is also, exactly, the name of something listed that
@@ -183,7 +191,7 @@ pub(in crate::app) fn also_a_name(held: &Held, query: &str) -> bool {
         })
 }
 
-/// Whether `text` reads as `user@host` or `host:port`.
+/// Whether `text` is a literal IP or reads as `user@host` or `host:port`.
 pub(in crate::app) fn is_address(text: &str) -> bool {
     names_machine(text, &parts(text))
 }
@@ -366,7 +374,8 @@ fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>
     // running it is not the only thing it can mean.
     let mut unread = held.unread;
     unread.contexts &= held.late != Some(query);
-    if names_machine(query, &parts(query)) && (unread.contexts || unread.hosts) {
+    let want = parts(query);
+    if names_machine(query, &want) && (unread.contexts || unread.hosts) {
         return true;
     }
     // While Core has not read the text, only a name as written is sure.
@@ -377,7 +386,7 @@ fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>
     let below = |rank, kind| (rank, kind) < (best.rank, best.kind);
     // A text with a user or a port is no alias, so the config can only settle a case; as it
     // can where a config host is never what is meant.
-    let settles = if query.contains(['@', ':']) || !held.picks_config {
+    let settles = if want.user.is_some() || want.port.is_some() || !held.picks_config {
         best.rank >= Rank::Dns
     } else {
         below(Rank::Name, 2)

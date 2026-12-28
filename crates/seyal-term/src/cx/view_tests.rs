@@ -1363,3 +1363,19 @@ mod pages_listed;
 /// Each host a change was refused for is named.
 #[path = "view_refused_tests.rs"]
 mod refused_hosts;
+
+#[test]
+fn leaving_the_connections_search_cancels_its_held_return() {
+    let saved = json!({"host_id": "h1", "label": "Web", "host": "a.example", "user": "deploy"});
+    let read = json!({"kind": "address", "display": "web", "user": null, "host": "web",
+        "saved_host_id": "h1", "saved_exact": false});
+    let mut app = opened_with(stub_with(vec![saved]).with("host.read_address", read));
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx_text("web");
+    named(&mut app, NamedKey::Enter);
+    assert!(app.cx.view.held.is_some());
+    named(&mut app, NamedKey::Tab);
+    assert_ne!(app.cx.view.focus, Column::List);
+    app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
+    assert!(sent_named(&app, "remote.open_session").is_empty());
+}

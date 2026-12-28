@@ -344,7 +344,13 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> Option<b
         picker_key(app, key);
         return Some(true);
     }
-    if on != Surface::Form && !app.cx.sheets.moved.key(key, app.modifiers) {
+    let moved = &app.cx.sheets.moved;
+    let ready = match (on, key) {
+        (Surface::Form, _) => true,
+        (Surface::Test | Surface::Install, WinitKey::Named(NamedKey::Space)) => moved.settled(),
+        _ => moved.key(key, app.modifiers),
+    };
+    if !ready {
         return Some(true);
     }
     let chorded = app.modifiers.control_key() || app.modifiers.super_key();
@@ -1050,7 +1056,7 @@ pub(super) fn card_layout(
         let first = pen.hits.len();
         place(app, &mut pen, [x, y - up, w, height]);
         if let Some(scene) = pen.scene.as_deref_mut() {
-            scene.clip_from(from, area);
+            scene.clip_rows_from(from, area);
         }
         let seen = |r: &UiRect| r[1] >= area[1] - 0.5 && r[1] + r[3] <= area[1] + area[3] + 0.5;
         hits.extend(pen.hits[first..].iter().filter(|(r, _)| seen(r)).copied());

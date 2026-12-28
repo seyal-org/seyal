@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::reuse;
 use super::draw::Hit;
-use super::rows::{Button, Target};
+use super::rows::{Button, Read, Target};
 use super::{
     App, Overlay, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show,
 };
@@ -161,10 +161,16 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             }
         }
         Target::Typed(id) => open_unsaved(app, json!({"typed_id": id}), how),
-        // An address run as typed is a connection of its own each time.
         Target::Connect(text) => {
-            let params = placed(app, json!({"text": text}), how);
-            open(app, OPEN_TYPED, params);
+            let command = super::super::scopes::is_command_line(text)
+                || matches!(super::reading(app), Some(Read::Is(address)) if address.command);
+            let params = json!({"text": text});
+            if command {
+                let params = placed(app, params, how);
+                open(app, OPEN_TYPED, params);
+            } else {
+                open_unsaved(app, params, how);
+            }
         }
         // The alias means what it means in the file the row came from.
         Target::Config(alias, file) => {

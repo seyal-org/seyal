@@ -972,6 +972,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, lines: &[Line], area: UiRect,
         )
     };
     let placed = place(lines, area, scroll);
+    let start = scene.len();
     let mut focus = 0;
     for (line, at) in lines.iter().zip(&placed) {
         let visible = at.rect[1] < area[1] + area[3] && at.rect[1] + at.rect[3] > area[1];
@@ -987,6 +988,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, lines: &[Line], area: UiRect,
         }
         focus += usize::from(!line.controls.is_empty());
     }
+    scene.clip_rows_from(start, area);
     if let Some(open) = open {
         popup(app, scene, &open, area, colors);
     }

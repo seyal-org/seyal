@@ -380,7 +380,7 @@ struct Inner {
     area: UiRect,
     /// The line with the keyboard, among those with controls, and the control on it.
     row: usize,
-    /// The rule, forward or grant that line is about: the keyboard stays with it.
+    /// The rule, forward, key or grant that line is about: the keyboard stays with it.
     held: Option<String>,
     column: usize,
     ring: bool,
@@ -705,6 +705,11 @@ fn about(controls: &[Control]) -> Option<String> {
         Cmd::Close(id) => Some(format!("forward {id}")),
         Cmd::Edit { host, row, .. } => rule("note", host, row),
         Cmd::Stop { token, at, .. } => Some(format!("grant {at} {token}")),
+        Cmd::Load(file) | Cmd::PickInstall(file) | Cmd::KeyMenu(file) => {
+            Some(format!("key {file}"))
+        }
+        Cmd::ShowUsage => Some("key usage".into()),
+        Cmd::CreateKey => Some("create key".into()),
         _ => None,
     })
 }

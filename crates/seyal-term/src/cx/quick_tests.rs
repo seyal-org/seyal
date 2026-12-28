@@ -337,7 +337,8 @@ fn qc_return_opens_a_new_tab_and_saves_nothing() {
         "Name it now, connect any time"
     );
     enter(&mut app, ModifiersState::empty());
-    let want = json!({"text": "deploy@10.0.4.41", "pane": pane, "placement": "new_tab"});
+    let want = json!({"text": "deploy@10.0.4.41", "pane": pane, "placement": "new_tab",
+        "reuse": true});
     assert_eq!(acts(&app), [("remote.open_typed".into(), want)]);
     assert!(!sent(&app).iter().any(|(name, _)| name == "host.add"));
 }

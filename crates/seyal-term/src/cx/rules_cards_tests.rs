@@ -27,13 +27,18 @@ fn install_key_does_not_open_or_run_over_a_field_that_cannot_be_saved() {
 
 #[test]
 fn the_button_an_answer_moves_the_keyboard_to_waits() {
-    let mut app = app_at(1488, stub(), manage());
-    crate::app::cx::view::tests::select_host(&mut app, "h1");
-    app.cx_card(Card::Test {
-        host_id: "h1".into(),
-    });
-    app.cx_answered("host.check", &check_reply(None, "fine"));
-    named(&mut app, NamedKey::Enter);
-    assert!(sent_named(&app, "remote.open_session").is_empty());
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    for key in [NamedKey::Enter, NamedKey::Space] {
+        let mut app = app_at(1488, stub(), manage());
+        crate::app::cx::view::tests::select_host(&mut app, "h1");
+        app.cx_card(Card::Test {
+            host_id: "h1".into(),
+        });
+        app.cx_answered("host.check", &check_reply(None, "fine"));
+        named(&mut app, key);
+        assert!(
+            sent_named(&app, "remote.open_session").is_empty(),
+            "{key:?}"
+        );
+        assert_eq!(app.overlay, Overlay::ConnectionsView);
+    }
 }

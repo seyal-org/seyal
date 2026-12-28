@@ -1,6 +1,6 @@
 //! Return on an unsaved host that is already open goes to it: a remembered host or an alias of
-//! the SSH config. Core says which panes run `ssh` exactly that way (`reuse`); the chords that
-//! ask for a new pane and an address run as typed always open one.
+//! the SSH config, or an address typed just now. Core says which panes run `ssh` exactly that
+//! way (`reuse`); chords for a new pane and pasted commands always open one.
 
 use serde_json::{Value, json};
 
@@ -99,18 +99,32 @@ fn a_chord_for_a_new_pane_never_asks_to_reuse() {
     }
 }
 
-/// An address run as typed is a new connection every time.
 #[test]
-fn an_address_run_as_typed_opens_a_new_tab() {
-    let mut app = card(Ok(json!({"pane": "p2"})));
-    act::connect(
-        &mut app,
-        &Target::Connect("deploy@10.9.9.9".into()),
-        How::Return,
-    );
-    let asked = opens(&app);
-    assert_eq!(asked.len(), 1);
-    assert!(asked[0].get("reuse").is_none(), "{asked:?}");
+fn an_unremembered_address_reuses_on_return_but_chords_and_pasted_lines_open_new_panes() {
+    for how in [How::Return, How::NewTab, How::SplitRight] {
+        for text in ["ops@192.0.2.15", "ssh ops@192.0.2.15"] {
+            let reuse = how == How::Return && !text.starts_with("ssh ");
+            let opened = if reuse {
+                json!({"existing": ["p7"]})
+            } else {
+                json!({"pane": "p2"})
+            };
+            let mut app = card(Ok(opened));
+            act::connect(&mut app, &Target::Connect(text.into()), how);
+            let asked = opens(&app);
+            assert_eq!(asked.len(), 1, "{text} {how:?}");
+            assert_eq!(asked[0]["text"], text);
+            assert_eq!(
+                asked[0]["reuse"].as_bool(),
+                reuse.then_some(true),
+                "{text} {how:?}"
+            );
+            assert_eq!(
+                focused_on(&app),
+                if reuse { vec![json!("p7")] } else { vec![] }
+            );
+        }
+    }
 }
 
 /// A service from before `reuse` refuses it: the pane is then opened as it always was.

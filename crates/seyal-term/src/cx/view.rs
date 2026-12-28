@@ -931,7 +931,8 @@ pub(super) fn exact_read(app: &mut App) {
     let Some((text, how)) = app.cx.view.held.take() else {
         return;
     };
-    if text == app.cx.view.query
+    if app.cx.view.focus == Column::List
+        && text == app.cx.view.query
         && let Some(cursor) = list::cursor(app)
     {
         connect(app, &cursor, how);

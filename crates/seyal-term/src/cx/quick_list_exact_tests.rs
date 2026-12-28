@@ -325,3 +325,81 @@ fn a_config_longer_than_the_list_still_names_its_hosts_and_holds_nothing() {
 /// The reviewer's five, on each surface.
 #[path = "quick_surface_tests.rs"]
 mod surfaces;
+
+#[test]
+fn a_literal_ip_waits_for_contexts_but_a_conflicting_nickname_is_never_the_default() {
+    for ip in ["192.0.2.15", "2001:db8::15"] {
+        let mut app = typed_into(Stub::default(), false, ip);
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        enter(&mut app, ModifiersState::empty());
+        assert!(acts(&app).is_empty(), "{ip}: {:?}", acts(&app));
+        assert!(
+            app.cx.quick.context_deadline().is_some(),
+            "{ip} must have a deadline"
+        );
+        app.cx_tick(Instant::now() + Duration::from_secs(2));
+        assert_eq!(acts(&app)[0].1["text"], ip);
+
+        let fleet = [saved("different", ip, "elsewhere.example")];
+        let mut app = typed_into(hosts(&fleet), false, ip);
+        config_read(&mut app);
+        assert_eq!(default_of(&app), None, "{ip} has two meanings");
+        assert!(
+            listed(&app)
+                .iter()
+                .any(|name| name == &format!("Connect to {ip}"))
+        );
+        enter(&mut app, ModifiersState::empty());
+        assert!(acts(&app).is_empty(), "{ip}: {:?}", acts(&app));
+    }
+}
+
+#[test]
+fn an_address_does_not_inherit_a_previous_querys_context_deadline() {
+    let first = "ops@first.example";
+    let rest = "x";
+    let mut app = typed_into(Stub::default(), false, first);
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    enter(&mut app, ModifiersState::empty());
+    let old = app
+        .cx
+        .quick
+        .context_deadline()
+        .expect("first address has a deadline");
+
+    let replacement = format!("{first}{rest}");
+    app.cx
+        .quick
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.read_address".into(), Ok(read_of(&replacement)));
+    type_in(&mut app, rest);
+    app.cx_tick(old);
+    assert_eq!(default_of(&app), None, "the new address is still waiting");
+    assert!(acts(&app).is_empty());
+
+    enter(&mut app, ModifiersState::empty());
+    app.cx_tick(old);
+    assert!(acts(&app).is_empty());
+    app.cx_tick(Instant::now() + Duration::from_secs(2));
+    assert_eq!(acts(&app)[0].1["text"], replacement);
+}
+
+#[test]
+fn tab_takes_back_a_return_waiting_for_a_context() {
+    let mut app = typed_into(Stub::default(), false, "ops@box.example");
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    enter(&mut app, ModifiersState::empty());
+    assert!(acts(&app).is_empty());
+    named(&mut app, NamedKey::Tab);
+    assert!(app.cx.quick.link.is_some());
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
+    assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+    assert!(app.cx.quick.link.is_some());
+}

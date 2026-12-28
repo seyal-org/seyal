@@ -161,8 +161,8 @@ pub(in crate::app) struct State {
     /// A Return pressed while the busy service had not read this text yet: it is acted on once
     /// that very text is read, and forgotten at any edit, Esc or move of the selection.
     return_for: Option<(String, How)>,
-    /// When a Return held for the contexts stops waiting for them.
-    contexts_due: Option<Instant>,
+    /// The address whose Return is waiting for contexts, and when it stops waiting.
+    contexts_due: Option<(String, Instant)>,
     /// When hosts or remembered entries that could not be read are read again.
     retry: Option<Instant>,
     /// How often each of those reads failed since it last answered.
@@ -543,18 +543,37 @@ impl State {
     fn contexts_waited(&self) -> bool {
         self.contexts_due.is_some() && !self.data.contexts_read
     }
+
+    fn context_deadline(&self) -> Option<Instant> {
+        self.contexts_due.as_ref().map(|(_, due)| *due)
+    }
 }
 
 /// How long a Return on a typed address waits for the contexts: a slow or hanging `kubectl`
 /// must not hold up `user@host`.
 const CONTEXTS_WAIT: Duration = Duration::from_millis(1500);
 
+/// A deadline belongs only to the address the person pressed Return on.
+fn context_text_changed(app: &mut App) {
+    let text = crate::app::form::trim_spaces(flow::field(app));
+    if app
+        .cx
+        .quick
+        .contexts_due
+        .as_ref()
+        .is_some_and(|(asked, _)| asked != text)
+    {
+        app.cx.quick.contexts_due = None;
+    }
+}
+
 /// A Return waits on `text`: an address waits for the contexts only so long.
 pub(super) fn limit_context_wait(app: &mut App, text: &str) {
     let text = crate::app::form::trim_spaces(text);
+    context_text_changed(app);
     let quick = &mut app.cx.quick;
     if !quick.data.contexts_read && quick.contexts_due.is_none() && rows::is_address(text) {
-        quick.contexts_due = Some(Instant::now() + CONTEXTS_WAIT);
+        quick.contexts_due = Some((text.to_owned(), Instant::now() + CONTEXTS_WAIT));
         app.force_dirty = true;
     }
 }
@@ -592,14 +611,19 @@ fn press_held_return(app: &mut App) {
 
 /// Asks again for an address the busy service did not read; returns when to look next.
 pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
+    context_text_changed(app);
     if app.cx.quick.read_due.is_some_and(|due| due <= now) {
         read_address(app);
         flow::refresh(app);
         press_held_return(app);
     }
-    if app.cx.quick.contexts_due.is_some_and(|due| due <= now) {
-        app.cx.quick.contexts_due = None;
-        let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
+    if app
+        .cx
+        .quick
+        .context_deadline()
+        .is_some_and(|due| due <= now)
+        && let Some((text, _)) = app.cx.quick.contexts_due.take()
+    {
         app.cx.quick.data.contexts_late = Some(text);
         refreshed(app, flow::refresh);
         press_held_return(app);
@@ -621,7 +645,7 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         press_held_return(app);
     }
     let quick = &app.cx.quick;
-    [quick.read_due, quick.retry, quick.contexts_due]
+    [quick.read_due, quick.retry, quick.context_deadline()]
         .into_iter()
         .flatten()
         .min()
@@ -970,6 +994,7 @@ fn select_step(app: &mut App, down: bool) {
 }
 
 fn changed(app: &mut App) {
+    context_text_changed(app);
     app.cx.quick.link = None;
     let state = &mut app.cx.quick;
     state.picked = None;
@@ -1146,6 +1171,9 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
             hit(app, control);
         }
         return true;
+    }
+    if matches!(key, WinitKey::Named(NamedKey::Tab)) {
+        app.cx.quick.return_for = None;
     }
     let row = selected(app, &items(app)).map(|(_, row)| row.clone());
     if flow::card_key(app, key, row) {

@@ -1207,3 +1207,62 @@ fn a_card_in_a_low_window_shows_the_control_with_the_keyboard() {
         }
     }
 }
+
+#[test]
+fn low_connection_cards_draw_their_footer_once_and_stay_in_their_column() {
+    for (width, height) in [(900u32, 360u32), (500, 400)] {
+        for install in [false, true] {
+            let mut app = opened_with(stub());
+            app.viewport_size = (width, height);
+            let keys: Vec<_> = (0..12)
+                .map(|i| json!({"file": format!("/keys/example-{i}"), "in_agent": false}))
+                .collect();
+            app.cx_answered("sshkey.list", &json!({"keys": keys}));
+            app.cx_card(if install {
+                Card::InstallKey {
+                    host_id: "h1".into(),
+                    key: None,
+                }
+            } else {
+                Card::Test {
+                    host_id: "h1".into(),
+                }
+            });
+            if !install {
+                let detail = (0..15)
+                    .map(|i| format!("Step detail {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                app.cx_answered("host.check", &check_reply(Some(2), &detail));
+            }
+
+            let mut scene = crate::app::gpu::UiScene::default();
+            super::draw_over(&app, &mut scene);
+            let column = super::card_column(&app);
+            let visible: Vec<_> = scene
+                .texts()
+                .into_iter()
+                .filter_map(|text| {
+                    let clip = text.clip.unwrap_or(text.rect);
+                    (clip[2] > 0.0 && clip[3] > 0.0).then_some((text, clip))
+                })
+                .collect();
+            let footer = if install { "Cancel" } else { "Done" };
+            let footer_rect = rect_of(&app, if install { Ctl::Cancel } else { Ctl::Done })
+                .expect("footer is reachable");
+            let footer_labels: Vec<_> = visible
+                .iter()
+                .filter(|(text, _)| text.text == footer)
+                .collect();
+            assert_eq!(footer_labels.len(), 1, "{width}x{height} {footer}");
+            assert!(footer_labels[0].1[1] >= footer_rect[1]);
+            for (text, clip) in visible {
+                assert!(
+                    clip[1] >= column[1] && clip[1] + clip[3] <= column[1] + column[3] + 0.5,
+                    "{width}x{height} {}: {clip:?} outside {column:?}",
+                    text.text
+                );
+            }
+        }
+    }
+}

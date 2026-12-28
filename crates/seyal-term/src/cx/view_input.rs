@@ -35,6 +35,7 @@ fn columns(app: &App) -> Vec<Column> {
 }
 
 fn tab(app: &mut App, back: bool) {
+    app.cx.view.held = None;
     let all = columns(app);
     let at = all
         .iter()
