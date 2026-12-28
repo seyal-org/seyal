@@ -438,6 +438,7 @@ impl Runtime {
     /// Persist a task snapshot with a durable append. Admissions use the checked form before
     /// effects; a configured but unavailable state directory must not look like durability.
     pub(super) fn persist_task_checked(&self, id: &str) -> Result<(), TaskStoreError> {
+        self.publish_team_wait();
         if !self.task_store_required {
             if let Some(record) = self.task_record(id) {
                 self.run_task_receipt(&record);
