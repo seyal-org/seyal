@@ -849,6 +849,7 @@ impl Runtime {
                 self.poll_reports();
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
+                let mut places_cache = places::PlacesRequestCache::new();
                 return Ok(json!(
                     names
                         .iter()
@@ -857,7 +858,11 @@ impl Runtime {
                             if let Some(name) = v["agent"].as_str()
                                 && let Some(session) = v["session"].as_str()
                             {
-                                let places = self.scoped_agent_places(name, session);
+                                let places = self.scoped_agent_places_cached(
+                                    name,
+                                    session,
+                                    &mut places_cache,
+                                );
                                 v["home"] = places["home"].clone();
                                 v["repos"] = places["repos"].clone();
                                 v["repos_more"] = places["repos_more"].clone();
