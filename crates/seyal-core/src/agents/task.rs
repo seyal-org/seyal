@@ -35,8 +35,9 @@ pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
 /// are core's (`Inner.approvals`), not here.
 #[derive(Default)]
 pub(crate) struct OrchState {
-    /// (await id, who awaits, which tasks).
-    pub awaiting: Vec<(u64, String, Vec<String>)>,
+    /// (await id, optional agent waiter, which tasks). Owner waits are recorded too so eviction
+    /// cannot remove a task while its rows are being assembled.
+    pub awaiting: Vec<(u64, Option<String>, Vec<String>)>,
     pub next_await: u64,
 }
 
@@ -1400,10 +1401,9 @@ impl Runtime {
         // Metadata only, only to an orchestrator that is an agent, never while it awaits this
         // very task (it is about to be told), and the delivery waits for idle and no typing.
         let awaited = self.x_team(|i| {
-            i.orch
-                .awaiting
-                .iter()
-                .any(|(_, who, ts)| *who == parent && ts.iter().any(|t| t == id))
+            i.orch.awaiting.iter().any(|(_, who, ts)| {
+                who.as_deref() == Some(parent.as_str()) && ts.iter().any(|t| t == id)
+            })
         });
         if ext.wake
             && !awaited

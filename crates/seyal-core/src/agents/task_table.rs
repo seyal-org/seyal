@@ -69,7 +69,7 @@ pub(crate) fn cycle_in(
         }
         let mut next: Vec<String> = vec![];
         for (_, who, awaited) in &i.orch.awaiting {
-            if *who == agent {
+            if who.as_deref() == Some(agent.as_str()) {
                 next.extend(awaited.iter().filter_map(|t| child_of(t)));
             }
         }
@@ -229,6 +229,23 @@ mod tests {
             !i.tasks.contains_key("t1"),
             "the oldest ended one went first"
         );
+    }
+
+    #[test]
+    fn a_full_table_keeps_tasks_pinned_by_an_owner_await() {
+        let mut i = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            i.tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        i.orch.awaiting.push((1, None, vec!["t0".into()]));
+        evict_finished(&mut i);
+        assert!(
+            i.tasks.contains_key("t0"),
+            "the owner-wait target stays pinned"
+        );
+        assert!(!i.tasks.contains_key("t1"), "another ended task is evicted");
     }
 
     #[test]
