@@ -37,189 +37,142 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
 }
 
 impl App {
-    pub(in crate::app) fn toggle_selected_run_pin(&mut self) {
-        let Some(run_id) = self
-            .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.run_id.clone())
-        else {
-            return;
-        };
-        let Some(run) = self
-            .panels
-            .activity
-            .runs
-            .iter()
-            .find(|run| run.run_id == run_id)
-        else {
-            return;
-        };
-        let pinned = !run.pinned;
-        let result = self.call("run.pin", json!({"run_id":run_id,"pinned":pinned}));
-        if result.get("error").is_some() {
-            self.note_action_result("run.pin", &result);
-            return;
+    fn start_run_io(
+        &mut self,
+        run_id: &str,
+        checkout: &str,
+        cursor: Option<u64>,
+        operation: RunIoOperation,
+    ) -> bool {
+        if self.panels.run_io_tickets.len() >= 4 {
+            return false;
         }
-        if let Some(run) = self
-            .panels
-            .activity
-            .runs
-            .iter_mut()
-            .find(|run| run.run_id == run_id)
+        self.panels.run_io_next_ticket = self.panels.run_io_next_ticket.wrapping_add(1);
+        let ticket = RunIoTicket {
+            id: self.panels.run_io_next_ticket,
+            connection_epoch: self.rt.restarts(),
+            run_id: run_id.to_owned(),
+            checkout: checkout.to_owned(),
+            tab: self.tab.clone(),
+            pane: self.focused.clone(),
+            activity_view: self.panels.mode == RightMode::Activity,
+            view_generation: self.panels.run_view_generation,
+            cursor,
+            operation,
+        };
+        self.panels.run_io_tickets.insert(ticket.id);
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let reply = super::run_io::perform(&rt, ticket);
+                let _ = proxy.send_event(UserEvent::RunIo(reply));
+            });
+        } else {
+            let reply = super::run_io::perform(&self.rt, ticket);
+            self.run_io_finished(reply);
+        }
+        true
+    }
+
+    pub(in crate::app) fn run_io_finished(&mut self, reply: RunIoReply) {
+        self.panels.run_io_tickets.remove(&reply.ticket.id);
+        let active_run = if reply.ticket.activity_view {
+            self.panels.mode == RightMode::Activity
+                && self
+                    .panels
+                    .activity
+                    .runs
+                    .iter()
+                    .any(|run| run.run_id == reply.ticket.run_id)
+        } else {
+            self.panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.run_id == reply.ticket.run_id)
+        };
+        if reply.ticket.connection_epoch != self.rt.restarts()
+            || reply.ticket.tab != self.tab
+            || reply.ticket.pane != self.focused
+            || reply.ticket.view_generation != self.panels.run_view_generation
+            || !active_run
+            || (!reply.ticket.checkout.is_empty()
+                && self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .is_none_or(|run| run.path != reply.ticket.checkout))
         {
-            run.pinned = pinned;
+            return;
+        }
+        match reply.ticket.operation {
+            RunIoOperation::Open { .. } => self.open_run_changes_finished(reply.result),
+            RunIoOperation::Timeline { after } => {
+                if reply.ticket.cursor == Some(after)
+                    && let Some(run) = self.panels.run_evidence.as_mut()
+                    && run.timeline_next == after
+                {
+                    Self::append_timeline_page(run, &reply.result, after);
+                }
+            }
+            RunIoOperation::Refresh { worktree } => {
+                self.refresh_run_evidence_finished(&reply.ticket, worktree, reply.result);
+            }
+            RunIoOperation::Changes { worktree } => {
+                self.switch_run_worktree_finished(&reply.ticket, worktree, reply.result);
+            }
+            RunIoOperation::Pin { pinned } => {
+                if reply.result.get("error").is_some() {
+                    self.note_action_result("run.pin", &reply.result);
+                } else if let Some(run) = self
+                    .panels
+                    .activity
+                    .runs
+                    .iter_mut()
+                    .find(|run| run.run_id == reply.ticket.run_id)
+                {
+                    run.pinned = pinned;
+                }
+            }
+            RunIoOperation::Export => {
+                if reply.result["partial"] == true {
+                    let cursor = serde_json::to_string(&reply.result["next"])
+                        .unwrap_or_else(|_| "unavailable".into());
+                    self.failed(
+                        "Run export is partial",
+                        format!("More retained pages remain. Next cursor: {cursor}"),
+                    );
+                    return;
+                }
+                if let Some(markdown) = reply.result["markdown"].as_str().filter(|s| !s.is_empty())
+                {
+                    if self.copy_text(
+                        &mut crate::clipboard::RealClipboard,
+                        "The run export",
+                        markdown,
+                    ) {
+                        self.confirm("Run export copied");
+                    }
+                } else {
+                    self.note_action_result("run.export", &reply.result);
+                }
+            }
+            RunIoOperation::PrunePreview => {
+                if let Some(digest) = reply.result["digest"].as_str() {
+                    let count = reply.result["run_ids"].as_array().map_or(1, Vec::len);
+                    self.confirm =
+                        Some(run_prune_confirmation(&reply.ticket.run_id, digest, count));
+                    self.set_overlay(Overlay::Confirm);
+                } else {
+                    self.note_action_result("run.prune", &reply.result);
+                }
+            }
         }
         self.force_dirty = true;
     }
 
-    pub(in crate::app) fn preview_selected_run_prune(&mut self) {
-        let Some(run_id) = self
-            .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.run_id.clone())
-        else {
-            return;
-        };
-        let preview = self.call("run.prune", json!({"run_id":run_id}));
-        if preview.get("error").is_some() {
-            self.note_action_result("run.prune", &preview);
-            return;
-        }
-        let Some(digest) = preview["digest"].as_str() else {
-            return;
-        };
-        let count = preview["run_ids"].as_array().map_or(1, Vec::len);
-        self.confirm = Some(run_prune_confirmation(&run_id, digest, count));
-        self.set_overlay(Overlay::Confirm);
-    }
-
-    /// Explicitly exports the selected run as redacted Markdown to the system clipboard.
-    pub(in crate::app) fn export_selected_run(&mut self) {
-        let Some(run_id) = self
-            .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.run_id.clone())
-        else {
-            return;
-        };
-        let result = self.call("run.export", json!({"run_id":run_id,"format":"markdown"}));
+    fn append_timeline_page(run: &mut RunEvidence, result: &Value, after: u64) {
         if result.get("error").is_some() {
-            self.note_action_result("run.export", &result);
-            return;
-        }
-        let Some(markdown) = result["markdown"].as_str().filter(|text| !text.is_empty()) else {
-            self.note_action_result(
-                "run.export",
-                &json!({"error":"Core returned an empty export"}),
-            );
-            return;
-        };
-        if self.copy_text(
-            &mut crate::clipboard::RealClipboard,
-            "The run export",
-            markdown,
-        ) {
-            self.confirm("Run export copied");
-        }
-    }
-
-    /// Switches between Core-recorded worktrees for the selected run without leaving Changes.
-    pub(in crate::app) fn switch_run_worktree(&mut self, delta: isize) {
-        let Some(current) = self.panels.run_evidence.as_ref() else {
-            return;
-        };
-        if current.worktrees < 2 {
-            return;
-        }
-        let run_id = current.run_id.clone();
-        let next =
-            (current.worktree as isize + delta).rem_euclid(current.worktrees as isize) as usize;
-        let changes = self.call("run.changes", json!({"run_id":run_id,"worktree":next}));
-        if changes.get("error").is_some() {
-            self.note_action_result("run.changes", &changes);
-            return;
-        }
-        let path = changes["path"].as_str().unwrap_or("").to_owned();
-        self.panels.changes = Changes {
-            repo: path.clone(),
-            files: changes["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(500)
-                .filter_map(|file| {
-                    let path = file["path"].as_str()?;
-                    let added = file["added"].as_u64().unwrap_or(0);
-                    let deleted = file["deleted"].as_u64().unwrap_or(0);
-                    let status = if added > 0 && deleted == 0 {
-                        'A'
-                    } else if deleted > 0 && added == 0 {
-                        'D'
-                    } else {
-                        'M'
-                    };
-                    Some(ChangedFile {
-                        path: super::panels::plain(path, 1024),
-                        status,
-                    })
-                })
-                .collect(),
-            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
-            truncated: changes["truncated"] == true,
-            error: None,
-        };
-        if let Some(run) = self.panels.run_evidence.as_mut() {
-            run.worktree = next;
-            run.path = path;
-            run.link_kind = changes["link_kind"]
-                .as_str()
-                .unwrap_or("unknown")
-                .to_owned();
-            run.base = changes["base"].as_str().unwrap_or("").to_owned();
-            run.head = changes["head"].as_str().unwrap_or("").to_owned();
-            run.initial = changes["initial"].as_str().unwrap_or("").to_owned();
-            run.end = changes["end"].as_str().unwrap_or("").to_owned();
-            run.commits = changes["commits"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(100)
-                .filter_map(|commit| {
-                    Some(format!(
-                        "{} {}",
-                        super::panels::plain(commit["id"].as_str()?, 24),
-                        super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
-                    ))
-                })
-                .collect();
-            run.earlier_changes = changes["earlier_changes"].as_str().map(str::to_owned);
-            run.exclusive_writer_verified = changes["exclusive_writer_verified"] == true;
-        }
-        self.panels.selected = 0;
-        self.panels.first = 0;
-        self.panels.diff_first = 0;
-        self.force_dirty = true;
-    }
-
-    /// Pages older retained timeline metadata into the existing Changes list.
-    pub(in crate::app) fn load_more_run_timeline(&mut self) {
-        let Some(run) = self.panels.run_evidence.as_ref() else {
-            return;
-        };
-        if !run.timeline_view || !run.timeline_more {
-            return;
-        }
-        let run_id = run.run_id.clone();
-        let after = run.timeline_next;
-        let result = self.call(
-            "run.timeline",
-            json!({"run_id":run_id,"after":after,"limit":64}),
-        );
-        if result.get("error").is_some() {
-            self.note_action_result("run.timeline", &result);
+            run.timeline_error = Some("Timeline unavailable; press Page Down to retry".into());
             return;
         }
         let mut items = result["items"]
@@ -230,160 +183,34 @@ impl App {
             .filter_map(|event| {
                 let kind = event["kind"].as_str()?;
                 let source = event["source"].as_str().unwrap_or("unverified");
-                let text = (event["data"]["text_retained"] == true)
-                    .then(|| event["data"]["text"].as_str())
-                    .flatten()
-                    .map(|text| format!(": {}", super::panels::plain(text, 120)))
-                    .unwrap_or_default();
                 Some(format!(
-                    "#{} · {} · {}{text}",
+                    "#{} · {} · {}",
                     event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
                     super::panels::plain(source, 24)
                 ))
             })
             .collect::<Vec<_>>();
-        if let Some(run) = self.panels.run_evidence.as_mut() {
-            run.timeline.append(&mut items);
-            if run.timeline.len() > 128 {
-                let drop = run.timeline.len() - 128;
-                run.timeline.drain(..drop);
-                run.timeline_gap = true;
-            }
-            run.timeline_next = result["next"].as_u64().unwrap_or(after);
-            run.timeline_more = result["more"] == true;
+        run.timeline.append(&mut items);
+        if run.timeline.len() > 128 {
+            let drop = run.timeline.len() - 128;
+            run.timeline.drain(..drop);
+            run.timeline_gap = true;
         }
-        self.force_dirty = true;
+        run.timeline_next = result["next"].as_u64().unwrap_or(after);
+        run.timeline_more = result["more"] == true;
+        run.timeline_gap |= result["gap"] == true;
+        run.timeline_error = None;
     }
 
-    /// Explicitly refreshes Git evidence for the currently selected run/worktree.
-    pub(in crate::app) fn refresh_run_evidence(&mut self) {
-        let Some(current) = self.panels.run_evidence.as_ref() else {
-            return;
-        };
-        let run_id = current.run_id.clone();
-        let worktree = current.worktree;
-        let live = current.disposition == "live";
-        if live {
-            let scanned = self.call("run.scan", json!({"run_id":run_id}));
-            if scanned.get("error").is_some() {
-                if let Some(current) = self.panels.run_evidence.as_mut()
-                    && current.run_id == run_id
-                    && current.worktree == worktree
-                {
-                    current.git_error = scanned["error"].as_str().map(str::to_owned);
-                }
-                self.force_dirty = true;
-                return;
-            }
-            if let Some(current) = self.panels.run_evidence.as_mut()
-                && current.run_id == run_id
-                && current.worktree == worktree
-            {
-                current.worktrees = scanned["worktrees"]
-                    .as_array()
-                    .map_or(current.worktrees, Vec::len);
-            }
-        }
-        let changes = self.call("run.changes", json!({"run_id":run_id,"worktree":worktree}));
-        if let Some(current) = self.panels.run_evidence.as_mut()
-            && current.run_id == run_id
-            && current.worktree == worktree
-        {
-            if changes.get("error").is_some() {
-                current.git_error = changes["error"].as_str().map(str::to_owned);
-                self.force_dirty = true;
-                return;
-            }
-            let path = changes["path"].as_str().unwrap_or("").to_owned();
-            self.panels.changes = Changes {
-                repo: path.clone(),
-                files: changes["files"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(500)
-                    .filter_map(|file| {
-                        let path = file["path"].as_str()?;
-                        let added = file["added"].as_u64().unwrap_or(0);
-                        let deleted = file["deleted"].as_u64().unwrap_or(0);
-                        Some(ChangedFile {
-                            path: super::panels::plain(path, 1024),
-                            status: if added > 0 && deleted == 0 {
-                                'A'
-                            } else if deleted > 0 && added == 0 {
-                                'D'
-                            } else {
-                                'M'
-                            },
-                        })
-                    })
-                    .collect(),
-                diff: changes["diff"].as_str().unwrap_or("").to_owned(),
-                truncated: changes["truncated"] == true,
-                error: None,
-            };
-            if let Some(current) = self.panels.run_evidence.as_mut() {
-                current.path = path;
-                current.link_kind = changes["link_kind"]
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .to_owned();
-                current.base = changes["base"].as_str().unwrap_or("").to_owned();
-                current.head = changes["head"].as_str().unwrap_or("").to_owned();
-                current.initial = changes["initial"].as_str().unwrap_or("").to_owned();
-                current.end = changes["end"].as_str().unwrap_or("").to_owned();
-                current.commits = changes["commits"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(100)
-                    .filter_map(|commit| {
-                        Some(format!(
-                            "{} {}",
-                            super::panels::plain(commit["id"].as_str()?, 24),
-                            super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
-                        ))
-                    })
-                    .collect();
-                current.earlier_changes = changes["earlier_changes"].as_str().map(str::to_owned);
-                current.exclusive_writer_verified = changes["exclusive_writer_verified"] == true;
-                current.stale = false;
-                current.git_error = None;
-                current.git_loaded = true;
-            }
-            self.panels.selected = 0;
-            self.panels.first = 0;
-            self.panels.diff_first = 0;
-            self.force_dirty = true;
-        }
-    }
-
-    /// Opens retained run evidence in the existing Changes panel.
-    pub(in crate::app) fn open_run_changes(&mut self, run_id: &str) {
-        let live = self
-            .panels
-            .activity
-            .runs
-            .iter()
-            .any(|run| run.run_id == run_id && run.disposition == "live");
-        let run = self.call("run.get", json!({"run_id":run_id}));
+    fn open_run_changes_finished(&mut self, result: Value) {
+        let run = &result["run"];
         if run.get("error").is_some() {
-            self.note_action_result("run.get", &run);
+            self.note_action_result("run.get", run);
+            self.panels.run_evidence = None;
             return;
         }
-        let current_task = if live {
-            let agent = run["agent"].as_str().unwrap_or("");
-            let view = self.call("agent.get", json!({"agent":agent}));
-            if view["run_id"] == run_id && view["current_task"]["run_id"] == run_id {
-                view["current_task"].clone()
-            } else {
-                Value::Null
-            }
-        } else {
-            Value::Null
-        };
-        let timeline = self.call("run.timeline", json!({"run_id":run_id,"limit":64}));
+        let timeline = &result["timeline"];
         let timeline_items = timeline["items"]
             .as_array()
             .into_iter()
@@ -392,21 +219,14 @@ impl App {
             .filter_map(|event| {
                 let kind = event["kind"].as_str()?;
                 let source = event["source"].as_str().unwrap_or("unverified");
-                let text = (event["data"]["text_retained"] == true)
-                    .then(|| event["data"]["text"].as_str())
-                    .flatten()
-                    .map(|text| format!(": {}", super::panels::plain(text, 120)))
-                    .unwrap_or_default();
                 Some(format!(
-                    "#{} · {} · {}{text}",
+                    "#{} · {} · {}",
                     event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
                     super::panels::plain(source, 24)
                 ))
             })
             .collect();
-        let timeline_next = timeline["next"].as_u64().unwrap_or(0);
-        let timeline_more = timeline["more"] == true;
         let worktrees = run["worktrees"].as_array().map_or(0, Vec::len);
         let first = run["worktrees"].as_array().and_then(|v| v.first());
         let path = first
@@ -421,8 +241,10 @@ impl App {
             },
             ..Changes::default()
         };
+        let current_task = &result["agent"]["current_task"];
         self.panels.run_evidence = Some(RunEvidence {
-            run_id: run_id.to_owned(),
+            details_loading: false,
+            run_id: run["run_id"].as_str().unwrap_or("").to_owned(),
             worktree: 0,
             worktrees,
             path,
@@ -448,20 +270,27 @@ impl App {
                 .to_owned(),
             commits: Vec::new(),
             timeline: timeline_items,
-            timeline_next,
-            timeline_more,
+            timeline_next: timeline["next"].as_u64().unwrap_or(0),
+            timeline_more: timeline["more"] == true,
             timeline_view: false,
+            timeline_gap: timeline["gap"] == true,
+            timeline_error: timeline["error"]
+                .as_str()
+                .map(|_| "Timeline unavailable; reopen this run to retry".into()),
             earlier_changes: first
                 .and_then(|w| w["earlier_changes"].as_str())
                 .map(str::to_owned),
             exclusive_writer_verified: false,
-            stale: live,
+            stale: run["disposition"] == "live",
             run_state: run["state"].as_str().unwrap_or("unknown").to_owned(),
             source: run["source"].as_str().unwrap_or("unknown").to_owned(),
             disposition: run["disposition"].as_str().unwrap_or("unknown").to_owned(),
             pinned: run["pinned"] == true,
             parent_run_id: run["parent_run_id"].as_str().map(str::to_owned),
-            root_run_id: run["root_run_id"].as_str().unwrap_or(run_id).to_owned(),
+            root_run_id: run["root_run_id"]
+                .as_str()
+                .unwrap_or(run["run_id"].as_str().unwrap_or(""))
+                .to_owned(),
             tasks: run["tasks"]
                 .as_object()
                 .map(|tasks| {
@@ -487,13 +316,274 @@ impl App {
             wait: run["wait"].as_str().unwrap_or("").to_owned(),
             git_error: None,
             git_loaded: false,
-            timeline_gap: timeline["gap"] == true,
         });
+        self.panels.selected = 0;
+        self.panels.first = 0;
+        self.panels.diff_first = 0;
+    }
+
+    pub(in crate::app) fn toggle_selected_run_pin(&mut self) {
+        let rows = self.panels.act_rows();
+        let Some(row) = rows.get(self.panels.act_sel) else {
+            return;
+        };
+        let Some(run_id) = row.run_id.clone() else {
+            return;
+        };
+        let Some(run) = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .find(|run| run.run_id == run_id)
+        else {
+            return;
+        };
+        let pinned = !run.pinned;
+        if !self.start_run_io(&run_id, "", None, RunIoOperation::Pin { pinned }) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    pub(in crate::app) fn preview_selected_run_prune(&mut self) {
+        let Some(run_id) = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone())
+        else {
+            return;
+        };
+        if !self.start_run_io(&run_id, "", None, RunIoOperation::PrunePreview) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    /// Explicitly exports the selected run as redacted Markdown to the system clipboard.
+    pub(in crate::app) fn export_selected_run(&mut self) {
+        let Some(run_id) = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone())
+        else {
+            return;
+        };
+        if !self.start_run_io(&run_id, "", None, RunIoOperation::Export) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    /// Switches between Core-recorded worktrees for the selected run without leaving Changes.
+    /// Switches between Core-recorded worktrees for the selected run without leaving Changes.
+    pub(in crate::app) fn switch_run_worktree(&mut self, delta: isize) {
+        let Some(current) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        if current.worktrees < 2 {
+            return;
+        }
+        let run_id = current.run_id.clone();
+        let path = current.path.clone();
+        let next =
+            (current.worktree as isize + delta).rem_euclid(current.worktrees as isize) as usize;
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if !self.start_run_io(
+            &run_id,
+            &path,
+            None,
+            RunIoOperation::Changes { worktree: next },
+        ) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    fn switch_run_worktree_finished(
+        &mut self,
+        ticket: &RunIoTicket,
+        worktree: usize,
+        changes: Value,
+    ) {
+        if changes.get("error").is_some() {
+            self.note_action_result("run.changes", &changes);
+            return;
+        }
+        self.apply_run_changes(&ticket.run_id, worktree, &changes, false);
+    }
+
+    fn apply_run_changes(&mut self, run_id: &str, worktree: usize, changes: &Value, stale: bool) {
+        let path = changes["path"].as_str().unwrap_or("").to_owned();
+        self.panels.changes = Changes {
+            repo: path.clone(),
+            files: changes["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(500)
+                .filter_map(|file| {
+                    let path = file["path"].as_str()?;
+                    let added = file["added"].as_u64().unwrap_or(0);
+                    let deleted = file["deleted"].as_u64().unwrap_or(0);
+                    Some(ChangedFile {
+                        path: super::panels::plain(path, 1024),
+                        status: if added > 0 && deleted == 0 {
+                            'A'
+                        } else if deleted > 0 && added == 0 {
+                            'D'
+                        } else {
+                            'M'
+                        },
+                    })
+                })
+                .collect(),
+            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+            truncated: changes["truncated"] == true,
+            error: None,
+        };
+        if let Some(run) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .filter(|run| run.run_id == run_id)
+        {
+            run.worktree = worktree;
+            run.path = path;
+            run.link_kind = changes["link_kind"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_owned();
+            run.base = changes["base"].as_str().unwrap_or("").to_owned();
+            run.head = changes["head"].as_str().unwrap_or("").to_owned();
+            run.initial = changes["initial"].as_str().unwrap_or("").to_owned();
+            run.end = changes["end"].as_str().unwrap_or("").to_owned();
+            run.commits = changes["commits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(100)
+                .filter_map(|commit| {
+                    Some(format!(
+                        "{} {}",
+                        super::panels::plain(commit["id"].as_str()?, 24),
+                        super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
+                    ))
+                })
+                .collect();
+            run.earlier_changes = changes["earlier_changes"].as_str().map(str::to_owned);
+            run.exclusive_writer_verified = changes["exclusive_writer_verified"] == true;
+            run.stale = stale;
+            run.git_error = None;
+            run.git_loaded = true;
+        }
+        self.panels.selected = 0;
+        self.panels.first = 0;
+        self.panels.diff_first = 0;
+        self.force_dirty = true;
+    }
+
+    /// Pages older retained timeline metadata into the existing Changes list.
+    pub(in crate::app) fn load_more_run_timeline(&mut self) {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        if !run.timeline_view || !run.timeline_more {
+            return;
+        }
+        let run_id = run.run_id.clone();
+        let after = run.timeline_next;
+        let path = run.path.clone();
+        if !self.start_run_io(
+            &run_id,
+            &path,
+            Some(after),
+            RunIoOperation::Timeline { after },
+        ) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    /// Explicitly refreshes Git evidence for the currently selected run/worktree.
+    pub(in crate::app) fn refresh_run_evidence(&mut self) {
+        let Some(current) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        let run_id = current.run_id.clone();
+        let worktree = current.worktree;
+        let path = current.path.clone();
+        let live = current.disposition == "live";
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if !self.start_run_io(
+            &run_id,
+            &path,
+            None,
+            if live {
+                RunIoOperation::Refresh { worktree }
+            } else {
+                RunIoOperation::Changes { worktree }
+            },
+        ) {
+            self.failed("Run action busy", "Try again shortly");
+        }
+    }
+
+    fn refresh_run_evidence_finished(
+        &mut self,
+        ticket: &RunIoTicket,
+        worktree: usize,
+        result: Value,
+    ) {
+        let run = &result["run"];
+        if run.get("error").is_some() {
+            if let Some(current) = self.panels.run_evidence.as_mut() {
+                current.git_error = run["message"].as_str().map(str::to_owned);
+            }
+            return;
+        }
+        let changes = &result["changes"];
+        if changes.get("error").is_some() {
+            if let Some(current) = self.panels.run_evidence.as_mut() {
+                current.git_error = changes["message"].as_str().map(str::to_owned);
+            }
+            return;
+        }
+        self.apply_run_changes(&ticket.run_id, worktree, changes, false);
+        if let Some(current) = self.panels.run_evidence.as_mut() {
+            current.worktrees = run["worktrees"]
+                .as_array()
+                .map_or(current.worktrees, Vec::len);
+        }
+    }
+
+    /// Opens retained run evidence in the existing Changes panel.
+    pub(in crate::app) fn open_run_changes(&mut self, run_id: &str) {
+        let live = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .any(|run| run.run_id == run_id && run.disposition == "live");
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        self.panels.run_evidence = Some(RunEvidence {
+            details_loading: true,
+            run_id: run_id.to_owned(),
+            disposition: if live { "live" } else { "closed" }.into(),
+            ..RunEvidence::default()
+        });
+        self.panels.changes = Changes {
+            repo: "Run evidence".into(),
+            ..Changes::default()
+        };
         self.panels.agent_changes = None;
         self.panels.selected = 0;
         self.panels.first = 0;
         self.panels.diff_first = 0;
         self.set_panel("changes", true, true);
+        if !self.start_run_io(run_id, "", None, RunIoOperation::Open { live }) {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.details_loading = false;
+                run.git_error = Some("Run details are busy; try again shortly".into());
+            }
+        }
     }
 
     /// Opens Changes for the agent a sidebar item names (`agent:NAME`, as the screen reader
@@ -524,6 +614,7 @@ impl App {
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         self.panels.run_evidence = None;
         self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
         self.panels.changes_request_pane = None;

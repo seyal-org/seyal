@@ -34,7 +34,7 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
-pub(super) use activity::parse_runs;
+pub(super) use activity::{parse_runs, recompute_run_depths};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
 pub(in crate::app) use activity::*;
@@ -619,6 +619,7 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RunEvidence {
+    pub details_loading: bool,
     pub run_id: String,
     pub worktree: usize,
     pub worktrees: usize,
@@ -635,6 +636,7 @@ pub(super) struct RunEvidence {
     pub timeline_more: bool,
     pub timeline_view: bool,
     pub timeline_gap: bool,
+    pub timeline_error: Option<String>,
     pub earlier_changes: Option<String>,
     pub exclusive_writer_verified: bool,
     pub stale: bool,
@@ -1084,6 +1086,11 @@ pub(super) struct PanelsState {
     /// Whether this service connection advertises retained run history.
     pub activity_runs_supported: Option<bool>,
     pub activity_runs_ticket: u64,
+    pub activity_runs_epoch: u64,
+    /// Monotone view and request identities for run-detail replies.
+    pub run_view_generation: u64,
+    pub run_io_next_ticket: u64,
+    pub run_io_tickets: std::collections::HashSet<u64>,
     /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
     pub act_agents: Vec<ActRow>,
     /// First item of the Activity list shown, and the selected row (agents, then background).
@@ -1161,6 +1168,10 @@ impl PanelsState {
             activity_run_at: None,
             activity_runs_supported: None,
             activity_runs_ticket: 0,
+            activity_runs_epoch: 0,
+            run_view_generation: 0,
+            run_io_next_ticket: 0,
+            run_io_tickets: Default::default(),
             act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,

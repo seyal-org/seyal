@@ -507,6 +507,13 @@ impl App {
     /// Takes the person to the pane of the selected Activity row.
     fn open_selected_activity(&mut self) {
         let selected = self.panels.act_rows().get(self.panels.act_sel).cloned();
+        if selected
+            .as_ref()
+            .is_some_and(|row| row.key.as_deref() == Some("activity:more-runs"))
+        {
+            self.load_more_activity_runs();
+            return;
+        }
         if let Some(run_id) = selected.as_ref().and_then(|row| row.run_id.as_deref()) {
             self.open_run_changes(run_id);
             return;
