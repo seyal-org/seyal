@@ -109,6 +109,7 @@ fn a_line_that_would_change_when_cleaned_has_no_default_row() {
         config: &[],
         picks_config: true,
         kube: &[],
+        context_names: &[],
         barred: Vec::new(),
         unread: Unread::default(),
     };

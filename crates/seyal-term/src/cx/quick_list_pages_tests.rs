@@ -152,3 +152,36 @@ fn a_service_from_before_the_names_read_lists_no_alias() {
     assert!(app.cx.quick.data.config.is_empty());
     runs_as_typed(&mut app);
 }
+
+/// Names pages follow the last alias and a stamp of the files; a file that changed between two
+/// pages is read again from the start, and only so often.
+#[test]
+fn a_names_read_follows_the_stamp_and_starts_again_when_the_file_changed() {
+    let row = |alias: &str| json!({"alias": alias, "status": "new", "written": {}});
+    let page = |alias: &str, next: Value, stamp: &str| {
+        json!({"path": PATH, "dry_run": true, "names_only": true, "stamp": stamp,
+            "candidates": [row(alias)], "next": next})
+    };
+    let changed = json!({"path": PATH, "changed": true, "stamp": "b", "candidates": [],
+        "next": null});
+    let mut app = typed_into(twin(), false, "web");
+    answer(&mut app, IMPORT_DRY_RUN, page("a", json!("a"), "a1"));
+    let second = json!({"names_only": true, "limit": 256, "after": "a", "stamp": "a1"});
+    assert_eq!(asked(&app).last(), Some(&second));
+    answer(&mut app, IMPORT_DRY_RUN, changed.clone());
+    let first = json!({"names_only": true, "limit": 256});
+    assert_eq!(asked(&app).last(), Some(&first));
+    answer(&mut app, IMPORT_DRY_RUN, page("web", Value::Null, "b"));
+    assert_eq!(
+        app.cx.quick.data.config.len(),
+        1,
+        "nothing of the old pages"
+    );
+    // One that never holds still is given up, and nothing weaker passes for an alias of it.
+    let mut app = typed_into(twin(), false, "web");
+    for _ in 0..4 {
+        answer(&mut app, IMPORT_DRY_RUN, changed.clone());
+    }
+    assert_eq!(asked(&app).len(), 4);
+    assert!(app.cx.quick.data.config.is_empty() && app.cx.quick.data.config_cut);
+}

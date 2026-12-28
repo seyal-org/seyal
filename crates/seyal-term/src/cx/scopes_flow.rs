@@ -155,18 +155,34 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     if !commands.is_empty() {
         found.retain(|h| hosts::matches(h, &query).is_none_or(|rank| rank < hosts::SCATTERED));
     }
-    let data = Data {
-        hosts: found,
-        only: Some(Only::UnderOffer),
-        ..Data::default()
+    // A text that reads as an address and is also a name is listed both ways, and Return takes
+    // neither.
+    let either = rows::also_a_name(&rows::Held::of(&all), &query);
+    let data = if either {
+        // As the card lists it, so that both are there to press.
+        Data {
+            hosts: found,
+            ..all.clone()
+        }
+    } else {
+        Data {
+            hosts: found,
+            only: Some(Only::UnderOffer),
+            ..Data::default()
+        }
     };
-    let mut list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
+    let read = if either {
+        app.cx.quick.read.clone()
+    } else {
+        rows::Read::Nothing
+    };
+    let mut list = rows::build(&data, &query, &read, &[], now());
     // These rows can be the default, so Return must not open another machine than one typed in
     // full: the decided one leads, and a full address that names none lists no host where
     // nothing else would be ahead of it.
     rows::lead_with(&mut list, &data, &all, &decision, &query);
     let as_typed = decision == rows::Decision::AsTyped(None);
-    if as_typed && commands.is_empty() {
+    if as_typed && commands.is_empty() && !either {
         return;
     }
     // The hosts are listed first and none is picked.

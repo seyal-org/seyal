@@ -29,7 +29,9 @@ pub(in crate::app) use data::*;
 
 #[path = "quick_resolve.rs"]
 mod resolver;
-pub(in crate::app) use resolver::{Decision, Held, Unread, decide, nickname_stands_for};
+pub(in crate::app) use resolver::{
+    Decision, Held, Unread, also_a_name, decide, nickname_stands_for,
+};
 
 #[path = "quick_scoped.rs"]
 mod scoped;
@@ -474,6 +476,7 @@ pub(in crate::app) fn build(
     if searching {
         ensure_listed(&mut out, data, query, read, panes, now);
         address_rows(data, query, read, &mut out);
+        named_context_row(data, query, &mut out);
     }
     out
 }
@@ -533,6 +536,7 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     };
     // Where Return is to run what is typed, a row that does so is offered whatever else is listed.
     let typed_runs = decide(&Held::of(data), query, Some(read)) == Decision::AsTyped(None);
+    let either = also_a_name(&Held::of(data), query);
     // As it will be once every source has answered, so that rows do not come and go.
     let listed_already = || {
         let settled = Held {
@@ -545,7 +549,9 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
         )
     };
     match read {
-        Read::Is(a) if typed_runs && !stray(a) || !known && !stray(a) && !listed_already() => {
+        Read::Is(a)
+            if (typed_runs || either) && !stray(a) || !known && !stray(a) && !listed_already() =>
+        {
             if a.command {
                 out.push(Item::ReadAs(a.chips.clone()));
             }
@@ -590,6 +596,20 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             )));
         }
         _ => {}
+    }
+}
+
+/// A context the text is, where no section lists it: the other thing Return could mean.
+fn named_context_row(data: &Data, query: &str, out: &mut Vec<Item>) {
+    if !data.names_contexts() || !also_a_name(&Held::of(data), query) {
+        return;
+    }
+    let listed = rows(out)
+        .any(|(_, r)| matches!(&r.target, Target::Kube { context, .. } if context == query));
+    if let Some(named) = data.context_names.iter().find(|k| k.context == query)
+        && !listed
+    {
+        out.push(Item::Row(Box::new(kube_row(data, named))));
     }
 }
 

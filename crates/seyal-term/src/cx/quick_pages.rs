@@ -9,8 +9,10 @@ use super::rows::{self, ConfigHost};
 pub(super) struct Pages {
     /// The file the first page named: every row belongs to it.
     path: String,
-    /// The `next` that was asked for.
-    after: u64,
+    /// The `next` that was asked for: the last alias's name, a count from an older service.
+    after: Value,
+    /// Pages taken, so that a service that never ends is left.
+    taken: usize,
     rows: Vec<ConfigHost>,
     barred: Vec<String>,
     /// Core said part of the file could not be listed.
@@ -28,10 +30,28 @@ pub(super) struct Read {
     pub failed: Option<(String, String)>,
 }
 
+impl Read {
+    /// A file that changed faster than it could be read.
+    pub(super) fn changing() -> Self {
+        Self {
+            path: String::new(),
+            rows: Vec::new(),
+            barred: Vec::new(),
+            cut: true,
+            failed: Some((
+                "unavailable".to_owned(),
+                "The SSH config changed while it was read".to_owned(),
+            )),
+        }
+    }
+}
+
 /// What an answer asks for next.
 pub(super) enum Step {
-    /// Ask for the page after this many.
-    More(u64),
+    /// Ask for the page after `after`, with the files' stamp.
+    More(Value, Option<String>),
+    /// The files changed between two pages: start again.
+    Again,
     Done(Read),
 }
 
@@ -50,8 +70,11 @@ pub(super) fn took(kept: &mut Option<Pages>, reply: &Value) -> Step {
             failed: None,
         });
     }
+    if reply["changed"] == true {
+        return Step::Again;
+    }
     let path = reply["path"].as_str().unwrap_or("").to_owned();
-    let next = reply["next"].as_u64();
+    let next = Some(&reply["next"]).filter(|n| n.is_string() || n.is_u64());
     let failed = |code: &str, message: &str| Some((code.to_owned(), message.to_owned()));
     let mut wrong = reply.get("error").and_then(|error| {
         failed(
@@ -61,8 +84,9 @@ pub(super) fn took(kept: &mut Option<Pages>, reply: &Value) -> Step {
     });
     // A page of another file, or one that leads nowhere, is no page of this read.
     if wrong.is_none()
-        && (before.as_ref().is_some_and(|b| b.path != path)
-            || next.is_some_and(|n| n <= before.as_ref().map_or(0, |b| b.after)))
+        && before
+            .as_ref()
+            .is_some_and(|b| b.path != path || next == Some(&b.after))
     {
         wrong = failed("unavailable", "The SSH config changed while it was read");
     }
@@ -80,7 +104,8 @@ pub(super) fn took(kept: &mut Option<Pages>, reply: &Value) -> Step {
     }
     let mut pages = before.unwrap_or_else(|| Pages {
         path,
-        after: 0,
+        after: Value::Null,
+        taken: 0,
         rows: Vec::new(),
         barred: Vec::new(),
         cut: false,
@@ -92,11 +117,13 @@ pub(super) fn took(kept: &mut Option<Pages>, reply: &Value) -> Step {
         .extend(rows::left_out(reply, "candidates", "alias", &listed));
     pages.rows.extend(page);
     pages.cut |= reply["problems"].as_u64().is_some_and(|n| n > 0);
+    pages.taken += 1;
     match next {
-        Some(next) if next < rows::CONFIG_MOST as u64 => {
-            pages.after = next;
+        Some(next) if pages.rows.len() < rows::CONFIG_MOST && pages.taken < rows::CONFIG_MOST => {
+            pages.after = next.clone();
             *kept = Some(pages);
-            Step::More(next)
+            let stamp = reply["stamp"].as_str().map(str::to_owned);
+            Step::More(next.clone(), stamp)
         }
         _ => {
             pages.rows.truncate(rows::CONFIG_MOST);

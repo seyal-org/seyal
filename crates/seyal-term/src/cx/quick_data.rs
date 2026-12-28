@@ -238,6 +238,9 @@ pub(in crate::app) struct Data {
     pub barred_config: Vec<String>,
     pub barred_typed: Vec<String>,
     pub barred_contexts: Vec<String>,
+    /// Every context of the kubeconfig, listed by name or not: a text that is one of these is
+    /// not only an address.
+    pub context_names: Vec<KubeRecent>,
     /// The last config read was too large to be sent: what the file holds is not known.
     pub config_cut: bool,
     /// Why the saved hosts could not be read: nothing is said to be missing then.
@@ -307,6 +310,21 @@ pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
 }
 
 /// `kube.contexts`' `recent`.
+pub(in crate::app) fn all_contexts(reply: &Value) -> Vec<KubeRecent> {
+    reply["contexts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            Some(KubeRecent {
+                context: text(&c["name"])?,
+                namespace: text(&c["namespace"]),
+                last_ms: 0,
+            })
+        })
+        .collect()
+}
+
 pub(in crate::app) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
     let listed = |name: &Value, usable: bool| {
         reply["contexts"]

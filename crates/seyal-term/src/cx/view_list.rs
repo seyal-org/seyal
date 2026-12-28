@@ -299,7 +299,7 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
 /// contexts are not listed here, so a text that names one picks nothing.
 fn decision(app: &App) -> Decision {
     let view = &app.cx.view;
-    let (config, kube, mut barred, [config_unread, cut]) = held_elsewhere(app);
+    let (config, kube, mut barred, [config_unread, cut], context_names) = held_elsewhere(app);
     barred.extend(view.data.barred.iter().map(String::as_str));
     let held = Held {
         hosts: &view.data.hosts,
@@ -307,6 +307,7 @@ fn decision(app: &App) -> Decision {
         config,
         picks_config: true,
         kube,
+        context_names,
         barred,
         unread: Unread {
             config: config_unread,

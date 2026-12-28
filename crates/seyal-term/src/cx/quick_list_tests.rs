@@ -525,6 +525,7 @@ fn the_footer_lists_only_keys_the_selected_row_answers() {
     assert_eq!(footer(&app), ["go"]);
 
     let mut app = opened_with(Stub::default());
+    no_contexts(&mut app);
     type_in(&mut app, "deploy@10.0.4.41");
     answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
     assert_eq!(footer(&app), all[..3]);
@@ -839,6 +840,7 @@ fn return_never_opens_another_machine_than_one_typed_in_full() {
     for pill in [false, true] {
         let open = |text: &str, read: bool| {
             let mut app = opened_with(ssh_pill(hosts(&fleet)));
+            no_contexts(&mut app);
             panes_on(&mut app, "h10", "api-10", &["p10"]);
             if pill {
                 pill_in(&mut app, "ssh");
@@ -895,6 +897,7 @@ fn the_palettes_host_rows_never_lead_with_another_machine() {
     let titled = |text: &str| -> Vec<String> {
         let mut app = opened_with(ssh_pill(hosts(&fleet)));
         panes_on(&mut app, "h10", "api-10", &["p10"]);
+        no_contexts(&mut app);
         app.cx_close();
         app.set_overlay(Overlay::Palette);
         app.query = text.to_owned();
@@ -948,6 +951,7 @@ fn an_address_the_busy_service_did_not_read_is_read_on_the_next_tick() {
         Err(ErrorBody::new("busy", "busy")),
     );
     let mut app = opened_with(stub);
+    no_contexts(&mut app);
     type_in(&mut app, "deploy@10.0.4.4");
     assert!(listed(&app).is_empty());
     enter(&mut app, ModifiersState::empty());
@@ -1110,6 +1114,7 @@ fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
         stub.replies
             .insert("host.read_address".into(), Ok(read_of(text)));
         let mut app = opened_with(stub);
+        no_contexts(&mut app);
         type_in(&mut app, text);
         app
     };
@@ -1117,20 +1122,23 @@ fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
         at("h1", "box", "h.example"),
         at("h2", "ops@two", "two.example"),
     ];
-    for text in [
-        "Root@h.example",
-        "ROOT@typed.example",
-        // A name with a user in it is still not that user.
-        "ops@two",
-    ] {
+    for text in ["Root@h.example", "ROOT@typed.example"] {
         let app = open(&fleet, text);
         assert_eq!(chosen(&app), Target::Connect(text.into()), "{text}");
+    }
+    // A name with a user in it is still not that user; it is also a name, so the person says.
+    let app = open(&fleet, "ops@two");
+    assert_eq!(default_of(&app), None);
+    let shown = listed(&app);
+    for want in ["ops@two", "Connect to ops@two"] {
+        assert!(shown.iter().any(|r| r == want), "{want}: {shown:?}");
     }
     let mut app = open(&fleet, "root@H.Example");
     config_read(&mut app);
     assert_eq!(chosen(&app), Target::Host("h1".into()));
     // A config host.
     let mut app = opened_with(Stub::default());
+    no_contexts(&mut app);
     answer(&mut app, IMPORT_DRY_RUN, dry_run());
     let text = "Me@bastion.example.com";
     let stub = app.cx.quick.stub.as_mut().expect("stub");
@@ -1141,6 +1149,7 @@ fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
 
     // The palette's rows.
     let mut app = opened_with(ssh_pill(hosts(&fleet)));
+    no_contexts(&mut app);
     app.cx_close();
     app.set_overlay(Overlay::Palette);
     app.query = "Root@h.example".to_owned();

@@ -89,6 +89,7 @@ pub(super) fn held_elsewhere(
     &[rows::KubeRecent],
     Vec<&str>,
     [bool; 2],
+    &[rows::KubeRecent],
 ) {
     let data = &app.cx.quick.data;
     let barred = data.barred_config.iter().chain(&data.barred_contexts);
@@ -98,6 +99,7 @@ pub(super) fn held_elsewhere(
         barred.map(String::as_str).collect(),
         // Unread, and read but not whole.
         [!data.config_read, data.config_cut],
+        &data.context_names,
     )
 }
 #[path = "scopes_flow.rs"]
@@ -136,7 +138,9 @@ const WHEEL_LINE: f32 = 40.0;
 
 /// A dry run that only lists what the person's OpenSSH config holds.
 const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
-/// The most aliases asked of Core in one compact page.
+/// How often a read starts again over a config that changed under it.
+const CONFIG_RESTARTS: u8 = 3;
+/// The most aliases asked of Core in one page.
 const CONFIG_PAGE: usize = 256;
 /// How long a read of the config serves a search before typing reads it again.
 const CONFIG_FRESH: Duration = Duration::from_secs(300);
@@ -171,6 +175,7 @@ pub(in crate::app) struct State {
     config_at: Option<Instant>,
     /// The pages of the config read so far, while more are to come.
     config_pages: Option<pages::Pages>,
+    config_restarts: u8,
     /// The card is being set up: what is in the field was not typed here.
     opening: bool,
     /// The row the person chose; the first one when they have not.
@@ -406,17 +411,21 @@ fn read_config(app: &mut App) {
     app.cx.quick.data.reading_config = true;
     app.cx.quick.config_at = Some(Instant::now());
     app.cx.quick.config_pages = None;
+    app.cx.quick.config_restarts = 0;
     ask_config(app, None);
 }
 
 /// Asks for one page of the config's aliases: the first, or the one `after` those read.
-fn ask_config(app: &mut App, after: Option<u64>) {
+fn ask_config(app: &mut App, after: Option<(Value, Option<String>)>) {
     let n = super::requests::next();
     app.cx.quick.config_asked = Some(n);
     // Names only: Core starts no process for them, so no `Match exec` line of the file runs.
     let mut params = json!({"names_only": true, "limit": CONFIG_PAGE});
-    if let Some(after) = after {
-        params["after"] = json!(after);
+    if let Some((after, stamp)) = after {
+        params["after"] = after;
+        if let Some(stamp) = stamp {
+            params["stamp"] = json!(stamp);
+        }
     }
     let asked = super::requests::tag("quick", n);
     launch_asked(app, IMPORT_DRY_RUN, params, asked);
@@ -450,6 +459,7 @@ pub(super) fn opened(app: &mut App) {
     app.cx.quick.data.barred_config = before.data.barred_config;
     app.cx.quick.data.barred_typed = before.data.barred_typed;
     app.cx.quick.data.barred_contexts = before.data.barred_contexts;
+    app.cx.quick.data.context_names = before.data.context_names;
     app.cx.quick.data.config_cut = before.data.config_cut;
     app.scopes_reset();
     app.scopes.loaded = true;
@@ -625,6 +635,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             state.data.contexts_read = true;
             if value.get("error").is_none() {
                 state.data.kube = rows::recent_contexts(value);
+                state.data.context_names = rows::all_contexts(value);
                 let kept: Vec<&str> = state.data.kube.iter().map(|k| k.context.as_str()).collect();
                 state.data.barred_contexts = rows::left_out(value, "recent", "context", &kept);
             }
@@ -636,10 +647,17 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         {
             state.config_asked = None;
             let read = match pages::took(&mut state.config_pages, value) {
-                pages::Step::More(after) => {
-                    ask_config(app, Some(after));
+                pages::Step::More(after, stamp) => {
+                    ask_config(app, Some((after, stamp)));
                     return true;
                 }
+                pages::Step::Again if state.config_restarts < CONFIG_RESTARTS => {
+                    state.config_restarts += 1;
+                    ask_config(app, None);
+                    return true;
+                }
+                // Changing faster than it can be read: nothing of it is listed.
+                pages::Step::Again => pages::Read::changing(),
                 pages::Step::Done(read) => read,
             };
             {

@@ -42,6 +42,8 @@ pub(in crate::app) struct Held<'a> {
     /// a saved host), its alias still keeps another case of it away.
     pub picks_config: bool,
     pub kube: &'a [KubeRecent],
+    /// Every context there is, where contexts are listed.
+    pub context_names: &'a [KubeRecent],
     /// Names that exist and cannot be used.
     pub barred: Vec<&'a str>,
     pub unread: Unread,
@@ -64,6 +66,11 @@ impl<'a> Held<'a> {
             picks_config: !forward,
             kube: if data.names_contexts() {
                 &data.kube
+            } else {
+                &[]
+            },
+            context_names: if data.names_contexts() {
+                &data.context_names
             } else {
                 &[]
             },
@@ -153,6 +160,24 @@ fn address_rank(want: &Parts, host: &str, user: Option<&str>, port: u16) -> Opti
 /// context of the same spelling says otherwise.
 fn names_machine(query: &str, want: &Parts) -> bool {
     (want.user.is_some() || want.port.is_some()) && !query.contains(char::is_whitespace)
+}
+
+/// Whether a text that reads as an address is also, exactly, the name of something listed that
+/// does not go there: a context, an alias, or a saved host's label. Return then takes neither:
+/// the person says which.
+pub(in crate::app) fn also_a_name(held: &Held, query: &str) -> bool {
+    let want = parts(query);
+    if !names_machine(query, &want) {
+        return false;
+    }
+    held.context_names.iter().any(|k| k.context == query)
+        || held.kube.iter().any(|k| k.context == query)
+        || held.config.iter().any(|c| c.alias == query)
+        || held.hosts.iter().any(|h| {
+            let port = h.port.unwrap_or(22);
+            let there = !h.readdressed && goes_there(&want, &h.host, h.user.as_deref(), port);
+            h.label == query && !h.renamed && !there
+        })
 }
 
 /// Whether a route is that machine: the host, the user where one is typed, and the port, which
@@ -245,6 +270,9 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
     if unseen || waits(held, query, read, worst) {
         return Decision::Wait(target);
     }
+    if also_a_name(held, query) {
+        return Decision::Nothing;
+    }
     // An alias of that very host may set another port: what is typed is what runs.
     if best.is_some_and(|c| c.portless) && aliased {
         return Decision::AsTyped(None);
@@ -326,13 +354,18 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
 
 /// Whether a source not read yet could hold something that beats `best`.
 fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>) -> bool {
+    // An address can be the name of a context or of a saved host: until those are read,
+    // running it is not the only thing it can mean.
+    let unread = held.unread;
+    if names_machine(query, &parts(query)) && (unread.contexts || unread.hosts) {
+        return true;
+    }
     // While Core has not read the text, only a name as written is sure.
     let Some(best) = best else {
         // Nothing held names the text: its letters are a search, which waits for no source.
         return read.is_none();
     };
     let below = |rank, kind| (rank, kind) < (best.rank, best.kind);
-    let unread = held.unread;
     // A text with a user or a port is no alias, so the config can only settle a case; as it
     // can where a config host is never what is meant.
     let settles = if query.contains(['@', ':']) || !held.picks_config {

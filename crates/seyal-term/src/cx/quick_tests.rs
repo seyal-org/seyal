@@ -74,6 +74,12 @@ fn opened_with(stub: Stub) -> App {
     app
 }
 
+/// The contexts have been read and there are none: until then an address is not run, since it
+/// may be a context's name.
+fn no_contexts(app: &mut App) {
+    app.cx.quick.data.contexts_read = true;
+}
+
 fn show_quick(app: &mut App) {
     app.cx_show(Show {
         view: View::Quick,
@@ -313,6 +319,7 @@ fn address(display: &str) -> Value {
 fn qc_return_opens_a_new_tab_and_saves_nothing() {
     let mut app = opened_with(Stub::default());
     let pane = app.focused.clone();
+    no_contexts(&mut app);
     type_in(&mut app, "deploy@10.0.4.41");
     // Asked at once, on no worker.
     assert_eq!(
@@ -338,6 +345,7 @@ fn qc_return_opens_a_new_tab_and_saves_nothing() {
 #[test]
 fn the_row_that_saves_the_typed_address_asks_for_the_view() {
     let mut app = opened_with(Stub::default());
+    no_contexts(&mut app);
     type_in(&mut app, "deploy@10.0.4.41");
     answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
     named(&mut app, NamedKey::ArrowDown);

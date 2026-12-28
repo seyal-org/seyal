@@ -11,6 +11,7 @@ use crate::app::keyboard::KeyInput;
 #[test]
 fn option_return_splits_for_a_typed_address() {
     let mut app = opened_with(Stub::default());
+    no_contexts(&mut app);
     let pane = app.focused.clone();
     type_in(&mut app, "deploy@10.0.4.41");
     answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
