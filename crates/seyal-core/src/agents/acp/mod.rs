@@ -353,10 +353,24 @@ impl Driver {
         &self,
         binding: &Binding,
         text: &str,
+        on_event: F,
+    ) -> Result<TurnResult, Error>
+    where
+        F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
+    {
+        self.prompt_with_admission(binding, text, || {}, on_event)
+    }
+
+    pub(crate) fn prompt_with_admission<F, A>(
+        &self,
+        binding: &Binding,
+        text: &str,
+        on_admitted: A,
         mut on_event: F,
     ) -> Result<TurnResult, Error>
     where
         F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
+        A: FnOnce(),
     {
         let _operation = self
             .transport
@@ -371,6 +385,7 @@ impl Driver {
             "session/prompt",
             json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
         )?;
+        on_admitted();
         loop {
             let message = self.receive()?;
             if message.get("id") == Some(&json!(id))
@@ -839,6 +854,54 @@ mod tests {
             "read line; case $line in *'\"clientCapabilities\":{{}}'*) ;; *) exit 7 ;; esac; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}}}}}}'"
         ));
         assert!(!d.initialize().unwrap().close);
+    }
+    #[test]
+    fn resume_is_capability_gated_and_does_not_replay_pre_response_updates() {
+        let d = fixture(&format!(
+            "read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}'; read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"provider-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"historical\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{}}}}'; read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"provider-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"current\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"end_turn\"}}}}'"
+        ));
+        let caps = d.initialize().unwrap();
+        assert!(caps.resume);
+        d.resume("provider-session", "/").unwrap();
+        let binding = Binding {
+            run_id: "run-resume".into(),
+            connection_id: "connection-resume".into(),
+            session: "acp-core-session".into(),
+            provider_session: "provider-session".into(),
+            generation: 2,
+        };
+        let mut chunks = Vec::new();
+        d.prompt(&binding, "continue", |event| {
+            if let Event::Update { update, .. } = event {
+                chunks.push(update["content"]["text"].as_str().unwrap_or_default().to_owned());
+            }
+            Ok(None)
+        }).unwrap();
+        assert_eq!(chunks, ["current"]);
+    }
+
+    #[test]
+    fn prompt_admission_is_signalled_after_the_request_is_written() {
+        let d = fixture(&format!(
+            "{INIT} read line; read cancel; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"cancelled\"}}}}'"
+        ));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let binding = Binding { run_id:"run-admit".into(),connection_id:"conn-admit".into(),session:sid.clone(),provider_session:sid.clone(),generation:1 };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let worker = Arc::new(d);
+        let cancel = worker.cancel_handle();
+        let cloned = worker.clone();
+        let join = thread::spawn(move || {
+            let result = cloned.prompt_with_admission(&binding, "hello", || { let _ = tx.send(()); }, |_| Ok(None));
+            let _ = done_tx.send(result.is_ok());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+        assert_eq!(done_rx.recv_timeout(std::time::Duration::from_millis(10)), Err(mpsc::RecvTimeoutError::Timeout));
+        cancel.cancel(&sid).unwrap();
+        assert!(done_rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap());
+        join.join().unwrap();
     }
     #[test]
     fn handshake_session_prompt_events_and_exact_permission_option() {
