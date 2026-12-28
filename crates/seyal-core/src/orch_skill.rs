@@ -372,7 +372,8 @@ impl Runtime {
             .into_iter()
             .map(|(id, kind)| {
                 let installed =
-                    crate::agent_path::find_for_inventory(&kind.command[0], &setting).is_some();
+                    crate::agent_path::find_cached_for_inventory(&kind.command[0], &setting)
+                        .is_some();
                 let acp_declared = kind
                     .profile
                     .as_ref()
@@ -451,7 +452,9 @@ impl Runtime {
 }
 
 fn launch_available(command: Option<&str>, path: &str) -> bool {
-    command.is_some_and(|command| crate::agent_path::find_for_inventory(command, path).is_some())
+    command.is_some_and(|command| {
+        crate::agent_path::find_cached_for_inventory(command, path).is_some()
+    })
 }
 
 #[cfg(test)]

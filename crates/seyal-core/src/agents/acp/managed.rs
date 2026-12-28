@@ -13,12 +13,15 @@ use serde_json::{Value, json};
 
 use super::takeover_support::{safe_provider_session, takeover_receipt, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
+#[path = "managed_reply.rs"]
+mod managed_reply;
 use crate::{
     agent::{Agent, Lifetime, State, TurnRecord, next_submission_generation},
     agents::runs::Identity,
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
+use managed_reply::append_reply_chunk;
 
 const EVENT_LIMIT: usize = 128;
 const REPLY_LIMIT: usize = 64 * 1024;
@@ -1482,62 +1485,5 @@ fn bounded_event(event: Value) -> Value {
         json!({"type":event["type"],"truncated":true,"source":"acp"})
     } else {
         event
-    }
-}
-fn append_bounded(into: &mut String, text: &str, max: usize) {
-    for ch in text.chars() {
-        if into.len().saturating_add(ch.len_utf8()) > max {
-            break;
-        }
-        into.push(ch);
-    }
-}
-
-fn append_reply_chunk(
-    reply: &mut String,
-    current: &mut Option<String>,
-    seen: &mut HashSet<String>,
-    message_id: Option<&str>,
-    text: &str,
-) -> Result<(), ()> {
-    if let Some(message_id) = message_id
-        && current.as_deref() != Some(message_id)
-    {
-        if seen.contains(message_id) {
-            return Err(());
-        }
-        if let Some(previous) = current.replace(message_id.into()) {
-            seen.insert(previous);
-        }
-        reply.clear();
-    }
-    append_bounded(reply, text, REPLY_LIMIT);
-    Ok(())
-}
-
-#[cfg(test)]
-mod reply_message_tests {
-    use super::*;
-
-    #[test]
-    fn message_transition_replaces_reply_and_reused_id_is_rejected() {
-        let (mut reply, mut current, mut seen) = (String::new(), None, HashSet::new());
-        append_reply_chunk(&mut reply, &mut current, &mut seen, Some("m1"), "progress").unwrap();
-        append_reply_chunk(&mut reply, &mut current, &mut seen, Some("m1"), " only").unwrap();
-        assert_eq!(reply, "progress only");
-        append_reply_chunk(&mut reply, &mut current, &mut seen, Some("m2"), "final").unwrap();
-        assert_eq!(reply, "final");
-        assert!(
-            append_reply_chunk(&mut reply, &mut current, &mut seen, Some("m1"), "stale").is_err()
-        );
-        assert_eq!(reply, "final");
-    }
-
-    #[test]
-    fn omitted_message_id_is_tolerated_for_current_logical_message() {
-        let (mut reply, mut current, mut seen) = (String::new(), None, HashSet::new());
-        append_reply_chunk(&mut reply, &mut current, &mut seen, None, "first").unwrap();
-        append_reply_chunk(&mut reply, &mut current, &mut seen, None, " second").unwrap();
-        assert_eq!(reply, "first second");
     }
 }
