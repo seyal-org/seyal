@@ -833,6 +833,9 @@ impl Runtime {
                     e.created = creates || thread_created;
                     e.results = results.clone();
                     e.correlate_reply = shape != Shape::Delegate;
+                    // From this atomic transition onward the persisted task status itself owns
+                    // the reservation; the volatile launch fence covered only the pre-status gap.
+                    e.launch_claimed = false;
                 }
                 None
             });
@@ -990,6 +993,9 @@ impl Runtime {
                 {
                     t.status = "uncertain".into();
                     t.delivery = "uncertain".into();
+                    if let Some(ext) = t.ext.as_mut() {
+                        ext.launch_claimed = false;
+                    }
                 }
             });
             self.persist_task(&id);
