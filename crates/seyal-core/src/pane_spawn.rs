@@ -630,6 +630,8 @@ impl Runtime {
         p: Value,
         approved: bool,
     ) -> CallResult {
+        crate::schema::validate_call(method, &p)
+            .map_err(|message| err("invalid_params", message))?;
         self.gate(caller, method, &p)?;
         let (pane, session) = crate::access::spawn_source(caller)
             .ok_or_else(|| err("denied", "pane spawning requires a pane token"))?;
