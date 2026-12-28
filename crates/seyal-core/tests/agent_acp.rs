@@ -306,7 +306,7 @@ takeover=["/bin/sh","{}","{{session}}"]
     let settled = call(&rt, "agent.await", json!({"tasks":["t1"],"timeout_ms":100}));
     assert_eq!(settled["done"][0]["status"], "cancelled", "{settled}");
     assert_eq!(settled["done"][0]["delivery"], "not_sent", "{settled}");
-    let replay = call(&rt, "agent.task", request);
+    let replay = call(&rt, "agent.task", request.clone());
     assert_eq!(replay["task"], "t1", "{replay}");
     assert_eq!(replay["replayed"], true, "{replay}");
     assert_eq!(
@@ -325,6 +325,22 @@ takeover=["/bin/sh","{}","{{session}}"]
             .unwrap()
             .iter()
             .all(|agent| agent["agent"] != "cancel-race")
+    );
+    let erased = call(
+        &rt,
+        "privacy.delete",
+        json!({"what": [], "confirm": "delete", "agent_tasks": true}),
+    );
+    assert_eq!(erased["deleted"], json!(["agent_tasks"]), "{erased}");
+    drop(rt);
+    let restored = service(&dir);
+    let after_restart = call(&restored, "agent.task", request);
+    assert_eq!(after_restart["task"], "t1", "{after_restart}");
+    assert_eq!(after_restart["replayed"], true, "{after_restart}");
+    assert_eq!(
+        count(&dir, "initialize"),
+        1,
+        "restart replay cannot launch a child"
     );
 }
 

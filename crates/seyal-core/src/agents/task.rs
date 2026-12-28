@@ -465,6 +465,7 @@ impl Runtime {
             );
         }
         if !self.claim_task_launch(&id) {
+            self.settle_cancelled_launch(&id);
             if let Some(yes) = &budget.spent {
                 self.pane_spawn_refund(yes);
             }
@@ -474,6 +475,7 @@ impl Runtime {
             ));
         }
         let started = std::cell::Cell::new(false);
+        let cancel_cleanup_confirmed = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             if let Some(path) = scope.target_path.as_deref()
@@ -626,9 +628,12 @@ impl Runtime {
                 }
             };
             if !self.task_launch_active(&id) {
-                if created {
-                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
-                }
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
                 return Err(err(
                     "cancelled",
                     format!("task {id} was cancelled during launch"),
@@ -721,9 +726,12 @@ impl Runtime {
                 ));
             }
             if !self.task_launch_active(&id) {
-                if created {
-                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
-                }
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
                 return Err(err(
                     "cancelled",
                     format!("task {id} was cancelled during launch"),
@@ -840,9 +848,12 @@ impl Runtime {
                 ));
             }
             if !self.task_active_after_launch(&id) {
-                if created {
-                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
-                }
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
                 return Err(err(
                     "cancelled",
                     format!("task {id} was cancelled during launch"),
@@ -954,7 +965,10 @@ impl Runtime {
             self.x_team(|i| {
                 if i.tasks
                     .get(&id)
-                    .is_some_and(|task| task.status != "cancelled")
+                    .is_some_and(|task| {
+                        task.status == "reserving"
+                            && task.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                    })
                 {
                     i.tasks.remove(&id);
                 }
@@ -977,7 +991,7 @@ impl Runtime {
                 if let Some(t) = i
                     .tasks
                     .get_mut(&id)
-                    .filter(|task| task.status != "cancelled")
+                    .filter(|task| !is_terminal(&task.status))
                 {
                     t.status = "uncertain".into();
                     t.delivery = "uncertain".into();
@@ -985,59 +999,16 @@ impl Runtime {
             });
             self.persist_task(&id);
         }
+        if res.is_err()
+            && ((!started.get() && !crate::pane_spawn::started())
+                || cancel_cleanup_confirmed.get())
+        {
+            self.settle_cancelled_launch(&id);
+        }
         res
     }
 
     // ------------------------------------------------------------------ driving one task
-
-    pub(super) fn suspend_task(&self, id: &str) {
-        self.discard_task_screen_reply(id);
-        let changed = self.x_team(|i| {
-            let Some(t) = i.tasks.get_mut(id) else { return false };
-            if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
-            if matches!(t.delivery.as_str(), "queued" | "waiting" | "none" | "reserving") {
-                t.delivery = "not_sent".into();
-                if let Some(e) = t.ext.as_mut() {
-                    e.writer_held = Some(false);
-                }
-            }
-            t.status = "suspended".into();
-            if let Some(e) = t.ext.as_mut() {
-                e.finished = false;
-                e.close_note = Some(json!({"why": "Teamwork was switched off. Existing worker effects were left alone; delivery will not resume automatically. Re-enable Teamwork and submit an explicit follow-up with thread, or reconcile the worker manually."}));
-            }
-            true
-        });
-        if changed {
-            self.persist_task(id);
-            self.emit(
-                "agent.task_suspended",
-                json!({"task": id, "reason": "teamwork_off"}),
-            );
-        }
-    }
-
-    /// The handover worker calls this only at its guarded pre-send boundary.
-    pub(super) fn suspend_task_not_sent(&self, id: &str) {
-        self.discard_task_screen_reply(id);
-        let changed = self.x_team(|i| {
-            let Some(t) = i.tasks.get_mut(id) else { return false };
-            if t.status != "running" || t.delivery != "delivering" {
-                return false;
-            }
-            t.status = "suspended".into();
-            t.delivery = "not_sent".into();
-            if let Some(e) = t.ext.as_mut() {
-                e.writer_held = Some(false);
-                e.finished = false;
-                e.close_note = Some(json!({"why":"Teamwork was switched off before delivery. No prompt was sent; submit an explicit follow-up after re-enabling."}));
-            }
-            true
-        });
-        if changed {
-            self.persist_task(id);
-        }
-    }
 
     pub(crate) fn suspend_teamwork_tasks(&self) {
         let ids = self.x_team(|i| {
@@ -1363,7 +1334,7 @@ impl Runtime {
         self.complete_task(id, status, source);
     }
 
-    fn discard_task_screen_reply(&self, id: &str) {
+    pub(super) fn discard_task_screen_reply(&self, id: &str) {
         let pending = self.x_team(|i| {
             i.tasks.get(id).and_then(|t| {
                 t.ext
