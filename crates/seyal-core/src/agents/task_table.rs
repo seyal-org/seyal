@@ -180,6 +180,18 @@ pub(crate) fn finish_reservation_eviction(i: &mut super::team::TeamState) {
     }
 }
 
+/// Reconcile the one over-capacity row that can remain when a task became pinned while its
+/// reservation was syncing. Call after a waiter releases its pin and after task-store restore.
+/// A live reservation owns the table until its own durable write completes.
+pub(crate) fn sweep_overfull(i: &mut super::team::TeamState) {
+    if i.task_eviction_syncing.is_some() || i.tasks.len() <= super::orch::MAX_TASKS {
+        return;
+    }
+    for id in eviction_plan_to(i, &std::collections::HashSet::new(), super::orch::MAX_TASKS) {
+        i.tasks.remove(&id);
+    }
+}
+
 impl crate::runtime::Runtime {
     /// The agents below `root`, deepest first (bounded).
     pub(super) fn descendants_deepest_first(
@@ -309,6 +321,31 @@ mod tests {
         evict_finished_protecting(&mut table, &protected);
         assert!(table.tasks.contains_key("t0"));
         assert!(table.tasks.len() < max);
+    }
+
+    #[test]
+    fn overfull_sweep_waits_for_pins_then_restores_the_hard_bound() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..=max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        table
+            .orch
+            .awaiting
+            .push((1, None, (0..=max).map(|n| format!("t{n}")).collect()));
+        sweep_overfull(&mut table);
+        assert_eq!(table.tasks.len(), max + 1, "pinned history is retained");
+
+        table.orch.awaiting.clear();
+        sweep_overfull(&mut table);
+        assert_eq!(
+            table.tasks.len(),
+            max,
+            "released pins permit bounded cleanup"
+        );
     }
 
     #[test]

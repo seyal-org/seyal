@@ -396,8 +396,10 @@ impl Runtime {
         struct Guard<'a>(&'a Runtime, u64);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                self.0
-                    .x_team(|i| i.orch.awaiting.retain(|(a, _, _)| *a != self.1));
+                self.0.x_team(|i| {
+                    i.orch.awaiting.retain(|(a, _, _)| *a != self.1);
+                    super::task_table::sweep_overfull(i);
+                });
             }
         }
         let _guard = Guard(self, aid);
