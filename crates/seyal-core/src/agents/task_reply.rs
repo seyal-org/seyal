@@ -240,6 +240,10 @@ mod tests {
     fn task_selector_rejects_unknown_fields() {
         let rt = Runtime::new();
         let extra = rt.call("agent.reply", json!({"task":"t1","extra":true}));
-        assert_eq!(extra.unwrap_err().code, "invalid_params");
+        let error = extra.unwrap_err();
+        assert_eq!(
+            error.code, "invalid_params",
+            "expected an unknown-field error, got {error:?}"
+        );
     }
 }

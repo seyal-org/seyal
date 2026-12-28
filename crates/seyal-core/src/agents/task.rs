@@ -60,6 +60,17 @@ pub(super) fn bounded(text: &str) -> String {
 }
 
 impl Runtime {
+    /// A structured driver that is successfully started by a pane-authorized task is still a
+    /// launched process for approval accounting, despite not owning a PTY.
+    pub(crate) fn mark_spawn_effect_started(&self) {
+        crate::pane_spawn::mark_started();
+    }
+
+    /// Records a headless child in the caller's current pane-spawn tree reservation.
+    pub(crate) fn record_headless_child(&self, session: &str) {
+        self.pane_tree.locked().record(session, None);
+    }
+
     pub(crate) fn task_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.guide" => self.agent_guide(p),
@@ -528,7 +539,12 @@ impl Runtime {
                     }
                     if !person_or_client {
                         sp["parent"] = json!(from);
-                        sp["from"] = json!(from);
+                        // ACP start treats `from` as a PTY-only launch override. Keep lineage in
+                        // `parent`, which is identity metadata, and let explicit user-supplied
+                        // `new.from` continue to reach choose_driver for its normal refusal.
+                        if driver.label() == "pty" {
+                            sp["from"] = json!(from);
+                        }
                     }
                     // A new child never takes the person's focus unless they asked for it.
                     if shape == Shape::Task && sp["focus"].is_null() {

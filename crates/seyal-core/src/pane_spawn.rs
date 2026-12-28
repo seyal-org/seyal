@@ -680,6 +680,35 @@ mod tests {
     }
 
     #[test]
+    fn a_headless_child_consumes_its_spawn_reservation_and_ends_cleanly() {
+        let tree = crate::lockrank::Ranked::new(
+            crate::lockrank::rank::PANE_TREE,
+            "pane_tree",
+            Tree::default(),
+        );
+        tree.locked().reserve("lead-session");
+        with_origin(
+            &tree,
+            Origin {
+                pane: "lead-pane".into(),
+                session: "lead-session".into(),
+                reserved: true,
+                activity_creator: None,
+            },
+            || tree.locked().record("headless-acp-session", None),
+        );
+        assert!(tree.locked().owns("lead-session", "headless-acp-session"));
+        assert!(
+            tree.locked().children["headless-acp-session"]
+                .pane
+                .is_none()
+        );
+        tree.locked().end("headless-acp-session");
+        assert!(!tree.locked().owns("lead-session", "headless-acp-session"));
+        assert!(!tree.locked().blocks_live_handoff());
+    }
+
+    #[test]
     fn a_layout_row_for_an_ended_session_cannot_reserve_a_spawn() {
         use serde_json::json;
 
