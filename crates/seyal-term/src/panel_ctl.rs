@@ -1033,6 +1033,14 @@ impl App {
 
     /// Opens the selected changed file's diff in a new pane that pages it.
     fn open_selected_diff(&mut self) {
+        if self
+            .panels
+            .run_evidence
+            .as_ref()
+            .is_some_and(|run| run.timeline_view)
+        {
+            return;
+        }
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };

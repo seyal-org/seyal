@@ -614,6 +614,54 @@ impl App {
         if self.overlay != Overlay::None {
             return false;
         }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Activity
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("e")
+        {
+            self.export_selected_run();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("t")
+        {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.timeline_view = !run.timeline_view;
+            }
+            self.panels.selected = 0;
+            self.panels.first = 0;
+            self.panels.diff_first = 0;
+            self.force_dirty = true;
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.timeline_view && run.timeline_more)
+            && *key == WinitKey::Named(NamedKey::PageDown)
+        {
+            self.load_more_run_timeline();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
+        {
+            let delta = if *key == WinitKey::Named(NamedKey::ArrowRight) {
+                1
+            } else {
+                -1
+            };
+            self.switch_run_worktree(delta);
+            return true;
+        }
         let WinitKey::Named(named) = key else {
             return false;
         };
