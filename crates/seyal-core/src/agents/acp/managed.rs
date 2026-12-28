@@ -85,6 +85,7 @@ pub(crate) struct Registry {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StartAcp {
     name: String,
     kind: String,
@@ -802,37 +803,45 @@ impl Runtime {
         {
             return Err(err("invalid_params", "agent name is invalid"));
         }
-        let (name, session, kind) = {
+        let live = {
             let agents = self.agents.locked();
-            let agent = agents
-                .values()
-                .find(|a| a.run.id == run_id)
-                .ok_or_else(|| err("not_found", "live ACP run is not attached"))?;
-            if args.agent.as_deref().is_some_and(|n| n != agent.name) {
-                return Err(err(
-                    "agent_replaced",
-                    "agent name no longer matches the run",
-                ));
-            }
-            (
-                agent.name.clone(),
-                agent.session.clone(),
-                agent.kind.clone(),
-            )
+            agents.values().find(|a| a.run.id == run_id).map(|agent| {
+                (
+                    agent.name.clone(),
+                    agent.session.clone(),
+                    agent.kind.clone(),
+                )
+            })
         };
         let info = self.run_call("run.get", &json!({"run_id":run_id}))?;
-        if info["session"].as_str() != Some(session.as_str())
-            || info["agent"].as_str() != Some(name.as_str())
-            || info["kind"].as_str() != Some(kind.as_str())
+        let name = info["agent"]
+            .as_str()
+            .ok_or_else(|| err("invalid_state", "saved agent name is missing"))?
+            .to_owned();
+        let session = info["session"]
+            .as_str()
+            .ok_or_else(|| err("invalid_state", "saved session is missing"))?
+            .to_owned();
+        let kind = info["kind"]
+            .as_str()
+            .ok_or_else(|| err("invalid_state", "saved kind is missing"))?
+            .to_owned();
+        if args.agent.as_deref().is_some_and(|n| n != name)
+            || live
+                .as_ref()
+                .is_some_and(|(n, s, k)| n != &name || s != &session || k != &kind)
         {
             return Err(err(
                 "agent_replaced",
                 "the saved run no longer matches its live ACP occupancy",
             ));
         }
-        let saved_generation = info["submission_generation"]
-            .as_u64()
-            .ok_or_else(|| err("invalid_state", "saved submission generation is missing"))?;
+        let saved_generation = match &info["submission_generation"] {
+            Value::Null => 0,
+            value => value
+                .as_u64()
+                .ok_or_else(|| err("invalid_state", "saved submission generation is invalid"))?,
+        };
         let cwd = info["home"]["path"]
             .as_str()
             .ok_or_else(|| {
@@ -852,6 +861,12 @@ impl Runtime {
                 )
             })?
             .to_owned();
+        if !safe_provider_session(&provider_session) {
+            return Err(err(
+                "unsupported_capability",
+                "saved provider session is not a safe literal operand",
+            ));
+        }
         let profile = self
             .acp_profile(&kind)
             .ok_or_else(|| err("unsupported_driver", "kind has no ACP profile"))?;
@@ -868,6 +883,16 @@ impl Runtime {
             .collect::<Vec<_>>();
         validate_resolved_argv(&argv)?;
         argv[0] = self.resolve_program(&argv[0])?;
+        self.preflight_takeover(run_id, &provider_session)?;
+        {
+            let agents = self.agents.locked();
+            if agents.get(&name).is_some_and(|a| a.run.id != run_id) {
+                return Err(err(
+                    "conflict",
+                    "the saved agent name is occupied by another run",
+                ));
+            }
+        }
         let control = self
             .acp
             .lock()
@@ -879,31 +904,52 @@ impl Runtime {
                     && m.provider_session == provider_session
                     && m.generation == saved_generation
             })
-            .map(|m| m.control.clone())
-            .ok_or_else(|| err("agent_replaced", "ACP source changed"))?;
-        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        let (driver, provider) = {
+            .map(|m| m.control.clone());
+        let _control = control
+            .as_ref()
+            .map(|c| c.lock().unwrap_or_else(|p| p.into_inner()));
+        let live_driver = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-            let m = registry
-                .by_run
-                .get_mut(run_id)
-                .filter(|m| {
-                    m.session == session
-                        && m.provider_session == provider_session
-                        && m.generation == saved_generation
-                })
-                .ok_or_else(|| err("agent_replaced", "ACP source changed"))?;
-            if !m.status.can_prompt() {
-                return Err(err("busy", "takeover requires a settled turn"));
+            if let Some(m) = registry.by_run.get_mut(run_id) {
+                if m.session != session
+                    || m.provider_session != provider_session
+                    || m.generation != saved_generation
+                {
+                    return Err(err("agent_replaced", "ACP source binding changed"));
+                }
+                if !m.status.can_prompt() {
+                    return Err(err("busy", "takeover requires a settled turn"));
+                }
+                m.status = Status::TakingOver;
+                Some((m.driver.clone(), m.provider_session.clone()))
+            } else {
+                None
             }
-            m.status = Status::TakingOver;
-            (m.driver.clone(), m.provider_session.clone())
         };
+        if live.is_some() != live_driver.is_some() {
+            return Err(err("conflict", "ACP source occupancy changed"));
+        }
+        if live_driver.is_none() {
+            self.claim_takeover(run_id, &provider_session)?;
+            let started = self.ext_start_made_with_run(
+                json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
+                Some(run_id),
+            )?;
+            let new_session = started["session"]
+                .as_str()
+                .ok_or_else(|| err("invalid_state", "PTY continuation did not attach"))?;
+            self.complete_acp_takeover(run_id, new_session, started["pane"].as_str())?;
+            return Ok(
+                json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"confirmed":false}),
+            );
+        }
+        let (driver, provider) =
+            live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
         // A rejected, timed out or unsupported close is not a stop proof. Still kill and confirm
         // the whole process group, then use that stronger proof to decide whether takeover may run.
         let _close_result = driver.close(&provider);
         if let Err(stopped) = driver.stop_and_confirm() {
-            self.mark_error(run_id, 0);
+            self.mark_error(run_id, saved_generation);
             return Err(driver_error(stopped));
         }
         self.confirm_stopped(run_id);
@@ -912,7 +958,10 @@ impl Runtime {
             .unwrap_or_else(|p| p.into_inner())
             .by_run
             .remove(run_id);
-        self.agent_session_ended(&session);
+        // Remove only the temporary ACP occupancy. `agent_session_ended` would finalize run/git
+        // evidence before the same run is attached to its PTY continuation.
+        self.agents.locked().remove(&name);
+        self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
         let started = self.ext_start_made_with_run(
             json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
@@ -924,7 +973,7 @@ impl Runtime {
         let pane = started["pane"].as_str();
         self.complete_acp_takeover(run_id, new_session, pane)?;
         Ok(
-            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","resumed":true}),
+            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"confirmed":false}),
         )
     }
 
@@ -1217,6 +1266,28 @@ impl Runtime {
     fn confirm_stopped(&self, run_id: &str) {
         self.confirm_acp_stopped(run_id);
         self.flush_run(run_id);
+    }
+}
+
+fn safe_provider_session(session: &str) -> bool {
+    !session.is_empty()
+        && session.len() <= 1024
+        && !session.starts_with('-')
+        && session.trim() == session
+        && !session.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod takeover_tests {
+    use super::safe_provider_session;
+
+    #[test]
+    fn provider_session_is_a_single_safe_literal_operand() {
+        assert!(safe_provider_session("provider-session-42"));
+        assert!(!safe_provider_session(""));
+        assert!(!safe_provider_session("--resume"));
+        assert!(!safe_provider_session(" provider"));
+        assert!(!safe_provider_session("provider\n--other"));
     }
 }
 

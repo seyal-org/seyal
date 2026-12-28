@@ -380,8 +380,38 @@ fn takeover_uses_confirmed_group_stop_when_session_close_fails() {
 }
 
 #[test]
+fn takeover_accepts_a_fresh_idle_run_and_a_preclosed_durable_source() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    let agent = call(
+        &rt,
+        "agent.close",
+        json!({"agent":"structured","confirm":true}),
+    );
+    assert_eq!(agent["closed"], true);
+    let resumed = call(
+        &rt,
+        "run.takeover",
+        json!({"run_id":first["run_id"],"agent":"structured"}),
+    );
+    assert_eq!(resumed["run_id"], first["run_id"]);
+    assert_eq!(resumed["attached"], true);
+    assert_eq!(resumed["confirmed"], false);
+    let saved = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
+    assert_eq!(saved["driver"], "pty");
+    assert_eq!(saved["state"], "unknown");
+    close(&rt);
+}
+
+#[test]
 fn an_unavailable_adapter_cannot_fall_through_to_a_pty_after_launch() {
     let (rt, dir) = fixture();
+    let override_result = rt.call(
+        "agent.start",
+        json!({"name":"override","kind":"fixture","driver":"acp","cwd":dir,"mode":"unsafe"}),
+    );
+    assert!(override_result.is_err());
+    assert_eq!(count(&dir, "new"), 0);
     let missing = rt
         .call(
             "agent.start",

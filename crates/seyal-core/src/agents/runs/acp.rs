@@ -28,7 +28,17 @@ fn directory(path: &Path) -> Option<(u64, u64)> {
 }
 
 impl Runtime {
-    pub(crate) fn claim_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+    pub(crate) fn preflight_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+        self.validate_takeover(id, provider_session, false)
+            .map(|row| row.view(0))
+    }
+
+    fn validate_takeover(
+        &self,
+        id: &str,
+        provider_session: &str,
+        stopped: bool,
+    ) -> Result<super::record::Record, crate::proto::ErrorBody> {
         self.require_run_owner()?;
         let snapshot = self.run_record(id)?;
         let Some(session) = snapshot.acp.as_ref() else {
@@ -38,18 +48,31 @@ impl Runtime {
             ));
         };
         if snapshot.driver != "acp"
-            || !session.stopped
             || session.claimed
-            || snapshot.disposition != Disposition::Closed
-            || (snapshot.submission_generation.is_some() && !snapshot.submission_settled)
+            || !matches!(
+                snapshot.disposition,
+                Disposition::Live | Disposition::Closed
+            )
             || snapshot.provider_session.as_deref() != Some(provider_session)
-            || !snapshot.persistent
-            || snapshot.dirty
-            || snapshot.problem.is_some()
         {
             return Err(err(
                 "conflict",
-                "takeover requires this exact saved, settled ACP session and one confirmed stopped writer",
+                "saved ACP identity or provider session changed",
+            ));
+        }
+        if stopped && !session.stopped {
+            return Err(err("conflict", "ACP process group stop is not confirmed"));
+        }
+        if snapshot.submission_generation.unwrap_or(0) > 0 && !snapshot.submission_settled {
+            return Err(err(
+                "conflict",
+                "takeover requires the last submission to be settled",
+            ));
+        }
+        if !snapshot.persistent || snapshot.dirty || snapshot.problem.is_some() {
+            return Err(err(
+                "conflict",
+                "takeover requires this exact saved, settled ACP session and a clean durable run",
             ));
         }
         if self.state_lock_status() != "held" || !self.run_setting("runs.enabled") {
@@ -69,6 +92,11 @@ impl Runtime {
             return Err(err("conflict", "the original working directory changed"));
         }
         self.authorize_repo(path)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn claim_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+        let snapshot = self.validate_takeover(id, provider_session, true)?;
         {
             let mut book = self.runs.locked();
             let row = book
@@ -82,6 +110,9 @@ impl Runtime {
                 .filter(|s| s.stopped && !s.claimed)
                 .ok_or_else(|| err("conflict", "the ACP stop claim changed"))?;
             session.claimed = true;
+            row.disposition = Disposition::Closed;
+            row.ended_ms = Some(now_ms());
+            row.git_final = false;
             row.adapter_health = Some("takeover_claimed".into());
             row.append(
                 Source::Seyal,
@@ -123,7 +154,7 @@ impl Runtime {
             row.pane = pane.map(str::to_owned);
             row.disposition = Disposition::Live;
             row.ended_ms = None;
-            row.state = State::Idle;
+            row.state = State::Unknown;
             row.source = Source::Seyal;
             row.state_since_ms = now_ms();
             row.last_activity_ms = row.state_since_ms;
@@ -131,7 +162,7 @@ impl Runtime {
             row.append(
                 Source::Seyal,
                 "driver_changed",
-                json!({"from":"acp","to":"pty","session":session}),
+                json!({"from":"acp","to":"pty","session":session,"confirmed":false}),
             );
         }
         self.flush_run(id);
