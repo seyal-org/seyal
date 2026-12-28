@@ -201,6 +201,20 @@ fn row_text(row: &[seyal_protocol::screen::Cell]) -> String {
     text
 }
 
+fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {
+    let mut s = line.trim();
+    loop {
+        let before = s;
+        for b in borders {
+            s = s.strip_prefix(b.as_str()).unwrap_or(s).trim_start();
+            s = s.strip_suffix(b.as_str()).unwrap_or(s).trim_end();
+        }
+        if s == before {
+            return s;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,19 +237,5 @@ mod tests {
             cell("\"", 0),
         ];
         assert_eq!(row_text(&row), "❯ 界 \"");
-    }
-}
-
-fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {
-    let mut s = line.trim();
-    loop {
-        let before = s;
-        for b in borders {
-            s = s.strip_prefix(b.as_str()).unwrap_or(s).trim_start();
-            s = s.strip_suffix(b.as_str()).unwrap_or(s).trim_end();
-        }
-        if s == before {
-            return s;
-        }
     }
 }

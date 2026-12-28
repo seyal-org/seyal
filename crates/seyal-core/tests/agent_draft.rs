@@ -448,6 +448,42 @@ fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
     assert_eq!(e.code, "person_draft", "{}", e.message);
 }
 
+#[test]
+fn an_answer_preserves_unsent_placeholder_text_when_the_cursor_is_home() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "gapped-dlg",
+        "claude",
+        "stty -echo; printf 'Do you want to proceed?\\n> Try\\033[1C\"how do I log\"\\r'",
+    );
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["state"] == "blocked").then_some(())
+    });
+    let sid = session(&r, "gapped-dlg");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": sid, "text": "Try \"how do I log\""}),
+    );
+    past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["person_draft"],
+        true
+    );
+    let fp = ok(&r, "agent.blocked", json!({"agent": "gapped-dlg"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let error = r
+        .call(
+            "agent.answer",
+            json!({"agent":"gapped-dlg", "fingerprint":fp, "choice":"deny"}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "person_draft", "{error:?}");
+}
+
 /// The approval route's input gate and the draft guard stand side by side: an open prompt is
 /// refused as `denied` (waiting on an approval prompt), a draft as `person_draft`, and an
 /// approver is refused by neither for the prompt.
