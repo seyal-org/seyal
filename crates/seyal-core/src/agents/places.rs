@@ -31,11 +31,15 @@ pub(crate) struct Places {
     pub more: u64,
     /// The directory last looked at, so an unmoved process costs nothing.
     last_dir: Option<String>,
+    /// Exact OS-qualified directories, kept separately from the display-only repo list.
+    /// Run evidence checks authority before it performs repository discovery on these paths.
+    observed_dirs: Vec<String>,
 }
 
 impl Places {
     /// Notes the process's verified directory and, when it is in a repository, that repository.
     /// `root` is the repository of `dir`, read by the caller before taking any lock.
+    #[cfg(test)]
     pub(crate) fn enter(&mut self, dir: &str, root: Option<&str>) {
         if self.last_dir.as_deref() == Some(dir) {
             return;
@@ -51,8 +55,25 @@ impl Places {
         self.record_repo(root);
     }
 
+    fn observe_dir(&mut self, dir: &str) {
+        if self.observed_dirs.iter().any(|known| known == dir) {
+            return;
+        }
+        if self.observed_dirs.len() < MAX_REPOS {
+            self.observed_dirs.push(dir.to_owned());
+        }
+        if self.home.is_none() {
+            self.home = Some(Home {
+                path: dir.to_owned(),
+                repo: None,
+                worktree: None,
+            });
+        }
+    }
+
     /// A descendant can establish observed evidence, but cannot replace the agent's
     /// launch home, last foreground directory or task delivery folder.
+    #[cfg(test)]
     fn record_repo(&mut self, root: Option<&str>) {
         let Some(root) = root else {
             return;
@@ -126,8 +147,8 @@ impl Runtime {
         self.run_places(name, session);
     }
 
-    /// Notes where an agent's process is now (its verified directory). Reading the repository
-    /// happens here, outside the agents' lock, and only when the directory changed.
+    /// Notes where an agent's process is now. This is an OS-qualified path observation only;
+    /// repository discovery belongs to the run scanner after its authority fence.
     pub(crate) fn note_agent_dir(&self, name: &str, session: &str, dir: &str) {
         let unchanged = self.x_inner(|i| {
             i.per
@@ -138,9 +159,21 @@ impl Runtime {
         if unchanged {
             return;
         }
-        let root = crate::vcs::repo_of(Path::new(dir)).map(|(r, _)| r.display().to_string());
-        self.x_per_of(name, session, |per| per.places.enter(dir, root.as_deref()));
+        self.x_per_of(name, session, |per| {
+            per.places.last_dir = Some(dir.to_owned());
+            per.places.observe_dir(dir);
+        });
         self.run_places(name, session);
+    }
+
+    pub(crate) fn observed_agent_dirs(&self, name: &str, session: &str) -> Vec<String> {
+        self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == session)
+                .map(|p| p.places.observed_dirs.clone())
+        })
+        .unwrap_or_default()
     }
 
     /// Looks at where the agent's process is now, for a caller with no panel to ask (the CLI,
@@ -218,10 +251,8 @@ impl Runtime {
                 && seen.insert(dir.clone())
             {
                 self.record_observed_process_path(name, session_id, child.pid, &dir);
-                if let Some((repo, _)) = crate::vcs::repo_of(Path::new(&dir)) {
-                    self.x_per_of(name, session_id, |p| p.places.record_repo(repo.to_str()));
-                    self.run_places(name, session_id);
-                }
+                self.x_per_of(name, session_id, |p| p.places.observe_dir(&dir));
+                self.run_places(name, session_id);
             }
         }
     }
