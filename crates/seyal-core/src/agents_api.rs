@@ -1129,21 +1129,9 @@ impl Runtime {
                         .ok_or_else(|| err("conflict", "the pane occupant changed"))?;
                     agent.kind = a.kind.clone();
                     agent.pane = pane.clone();
-                    agent.parent = own
-                        .as_ref()
-                        .map(|caller| caller.name.clone())
-                        .or_else(|| a.parent.clone());
                     agent.role = a.role.clone();
                     agent.lifetime = a.lifetime;
                 } else {
-                    let parent = match &own {
-                        Some(c) => Some(crate::pane_env::add_pane_agent(
-                            &mut agents,
-                            &c.pane,
-                            &c.session,
-                        )),
-                        None => a.parent.clone(),
-                    };
                     agents.insert(
                         a.name.clone(),
                         Agent {
@@ -1151,7 +1139,7 @@ impl Runtime {
                             kind: a.kind,
                             pane,
                             session: sid.clone(),
-                            parent,
+                            parent: None,
                             role: a.role,
                             lifetime: a.lifetime,
                             report: None,
@@ -1176,6 +1164,17 @@ impl Runtime {
                             conversation: Default::default(),
                         },
                     );
+                }
+                let parent = match &own {
+                    Some(caller) => Some(crate::pane_env::add_pane_agent(
+                        &mut agents,
+                        &caller.pane,
+                        &caller.session,
+                    )),
+                    None => a.parent.clone(),
+                };
+                if let Some(agent) = agents.get_mut(&a.name) {
+                    agent.parent = parent;
                 }
                 observed.remove(&sid);
                 drop(agents); // the new name and its Core / pack state become visible together.

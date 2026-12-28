@@ -321,6 +321,112 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
 }
 
 #[test]
+fn a_live_observed_process_keeps_its_identity_when_the_manifest_reclassifies_it() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("autodetect-live-reclassification");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()], "process_names": ["zeta"]
+        }}}).to_string()}),
+    )
+    .expect("load the first synthetic kind");
+    let sid = rt
+        .call(
+            "session.create",
+            json!({"argv": program_argv(&link), "cols": 80, "rows": 24}),
+        )
+        .expect("session")["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the zeta process is observed", || {
+        sweep(&rt);
+        rt.observed_agents.locked().contains_key(&sid)
+    });
+    let old_name = rt.observed_agents.locked()[&sid].clone();
+    let live_pid = old_name.rsplit_once('-').unwrap().1;
+    let live_pid = i32::from_str_radix(live_pid, 16).unwrap();
+    assert!(crate::platform::sys::exists(live_pid));
+
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"eta": {
+            "command": [link.to_string_lossy()], "process_names": ["zeta"]
+        }}}).to_string()}),
+    )
+    .expect("reclassify the same live process under the updated profile");
+    sweep(&rt);
+    assert_eq!(rt.observed_agents.locked().get(&sid), Some(&old_name));
+    let records = rt
+        .agents
+        .locked()
+        .values()
+        .filter(|agent| agent.session == sid)
+        .map(|agent| agent.name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(records, [old_name], "a live process keeps its authority");
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn an_observed_process_exit_does_not_retire_a_new_hook_approval() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("autodetect-hook-approval");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()], "process_names": ["zeta"]
+        }}}).to_string()}),
+    )
+    .expect("load the synthetic detection kind");
+    let mut argv = vec![
+        "/usr/bin/env".to_owned(),
+        "ENV=/dev/null".to_owned(),
+        "/bin/sh".to_owned(),
+        "-ic".to_owned(),
+        "\"$0\" \"$@\"; sleep 30; :".to_owned(),
+        link.to_string_lossy().into_owned(),
+    ];
+    argv.extend(link_target().1.into_iter().map(str::to_owned));
+    let pane = rt
+        .call("pane.new", json!({"argv": argv}))
+        .expect("create a pane with a live synthetic program");
+    let sid = pane["session"].as_str().unwrap().to_owned();
+    let pane_id = pane["pane"].as_str().unwrap().to_owned();
+    wait_until("the zeta process is observed", || {
+        sweep(&rt);
+        rt.observed_agents.locked().contains_key(&sid)
+    });
+    let observed_name = rt.observed_agents.locked()[&sid].clone();
+    let observed_pid = i32::from_str_radix(observed_name.rsplit_once('-').unwrap().1, 16).unwrap();
+    crate::platform::sys::signal_group(observed_pid, Signal::KILL).expect("end the agent process");
+    wait_until("the shell remains after the agent process exits", || {
+        rt.get(&sid)
+            .ok()
+            .is_some_and(|session| session.pids().1 != Some(observed_pid))
+            && !crate::platform::sys::exists(observed_pid)
+    });
+    rt.call(
+        "pane.report",
+        json!({"pane": pane_id, "state": "blocked", "wait": {"kind": "approval"}}),
+    )
+    .expect("attach a hook-bound approval to the still-live pane occupant");
+    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+
+    sweep(&rt);
+    assert_eq!(rt.observed_agents.locked().get(&sid), Some(&observed_name));
+    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
 fn a_session_that_already_holds_an_agent_gets_no_second_record_from_detection() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-occupant");

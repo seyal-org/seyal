@@ -219,6 +219,37 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
 }
 
 #[test]
+fn a_missing_pane_parent_is_created_after_the_child_name_is_reserved() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (pane, mut c) = orchestrator(&rt, &sock);
+    let name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let child = call(
+        &mut c,
+        "agent.start",
+        json!({
+            "name": name,
+            "parent": name,
+            "kind": "standin",
+            "argv": standin(),
+            "placement": "tab"
+        }),
+    );
+    let child_name = child["agent"].as_str().unwrap();
+    let child = ok(&rt, "agent.get", json!({"agent": child_name}));
+    let parent = child["parent"]
+        .as_str()
+        .expect("plain pane has a parent record");
+    assert_ne!(
+        parent, child_name,
+        "the pane alias cannot become a self-parent"
+    );
+    let parent_record = ok(&rt, "agent.get", json!({"agent": parent}));
+    assert_eq!(parent_record["session"], pane["session"]);
+    assert_eq!(parent_record["pane"], pane["pane"]);
+}
+
+#[test]
 fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_looked() {
     use std::os::unix::fs::PermissionsExt;
     let rt = Runtime::new();
