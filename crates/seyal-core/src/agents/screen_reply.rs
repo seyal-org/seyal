@@ -329,7 +329,19 @@ impl Runtime {
             )
         })?;
         let screen_epoch = session_obj.screen_reply_epoch();
-        let initial_epoch = screen_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let submitted_epoch = self.x_per_of(agent_name, session, |per| {
+            per.slots
+                .get::<super::team::TeamSlot>()
+                .and_then(|slot| slot.screen_reply_submit.clone())
+        });
+        let Some((submitted_task, initial_epoch)) = submitted_epoch.flatten() else {
+            return Err(err("stale_submission", "the guarded input epoch is missing"));
+        };
+        if submitted_task != task_id
+            || screen_epoch.load(std::sync::atomic::Ordering::Relaxed) != initial_epoch
+        {
+            return Err(err("stale_submission", "input changed after task admission"));
+        }
         let pending = Arc::new(Mutex::new(Pending {
             task_id: task_id.clone(),
             task_run_id,
@@ -646,12 +658,16 @@ mod tests {
     #[test]
     fn challenge_refuses_callers_without_kernel_peer_identity() {
         let rt = crate::runtime::Runtime::new();
+        let teamwork_off = rt.pack_state("teamwork") == crate::packs::PackState::Off;
         let result = crate::runtime::state::with_socket_peer(None, || {
             rt.x_screen_reply_challenge(serde_json::json!({
                 "agent":"worker", "run_id":"run-1", "task":"task-1"
             }))
         });
-        assert_eq!(result.unwrap_err().code, "denied");
+        assert_eq!(
+            result.unwrap_err().code,
+            if teamwork_off { "unavailable" } else { "denied" }
+        );
     }
 
     #[test]

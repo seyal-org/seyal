@@ -898,12 +898,22 @@ impl Session {
         self.send(Msg::Paste(text));
     }
     /// Enqueue a paste with Enter in one PTY operation without waiting for queue capacity.
+    #[cfg(test)]
     pub(crate) fn try_submit_prompt(
         &self,
         text: String,
         expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft).map(|_| ())
+    }
+
+    pub(crate) fn try_submit_prompt_with_epoch(
+        &self,
+        text: String,
+        expected_screen: u64,
+        protect_draft: bool,
+    ) -> Result<u64, crate::proto::ErrorBody> {
         self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
     }
 
@@ -913,7 +923,7 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), expected_screen, true)
+        self.try_submit(Msg::Raw(bytes), expected_screen, true).map(|_| ())
     }
 
     /// Queue an automated interrupt against the live screen that allowed it.
@@ -922,7 +932,7 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false)
+        self.try_submit(Msg::Key(key), expected_screen, false).map(|_| ())
     }
 
     fn try_submit(
@@ -930,7 +940,7 @@ impl Session {
         msg: Msg,
         expected_screen: u64,
         protect_draft: bool,
-    ) -> Result<(), crate::proto::ErrorBody> {
+    ) -> Result<u64, crate::proto::ErrorBody> {
         let human = self.human.locked();
         if protect_draft && human.is_some_and(|at| at.elapsed() < crate::agents::HUMAN_GRACE) {
             return Err(crate::runtime::err(
@@ -975,15 +985,13 @@ impl Session {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
             });
-        if sent.is_ok() {
-            self.screen_reply_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        let epoch = sent.as_ref().ok().map(|_| self.screen_reply_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
         if sent.is_ok() && !leaves_draft {
             // The line was sent (a forced merge included), or an interrupt cleared it.
             self.clear_person_unsent();
         }
-        sent
+        sent.map(|_| epoch.unwrap_or_default())
     }
 
     /// Why the engine thread ended, when it panicked (the session then counts as exited).
