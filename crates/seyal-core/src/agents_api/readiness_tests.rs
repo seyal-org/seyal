@@ -530,9 +530,11 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
 fn a_prompt_wait_does_not_settle_while_an_approval_guard_remains() {
     let (result, stamp) = prompt_wait_report_batch(true);
     assert_eq!(
-        result["outcome"], "stalled_working",
+        result["outcome"], "blocked",
         "a later terminal report cannot settle a turn while its approval guard remains: {result}"
     );
+    assert_eq!(result["state"], "blocked");
+    assert_eq!(result["timed_out"], false);
     assert_eq!(result["submission"], stamp);
     assert!(result.get("reply").is_none());
 }
@@ -602,6 +604,18 @@ fn prompt_wait_report_batch(approval_first: bool) -> (Value, Value) {
     batch.push('\n');
     std::fs::write(path, batch).unwrap();
     let result = caller.join().unwrap().unwrap();
+    if approval_first {
+        let view = rt.call("agent.get", json!({"agent":"wait-batch"})).unwrap();
+        assert_eq!(view["lifecycle_state"], result["state"]);
+        assert_eq!(view["submission_settled"], false);
+        assert!(
+            rt.call(
+                "agent.prompt",
+                json!({"agent":"wait-batch", "text":"forbidden"})
+            )
+            .is_err()
+        );
+    }
     assert_eq!(
         screen_text(&session.snapshot().screen)
             .matches("received:one")
