@@ -1129,14 +1129,12 @@ impl Runtime {
             && view["lifecycle_state"] == "done"
             && let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
         {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
             if found.source == "unavailable" {
                 self.complete(id, "done", "unavailable");
             } else {
-                self.x_team(|i| {
-                    if let Some(t) = i.tasks.get_mut(id) {
-                        t.result = Some((bounded(&found.text), now_ms()));
-                    }
-                });
                 self.complete(id, "done", found.source);
             }
             return false;
@@ -1171,14 +1169,12 @@ impl Runtime {
         if let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
             && ext.reply == "turn"
         {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
             if found.source == "unavailable" {
                 self.complete(id, "done", "unavailable");
             } else {
-                self.x_team(|i| {
-                    if let Some(t) = i.tasks.get_mut(id) {
-                        t.result = Some((bounded(&found.text), now_ms()));
-                    }
-                });
                 self.complete(id, "done", found.source);
             }
         }
@@ -1232,6 +1228,51 @@ impl Runtime {
         if let Some((session, generation)) = pending {
             self.discard_screen_reply(&session, Some(generation));
         }
+    }
+
+    fn claim_inferred_result(
+        &self,
+        id: &str,
+        child: &str,
+        session: &str,
+        ext: &TaskExt,
+        view: &Value,
+        found: &Inferred,
+    ) -> bool {
+        let live = self.agents.locked().get(child).is_some_and(|agent| {
+            agent.session == session
+                && ext.run_id.as_deref() == Some(agent.run.id.as_str())
+                && ext.submission == Some(agent.submission_generation)
+        });
+        if !live {
+            return false;
+        }
+        self.x_team(|state| {
+            let Some(task) = state.tasks.get_mut(id) else {
+                return false;
+            };
+            if task.child != child
+                || task.child_session != session
+                || task.result.is_some()
+                || !matches!(task.status.as_str(), "running" | "queued")
+                || task.status == "cancel_requested"
+            {
+                return false;
+            }
+            let Some(current) = task.ext.as_ref() else {
+                return false;
+            };
+            if current.run_id != ext.run_id
+                || current.submission != ext.submission
+                || view["run_id"].as_str() != ext.run_id.as_deref()
+                || view["submission"]["generation"].as_u64() != ext.submission
+            {
+                return false;
+            }
+            task.result = (found.source != "unavailable")
+                .then(|| (bounded(&found.text), now_ms()));
+            true
+        })
     }
 
     /// True when the task was cancelled or ended, or its deadline has passed.
