@@ -612,6 +612,16 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
+            NamedKey::Space
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
+            {
+                self.toggle_selected_run_pin();
+            }
+            NamedKey::Delete
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
+            {
+                self.preview_selected_run_prune();
+            }
             NamedKey::ContextMenu | NamedKey::F10
                 if focus == PanelFocus::Sidebar
                     && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>

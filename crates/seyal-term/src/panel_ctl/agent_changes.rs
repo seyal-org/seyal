@@ -2,9 +2,99 @@
 //! [`AgentChanges`](super::super::panels::AgentChanges).
 
 use super::*;
+use crate::app::confirm::{Confirm, Rich};
 use crate::app::panels::{AgentChanges, ChangedFile, Changes, RunEvidence};
 
+pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -> Confirm {
+    Confirm {
+        title: "Prune retained run evidence?".into(),
+        subject: run_id.to_owned(),
+        detail: format!(
+            "This preview removes retained evidence for {count} run{}.",
+            if count == 1 { "" } else { "s" }
+        ),
+        agents: None,
+        action: "run.prune".into(),
+        params: json!({"run_id":run_id,"digest":digest}),
+        label: "Prune".into(),
+        focus: 0,
+        remember: None,
+        dont_ask: false,
+        // Core accepts only the exact preview digest retained here. This card supplies the
+        // second human confirmation and does not put the digest in a text field.
+        confirm_value: None,
+        rich: Some(Rich {
+            lead: "Review the exact retained run evidence selected by Core.".into(),
+            rows: vec![
+                ("Run".into(), run_id.into()),
+                ("Affected runs".into(), count.to_string()),
+                ("Preview".into(), digest.into()),
+            ],
+            note: Some("Worktrees and branches are never removed.".into()),
+            typed: None,
+        }),
+    }
+}
+
 impl App {
+    pub(super) fn toggle_selected_run_pin(&mut self) {
+        let Some(run_id) = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone())
+        else {
+            return;
+        };
+        let Some(run) = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .find(|run| run.run_id == run_id)
+        else {
+            return;
+        };
+        let pinned = !run.pinned;
+        let result = self.call("run.pin", json!({"run_id":run_id,"pinned":pinned}));
+        if result.get("error").is_some() {
+            self.note_action_result("run.pin", &result);
+            return;
+        }
+        if let Some(run) = self
+            .panels
+            .activity
+            .runs
+            .iter_mut()
+            .find(|run| run.run_id == run_id)
+        {
+            run.pinned = pinned;
+        }
+        self.force_dirty = true;
+    }
+
+    pub(super) fn preview_selected_run_prune(&mut self) {
+        let Some(run_id) = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone())
+        else {
+            return;
+        };
+        let preview = self.call("run.prune", json!({"run_id":run_id}));
+        if preview.get("error").is_some() {
+            self.note_action_result("run.prune", &preview);
+            return;
+        }
+        let Some(digest) = preview["digest"].as_str() else {
+            return;
+        };
+        let count = preview["run_ids"].as_array().map_or(1, Vec::len);
+        self.confirm = Some(run_prune_confirmation(&run_id, digest, count));
+        self.set_overlay(Overlay::Confirm);
+    }
+
     /// Opens retained run evidence in the existing Changes panel.
     pub(super) fn open_run_changes(&mut self, run_id: &str) {
         let live = self
