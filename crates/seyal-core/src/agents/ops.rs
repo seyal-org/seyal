@@ -165,6 +165,7 @@ impl Runtime {
                 })
                 .map(|()| {
                     self.emit("agent.manifest", json!({"rolled_back": true}));
+                    self.agent_wait.publish_all();
                     self.x_inner(|i| i.manifest.active_info())
                 }),
             _ => return None,
@@ -794,6 +795,7 @@ impl Runtime {
             Ok(())
         })?;
         self.emit("agent.manifest", json!({"loaded": source}));
+        self.agent_wait.publish_all();
         Ok(self.x_inner(|i| i.manifest.active_info()))
     }
 }

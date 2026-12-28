@@ -55,6 +55,7 @@ impl StateEvidence {
 pub(super) struct AgentReports {
     pub(super) occupant: Instant,
     pub(super) session: String,
+    pub(super) run_id: String,
     pub(super) kind: String,
     pub(super) discovered_pgid: Option<i32>,
     pub(super) generation: u64,

@@ -132,3 +132,17 @@ fn a_single_row_cursor_window_reuses_its_exact_detection() {
     assert_eq!(expected.state, "idle");
     assert_eq!(loaded.detect_live("generic", &view), expected);
 }
+
+#[test]
+fn active_manifest_marker_is_fresh_for_equal_overlay_and_rollback() {
+    let mut store = Store::default();
+    let initial = store.active_marker.clone();
+    store
+        .load(r#"{"version":1,"kinds":{}}"#, "overlay", None)
+        .expect("empty overlay is valid");
+    let overlay = store.active_marker.clone();
+    assert_ne!(initial, overlay);
+    store.rollback().expect("the overlay can be rolled back");
+    assert_ne!(overlay, store.active_marker);
+    assert_ne!(initial, store.active_marker);
+}
