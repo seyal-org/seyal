@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn curated_schemas_let_callers_select_execution_and_isolation() {
-        let tools = curated_list(false);
+        let tools = curated_list(true);
         let schema = |name: &str| {
             &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["properties"]
         };
