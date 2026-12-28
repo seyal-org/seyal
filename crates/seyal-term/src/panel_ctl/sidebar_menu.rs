@@ -338,11 +338,17 @@ impl App {
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 (SetObjective, NavigationTarget::Pane(id)) => {
+                    let value = self.call("pane.objective.get", json!({"pane":id}));
+                    let initial = if value["source"] == "manual" {
+                        value["objective"].as_str().unwrap_or("").to_owned()
+                    } else {
+                        String::new()
+                    };
                     self.ask_sidebar_name(
                         "pane.objective.set",
                         "objective",
                         json!({"pane":id}),
-                        String::new(),
+                        initial,
                     );
                 }
                 (ViewObjective, NavigationTarget::Pane(id)) => {
@@ -640,6 +646,15 @@ impl App {
             self.panels.first = 0;
             self.panels.diff_first = 0;
             self.force_dirty = true;
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("r")
+        {
+            self.refresh_run_evidence();
             return true;
         }
         if focus == PanelFocus::Right

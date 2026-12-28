@@ -755,7 +755,11 @@ fn draw_changes(
         return;
     }
     let run_note = state.run_evidence.as_ref().map(|run| {
-        let stale = if run.stale { " · stale snapshot" } else { "" };
+        let stale = if run.stale && run.git_loaded {
+            " · stale snapshot"
+        } else {
+            ""
+        };
         let earlier = run
             .earlier_changes
             .as_deref()
@@ -769,7 +773,9 @@ fn draw_changes(
             || "no timeline events".to_owned(),
             |event| format!("latest: {}", plain(event, 96)),
         );
-        let worktree = if run.worktrees > 1 {
+        let worktree = if run.worktrees == 0 {
+            "no linked Git worktree".to_owned()
+        } else if run.worktrees > 1 {
             format!(
                 "worktree {}/{} · ←/→ to switch",
                 run.worktree + 1,
@@ -778,10 +784,16 @@ fn draw_changes(
         } else {
             format!("worktree {}", run.worktree + 1)
         };
-        format!(
-            "Run {id} · {worktree} · {} · writer not verified · {timeline}{stale}{earlier}",
-            run.link_kind,
-        )
+        let lineage = run.parent_run_id.as_ref().map_or_else(
+            || format!("root {}", run.root_run_id.chars().take(8).collect::<String>()),
+            |parent| format!("child of {}", parent.chars().take(8).collect::<String>()),
+        );
+        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {task}"));
+        let attention = run.attention.as_ref().map_or_else(String::new, |a| format!(" · needs attention: {a}"));
+        let wait = if run.wait.is_empty() { String::new() } else { format!(" · waiting: {}", plain(&run.wait, 48)) };
+        let pinned = if run.pinned { " · pinned" } else { "" };
+        format!("Run {id} · {worktree} · {lineage} · {} {} {} · R refresh · T timeline · writer not verified · {timeline}{task}{attention}{wait}{stale}{earlier}{pinned}",
+            run.link_kind, run.run_state, run.source)
     });
     let branch = run_note
         .as_deref()
@@ -791,11 +803,16 @@ fn draw_changes(
         let timeline_hint = format!(
             "Run {run_id} · T changes{}",
             if run.timeline_more {
-                " · PageDown more"
+                " · PageDown older"
             } else {
                 ""
             }
         );
+        let timeline_hint = if run.timeline_gap {
+            format!("{timeline_hint} · older retained events omitted")
+        } else {
+            timeline_hint
+        };
         kit::section_header(
             scene,
             [
@@ -870,6 +887,38 @@ fn draw_changes(
             shown,
             run.timeline.len(),
             colors.surface,
+            colors,
+        );
+        return;
+    }
+    if let Some(run) = state.run_evidence.as_ref().filter(|run| !run.git_loaded) {
+        kit::section_header(
+            scene,
+            [
+                layout.title[0] - 4.0,
+                layout.title[1],
+                layout.title[2] + 8.0,
+                layout.title[3],
+            ],
+            "Run evidence",
+            Some(run.timeline.len()),
+            Some(&format!(
+                "{} · {} · {} · {} · T timeline",
+                run.disposition,
+                run.source,
+                run.link_kind,
+                plain(&run.path, 96)
+            )),
+            kit::HeaderStyle::Group,
+            colors,
+        );
+        empty(
+            scene,
+            layout,
+            "Run details loaded",
+            run.git_error
+                .as_deref()
+                .unwrap_or("Git evidence loads on request. Press R to refresh; this run may have no Git baseline."),
             colors,
         );
         return;

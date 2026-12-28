@@ -634,9 +634,21 @@ pub(super) struct RunEvidence {
     pub timeline_next: u64,
     pub timeline_more: bool,
     pub timeline_view: bool,
+    pub timeline_gap: bool,
     pub earlier_changes: Option<String>,
     pub exclusive_writer_verified: bool,
     pub stale: bool,
+    pub run_state: String,
+    pub source: String,
+    pub disposition: String,
+    pub pinned: bool,
+    pub parent_run_id: Option<String>,
+    pub root_run_id: String,
+    pub tasks: Vec<String>,
+    pub attention: Option<String>,
+    pub wait: String,
+    pub git_error: Option<String>,
+    pub git_loaded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
