@@ -130,6 +130,12 @@ At `fe25f023`, ten batches of 16 rapid PTY handovers settled with every claim at
 
 At `5178d116`, the 257th handover evicted an unrelated record while a local owner waited for the oldest and newest selected IDs. An orphaned worker ended the wait early in either task order. Its running sibling remained pending. A separate 125-turn ACP fixture checked the order of every retained completion, the 256-event limit and opt-in text retention before and after restart.
 
+At `26846c43`, 160 local ACP adapters each accepted one prompt and closed their input. The next prompt was refused on every run. Each run had one stop receipt after explicit close. At `06e5adfb`, the handover CLI sent a boolean recap, a quoted boolean was refused and both empty and whitespace-only delegation prompts started a worker without typing into it.
+
+At `eaf00ea3`, six local ACP checks covered clean and dirty checkouts, replacement before and during Git reads, a replaced subdirectory and a replaced parent. The four replacement cases kept the worker and returned no change count. Four PTY checks covered an actual directory change with missing, accurate and misleading terminal reports. The service used the operating system’s directory. Sixteen verified tasks sharing a checkout used one status call in each batch. Delayed reads returned the full set of counts in 0.52 seconds or less.
+
+At `3334f3c0`, the native Activity panel kept the fifth receipt selected when the sixth arrived while another pane had focus. After 100 local ACP turns, 85 retained turn records spanned four pages. With text retention off, Left showed turn 99 as unavailable and Right returned to the live reply for turn 100.
+
 The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
 At `23572517`, OpenCode returned both expected markers through the guarded terminal path. Four more checks distinguished the empty composer from typed and pasted drafts, including copies of its displayed hint.
