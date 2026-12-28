@@ -319,6 +319,12 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "{notice}",
         "{notice, expected_boot?:string}",
     ),
+    // Jump can match pane objectives without sampling the terminal buffer.
+    (
+        "session.search",
+        "{query, limit?}",
+        "{query, limit?, metadata_only?}",
+    ),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",
