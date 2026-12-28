@@ -48,90 +48,136 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
         false,
     );
     y += 30.0;
-    if rich.list_only() {
-        let per_column = rich.row_lines();
-        let column_w = ((inner - 32.0) / 2.0).max(0.0);
-        for (i, (label, _)) in rich.rows.iter().enumerate() {
-            let (col, line) = (i / per_column, i % per_column);
+    if let Some(review) = &rich.review {
+        let body = layout.review_body;
+        shape(scene, body, colors.inset, colors.border, 8.0, 0.0);
+        let lines = review.lines((body[2] - 20.0).max(0.0));
+        let visible = layout.review_visible_lines.max(1);
+        let max = lines.len().saturating_sub(visible);
+        let start = review.scroll.min(max);
+        for (row, (heading, line)) in lines.iter().skip(start).take(visible).enumerate() {
             paint_text(
                 scene,
                 UiText {
                     rect: [
-                        x + 32.0 + col as f32 * column_w,
-                        y + line as f32 * 26.0,
-                        column_w - 8.0,
-                        22.0,
+                        body[0] + 12.0,
+                        body[1] + row as f32 * 19.0,
+                        body[2] - 24.0,
+                        19.0,
                     ],
-                    text: label.clone(),
+                    text: line.clone(),
+                    color: if *heading {
+                        colors.chrome.accent
+                    } else {
+                        colors.primary
+                    },
+                    size: if *heading { 12.0 } else { 13.0 },
+                    weight: *heading,
+                    clip: Some(body),
+                    ..Default::default()
+                },
+            );
+        }
+        if lines.len() > visible {
+            let track = [body[0] + body[2] - 5.0, body[1] + 4.0, 2.0, body[3] - 8.0];
+            shape(scene, track, colors.border, CLEAR, 1.0, 0.0);
+            let thumb_h = (track[3] * visible as f32 / lines.len() as f32).max(12.0);
+            let thumb_y = track[1] + (track[3] - thumb_h) * start as f32 / max.max(1) as f32;
+            shape(
+                scene,
+                [track[0], thumb_y, track[2], thumb_h],
+                colors.chrome.accent,
+                CLEAR,
+                1.0,
+                0.0,
+            );
+        }
+    } else {
+        if rich.list_only() {
+            let per_column = rich.row_lines();
+            let column_w = ((inner - 32.0) / 2.0).max(0.0);
+            for (i, (label, _)) in rich.rows.iter().enumerate() {
+                let (col, line) = (i / per_column, i % per_column);
+                paint_text(
+                    scene,
+                    UiText {
+                        rect: [
+                            x + 32.0 + col as f32 * column_w,
+                            y + line as f32 * 26.0,
+                            column_w - 8.0,
+                            22.0,
+                        ],
+                        text: label.clone(),
+                        color: colors.primary,
+                        size: 13.0,
+                        ellipsize_middle: true,
+                        ..Default::default()
+                    },
+                );
+            }
+            y += per_column as f32 * 26.0;
+        }
+        for (label, value) in rich
+            .rows
+            .iter()
+            .take(MAX_ROWS)
+            .filter(|_| !rich.list_only())
+        {
+            text(
+                scene,
+                [x + 32.0, y, 150.0, 22.0],
+                label,
+                colors.muted,
+                13.0,
+                false,
+            );
+            // The end of a path or name is what tells it apart: cut the middle, not the end.
+            paint_text(
+                scene,
+                UiText {
+                    rect: [x + 32.0 + 154.0, y, (inner - 32.0 - 154.0).max(0.0), 22.0],
+                    text: value.clone(),
                     color: colors.primary,
                     size: 13.0,
                     ellipsize_middle: true,
                     ..Default::default()
                 },
             );
+            y += 26.0;
         }
-        y += per_column as f32 * 26.0;
-    }
-    for (label, value) in rich
-        .rows
-        .iter()
-        .take(MAX_ROWS)
-        .filter(|_| !rich.list_only())
-    {
-        text(
-            scene,
-            [x + 32.0, y, 150.0, 22.0],
-            label,
-            colors.muted,
-            13.0,
-            false,
-        );
-        // The end of a path or name is what tells it apart: cut the middle, not the end.
-        paint_text(
-            scene,
-            UiText {
-                rect: [x + 32.0 + 154.0, y, (inner - 32.0 - 154.0).max(0.0), 22.0],
-                text: value.clone(),
-                color: colors.primary,
-                size: 13.0,
-                ellipsize_middle: true,
-                ..Default::default()
-            },
-        );
-        y += 26.0;
-    }
-    if !rich.list_only() && rich.rows.len() > MAX_ROWS {
-        text(
-            scene,
-            [x + 32.0, y, inner - 32.0, 22.0],
-            format!("and {} more", rich.rows.len() - MAX_ROWS),
-            colors.muted,
-            13.0,
-            false,
-        );
-        y += 26.0;
-    }
-    if let Some(note) = &rich.note {
-        let lines: Vec<&str> = note.lines().take(MAX_NOTE_LINES).collect();
-        let h = lines.len() as f32 * 20.0 + 20.0;
-        let boxed: UiRect = [x + 32.0, y + 4.0, inner - 32.0, h];
-        shape(scene, boxed, red_tint, red, 8.0, 0.0);
-        for (i, line) in lines.iter().enumerate() {
-            let first = i == 0;
-            let mono = line.starts_with(' ') || line.starts_with("??");
+        if !rich.list_only() && rich.rows.len() > MAX_ROWS {
             text(
                 scene,
-                [
-                    boxed[0] + 14.0 + if mono { 8.0 } else { 0.0 },
-                    boxed[1] + 10.0 + i as f32 * 20.0,
-                    boxed[2] - 28.0,
-                    20.0,
-                ],
-                *line,
-                if first { colors.primary } else { colors.muted },
-                if mono { 12.0 } else { 13.0 },
-                first,
+                [x + 32.0, y, inner - 32.0, 22.0],
+                format!("and {} more", rich.rows.len() - MAX_ROWS),
+                colors.muted,
+                13.0,
+                false,
             );
+            y += 26.0;
+        }
+        if let Some(note) = &rich.note {
+            let lines: Vec<&str> = note.lines().take(MAX_NOTE_LINES).collect();
+            let h = lines.len() as f32 * 20.0 + 20.0;
+            let boxed: UiRect = [x + 32.0, y + 4.0, inner - 32.0, h];
+            shape(scene, boxed, red_tint, red, 8.0, 0.0);
+            for (i, line) in lines.iter().enumerate() {
+                let first = i == 0;
+                let mono = line.starts_with(' ') || line.starts_with("??");
+                text(
+                    scene,
+                    [
+                        boxed[0] + 14.0 + if mono { 8.0 } else { 0.0 },
+                        boxed[1] + 10.0 + i as f32 * 20.0,
+                        boxed[2] - 28.0,
+                        20.0,
+                    ],
+                    *line,
+                    if first { colors.primary } else { colors.muted },
+                    if mono { 12.0 } else { 13.0 },
+                    first,
+                );
+            }
         }
     }
     if let Some(typed) = rich.typed.as_ref() {

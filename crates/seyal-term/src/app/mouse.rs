@@ -1096,6 +1096,29 @@ impl App {
             }
             return;
         }
+        if self.overlay == Overlay::Confirm
+            && let Some(layout) = self.confirm_layout()
+            && contains(layout.review_body, point)
+            && let Some(review) = self
+                .confirm
+                .as_mut()
+                .and_then(|card| card.rich.as_mut())
+                .and_then(|rich| rich.review.as_mut())
+        {
+            self.wheel_remainder = WheelRemainder::default();
+            let delta = match delta {
+                MouseScrollDelta::LineDelta(_, y) => -y.round() as isize,
+                MouseScrollDelta::PixelDelta(p) => {
+                    -(p.y / f64::from(self.scale) / 19.0).round() as isize
+                }
+            };
+            let total = review.lines((layout.review_body[2] - 20.0).max(0.0)).len();
+            let max = total.saturating_sub(layout.review_visible_lines.max(1));
+            review.scroll = review.scroll.saturating_add_signed(delta).min(max);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         let (target, (x, y)) = if geometry
             .left_panel
             .is_some_and(|rect| contains(rect, point))

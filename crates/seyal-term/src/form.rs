@@ -34,6 +34,11 @@ impl Choice {
 pub(super) enum Control {
     /// Free text.
     Text,
+    /// Preserved multiline text with a UTF-8 byte limit and a bounded visible row count.
+    Multiline {
+        max_bytes: usize,
+        rows: usize,
+    },
     /// A number, with a stepper. `integer` rounds the step and refuses fractions.
     Number {
         min: Option<f64>,
@@ -121,7 +126,11 @@ impl Field {
     fn accepts_text(&self) -> bool {
         matches!(
             self.control,
-            Control::Text | Control::Number { .. } | Control::Folder | Control::Repository(_)
+            Control::Text
+                | Control::Multiline { .. }
+                | Control::Number { .. }
+                | Control::Folder
+                | Control::Repository(_)
         )
     }
 
@@ -132,9 +141,22 @@ impl Field {
 
     fn move_caret(&mut self, key: &FormKey, selected: bool) -> bool {
         let at = self.caret();
+        let multiline = matches!(self.control, Control::Multiline { .. });
+        let line_start = if multiline {
+            self.text[..at].rfind('\n').map_or(0, |index| index + 1)
+        } else {
+            0
+        };
+        let line_end = if multiline {
+            self.text[at..]
+                .find('\n')
+                .map_or(self.text.len(), |index| at + index)
+        } else {
+            self.text.len()
+        };
         let to = match key {
-            FormKey::Home => 0,
-            FormKey::End => self.text.len(),
+            FormKey::Home => line_start,
+            FormKey::End => line_end,
             FormKey::Left if selected => 0,
             FormKey::Right if selected => self.text.len(),
             FormKey::Left => self.text[..at]
@@ -142,6 +164,27 @@ impl Field {
                 .next_back()
                 .map_or(0, |(i, _)| i),
             FormKey::Right => at + self.text[at..].chars().next().map_or(0, char::len_utf8),
+            FormKey::Up | FormKey::Down if multiline => {
+                let column = self.text[line_start..at].chars().count();
+                let target_start = if matches!(key, FormKey::Up) {
+                    line_start
+                        .checked_sub(1)
+                        .map(|before| self.text[..before].rfind('\n').map_or(0, |index| index + 1))
+                } else {
+                    (line_end < self.text.len()).then_some(line_end + 1)
+                };
+                let Some(target_start) = target_start else {
+                    return false;
+                };
+                let target_end = self.text[target_start..]
+                    .find('\n')
+                    .map_or(self.text.len(), |index| target_start + index);
+                target_start
+                    + self.text[target_start..target_end]
+                        .char_indices()
+                        .nth(column)
+                        .map_or(target_end - target_start, |(index, _)| index)
+            }
             _ => return false,
         };
         self.caret = Some(to);
@@ -152,6 +195,17 @@ impl Field {
         let at = self.caret();
         self.text.insert_str(at, text);
         self.caret = Some(at + text.len());
+    }
+
+    fn insert_checked(&mut self, text: &str) -> bool {
+        if let Control::Multiline { max_bytes, .. } = self.control
+            && self.text.len().saturating_add(text.len()) > max_bytes
+        {
+            self.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+            return false;
+        }
+        self.insert(text);
+        true
     }
 
     /// The listed repository the text names, if it names one.
@@ -288,6 +342,17 @@ pub(super) fn clean_line(text: &str, max: usize) -> String {
         .collect()
 }
 
+/// Keeps ordinary multiline spacing while removing control and bidi formatting characters.
+pub(super) fn clean_multiline(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|character| {
+            *character == '\n' || *character == '\t' || !super::text_safe::risky(*character)
+        })
+        .collect()
+}
+
 fn is_blank(text: &str) -> bool {
     text.trim().is_empty()
 }
@@ -380,6 +445,17 @@ impl Form {
                 self.move_focus(false);
                 return Outcome::Changed;
             }
+            FormKey::Enter
+                if self.focus < self.fields.len()
+                    && matches!(self.fields[self.focus].control, Control::Multiline { .. })
+                    && !self.on_choose =>
+            {
+                let at = self.focus;
+                let field = &mut self.fields[at];
+                field.error = None;
+                field.insert_checked("\n");
+                return Outcome::Changed;
+            }
             FormKey::AltEnter => {
                 if !matches!(self.kind, Kind::StartAgent { .. }) || self.focus == self.cancel_stop()
                 {
@@ -426,6 +502,15 @@ impl Form {
         }
         let at = self.focus;
         let replacing = std::mem::take(&mut self.selected);
+        if replacing
+            && let Some(field) = self.fields.get_mut(at)
+            && let Control::Multiline { max_bytes, .. } = field.control
+            && let FormKey::Text(text) | FormKey::Paste(text) = &key
+            && clean_multiline(text).len() > max_bytes
+        {
+            field.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+            return Outcome::Changed;
+        }
         if let Some(field) = self.fields.get_mut(at)
             && field.accepts_text()
             && field.move_caret(&key, replacing)
@@ -530,25 +615,35 @@ impl Form {
                 Outcome::Changed
             }
             FormKey::Space if field.accepts_text() => {
-                field.insert(" ");
+                field.insert_checked(" ");
                 Outcome::Changed
             }
             FormKey::Paste(text) if field.accepts_text() => {
-                let text: String = clean_line(&text, MAX_PASTE)
+                let multiline = matches!(field.control, Control::Multiline { .. });
+                let cleaned = if multiline {
+                    clean_multiline(&text)
+                } else {
+                    clean_line(&text, MAX_PASTE)
+                };
+                let text: String = cleaned
                     .chars()
                     .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert(&text);
+                field.insert_checked(&text);
                 Outcome::Changed
             }
             FormKey::Text(text) if field.accepts_text() => {
-                let text: String = text
+                let multiline = matches!(field.control, Control::Multiline { .. });
+                let cleaned = if multiline {
+                    clean_multiline(&text)
+                } else {
+                    text.chars().filter(|c| !c.is_control()).collect()
+                };
+                let text: String = cleaned
                     .chars()
-                    .filter(|c| {
-                        !c.is_control() && (!number || c.is_ascii_digit() || matches!(c, '-' | '.'))
-                    })
+                    .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert(&text);
+                field.insert_checked(&text);
                 Outcome::Changed
             }
             _ => Outcome::Nothing,
@@ -638,12 +733,20 @@ impl Form {
             }
             let blank = match &field.control {
                 Control::Text
+                | Control::Multiline { .. }
                 | Control::Folder
                 | Control::Repository(_)
                 | Control::Number { .. } => is_blank(&field.text),
                 Control::Choice(_) | Control::Pick(_) => field.picked().is_none(),
                 Control::Toggle | Control::Value => false,
             };
+            if let Control::Multiline { max_bytes, .. } = field.control
+                && field.text.len() > max_bytes
+            {
+                field.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+                ok = false;
+                continue;
+            }
             if field.key == "to" && self.action == "agent.handover" && !blank && {
                 let from = self.preset.get("from").and_then(Value::as_str);
                 field.picked().map(|c| c.value.as_str()) == from && from.is_some()
@@ -712,9 +815,10 @@ impl Form {
                     && (f.optional
                         || match f.control {
                             Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
-                            Control::Text | Control::Folder | Control::Repository(_) => {
-                                !is_blank(&f.text)
-                            }
+                            Control::Text
+                            | Control::Multiline { .. }
+                            | Control::Folder
+                            | Control::Repository(_) => !is_blank(&f.text),
                             _ => true,
                         })
             })
@@ -785,6 +889,7 @@ impl Form {
                     .map(|n| if *integer { json!(n as i64) } else { json!(n) }),
                 Control::Text | Control::Folder => (!is_blank(&field.text))
                     .then(|| super::parse_param_value(&field.text, field.hint.as_deref())),
+                Control::Multiline { .. } => (!is_blank(&field.text)).then(|| json!(field.text)),
                 // A path is always text, never read back as a number or JSON.
                 Control::Repository(_) => {
                     (!is_blank(&field.text)).then(|| json!(field.text.trim()))
@@ -1068,6 +1173,52 @@ mod tests {
         let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
         form.key(FormKey::Paste("path/to\nsecond".into()));
         assert_eq!(form.fields[0].text, "path/to");
+    }
+
+    #[test]
+    fn multiline_preserves_lines_and_whitespace_and_rejects_oversize_without_truncating() {
+        let field = Field::new(
+            "task",
+            "Brief",
+            Control::Multiline {
+                max_bytes: 8,
+                rows: 3,
+            },
+        );
+        let mut form = Form::new("agent.handover", "Hand Off", "Review", vec![field]);
+        form.key(FormKey::Paste("é\r\n x".into()));
+        assert_eq!(form.fields[0].text, "é\n x");
+        form.key(FormKey::SelectAll);
+        assert_eq!(
+            form.key(FormKey::Paste("ééxxxxxxxx".into())),
+            Outcome::Changed
+        );
+        assert_eq!(
+            form.fields[0].text, "é\n x",
+            "rejected replacement keeps the reviewed value"
+        );
+        assert!(
+            form.fields[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("8 UTF-8 bytes")
+        );
+
+        form.fields[0].control = Control::Multiline {
+            max_bytes: 4,
+            rows: 3,
+        };
+        form.fields[0].text = "é".into();
+        form.fields[0].caret = Some(form.fields[0].text.len());
+        form.fields[0].error = None;
+        form.key(FormKey::Text("é".into()));
+        assert_eq!(form.fields[0].text, "éé", "exact byte limit is accepted");
+        form.key(FormKey::Text("x".into()));
+        assert_eq!(
+            form.fields[0].text, "éé",
+            "over-limit typing is refused, not clipped"
+        );
     }
 
     #[test]

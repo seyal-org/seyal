@@ -264,6 +264,39 @@ fn cross_folder_handoff_ignores_unbound_status_text_and_binds_reviewed_content()
     assert_eq!(card.params["new"]["cwd"], target.to_string_lossy().as_ref());
     assert!(card.params["preview_id"].as_str().is_some());
     assert_eq!(card.params["context"]["notes"], "Only this selected note");
+    assert!(card.params.get("reply").is_none());
+    let dispatch = card.accepted_params();
+    assert!(
+        dispatch.get("reply").is_none(),
+        "the confirmed dispatch must not add an unsupported reply selector"
+    );
+    assert_eq!(
+        dispatch["task"],
+        "Please inspect the selected deployment files."
+    );
+    let review = card
+        .rich
+        .as_ref()
+        .and_then(|rich| rich.review.as_ref())
+        .unwrap();
+    assert_eq!(
+        review
+            .sections
+            .iter()
+            .find(|(label, _)| label == "Task brief")
+            .unwrap()
+            .1,
+        card.params["task"].as_str().unwrap()
+    );
+    assert_eq!(
+        review
+            .sections
+            .iter()
+            .find(|(label, _)| label == "Selected content")
+            .unwrap()
+            .1,
+        card.params["context"]["notes"].as_str().unwrap()
+    );
     assert_eq!(card.confirm_value, None);
     crate::test_support::remove_own(target).unwrap();
 }

@@ -709,16 +709,43 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("Cmd+Q") {
                 app.request_quit(quit::Verb::Quit);
             } else if app.overlay == Overlay::Confirm
-                && matches!(key, "Escape" | "Enter" | "Tab" | "Left" | "Right")
+                && matches!(
+                    key,
+                    "Escape"
+                        | "Enter"
+                        | "Tab"
+                        | "Shift+Tab"
+                        | "Left"
+                        | "Right"
+                        | "Up"
+                        | "Down"
+                        | "PageUp"
+                        | "PageDown"
+                        | "Home"
+                        | "End"
+                )
             {
                 let named = match key {
                     "Escape" => NamedKey::Escape,
                     "Enter" => NamedKey::Enter,
                     "Tab" => NamedKey::Tab,
                     "Left" => NamedKey::ArrowLeft,
-                    _ => NamedKey::ArrowRight,
+                    "Right" => NamedKey::ArrowRight,
+                    "Up" => NamedKey::ArrowUp,
+                    "Down" => NamedKey::ArrowDown,
+                    "PageUp" => NamedKey::PageUp,
+                    "PageDown" => NamedKey::PageDown,
+                    "Home" => NamedKey::Home,
+                    "End" => NamedKey::End,
+                    _ => NamedKey::Tab,
+                };
+                app.modifiers = if key == "Shift+Tab" {
+                    ModifiersState::SHIFT
+                } else {
+                    ModifiersState::empty()
                 };
                 app.confirm_key(&WinitKey::Named(named));
+                app.modifiers = ModifiersState::empty();
             } else if key == "Escape" && app.overlay == Overlay::Find {
                 app.close_find();
             } else if key == "Escape" {

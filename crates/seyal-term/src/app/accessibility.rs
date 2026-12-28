@@ -357,9 +357,16 @@ pub(super) fn accessibility_tree(
                 let id = take();
                 let mut after = None;
                 let mut node = match &field.control {
-                    Control::Text | Control::Folder => {
+                    Control::Text | Control::Folder | Control::Multiline { .. } => {
                         let mut n = Node::new(Role::TextInput);
-                        n.set_value(safe_text(&field.text, 400));
+                        n.set_value(safe_text(
+                            &field.text,
+                            if matches!(field.control, Control::Multiline { .. }) {
+                                4096
+                            } else {
+                                400
+                            },
+                        ));
                         n
                     }
                     // A result line: its label and value are read as they are.
@@ -651,7 +658,7 @@ pub(super) fn accessibility_tree(
             if let Some(rich) = &card.rich {
                 let mut push = |id: u64, role: Role, text: String, kids: &mut Vec<NodeId>| {
                     let mut item = Node::new(role);
-                    item.set_label(safe_text(&text, 400));
+                    item.set_label(safe_text(&text, 4200));
                     kids.push(NodeId::from(id));
                     nodes.push((NodeId::from(id), item));
                 };
@@ -668,6 +675,16 @@ pub(super) fn accessibility_tree(
                         text,
                         &mut kids,
                     );
+                }
+                if let Some(review) = &rich.review {
+                    for (i, (label, value)) in review.sections.iter().enumerate().take(16) {
+                        push(
+                            A11Y_CONFIRM_BODY + 200 + i as u64,
+                            Role::ListItem,
+                            format!("{label}: {value}"),
+                            &mut kids,
+                        );
+                    }
                 }
                 if let Some(note) = &rich.note {
                     push(
