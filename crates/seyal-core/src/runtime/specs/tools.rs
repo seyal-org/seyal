@@ -65,9 +65,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.guide",
-        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; the answer's apply field names the call that does it, after a confirm",
+        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; workers:true returns a bounded owner-or-eligible-lead projection of configured and installed kinds without launch arguments or effects",
         scope: "read",
-        params: "{kind?}",
+        params: "{kind?, workers?:boolean}",
     },
     ActionSpec {
         name: "agent.task",

@@ -52,6 +52,8 @@ A root turn settles only on its own qualified evidence, not a child's stop, elap
 
 Use existing `agent.start`, `agent.task`, `agent.await`, `agent.task_cancel`, `agent.result`, scope gates and action projections. Make handover/delegate compatibility paths share semantics where applicable, without removing legacy verbs. The existing `agent.guide` and curated CLI/MCP descriptions should teach ordinary coding first, provider-native subagents for appropriate same-harness subtasks, and managed tasks only for separately scoped work, independent review, another provider, separate working copy or an explicitly requested worker. No mandatory lead algorithm or automatic model selection. Discover capabilities before launch; precise unavailable reasons. Auto-driver selection is only before effects; no fallback following uncertain delivery.
 
+`agent.guide {workers:true}` provides an owner or eligible live lead a bounded, data-only view of enabled kinds, launch availability and declared PTY/ACP support. Configured, installed, negotiated and qualified remain separate states; discovery does not run an adapter, spend approval or create a request. The default guide and `agent.presets` keep their existing owner authorization.
+
 ### Admission and workspaces
 
 1. Resolve caller, selected provider/profile/version and permitted target, worktree and explicit requested base before any effect. Show proposed worker, directory/base and requested write scope when an additional user decision is required. Use existing worktree/consent actions, no new worktree engine.

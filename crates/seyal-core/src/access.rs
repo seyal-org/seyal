@@ -44,6 +44,10 @@ pub const OPEN: &[&str] = &[
     "actions.search",
     "actions.describe",
     "api.schema",
+    // The handler restricts the detailed onboarding view to the person and the bounded workers
+    // projection to eligible live leads. Keeping the entry reachable lets that check run for a
+    // pane caller instead of failing the generic no-target default deny.
+    "agent.guide",
     "events.poll",
     "help",
 ];

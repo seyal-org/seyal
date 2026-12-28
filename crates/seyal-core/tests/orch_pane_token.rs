@@ -668,6 +668,91 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
 }
 
 #[test]
+fn worker_guide_is_bounded_private_and_requires_a_live_teamwork_lead() {
+    let rt = Runtime::new();
+    let owner = ok(&rt, "agent.guide", json!({"workers":true}));
+    assert!(owner["workers"].as_array().unwrap().len() <= 64);
+    assert!(
+        owner["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["kind"] == "codex")
+    );
+    let data = owner.to_string();
+    for forbidden in ["command", "argv", "path", "permission", "model_args"] {
+        assert!(
+            !data.contains(forbidden),
+            "worker projection leaked {forbidden}"
+        );
+    }
+    let worker = &owner["workers"][0];
+    assert_eq!(worker["qualified"], false);
+    assert!(worker["negotiated"]["pty"].is_null());
+
+    let lead = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"worker-lead","kind":"generic","placement":"tab","argv":["/bin/sh","-c",STANDIN]}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"on"}),
+    );
+    let mut caller = seyal_core::access::Caller::full();
+    caller.panes = Some(vec![lead["pane"].as_str().unwrap().into()]);
+    caller.sessions = Some(vec![lead["session"].as_str().unwrap().into()]);
+    caller.actions = Some(vec!["agent.guide".into(), "agent.task".into()]);
+    caller.scopes.push(seyal_core::access::SPAWN_SCOPE.into());
+    let projection = seyal_core::access::with_caller(Some(caller.clone()), || {
+        rt.call("agent.guide", json!({"workers":true}))
+    })
+    .unwrap();
+    assert_eq!(projection["workers"], owner["workers"]);
+
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"off"}),
+    );
+    let disabled = seyal_core::access::with_caller(Some(caller.clone()), || {
+        rt.call("agent.guide", json!({"workers":true}))
+    })
+    .unwrap_err();
+    assert_eq!(disabled.code, "disabled");
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"on"}),
+    );
+
+    let mut foreign = caller.clone();
+    foreign.actions = Some(vec!["agent.guide".into()]);
+    assert_eq!(
+        seyal_core::access::with_caller(Some(foreign), || {
+            rt.call("agent.guide", json!({"workers":true}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+    ok(
+        &rt,
+        "agent.close",
+        json!({"agent":"worker-lead","confirm":true}),
+    );
+    assert_eq!(
+        seyal_core::access::with_caller(Some(caller), || {
+            rt.call("agent.guide", json!({"workers":true}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+}
+
+#[test]
 fn a_paged_listing_from_a_pane_token_is_cut_before_it_is_paged() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
