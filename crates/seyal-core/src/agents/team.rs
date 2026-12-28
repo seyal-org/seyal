@@ -124,6 +124,10 @@ pub(crate) struct Attempt {
     pub branch: String,
     pub baseline: String,
     pub status: String,
+    /// Session created by the successful `agent.start` call, for exact liveness checks.
+    pub session: Option<String>,
+    /// Set only after the exact session is observed settled or absent.
+    pub ended: bool,
     pub error: Option<String>,
     /// Last observed verification run (`fan.verify`).
     pub verify: Option<Value>,
@@ -138,45 +142,12 @@ pub(crate) struct Fan {
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,
     pub selected: Option<(usize, String, u64)>,
-}
-
-impl Fan {
-    /// Claims one pending attempt and its parallel slot while the Teamwork lock is held.
-    pub(crate) fn reserve_next(&mut self) -> Option<usize> {
-        let occupied = self
-            .attempts
-            .iter()
-            .filter(|a| a.status == "reserved" || a.status == "started")
-            .count();
-        if occupied >= self.max_parallel {
-            return None;
-        }
-        let attempt = self.attempts.iter_mut().find(|a| a.status == "pending")?;
-        attempt.status = "reserved".into();
-        Some(attempt.idx)
-    }
-
-    /// Finalizes only the reservation this launch owns; duplicate or stale results are ignored.
-    pub(crate) fn finish_reservation(&mut self, idx: usize, result: Result<(), (String, bool)>) {
-        let Some(attempt) = self
-            .attempts
-            .iter_mut()
-            .find(|attempt| attempt.idx == idx && attempt.status == "reserved")
-        else {
-            return;
-        };
-        match result {
-            Ok(()) => attempt.status = "started".into(),
-            Err((error, true)) => {
-                attempt.status = "started".into();
-                attempt.error = Some(error);
-            }
-            Err((error, false)) => {
-                attempt.status = "failed".into();
-                attempt.error = Some(error);
-            }
-        }
-    }
+    /// Serializes advancement without holding the Teamwork lock across agent launch.
+    pub advancing: bool,
+    #[cfg(test)]
+    pub advance_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
+    #[cfg(test)]
+    pub prompt_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
 }
 
 /// The pack's tables, behind its one lock.
@@ -188,6 +159,8 @@ pub(crate) struct TeamState {
     pub next_task: u64,
     pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
+    /// IDs being admitted by `fan.start`, before worktree creation begins.
+    pub fan_starts: HashSet<String>,
 }
 
 impl TeamState {
