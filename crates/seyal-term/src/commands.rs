@@ -233,6 +233,18 @@ impl App {
 
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if matches!(name, "agent.start" | "agent.start_preset")
+            && value["prompt"] == "queued"
+            && value["initial_prompt"]["status"] == "waiting"
+        {
+            let reason = value["initial_prompt"]["reason"]
+                .as_str()
+                .unwrap_or("awaiting_readiness");
+            self.confirm(format!(
+                "The agent started. Its task prompt is waiting ({reason}); it has not been confirmed sent."
+            ));
+            return;
+        }
         if let Some(error) = value.get("error") {
             let message = error["message"].as_str().or_else(|| error.as_str());
             let (text, detail) = super::notices::failure(

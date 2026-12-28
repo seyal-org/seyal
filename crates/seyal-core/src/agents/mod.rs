@@ -238,6 +238,13 @@ pub(crate) struct Meta {
     pub expires: Option<Instant>,
 }
 
+#[derive(Clone)]
+pub(crate) struct InitialPromptReceipt {
+    pub run_id: String,
+    pub status: String,
+    pub reason: String,
+}
+
 /// Per-agent extension state. Tied to one session: when a different session occupies the same
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
@@ -271,6 +278,7 @@ pub(crate) struct Per {
     pub unread_by: Option<(String, u64)>,
     pub snoozed_until: Option<u64>,
     pub stopped_since: Option<u64>,
+    pub initial_prompt: Option<InitialPromptReceipt>,
     /// Where the agent works: its fixed home and the repositories its process entered.
     pub places: places::Places,
     /// What packs keep about this agent: theirs to read, not core's. Same lock, same lifetime.
@@ -310,6 +318,7 @@ impl Per {
             unread_by: None,
             snoozed_until: None,
             stopped_since: None,
+            initial_prompt: None,
             places: places::Places::default(),
             slots: Default::default(),
         }
@@ -410,6 +419,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         if view["driver"] == "acp" {
+            self.add_initial_prompt(&mut view);
             return Ok(view);
         }
         view["approval_pending"] = json!(
@@ -419,6 +429,7 @@ impl Runtime {
                 .is_some_and(|agent| agent.approval_guard.is_some())
         );
         self.add_reported_turn(name, &mut view);
+        self.add_initial_prompt(&mut view);
         self.add_blocked_request(&mut view);
         Ok(view)
     }
@@ -437,8 +448,32 @@ impl Runtime {
     ) -> Result<(Value, StateEvidence), ErrorBody> {
         let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         self.add_reported_turn(name, &mut v);
+        self.add_initial_prompt(&mut v);
         self.add_blocked_request(&mut v);
         Ok((v, evidence))
+    }
+
+    fn add_initial_prompt(&self, view: &mut Value) {
+        let (Some(name), Some(session), Some(run_id)) = (
+            view["agent"].as_str(),
+            view["session"].as_str(),
+            view["run_id"].as_str(),
+        ) else {
+            return;
+        };
+        let receipt = self
+            .ext
+            .inner
+            .locked()
+            .per
+            .get(name)
+            .filter(|per| per.session == session)
+            .and_then(|per| per.initial_prompt.as_ref())
+            .filter(|receipt| receipt.run_id == run_id)
+            .cloned();
+        if let Some(receipt) = receipt {
+            view["initial_prompt"] = json!({"status": receipt.status, "reason": receipt.reason});
+        }
     }
 
     fn add_reported_turn(&self, name: &str, v: &mut Value) {
@@ -1123,8 +1158,9 @@ impl Runtime {
         }
         // A first prompt is written when the agent is idle, never into a half-booted screen.
         if let Some(text) = prompt {
-            self.deliver_when_ready(&name, &sid, &text, None, 120);
+            self.deliver_initial_prompt_when_ready(&name, &sid, &run_id, &text, 120);
             r["prompt"] = json!("queued");
+            r["initial_prompt"] = json!({"status":"waiting", "reason":"awaiting_readiness"});
         }
         r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_RUN", "SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
             "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});

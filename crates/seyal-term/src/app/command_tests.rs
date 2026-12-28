@@ -34,6 +34,21 @@ fn toast_text(app: &App) -> String {
 }
 
 #[test]
+fn a_queued_initial_task_prompt_is_shown_as_waiting_not_delivered() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.note_action_result(
+        "agent.start_preset",
+        &json!({"prompt":"queued", "initial_prompt":{"status":"waiting","reason":"awaiting_readiness"}}),
+    );
+    let message = toast_text(&app);
+    assert!(
+        message.contains("waiting (awaiting_readiness)"),
+        "{message}"
+    );
+    assert!(message.contains("not been confirmed sent"), "{message}");
+}
+
+#[test]
 fn new_tab_and_tab_at_activate_the_tab_asked_for() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.run_command(Command::TabAt(1));
