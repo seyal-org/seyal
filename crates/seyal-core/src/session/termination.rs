@@ -184,6 +184,3 @@ impl Drop for Session {
         }
     }
 }
-
-/// How long dropping a session waits for its reader and engine threads before detaching them.
-const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
