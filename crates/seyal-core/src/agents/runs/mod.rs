@@ -8,9 +8,13 @@ impl crate::runtime::Runtime {
     pub(crate) fn run_folders(&self, run_id: &str) -> Vec<String> {
         use crate::sync::LockExt;
         let book = self.runs.locked();
-        let Some(row) = book.rows.get(run_id) else { return Vec::new() };
+        let Some(row) = book.rows.get(run_id) else {
+            return Vec::new();
+        };
         let mut paths = Vec::new();
-        if let Some(path) = row.home["path"].as_str() { paths.push(path.to_owned()); }
+        if let Some(path) = row.home["path"].as_str() {
+            paths.push(path.to_owned());
+        }
         paths.extend(row.repos.iter().cloned());
         paths
     }
