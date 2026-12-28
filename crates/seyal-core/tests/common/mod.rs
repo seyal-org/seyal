@@ -9,23 +9,30 @@
 
 pub mod known_fault;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Records that the calling test returned early without checking anything (a tool or service it
 /// needs is missing). cargo hides the output of a passing test, so the line also goes to
 /// `<root>/skipped.log`, which `scripts/test-runner.sh` prints and `scripts/test.sh` counts.
 /// Never call this for a test that verified its behaviour.
+static SKIPPED_LOG_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn skipped(reason: &str) {
     use std::io::Write;
     let name = std::thread::current().name().unwrap_or("?").to_string();
     let reason = reason.trim().replace('\n', " | "); // one line per skip: the runner counts lines
     eprintln!("SEYAL-TEST-SKIPPED: {name}: {reason}");
+    let _guard = SKIPPED_LOG_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(root().join("skipped.log"))
     {
-        let _ = writeln!(f, "{name}: {reason}");
+        let line = format!("{name}: {reason}\n");
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
