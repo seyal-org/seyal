@@ -276,11 +276,16 @@ pub(crate) fn read_bound_reply(
     }
     let mut file = open_confined(path, &roots)?;
     let bytes = tail(&mut file)?;
+    if !bytes.ends_with(b"\n") {
+        return Ok(None);
+    }
     let mut found = None;
-    for bytes in bytes
+    let mut matches = 0usize;
+    let records: Vec<_> = bytes
         .split(|b| *b == b'\n')
         .filter(|line| !line.is_empty() && line.len() <= MAX_LINE)
-    {
+        .collect();
+    for (index, bytes) in records.iter().enumerate() {
         let Ok(line) = serde_json::from_slice::<Value>(bytes) else {
             continue;
         };
@@ -290,11 +295,18 @@ pub(crate) fn read_bound_reply(
             continue;
         }
         if let Some(text) = line_text(&line, profile) {
-            let masked = scrub(&text, literals);
-            found = Some(crate::agents::sanitize(&masked, MAX_ENTRY, true));
+            matches += 1;
+            if index + 1 != records.len() {
+                return Ok(None);
+            }
+            found = Some(crate::agents::sanitize(
+                &scrub(&text, literals),
+                MAX_ENTRY,
+                true,
+            ));
         }
     }
-    Ok(found)
+    Ok((matches == 1).then_some(found).flatten())
 }
 
 fn unavailable(agent: &str, reason: &str) -> CallResult {
@@ -329,13 +341,31 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         return unavailable(agent, "this agent kind has no transcript profile");
     };
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    match read(
+    let result = read(
         &named.path,
         &profile,
         home.as_deref(),
         limit,
         &rt.redactions(),
-    ) {
+    );
+    // A rename, takeover or transcript pointer replacement during file I/O must not publish a
+    // reply under the old occupant's identity.
+    let still_same = rt
+        .reachable_occupant(agent)
+        .ok()
+        .flatten()
+        .is_some_and(|current| {
+            current == occupant
+                && rt
+                    .with_occupant(agent, &current, |a| a.transcript.clone())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|again| again.kind == named.kind && again.path == named.path)
+        });
+    if !still_same {
+        return unavailable(agent, "the agent changed while its transcript was read");
+    }
+    match result {
         Ok(x) => Ok(json!({
             "agent": agent,
             "available": true,
