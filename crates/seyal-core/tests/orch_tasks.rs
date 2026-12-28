@@ -443,11 +443,15 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     } else {
         assert_eq!(ok_r["verify"]["passed"], Value::Null, "{ok_r}");
         assert_eq!(ok_r["verify"]["ran"], false, "{ok_r}");
+        assert!(
+            ok_r["verify"]["candidate_tree"].is_null(),
+            "unsupported isolation does not inspect or materialize the candidate: {ok_r}"
+        );
         assert_eq!(ok_r["verified"], false);
     }
     assert_eq!(ok_r["verify"]["task"], t_ok);
-    assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
     if ok_r["verify"]["isolation"]["enforced"] == true {
+        assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
         let output = ok_r["verify"]["output_tail"].as_str().unwrap();
         assert!(output.contains("candidate"), "{ok_r}");
         assert!(output.contains("write-blocked"), "{ok_r}");
