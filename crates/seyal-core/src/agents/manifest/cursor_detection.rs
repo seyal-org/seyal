@@ -88,7 +88,12 @@ impl Loaded {
                 .collect::<Vec<_>>()
                 .join("")
         };
-        let cursor_detection = self.detect(kind, &logical_line);
+        let cursor_detection =
+            if cursor_start == y && start == y && y == last_content && logical_line == window {
+                detected.clone()
+            } else {
+                self.detect(kind, &logical_line)
+            };
         let generic_anchor = !rows_below
             && !after_cursor
             && y == last_content
@@ -146,7 +151,8 @@ fn row_text(row: &seyal_protocol::screen::Row) -> String {
 }
 
 fn row_has_content(row: &seyal_protocol::screen::Row) -> bool {
-    row.iter().any(|cell| !cell.text.trim().is_empty())
+    row.iter()
+        .any(|cell| !cell.text.is_empty() && !cell.text.trim().is_empty())
 }
 
 fn is_wide_spacer(row: &seyal_protocol::screen::Row, x: usize) -> bool {

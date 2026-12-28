@@ -496,9 +496,8 @@ impl Runtime {
             })?;
         }
         let by = p["client"].as_str().unwrap_or("client").to_string();
-        let marked_seen = self
-            .x_per_of(name, &sid, |per| std::mem::take(&mut per.unread))
-            .is_some();
+        let previous_unread = self.x_per_of(name, &sid, |per| std::mem::take(&mut per.unread));
+        let marked_seen = previous_unread == Some(true);
         if marked_seen {
             self.emit("agent.seen", json!({"agent": name, "by": by}));
         }

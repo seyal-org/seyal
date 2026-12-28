@@ -1249,6 +1249,7 @@ impl Store {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detection {
     pub state: &'static str,
     pub rule: Option<Rule>,
