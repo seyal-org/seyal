@@ -234,7 +234,7 @@ impl Runtime {
                         i.tasks
                             .get(t)
                             .and_then(|x| x.ext.as_ref())
-                            .and_then(|e| e.folder_identity)
+                            .and_then(|e| e.directory_identity)
                     });
                     let actual = super::task_scope::target_cwd(rt, &agent, &session)
                         .and_then(|cwd| super::task_scope::physical_identity(&cwd));

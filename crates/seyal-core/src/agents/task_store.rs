@@ -24,7 +24,9 @@ fn record_holds_writer(record: &Value) -> bool {
                 order.iter().any(|item| {
                     item["agent"] == record["child"]
                         && item["confirmed"] == true
-                        && item["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|task| task == &record["id"]))
+                        && item["tasks"]
+                            .as_array()
+                            .is_some_and(|tasks| tasks.iter().any(|task| task == &record["id"]))
                 })
             })
     })
@@ -263,7 +265,8 @@ impl Runtime {
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let records = Self::read_task_records(file);
-        let ended = |r: &Value| r["status"].as_str().is_some_and(is_terminal) && !record_holds_writer(r);
+        let ended =
+            |r: &Value| r["status"].as_str().is_some_and(is_terminal) && !record_holds_writer(r);
         let mut keep: Vec<(bool, String)> = records
             .iter()
             .map(|r| (ended(r), format!("{r}\n")))
@@ -397,8 +400,14 @@ mod tests {
             "unfinished records are never dropped: {ids:?}"
         );
         assert!(ids.contains(&"t300"), "the newest finished is kept");
-        assert!(ids.contains(&"t301"), "an unresolved terminal writer is kept");
-        assert!(ids.contains(&"t302"), "legacy terminal writer state is unknown and kept");
+        assert!(
+            ids.contains(&"t301"),
+            "an unresolved terminal writer is kept"
+        );
+        assert!(
+            ids.contains(&"t302"),
+            "legacy terminal writer state is unknown and kept"
+        );
         assert!(!ids.contains(&"t1"), "the oldest finished went");
         assert!(std::fs::metadata(&file).unwrap().len() <= MAX_TASK_FILE / 2 + 16 * 1024);
         assert_eq!(kept.iter().filter(|r| r["id"] == "t3").count(), 1);
@@ -494,7 +503,10 @@ mod tests {
             let ext = task.ext.as_ref().unwrap();
             assert!(super::super::task_table::writer_held("t1", task));
             assert_eq!(ext.cancel.as_ref().unwrap()["confirmed"], false);
-            assert_eq!(ext.run_id.as_deref(), Some("0123456789abcdef0123456789abcdef"));
+            assert_eq!(
+                ext.run_id.as_deref(),
+                Some("0123456789abcdef0123456789abcdef")
+            );
             assert_eq!(ext.submission, Some(4));
             assert_eq!(task.child_session, "historical-session");
             assert_eq!(ext.directory_identity, Some((12, 34)));

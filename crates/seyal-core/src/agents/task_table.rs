@@ -6,7 +6,9 @@ use crate::sync::LockExt;
 /// A notification-finished task can still own an uncertain writer. Only explicit read intent,
 /// not-sent delivery, a verified settled result or a confirmed stop releases the reservation.
 pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
-    let Some(ext) = t.ext.as_ref() else { return true };
+    let Some(ext) = t.ext.as_ref() else {
+        return true;
+    };
     if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
         return false;
     }
@@ -16,13 +18,18 @@ pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
                 order.iter().any(|item| {
                     item["agent"] == t.child
                         && item["confirmed"] == true
-                        && item["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|task| task == id))
+                        && item["tasks"]
+                            .as_array()
+                            .is_some_and(|tasks| tasks.iter().any(|task| task == id))
                 })
             })
     }) {
         return false;
     }
-    if matches!(t.status.as_str(), "done" | "dependency_failed" | "undelivered") {
+    if matches!(
+        t.status.as_str(),
+        "done" | "dependency_failed" | "undelivered"
+    ) {
         return false;
     }
     true
@@ -257,8 +264,14 @@ mod tests {
         task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
             "order":[{"agent":"c","confirmed":true,"tasks":["t1"]}]
         }));
-        assert!(!writer_held("t1", &task), "the exact task's stop was confirmed");
-        assert!(writer_held("t2", &task), "another task cannot borrow the stop receipt");
+        assert!(
+            !writer_held("t1", &task),
+            "the exact task's stop was confirmed"
+        );
+        assert!(
+            writer_held("t2", &task),
+            "another task cannot borrow the stop receipt"
+        );
     }
 
     #[test]
@@ -266,7 +279,9 @@ mod tests {
         let mut table = super::super::team::TeamState::default();
         let max = super::super::orch::MAX_TASKS;
         for n in 0..max {
-            table.tasks.insert(format!("t{n}"), task("done", n as u64, true));
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
         }
         let mut held = task("cancelled", 0, true);
         held.delivery = "delivered".into();

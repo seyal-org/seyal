@@ -488,6 +488,9 @@ impl Runtime {
                         .to_string()
                 })
                 .or_else(|| scope.folder.clone());
+            let folder_identity = task_folder
+                .as_deref()
+                .and_then(super::task_scope::physical_identity);
             let structured = self.is_acp(&to);
             let driver = if structured { "acp" } else { "pty" };
             let reply = if structured { "turn" } else { reply };
@@ -615,9 +618,8 @@ impl Runtime {
                     e.delivery_secs = secs;
                     e.cwd = cwd.clone();
                     e.folder = task_folder.clone();
-                    e.folder_identity = cwd
-                        .as_deref()
-                        .and_then(super::task_scope::physical_identity);
+                    e.directory_identity = directory_identity;
+                    e.folder_identity = folder_identity;
                     e.wake = p["wake"] != false;
                     e.placement = placement.clone();
                     e.driver_note = driver_note.clone();
@@ -663,9 +665,11 @@ impl Runtime {
             if let Some(g) = &git {
                 text.push_str(g);
             }
-            text.push_str(&format!(
-            "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
-        ));
+            if reply != "turn" {
+                text.push_str(&format!(
+                    "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
+                ));
+            }
             if shape == Shape::Delegate {
                 // A delegation's prompt goes in as given.
                 text = p["task"].as_str().unwrap_or("").to_string();

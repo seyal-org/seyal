@@ -21,11 +21,18 @@ fn live_folder(rt: &Runtime, name: &str, session: &str) -> Option<Folder> {
     Some((folder, identity))
 }
 
-fn folders_overlap(a: Option<&str>, aid: Option<(u64, u64)>, b: Option<&str>, bid: Option<(u64, u64)>) -> bool {
+fn folders_overlap(
+    a: Option<&str>,
+    aid: Option<(u64, u64)>,
+    b: Option<&str>,
+    bid: Option<(u64, u64)>,
+) -> bool {
     if aid.is_some() && aid == bid {
         return true;
     }
-    let (Some(a), Some(b)) = (a, b) else { return true };
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
     let a = std::path::Path::new(a);
     let b = std::path::Path::new(b);
     if a == b || a.starts_with(b) || b.starts_with(a) {
@@ -55,12 +62,14 @@ fn exact_read_assignment<'a>(
     submission: u64,
 ) -> bool {
     tasks.any(|task| {
-        matches!(task.status.as_str(), "running" | "blocked" | "needs_attention" | "cancel_requested" | "result_ready")
-            && task.ext.as_ref().is_some_and(|ext| {
-                ext.access_read
-                    && same_worker(task, name, session, run, submission)
-                    && ext.submission == Some(submission)
-            })
+        matches!(
+            task.status.as_str(),
+            "running" | "blocked" | "needs_attention" | "cancel_requested" | "result_ready"
+        ) && task.ext.as_ref().is_some_and(|ext| {
+            ext.access_read
+                && same_worker(task, name, session, run, submission)
+                && ext.submission == Some(submission)
+        })
     })
 }
 
@@ -103,8 +112,17 @@ impl Runtime {
         let lead_identity = {
             let agents = self.agents.locked();
             agents.get(&root).and_then(|agent| {
-                matches!(agent.last_display_state, crate::agent::State::Working | crate::agent::State::Blocked)
-                    .then(|| (agent.name.clone(), agent.session.clone(), agent.run.id.clone()))
+                matches!(
+                    agent.last_display_state,
+                    crate::agent::State::Working | crate::agent::State::Blocked
+                )
+                .then(|| {
+                    (
+                        agent.name.clone(),
+                        agent.session.clone(),
+                        agent.run.id.clone(),
+                    )
+                })
             })
         };
         let lead = lead_identity.map(|(name, session, run)| {
@@ -142,9 +160,22 @@ impl Runtime {
             .collect();
         let admission_sessions: Vec<(String, String, String, u64)> = {
             let agents = self.agents.locked();
-            agents.values()
-                .filter(|agent| matches!(agent.last_display_state, crate::agent::State::Working | crate::agent::State::Blocked))
-                .map(|agent| (agent.name.clone(), agent.session.clone(), agent.run.id.clone(), agent.submission_generation))
+            agents
+                .values()
+                .filter(|agent| {
+                    matches!(
+                        agent.last_display_state,
+                        crate::agent::State::Working | crate::agent::State::Blocked
+                    )
+                })
+                .map(|agent| {
+                    (
+                        agent.name.clone(),
+                        agent.session.clone(),
+                        agent.run.id.clone(),
+                        agent.submission_generation,
+                    )
+                })
                 .collect()
         };
         let admission_live: Vec<(String, String, String, u64, Option<Folder>)> = admission_sessions
@@ -572,27 +603,82 @@ mod tests {
 
     #[test]
     fn physical_aliases_and_nested_unknown_folders_overlap_conservatively() {
-        assert!(folders_overlap(Some("/canonical/repo"), Some((7, 9)), Some("/alias/repo"), Some((7, 9))));
-        assert!(folders_overlap(Some("/workspace"), Some((7, 9)), Some("/workspace/nested"), Some((7, 10))));
-        assert!(folders_overlap(Some("/one"), None, Some("/two"), Some((7, 10))));
-        assert!(!folders_overlap(Some("/one"), Some((7, 9)), Some("/two"), Some((7, 10))));
+        assert!(folders_overlap(
+            Some("/canonical/repo"),
+            Some((7, 9)),
+            Some("/alias/repo"),
+            Some((7, 9))
+        ));
+        assert!(folders_overlap(
+            Some("/workspace"),
+            Some((7, 9)),
+            Some("/workspace/nested"),
+            Some((7, 10))
+        ));
+        assert!(folders_overlap(
+            Some("/one"),
+            None,
+            Some("/two"),
+            Some((7, 10))
+        ));
+        assert!(!folders_overlap(
+            Some("/one"),
+            Some((7, 9)),
+            Some("/two"),
+            Some((7, 10))
+        ));
     }
 
     #[test]
     fn read_assignments_are_bound_to_full_worker_and_submission_identity() {
         let task = Task {
-            parent: "lead".into(), child: "same-name".into(),
-            parent_session: "p".into(), child_session: "session-1".into(),
-            depth: 1, status: "running".into(), result: None, created_ms: 1,
-            summary: String::new(), delivery: "delivered".into(), kind: "task",
-            ext: Some(Box::new(TaskExt { access_read: true,
-                run_id: Some("run-1".into()), submission: Some(7), ..Default::default() })),
+            parent: "lead".into(),
+            child: "same-name".into(),
+            parent_session: "p".into(),
+            child_session: "session-1".into(),
+            depth: 1,
+            status: "running".into(),
+            result: None,
+            created_ms: 1,
+            summary: String::new(),
+            delivery: "delivered".into(),
+            kind: "task",
+            ext: Some(Box::new(TaskExt {
+                access_read: true,
+                run_id: Some("run-1".into()),
+                submission: Some(7),
+                ..Default::default()
+            })),
         };
-        assert!(exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-1", 7));
-        assert!(!exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-2", 7));
-        assert!(!exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-1", 8));
+        assert!(exact_read_assignment(
+            std::iter::once(&task),
+            "same-name",
+            "session-1",
+            "run-1",
+            7
+        ));
+        assert!(!exact_read_assignment(
+            std::iter::once(&task),
+            "same-name",
+            "session-1",
+            "run-2",
+            7
+        ));
+        assert!(!exact_read_assignment(
+            std::iter::once(&task),
+            "same-name",
+            "session-1",
+            "run-1",
+            8
+        ));
         let mut replaced = task;
         replaced.child_session = "session-2".into();
-        assert!(!exact_read_assignment(std::iter::once(&replaced), "same-name", "session-1", "run-1", 7));
+        assert!(!exact_read_assignment(
+            std::iter::once(&replaced),
+            "same-name",
+            "session-1",
+            "run-1",
+            7
+        ));
     }
 }
