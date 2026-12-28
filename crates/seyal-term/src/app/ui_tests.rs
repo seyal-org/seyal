@@ -35,10 +35,13 @@ fn click_selection_supports_word_line_and_shift_extend() {
 #[test]
 fn pane_search_keeps_only_panes() {
     let results = pane_search_results(
-        json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"},{"kind":"agent","agent":"builder"}]}),
+        json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo",
+            "objective_match":"Review the parser contract.","objective_historical":true},{"kind":"agent","agent":"builder"}]}),
     );
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["title"], "build");
+    assert_eq!(results[0]["objective_match"], "Review the parser contract.");
+    assert_eq!(results[0]["objective_historical"], true);
 }
 
 #[test]
@@ -1445,6 +1448,14 @@ fn an_agents_pane_takes_its_kinds_tile_whatever_program_it_runs() {
         state: "idle".into(),
         source: "observed".into(),
         message: None,
+        run_id: None,
+        parent_run_id: None,
+        root_run_id: None,
+        driver: None,
+        task_id: None,
+        task_status: None,
+        task_parent: None,
+        task_thread: None,
     };
     let mut rows: Vec<PaneRow> = ["node", "node", "node", "zsh"]
         .iter()

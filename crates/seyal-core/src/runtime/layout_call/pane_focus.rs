@@ -109,6 +109,39 @@ impl Runtime {
                     .map_err(le)?;
                 Value::Null
             }
+            "pane.objective.get" => {
+                #[derive(Deserialize)]
+                struct A { pane: String }
+                let a: A = params(p)?;
+                let (pane_id, session, objective) = {
+                    let model = self.model.locked();
+                    let pane = model
+                        .panes
+                        .iter()
+                        .find(|pane| pane.id == a.pane)
+                        .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                    (pane.id.clone(), pane.session.clone(), pane.objective.clone())
+                };
+                let historical = !self.sessions.locked().contains_key(&session)
+                    || self.st.meta.locked().get(&session)
+                        .is_some_and(|meta| meta.origin == Some("restored"));
+                return answer(json!({"pane": pane_id, "objective": objective,
+                    "source": objective.as_ref().map(|_| "manual"), "historical": historical}));
+            }
+            "pane.objective.set" => {
+                #[derive(Deserialize)]
+                struct A { pane: String, objective: String }
+                let a: A = params(p)?;
+                self.model.locked().set_objective(&a.pane, Some(a.objective)).map_err(le)?;
+                Value::Null
+            }
+            "pane.objective.clear" => {
+                #[derive(Deserialize)]
+                struct A { pane: String }
+                let a: A = params(p)?;
+                self.model.locked().set_objective(&a.pane, None).map_err(le)?;
+                Value::Null
+            }
             "pane.multifocus" => {
                 let a: PaneSelection = params(p)?;
                 if a.selected {

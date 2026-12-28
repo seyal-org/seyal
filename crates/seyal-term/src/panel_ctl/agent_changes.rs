@@ -33,6 +33,9 @@ impl App {
         if self.panels.agent_changes.take().is_none() {
             return false;
         }
+        self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
+        self.panels.changes_request_pane = None;
+        self.panels.loading = None;
         self.panels.selected = 0;
         self.panels.first = 0;
         self.panels.changes_at = None;

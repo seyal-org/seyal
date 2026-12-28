@@ -435,8 +435,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
             UserEvent::ServiceStopped => el.exit(),
-            UserEvent::PanelChanges(repo, value) => {
-                self.apply_changes(repo, value);
+            UserEvent::PanelChanges(ticket, repo, value) => {
+                self.apply_changes_response(ticket, repo, value);
                 self.sync();
             }
             UserEvent::InputError(epoch, message) => {

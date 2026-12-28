@@ -31,6 +31,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Rotate Split | Panes | — | — | `pane.rotate_split` |
 | Move Pane to New Tab | Panes | — | — | `pane.break_out` |
 | Rename Pane… | Panes | name pane, retitle | — | `pane.title` |
+| Set Pane Objective… | Panes | context, assignment, task | — | `pane.objective.set` |
 | Next Pane | Navigation | — | — | `pane.cycle` |
 | Last Pane | Navigation | — | — | `pane.focus_previous` |
 | New Tab | Tabs | — | ⌘T / Ctrl+Shift+T | `tab.create` |

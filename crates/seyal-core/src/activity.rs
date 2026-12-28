@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agent rows carry stable run and lineage IDs and, when Core has an unambiguous current managed assignment, its task link and reported attention. An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -701,6 +701,9 @@ impl Runtime {
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
                     "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
+                    "run_id": x["run_id"], "parent_run_id": x["parent_run_id"],
+                    "root_run_id": x["root_run_id"], "driver": x["driver"],
+                    "current_task": x["current_task"],
                     "state_secs": x["state_secs"], "subagents": sub,
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)})
@@ -708,15 +711,15 @@ impl Runtime {
             .collect();
         // Needs the person first, then finished-unseen, then working, then the rest; ranked
         // before the cap so the cap never hides what needs attention.
-        items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true) {
-            (Some("blocked"), _) => 0,
-            (Some("failed"), _) | (_, true) => 1,
-            (Some("working"), _) => 2,
+        items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true, x["current_task"]["needs_attention"].is_object()) {
+            (Some("blocked"), _, _) | (_, _, true) => 0,
+            (Some("failed"), _, _) | (_, true, _) => 1,
+            (Some("working"), _, _) => 2,
             _ => 3,
         });
         let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|x| f(x)).count();
         let agent_total = items.len();
-        let blocked = count(&|x| x["state"] == "blocked");
+        let blocked = count(&|x| x["state"] == "blocked" || x["current_task"]["needs_attention"].is_object());
         let unseen = count(&|x| x["unseen"] == true);
         let subagent_total: usize = items
             .iter()

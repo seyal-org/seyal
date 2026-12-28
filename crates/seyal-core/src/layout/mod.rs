@@ -52,6 +52,10 @@ pub struct Pane {
     pub title: String,
     #[serde(default)]
     pub title_override: Option<String>,
+    /// Explicitly retained, user-provided objective/context. It is private pane state: broad
+    /// layout projections, templates and exports intentionally omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
     #[serde(default)]
     pub selected: bool,
     /// Set when the pane was brought back after a daemon restart (the original process ended).
@@ -297,9 +301,19 @@ impl Model {
             if let Some(t) = &mut p.title_override {
                 clamp(t, MAX_TITLE);
             }
+            if let Some(text) = &mut p.objective {
+                clamp(text, MAX_OBJECTIVE);
+                *text = text
+                    .chars()
+                    .map(|ch| if ch.is_control() && ch != '\n' && ch != '\t' { ' ' } else { ch })
+                    .collect();
+            }
         }
     }
 }
+
+/// Longest explicitly retained pane objective, in UTF-8 bytes.
+pub const MAX_OBJECTIVE: usize = 1024;
 
 /// A tab or workspace name: 1..=128 bytes, no control characters.
 pub(crate) fn check_name(name: &str) -> R<()> {

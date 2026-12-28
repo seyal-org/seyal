@@ -261,6 +261,14 @@ pub(super) struct AgentChip {
     /// `observed` (read from the screen) or `claimed` (the agent said so).
     pub source: String,
     pub message: Option<String>,
+    pub run_id: Option<String>,
+    pub parent_run_id: Option<String>,
+    pub root_run_id: Option<String>,
+    pub driver: Option<String>,
+    pub task_id: Option<String>,
+    pub task_status: Option<String>,
+    pub task_parent: Option<String>,
+    pub task_thread: Option<String>,
 }
 
 /// A foreground command line, kept out of every `Debug` print.
@@ -394,11 +402,51 @@ impl PaneRow {
             };
             Some(format!("{words} ({source})"))
         });
-        match (process, status) {
-            (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
-            (Some(process), None) => Some(format!("Process {process}")),
-            (None, status) => status,
+        let task = self.agent.as_ref().and_then(|agent| {
+            agent.task_id.as_ref().map(|id| {
+                let state = agent
+                    .task_status
+                    .as_ref()
+                    .map_or_else(String::new, |status| format!(" · {status}"));
+                let link = agent
+                    .task_parent
+                    .as_ref()
+                    .map(|parent| format!(" · follows task {parent}"))
+                    .or_else(|| {
+                        agent
+                            .task_thread
+                            .as_ref()
+                            .map(|thread| format!(" · thread {thread}"))
+                    })
+                    .unwrap_or_default();
+                format!("Task {id}{state}{link}")
+            })
+        });
+        let run = self.agent.as_ref().and_then(|agent| {
+            agent.run_id.as_ref().map(|id| {
+                let parent = agent
+                    .parent_run_id
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · parent run {value}"));
+                let root = agent
+                    .root_run_id
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · root run {value}"));
+                let driver = agent
+                    .driver
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · driver {value}"));
+                format!("Run {id}{parent}{root}{driver}")
+            })
+        });
+        let mut details = Vec::new();
+        if let Some(process) = process {
+            details.push(format!("Process {process}"));
         }
+        details.extend(status);
+        details.extend(task);
+        details.extend(run);
+        (!details.is_empty()).then(|| details.join(" · "))
     }
 }
 
@@ -448,13 +496,22 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                     title.clone()
                 }
             });
-            let wait = Wait::parse(&row["agent"]["wait"]);
+            let wait = Wait::parse(&row["agent"]["wait"])
+                .or_else(|| Wait::parse(&row["agent"]["current_task"]["needs_attention"]));
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
                 kind: opt(&row["agent"]["kind"], 48),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
+                run_id: opt(&row["agent"]["run_id"], 96),
+                parent_run_id: opt(&row["agent"]["parent_run_id"], 96),
+                root_run_id: opt(&row["agent"]["root_run_id"], 96),
+                driver: opt(&row["agent"]["driver"], 64),
+                task_id: opt(&row["agent"]["current_task"]["id"], 96),
+                task_status: opt(&row["agent"]["current_task"]["status"], 32),
+                task_parent: opt(&row["agent"]["current_task"]["parent"], 96),
+                task_thread: opt(&row["agent"]["current_task"]["thread"], 96),
             });
             let id = &row["identity"];
             let identity = Identity {
@@ -523,6 +580,14 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                         {
                             Some(Status::Background(count))
                         }
+                        Some(Status::Idle)
+                            if wait
+                                .as_ref()
+                                .is_some_and(|w| w.kind != WaitKind::Background) =>
+                        {
+                            wait.as_ref().map(Wait::status)
+                        }
+                        None => wait.as_ref().map(Wait::status),
                         other => other,
                     }
                 },
@@ -996,6 +1061,10 @@ pub(super) struct PanelsState {
     pub keyboard_focus: bool,
     /// A changes request is on its way for this repository.
     pub loading: Option<String>,
+    /// Monotone ticket and selected pane for the in-flight Changes request. A response is applied
+    /// only while both still name the current view, including when worktree paths repeat.
+    pub changes_request_id: u64,
+    pub changes_request_pane: Option<String>,
     pub refreshed: Option<std::time::Instant>,
     pub refreshing: bool,
     pub refresh_again: bool,
@@ -1054,6 +1123,8 @@ impl PanelsState {
             focus: None,
             keyboard_focus: false,
             loading: None,
+            changes_request_id: 0,
+            changes_request_pane: None,
             refreshed: None,
             refreshing: false,
             refresh_again: false,

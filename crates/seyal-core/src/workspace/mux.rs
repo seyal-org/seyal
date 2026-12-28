@@ -220,6 +220,7 @@ impl Runtime {
                                 pane.id.as_str(),
                                 pane.session.as_str(),
                                 title,
+                                pane.objective.as_deref().unwrap_or(""),
                                 name.map_or("", |s| s.as_str()),
                                 w.name.as_str(),
                                 t.name.as_str(),
@@ -232,6 +233,9 @@ impl Runtime {
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
+                                    "objective_match": pane.objective.as_deref().filter(|text| hit(text)).map(objective_snippet),
+                                    "objective_historical": !live.contains(&pane.session)
+                                        || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored")),
                                     "host": host}));
                             }
                         }
@@ -275,6 +279,17 @@ impl Runtime {
     }
 }
 
+/// A short, inert display excerpt for Jump. Full objective text is available only through the
+/// explicitly targeted pane.objective.get action.
+fn objective_snippet(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(96)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_stale;
@@ -311,5 +326,60 @@ mod tests {
         assert!(is_stale(None, 100, 60));
         assert!(!is_stale(Some(90), 100, 60));
         assert!(is_stale(Some(40), 100, 60));
+    }
+
+    #[test]
+    fn pane_objective_is_targeted_retained_context_and_searchable() {
+        use super::*;
+        let rt = Runtime::new();
+        let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"]
+            .as_str().unwrap().to_owned();
+
+        let text = "Review the parser contract before editing the wire format.";
+        rt.call("pane.objective.set", json!({"pane":pane,"objective":text})).unwrap();
+        assert_eq!(
+            rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"],
+            text
+        );
+        let public_layout = rt.call("layout.get", json!({})).unwrap();
+        assert!(public_layout["model"]["panes"][0].get("objective").is_none());
+
+        let results = rt.call("session.search", json!({"query":"wire format"})).unwrap();
+        let result = results["results"].as_array().unwrap().iter()
+            .find(|row| row["pane"] == pane).unwrap();
+        assert_eq!(result["objective_match"], text);
+
+        rt.call("pane.objective.clear", json!({"pane":pane})).unwrap();
+        assert_eq!(rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"], Value::Null);
+        let results = rt.call("session.search", json!({"query":"wire format"})).unwrap();
+        assert!(!results["results"].as_array().unwrap().iter().any(|row| row["pane"] == pane));
+    }
+
+    #[test]
+    fn pane_objective_rejects_oversize_and_terminal_control_text() {
+        use super::*;
+        let rt = Runtime::new();
+        let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"].clone();
+        let long = "x".repeat(crate::layout::MAX_OBJECTIVE + 1);
+        assert_eq!(rt.call("pane.objective.set", json!({"pane":pane,"objective":long})).unwrap_err().code, "invalid_params");
+        assert_eq!(rt.call("pane.objective.set", json!({"pane":pane,"objective":"safe\u{001b}[31mred"})).unwrap_err().code, "invalid_params");
+    }
+
+    #[test]
+    fn pane_objective_survives_cold_restore_as_historical_context() {
+        use super::*;
+        let path = crate::test_support::unique_dir("pane-objective").join("layout.json");
+        let pane = {
+            let rt = Runtime::with_state(Some(path.clone()));
+            let pane = rt.call("pane.new", json!({})).unwrap()["pane"].as_str().unwrap().to_owned();
+            rt.call("pane.objective.set", json!({"pane":pane,"objective":"Check the migration path."})).unwrap();
+            rt.shutdown(std::time::Duration::from_secs(5));
+            pane
+        };
+        let rt = Runtime::with_state(Some(path));
+        let objective = rt.call("pane.objective.get", json!({"pane":pane})).unwrap();
+        assert_eq!(objective["objective"], "Check the migration path.");
+        assert_eq!(objective["historical"], true);
+        rt.shutdown(std::time::Duration::from_secs(5));
     }
 }

@@ -232,6 +232,24 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{pane, title?}",
     },
     ActionSpec {
+        name: "pane.objective.get",
+        description: "Read the explicitly retained private objective for one pane; the text is not included in layout.get or templates",
+        scope: "read",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.objective.set",
+        description: "Explicitly retain or replace a bounded private objective for one pane; this is inert user-provided context, not a prompt or task state",
+        scope: "control",
+        params: "{pane, objective}",
+    },
+    ActionSpec {
+        name: "pane.objective.clear",
+        description: "Delete the explicitly retained private objective for one pane",
+        scope: "control",
+        params: "{pane}",
+    },
+    ActionSpec {
         name: "pane.multifocus",
         description: "Add or remove a pane from explicit broadcast membership. Adding a pane so that typing reaches a protected pane (CONN-004) asks first: repeat with confirm:true",
         scope: "control",
