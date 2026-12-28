@@ -112,6 +112,26 @@ At `d0f7f9f8`, a Claude Code 2.1.352 lead used the tool list, created a Codex CL
 
 At `09834a0a`, Codex led the same scoped journey with Claude and Codex workers. It submitted and awaited both tasks. Both replies appeared on the workers’ PTYs and both tasks settled as done. The first Codex attempt discovered the tools and refused to invoke them under its approval policy. The successful retry explicitly configured approval for the two fixture tools on its private MCP server. The adapter continued to limit calls to the exact synthetic task inputs and the fixture’s own task IDs. Provider approval decisions, repository verification and ACP qualification remain open. [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
+At `1033e531`, each lead received both workers’ exact, untrusted hook replies and selected the first result for a follow-up to the second worker. The follow-up used a new submission in the same session and run. Both leads produced the expected three-part answer. Workers were preselected. A separate lookup exposed that scoped leads could not use the full preset inventory.
+
+## Opt-in ACP checks
+
+Use a local profile with a declared ACP command and an already signed-in, compatible adapter. Keep credentials out of the manifest. Each command uses real provider quota and a private service with a fresh synthetic repository. Review the command, its file permissions and its approval policy first. The recorder never grants a provider permission request.
+
+```sh
+python3 -I scripts/agent-recorder.py acp --agent "$KIND" --manifest "$PROFILE" --scenario tasks --yes
+python3 -I scripts/agent-recorder.py acp --agent "$KIND" --manifest "$READ_ONLY_PROFILE" --scenario decline --yes
+python3 -I scripts/agent-recorder.py acp --agent "$KIND" --manifest "$RESUME_PROFILE" --scenario resume --yes
+```
+
+Use `--seyal-bin DIR` to select a matched pair of binaries. The report identifies the recorder checkout and hashes the service and CLI separately. It contains check names and outcomes. Keep profile, provider and adapter versions alongside that report.
+
+- `tasks` needs permission to write inside the isolated checkout, plus local verification support. It reuses request IDs, checks the candidate tree and contents in three checkouts, follows one worker’s result through a dependent worker, then tests follow-up and cancellation. When an adapter joins progress and answer text, the writer must return a unique final marker and pass the independent file check. The reviewer and follow-up must reply exactly.
+- `decline` needs a profile that requests permission for a file write. It checks that an invalid choice and forced prompt fail, rejects once, and checks for a replay or unexpected file.
+- `resume` needs an adapter with qualified session loading. It checks a synthetic marker after a daemon restart, refuses overlapping claims and checks turn counts for replay. It also checks that timeline metadata omits the marker.
+
+The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea`. This evidence covers those configurations only. No subscription or installation is part of these checks.
+
 ## Limits
 
 - The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.
