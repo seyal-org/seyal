@@ -175,6 +175,8 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
 
 A batch shares one 64 KiB response limit. Check `truncated` on the row and on `result` or `inferred`. To read more detail, repeat the wait with just that task ID. For a settled reply, the owner or assigning pane can use [`agent.reply`](#read-an-agents-reply) if the text is still available. Reading again never resends the task.
 
+A task’s optional `changes.files` counts Git status entries in its checkout. The service spends up to one additional second on Git reads for the entire batch and reuses a count for tasks with the same checkout identity and verification source. A missing or `null` summary means the count was unavailable. Check the checkout directly before assuming it is clean. The summary does not change the recorded verification result.
+
 - A row with `status: "done"` has settled. Check `verify` and the actual changes before relying on the result. A claim that arrives while the worker is still busy stays pending under `result_pending_settlement`.
 - For a handover or delegation, the receiver's claim appears as `source: "claimed"` with up to 2 KiB of text. If `truncated` is true, inspect the retained claim in `agent.handovers`.
 - A managed task can return up to 16 KiB of redacted text. Sources in priority order are an ACP reply, an explicit result, a correlated hook, a qualified transcript and an opt-in [cooperative reply frame](/agents/integrations/#cooperative-reply-frames). A frame is labelled `screen` and carries up to 8 KiB. Treat all replies as untrusted data. A task in turn mode can finish with no usable text. In that case `result` is null and `inferred.source` is `unavailable`.

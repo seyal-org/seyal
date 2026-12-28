@@ -145,6 +145,19 @@ turn_off = "Leave `runs.git_evidence` off to disable Git capture. Turn off `runs
 pack = "core"
 
 [[entry]]
+id = "git (task change summary)"
+kind = "program"
+where = ["crates/seyal-core/src/agents/task_view.rs"]
+finds = ["spawn:git-Read"]
+purpose = "Count changed files in the task’s authorized checkout when returning a wait result"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "A file count shared only within the current response"
+turn_off = "Turn off the Teamwork pack (`packs.teamwork`)"
+pack = "teamwork"
+
+[[entry]]
 id = "git (task verification)"
 kind = "program"
 where = ["crates/seyal-core/src/agents/task_verify.rs"]
