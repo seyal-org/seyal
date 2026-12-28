@@ -94,6 +94,22 @@ This is a dependency-driven completion queue under existing issues, not new issu
 
 **First usable checkpoint:** O0–O4 must prove the local visible PTY journey within supported scopes. This is a narrower checkpoint, not complete #273/#275 or full #89/#134 acceptance where those require further scope or scale. Do not block useful local work on remote clients, an editor, workflows, or a full ACP conversation UI. **Complete local orchestration** requires O5/O6 and all applicable AGT/parent acceptance, including real Bob/other provider qualification if supported/claimed. Unavailable provider/account means blocked/unqualified, not passed. If evidence cannot support an advertised capability, limit the claim, not the test.
 
+### Candidate evidence, 2026-12-28
+
+The provider-neutral branch adds explicit CWD coverage on a fresh service, protects task cancellation against unresolved approvals and later submissions, settles persistent workers only after witnessed work and recognized idle, and keeps incumbent authority intact on failed live handoff. The combined fictional-profile test covers launch, hook intake, MCP preview, delegation and handover.
+
+| Package | Evidence and remaining acceptance |
+|---|---|
+| O0 | Inspected the integrated branch and overlap with #672. The targeted run at `e0b7ebba` checks 16 binaries with no failures, one unavailable fish check and two opt-in ignores. `make check` passed there. |
+| O1 | `73b03c5f` passed the nine focused suites for settlement, turns, cancellation, profiles, waits, handoff and architecture. The live handoff suite still records successful transfer of credentials and identity as a known fault. [Two-turn PTY recordings](agent-recording.md#two-turn-pty-check-on-2026-12-28) verify Codex and Claude screen replies and hook intake. |
+| O2 | The existing PTY path and pack-off Core regression pass. The reliable task and recovery contract still depends on #388 and the Foundation handoff. |
+| O3 | At `e34c6f8f`, a 1280 × 720 offscreen Metal scene showed five synthetic tasks across tabs and split panes. Each wrote to its own worktree. The Changes panel showed the selected worker’s file in every captured view. Objective links, notification behavior and live window and accessibility checks remain open. |
+| O4 | The 100-agent synthetic liveness run passed at `e34c6f8f`, with a 4.9 ms worst sampled call. Linux-only CPU assertions were skipped on macOS. The authenticated lead/worker journey has not passed. Bob Shell was unavailable for this run. |
+| O5 | Explicit ACP remains unsupported in the task path. Capability and permission negotiation, cancellation and qualified resume remain open. |
+| O6 | Existing task snapshots remain the basis for recovery. Durable evidence, baseline retention and export remain open. |
+
+The recordings and synthetic captures remain local. #388 and #3 remain open.
+
 ## 7. Reproducible acceptance matrix
 
 No new test framework. Use repository's recorder/replay, PTY fixtures, exact-head integration suites and engineering gates. Every row records candidate SHA, provider/profile/driver version, setup, expected/observed outcome and pass/fail/skip. Record human approval and test credentials only in isolated authorized state, never in tracked files.
