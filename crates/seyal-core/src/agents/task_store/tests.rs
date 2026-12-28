@@ -1,5 +1,12 @@
 use super::*;
 
+fn projected_task_view(rt: &Arc<Runtime>, id: &str) -> Value {
+    let mut budget = super::super::task_view::AwaitChangesBudget::new(
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    rt.task_view(id, &mut budget).unwrap()
+}
+
 #[test]
 fn compaction_keeps_every_unfinished_record_and_the_newest_finished_within_a_bound() {
     let dir = std::env::temp_dir().join(format!("tasks-compact-{}", std::process::id()));
@@ -557,7 +564,7 @@ fn queued_close_is_not_terminal_or_released_until_its_receipt_is_durable() {
     let closed = rt.x_team(|team| team.agent_closed("worker", "session-1"));
     assert_eq!(rt.x_team(|team| team.tasks["t1"].status.clone()), "running");
     assert!(rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
-    assert_eq!(rt.task_view("t1").unwrap()["status"], "closing");
+    assert_eq!(projected_task_view(&rt, "t1")["status"], "closing");
     assert!(closed.persist_tasks.contains(&"t1".into()));
     assert!(rt.finalize_agent_closed_task("t1", "session-1"));
     rt.x_team(|team| {
@@ -898,7 +905,7 @@ fn failed_close_receipt_persistence_keeps_status_nonterminal_and_writer_held() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &file).unwrap();
     assert!(!rt.finalize_agent_closed_task("t1", "session-1"));
-    assert_eq!(rt.task_view("t1").unwrap()["status"], "closing");
+    assert_eq!(projected_task_view(&rt, "t1")["status"], "closing");
     rt.x_team(|team| {
         let task = &team.tasks["t1"];
         assert!(task.ext.as_ref().unwrap().close_pending.is_some());

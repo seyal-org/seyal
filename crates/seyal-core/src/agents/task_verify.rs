@@ -95,6 +95,36 @@ fn verify_git(
     }
 }
 
+fn verify_git_budgeted(
+    root: &Path,
+    args: &[&str],
+    deadline: Instant,
+    cap: usize,
+) -> Result<String, VerificationError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("verification read budget exhausted".into());
+    }
+    let mut command = crate::gitsafe::command(root, crate::gitsafe::Profile::Read);
+    command.args(["-c", "core.attributesFile=/dev/null"]);
+    command.args(crate::gitsafe::read_args(args));
+    command.env("LC_ALL", "C");
+    let output =
+        crate::childenv::run_output(command, remaining, cap).map_err(|e| format!("git: {e}"))?;
+    if output.timed_out || !output.complete {
+        return Err("git exceeded the await changes budget".into());
+    }
+    if output.success() {
+        Ok(output.stdout_text().trim_end().to_owned())
+    } else {
+        Err(VerificationError::Git(crate::redact::sanitize_text(
+            output.stderr_text().trim(),
+            1200,
+            true,
+        )))
+    }
+}
+
 fn checked_candidate_path(root: &Path, raw: &str) -> Result<PathBuf, VerificationError> {
     let path = Path::new(raw);
     if raw.is_empty()
@@ -459,15 +489,36 @@ impl Runtime {
         path: &str,
         deadline: Instant,
     ) -> Option<VerificationSource> {
+        self.verification_source_with_budget(path, deadline, false)
+    }
+
+    pub(super) fn verification_source_for_await(
+        &self,
+        path: &str,
+        deadline: Instant,
+    ) -> Option<VerificationSource> {
+        self.verification_source_with_budget(path, deadline, true)
+    }
+
+    fn verification_source_with_budget(
+        &self,
+        path: &str,
+        deadline: Instant,
+        bounded: bool,
+    ) -> Option<VerificationSource> {
         let cwd = Path::new(path).canonicalize().ok()?;
         self.authorize_repo(&cwd).ok()?;
-        let root_text = verify_git(
-            &cwd,
-            &["rev-parse", "--show-toplevel"],
-            None,
-            deadline,
-            8192,
-        )
+        let root_text = if bounded {
+            verify_git_budgeted(&cwd, &["rev-parse", "--show-toplevel"], deadline, 8192)
+        } else {
+            verify_git(
+                &cwd,
+                &["rev-parse", "--show-toplevel"],
+                None,
+                deadline,
+                8192,
+            )
+        }
         .ok()?;
         let root = PathBuf::from(root_text).canonicalize().ok()?;
         self.authorize_repo(&root).ok()?;
@@ -475,13 +526,12 @@ impl Runtime {
             return None;
         }
         let git_path = |arg: &str| {
-            let dir = verify_git(
-                &root,
-                &["rev-parse", "--path-format=absolute", arg],
-                None,
-                deadline,
-                8192,
-            )
+            let args = ["rev-parse", "--path-format=absolute", arg];
+            let dir = if bounded {
+                verify_git_budgeted(&root, &args, deadline, 8192)
+            } else {
+                verify_git(&root, &args, None, deadline, 8192)
+            }
             .ok()?;
             PathBuf::from(dir).canonicalize().ok()
         };
