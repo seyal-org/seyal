@@ -37,6 +37,18 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16.** Both JSON installers refuse invalid JSON, duplicate keys anywhere in the document, and malformed hook event lists, groups, or command objects. Every group needs a `hooks` array of objects. A handler that runs a command needs both `"type": "command"` and a string `command`; one that names a `command` without a `type` is refused. Handlers of other types, such as `http`, `prompt` or `agent`, and handlers with neither a type nor a command are not read and stay exactly as they are. They accept regular files up to 4 MiB, refuse symlinks, and validate the proposed JSON against the same structure and size limit before making a backup or writing. They preserve unrelated bytes, including formatting, other commands, and group metadata such as a matcher.
 
+## Cooperative reply frames
+
+A custom, directly launched wrapper can opt into `integration.screen_reply` with `{ protocol = "seyal-frame-v1" }`. This is off unless a profile declares it; no bundled provider profile enables it. The wrapper opens its own local socket connection and requests one challenge for the exact delivered task, run, and direct process identity. Seyal returns a one-use nonce only to that process. The wrapper closes the connection before starting its provider and prints a bounded UTF-8 frame to its terminal output:
+
+```text
+[[seyal-reply:v1:<nonce>:<byte_count>]]
+<reply bytes>
+[[/seyal-reply:v1:<nonce>]]
+```
+
+The marker and reply remain visible as ordinary terminal output. Seyal treats a valid frame only as untrusted reply evidence after the task independently settles, after correlated hooks and transcripts. It cannot settle a task, clear an approval, or authorize input. Frames are unavailable when process identity, profile revision, task identity, or the default local socket address cannot be verified. Socket-address overrides and inherited socket descriptors are not used for this feature.
+
 **Not in release 2026.12.16.** Uninstall and reinstall also remove a recorded hook for an event the kind's profile no longer lists (the profile changed after the install), as long as the entry is still exactly the one Seyal wrote for that kind. Entries of your own, and those of another kind whose profile uses the same settings file, are left alone.
 
 **Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. Reinstall and uninstall require an ownership record and an exact match for the root `notify` block. After an interrupted install, retry or uninstall can recover when the same settings file still matches the approved write. The installer preserves surrounding bytes and reports matching blocks it kept because they lack a record, including manually copied blocks and older installs. It refuses other root `notify` entries and edited blocks.

@@ -259,6 +259,9 @@ pub type Tap = Box<dyn FnMut(&[u8]) -> bool + Send>;
 pub struct Session {
     tx: SyncSender<Msg>,
     tap: Arc<Mutex<Option<Tap>>>,
+    screen_reply_tap: Arc<Mutex<Option<Tap>>>,
+    /// Any accepted input or view operation revokes a cooperative reply observation.
+    screen_reply_epoch: Arc<std::sync::atomic::AtomicU64>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     /// Whether a client reads this session: it sets how often the screen is rebuilt.
     interest: Arc<Interest>,
@@ -451,6 +454,9 @@ impl Session {
 
     /// What a successor needs to take this session over: master descriptor, size and child pid.
     pub fn handoff_parts(&self) -> Option<(std::os::fd::RawFd, u16, u16, i32)> {
+        // A nonce-bound observation never crosses a runtime handoff. The next Core must issue a
+        // new challenge for an explicitly admitted turn.
+        self.set_screen_reply_tap(None);
         let pty = self.pty.locked();
         let (cols, rows) = pty.size()?;
         let pid = self.child.locked().process_id()?;
@@ -494,6 +500,8 @@ impl Session {
         }
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
+        let screen_reply_tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
+        let reader_screen_reply_tap = screen_reply_tap.clone();
         let child = Arc::new(Mutex::new(spawned.child));
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -520,6 +528,7 @@ impl Session {
             reader_control.clone(),
             out.clone(),
             reader_tap,
+            reader_screen_reply_tap,
             reader_state,
             child.clone(),
             closing.clone(),
@@ -584,6 +593,8 @@ impl Session {
         Ok(Session {
             tx,
             tap,
+            screen_reply_tap,
+            screen_reply_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             shared,
             interest,
             pty,
@@ -607,6 +618,10 @@ impl Session {
 
     /// Fire-and-forget messages block while the engine queue is full: that is the back-pressure.
     fn send(&self, m: Msg) {
+        if !matches!(m, Msg::Output(..)) {
+            self.screen_reply_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if m.writes_pty() {
             let admitted = self.input_gate.locked();
             if !*admitted {
@@ -695,6 +710,14 @@ impl Session {
     /// so it must be quick and bounded.
     pub fn set_tap(&self, tap: Option<Tap>) {
         *self.tap.locked() = tap;
+    }
+
+    pub(crate) fn set_screen_reply_tap(&self, tap: Option<Tap>) {
+        *self.screen_reply_tap.locked() = tap;
+    }
+
+    pub(crate) fn screen_reply_epoch(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.screen_reply_epoch.clone()
     }
 
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
@@ -952,6 +975,10 @@ impl Session {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
             });
+        if sent.is_ok() {
+            self.screen_reply_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if sent.is_ok() && !leaves_draft {
             // The line was sent (a forced merge included), or an interrupt cleared it.
             self.clear_person_unsent();
@@ -1022,6 +1049,8 @@ impl Session {
         // The engine thread sets the kernel size right after the grid, so the two never differ for
         // long and neither overtakes the output queued before this call (SYS-03).
         let open = self.pty.locked().size().is_some();
+        self.screen_reply_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if !open || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
             self.shared.0.locked().retire_screen_updates(1);
         }

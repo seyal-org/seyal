@@ -398,7 +398,10 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "opening a run shows retained timeline without scanning Git"
     );
     assert!(app.panel_key(&WinitKey::Character("t".into())));
-    assert!(app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().view,
+        panels::RunView::Timeline
+    );
     assert!(app.panels.run_evidence.as_ref().unwrap().timeline_more);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
     assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
@@ -419,7 +422,10 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
             .contains("Run timeline")
     );
     assert!(app.panel_key(&WinitKey::Character("t".into())));
-    assert!(!app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().view,
+        panels::RunView::Changes
+    );
     assert!(app.panel_key(&WinitKey::Character("r".into())));
     assert!(app.panels.run_evidence.as_ref().unwrap().git_loaded);
     assert!(
@@ -481,7 +487,10 @@ fn no_git_run_opens_retained_run_history_without_git_evidence() {
     assert!(!run.git_loaded);
     assert!(!run.timeline.is_empty());
     assert!(app.panel_key(&WinitKey::Character("t".into())));
-    assert!(app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().view,
+        panels::RunView::Timeline
+    );
 }
 
 #[test]
@@ -489,6 +498,7 @@ fn selected_run_prune_shows_the_core_preview_and_waits_for_confirmation() {
     let state = crate::test_support::unique_dir("term-run-prune-state").join("layout.json");
     let rt = Runtime::try_with_state(Some(state)).unwrap();
     let mut app = App::with_runtime(None, rt);
+    app.set_panel("activity", true, false);
     let workspace = app.call("workspace.create", json!({"name":"Run prune"}))["workspace"]
         .as_str()
         .unwrap()

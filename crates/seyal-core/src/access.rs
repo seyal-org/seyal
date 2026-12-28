@@ -49,6 +49,8 @@ pub const OPEN: &[&str] = &[
     // pane caller instead of failing the generic no-target default deny.
     "agent.guide",
     "events.poll",
+    // The action itself proves the target from kernel peer identity; its JSON cannot name one.
+    "agent.screen_reply_challenge",
     "help",
 ];
 

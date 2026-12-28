@@ -137,6 +137,24 @@ impl App {
         self.announce(said);
     }
 
+    /// Opens the exact pending request selected from a run's pane-scoped approval projection.
+    pub(super) fn open_exact_request(&mut self, request: Value) -> bool {
+        if request["status"] != "pending" || request["id"].as_str().is_none() {
+            return false;
+        }
+        let id = request["id"].as_str().unwrap_or_default().to_owned();
+        self.replace_pending(|app| {
+            app.dismissed_approvals.remove(&id);
+            app.pending_requests.retain(|existing| existing["id"] != id);
+            app.pending_requests.insert(0, request);
+            app.pending_total = app.pending_total.max(app.pending_requests.len());
+        });
+        self.attention_shown_at = Some(Instant::now());
+        self.open_attention(true);
+        self.force_dirty = true;
+        true
+    }
+
     /// Sets the request aside without answering. It stays pending: the notification centre and
     /// the needs-you mark still reach it, and it is not shown again by itself.
     pub(super) fn set_aside(&mut self, id: &str) {

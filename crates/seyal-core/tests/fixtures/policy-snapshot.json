@@ -28,7 +28,7 @@
     "agent.focus": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.grant": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
-    "agent.guide": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.guide": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true family=-",
     "agent.handover": "scope=control effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.handovers": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.inbox": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -56,6 +56,7 @@
     "agent.report": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.result": "scope=input effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.rollup": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.screen_reply_challenge": "scope=control effect=mutate sens=normal idem=once cancel=none class=open targets=[] approvable=true schedulable=true family=-",
     "agent.settle": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.snooze": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.start": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -602,5 +603,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 25
+  "policy_revision": 26
 }

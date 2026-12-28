@@ -16,6 +16,8 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+#[path = "right/run_evidence.rs"]
+mod run_evidence;
 
 /// A list row in Changes and Files (the design's file row).
 pub(crate) const LIST_ROW: f32 = 30.0;
@@ -484,13 +486,17 @@ impl PanelsState {
                     (!run.activity.is_empty()).then(|| run.activity.clone()),
                     run.parent_run_id.as_ref().map(|id| {
                         let shown = id.chars().take(12).collect::<String>();
-                        if self
+                        if self.activity.runs.iter().any(|candidate| {
+                            &candidate.run_id == id && candidate.root_run_id == run.root_run_id
+                        }) {
+                            format!("child of {shown}")
+                        } else if self
                             .activity
                             .runs
                             .iter()
                             .any(|candidate| &candidate.run_id == id)
                         {
-                            format!("child of {shown}")
+                            format!("parent in another root {shown}")
                         } else {
                             format!("parent not loaded {shown}")
                         }
@@ -788,6 +794,12 @@ fn draw_changes(
         draw_agent_changes(scene, layout, state, view, pointer, colors);
         return;
     }
+    if let Some(run) = state.run_evidence.as_ref()
+        && (run.view != RunView::Changes || !run.git_loaded)
+    {
+        run_evidence::draw(scene, layout, state, run, pointer, colors);
+        return;
+    }
     let changes = &state.changes;
     if let Some(error) = &changes.error {
         empty(scene, layout, "Changes unavailable", error, colors);
@@ -837,7 +849,7 @@ fn draw_changes(
             || format!("root {}", run.root_run_id.chars().take(8).collect::<String>()),
             |parent| format!("child of {}", parent.chars().take(8).collect::<String>()),
         );
-        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {task}"));
+        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {} {}", task.id, task.status));
         let attention = run.attention.as_ref().map_or_else(String::new, |a| format!(" · needs attention: {a}"));
         let wait = if run.wait.is_empty() { String::new() } else { format!(" · waiting: {}", plain(&run.wait, 48)) };
         let pinned = if run.pinned { " · pinned" } else { "" };
@@ -847,141 +859,6 @@ fn draw_changes(
     let branch = run_note
         .as_deref()
         .or_else(|| state.focused_row().and_then(|r| r.branch.as_deref()));
-    if let Some(run) = state.run_evidence.as_ref().filter(|run| run.timeline_view) {
-        let run_id = run.run_id.chars().take(12).collect::<String>();
-        let timeline_hint = format!(
-            "Run {run_id} · T changes{}",
-            if run.timeline_more {
-                " · PageDown older"
-            } else {
-                ""
-            }
-        );
-        let timeline_hint = if run.timeline_gap {
-            format!("{timeline_hint} · older retained events omitted")
-        } else {
-            timeline_hint
-        };
-        kit::section_header(
-            scene,
-            [
-                layout.title[0] - 4.0,
-                layout.title[1],
-                layout.title[2] + 8.0,
-                layout.title[3],
-            ],
-            "Run timeline",
-            Some(run.timeline.len()),
-            Some(&timeline_hint),
-            kit::HeaderStyle::Group,
-            colors,
-        );
-        if run.timeline.is_empty() {
-            empty(
-                scene,
-                layout,
-                "No timeline events",
-                "Core retained no events for this run.",
-                colors,
-            );
-            return;
-        }
-        let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
-        let shown = run
-            .timeline
-            .len()
-            .saturating_sub(state.first)
-            .min(layout.list_rows());
-        let mut ring = None;
-        for (index, event) in run
-            .timeline
-            .iter()
-            .enumerate()
-            .skip(state.first)
-            .take(layout.list_rows())
-        {
-            let rect = [
-                layout.list[0],
-                layout.list[1] + (index - state.first) as f32 * LIST_ROW,
-                layout.list[2],
-                LIST_ROW,
-            ];
-            let selected = keyed && index == state.selected;
-            if selected || contains(rect, pointer) {
-                row_wash(scene, rect, colors);
-            }
-            text(
-                scene,
-                [rect[0] + 8.0, rect[1], rect[2] - 16.0, rect[3]],
-                event,
-                11.5,
-                colors.text,
-                TextStyle {
-                    medium: selected,
-                    middle: true,
-                    ..TextStyle::default()
-                },
-            );
-            if selected {
-                ring = Some(rect);
-            }
-        }
-        if let Some(rect) = ring {
-            kit::row_focus_ring(scene, rect, colors);
-        }
-        kit::scroll_affordance(
-            scene,
-            layout.list,
-            state.first,
-            shown,
-            run.timeline.len(),
-            colors.surface,
-            colors,
-        );
-        return;
-    }
-    if let Some(run) = state.run_evidence.as_ref().filter(|run| !run.git_loaded) {
-        kit::section_header(
-            scene,
-            [
-                layout.title[0] - 4.0,
-                layout.title[1],
-                layout.title[2] + 8.0,
-                layout.title[3],
-            ],
-            "Run evidence",
-            Some(run.timeline.len()),
-            Some(&format!(
-                "{} · {} · {} · {} · T timeline",
-                run.disposition,
-                run.source,
-                run.link_kind,
-                plain(&run.path, 96)
-            )),
-            kit::HeaderStyle::Group,
-            colors,
-        );
-        empty(
-            scene,
-            layout,
-            if run.details_loading {
-                "Loading run details"
-            } else {
-                "Run details loaded"
-            },
-            if run.details_loading {
-                "Run history and timeline are loading."
-            } else {
-                run.git_error.as_deref().unwrap_or_else(|| {
-                    run.timeline_error.as_deref().unwrap_or(
-                        "Git evidence loads on request. Press R to refresh; this run may have no Git baseline.",
-                    )
-                })
-            },
-            colors,
-        );
-        return;
-    }
     kit::section_header(
         scene,
         [

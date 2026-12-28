@@ -633,6 +633,7 @@ impl Runtime {
                     "a headless session cannot be detached as a terminal",
                 ));
             }
+            self.discard_screen_reply(&sid, None);
             let closed = self.close_acp(p, Some(&sid))?;
             if let Some(id) = closed["run_id"].as_str() {
                 self.finish_run_git(id);
@@ -650,6 +651,7 @@ impl Runtime {
                 ),
             ));
         }
+        self.discard_screen_reply(&sid, None);
         let (ag, report) =
             self.finish_agent(&name, &sid, if detach { "detached" } else { "closed" })?;
         if !detach {

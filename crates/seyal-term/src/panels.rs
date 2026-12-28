@@ -34,7 +34,7 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
-pub(super) use activity::{parse_runs, recompute_run_depths};
+pub(super) use activity::{order_run_tree, parse_runs};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
 pub(in crate::app) use activity::*;
@@ -617,10 +617,38 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 // ---------------------------------------------------------------- changes
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RunView {
+    #[default]
+    Now,
+    Timeline,
+    Changes,
+    Tasks,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct RunTask {
+    pub id: String,
+    pub status: String,
+    pub delivery: String,
+    pub source: String,
+    pub child_run_id: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct RunApproval {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RunEvidence {
     pub details_loading: bool,
     pub run_id: String,
+    pub agent: String,
+    pub pane: Option<String>,
     pub worktree: usize,
     pub worktrees: usize,
     pub path: String,
@@ -634,8 +662,9 @@ pub(super) struct RunEvidence {
     pub timeline: Vec<String>,
     pub timeline_next: u64,
     pub timeline_more: bool,
-    pub timeline_view: bool,
+    pub view: RunView,
     pub timeline_gap: bool,
+    pub timeline_text_available: bool,
     pub timeline_error: Option<String>,
     pub earlier_changes: Option<String>,
     pub exclusive_writer_verified: bool,
@@ -646,11 +675,35 @@ pub(super) struct RunEvidence {
     pub pinned: bool,
     pub parent_run_id: Option<String>,
     pub root_run_id: String,
-    pub tasks: Vec<String>,
+    pub tasks: Vec<RunTask>,
+    pub approvals: Vec<RunApproval>,
+    pub approvals_error: Option<String>,
+    pub subagents: Vec<String>,
+    pub reported_activity: Option<String>,
+    pub reported_plan: Option<String>,
+    pub usage: Option<String>,
+    pub adapter_health: Option<String>,
+    pub turns: u64,
+    pub tools: u64,
+    pub last_activity_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
     pub attention: Option<String>,
     pub wait: String,
     pub git_error: Option<String>,
     pub git_loaded: bool,
+}
+
+impl RunEvidence {
+    pub fn now_rows(&self) -> usize {
+        5 + self.subagents.len().max(1)
+            + usize::from(self.reported_activity.is_some())
+            + usize::from(!self.wait.is_empty())
+            + usize::from(self.attention.is_some())
+            + usize::from(self.adapter_health.is_some())
+            + usize::from(self.reported_plan.is_some())
+            + usize::from(self.usage.is_some())
+            + self.approvals.len()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1365,21 +1418,27 @@ impl PanelsState {
     pub(crate) fn selected_file(&self) -> Option<&ChangedFile> {
         match self.agent_changes {
             Some(_) => None,
+            None if self
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view != RunView::Changes) =>
+            {
+                None
+            }
             None => self.changes.files.get(self.selected),
         }
     }
 
     /// How many lines the Changes list has.
     pub(crate) fn changes_rows(&self) -> usize {
-        if self
-            .run_evidence
-            .as_ref()
-            .is_some_and(|run| run.timeline_view)
-        {
-            return self
-                .run_evidence
-                .as_ref()
-                .map_or(0, |run| run.timeline.len());
+        if let Some(run) = &self.run_evidence {
+            return match run.view {
+                RunView::Now => run.now_rows(),
+                RunView::Timeline => run.timeline.len(),
+                RunView::Changes if run.git_loaded => self.changes.files.len(),
+                RunView::Changes => 0,
+                RunView::Tasks => run.tasks.len() + run.approvals.len(),
+            };
         }
         self.agent_changes
             .as_ref()
@@ -1391,7 +1450,7 @@ impl PanelsState {
         match self.mode {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
-            RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
+            RightMode::Activity => self.act_rows().len(),
         }
     }
 

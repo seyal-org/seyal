@@ -162,6 +162,8 @@ pub struct Runtime {
     pub(crate) acp: Mutex<crate::agents::acp::managed::Registry>,
     /// Volatile, one-use provider hook joins for managed task replies.
     pub(crate) hook_joins: Mutex<crate::agents::hook_join::HookJoin>,
+    /// Volatile, one-use cooperative screen reply challenges; never persisted or projected.
+    pub(crate) screen_replies: Mutex<crate::agents::screen_reply::Registry>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
     pub(crate) sx: crate::runtime::scripting::State,
@@ -585,6 +587,7 @@ impl Runtime {
                 s.store.frozen.get_or_insert_with(|| POISONED.into());
             }),
             agents: Mutex::new(HashMap::new()),
+            screen_replies: Mutex::new(Default::default()),
             runs: Mutex::default(),
             acp: Mutex::new(Default::default()),
             hook_joins: Mutex::new(Default::default()),

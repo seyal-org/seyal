@@ -59,30 +59,100 @@ pub(in crate::app) fn accessible_panels(
     ids.clear_activity();
     let mut out = Vec::new();
     if right {
-        if let Some(run) = state.run_evidence.as_ref().filter(|run| run.timeline_view) {
+        if let Some(run) = &state.run_evidence {
+            let (label, rows) = match run.view {
+                RunView::Now => (
+                    format!(
+                        "Current run {}. {} {}. Root {}. {} turns and {} tools. Press T for timeline, C for changes, K for tasks.",
+                        run.run_id,
+                        run.run_state,
+                        run.disposition,
+                        run.root_run_id,
+                        run.turns,
+                        run.tools
+                    ),
+                    vec![(
+                        A11Y_RIGHT + 1,
+                        format!("{} {}", run.run_state, run.source),
+                        true,
+                    )],
+                ),
+                RunView::Timeline => (
+                    format!(
+                        "Run timeline for {}. Press T to return to changes{}",
+                        run.run_id,
+                        if run.timeline_more {
+                            ". Page Down loads older events"
+                        } else {
+                            ""
+                        }
+                    ),
+                    run.timeline
+                        .iter()
+                        .enumerate()
+                        .map(|(i, event)| {
+                            (
+                                A11Y_RIGHT + 1 + i as u64,
+                                event.clone(),
+                                i == state.selected,
+                            )
+                        })
+                        .collect(),
+                ),
+                RunView::Tasks => (
+                    format!(
+                        "Tasks and pending approvals for run {}. Enter opens the exact task record or reviews the exact pending request.",
+                        run.run_id
+                    ),
+                    run.tasks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, task)| {
+                            (
+                                A11Y_RIGHT + 1 + i as u64,
+                                format!(
+                                    "Task {} · {} · {} · {}",
+                                    task.id, task.status, task.delivery, task.source
+                                ),
+                                i == state.selected,
+                            )
+                        })
+                        .chain(run.approvals.iter().enumerate().map(|(i, approval)| {
+                            (
+                                A11Y_RIGHT + 1 + run.tasks.len() as u64 + i as u64,
+                                format!(
+                                    "Pending approval {} · {} · {} · Enter reviews this request",
+                                    approval.id, approval.title, approval.kind
+                                ),
+                                run.tasks.len() + i == state.selected,
+                            )
+                        }))
+                        .collect(),
+                ),
+                RunView::Changes if !run.git_loaded => (
+                    format!(
+                        "Git changes for run {}. {}",
+                        run.run_id,
+                        if run.worktrees == 0 {
+                            "No linked Git worktree."
+                        } else {
+                            "Press R to refresh the recorded Git evidence."
+                        }
+                    ),
+                    vec![(
+                        A11Y_RIGHT + 1,
+                        run.git_error
+                            .clone()
+                            .unwrap_or_else(|| "Run Git evidence not loaded".into()),
+                        true,
+                    )],
+                ),
+                RunView::Changes => return out,
+            };
             out.push(AccessiblePanel {
                 id: A11Y_RIGHT,
-                label: format!(
-                    "Run timeline for {}. Press T to return to changes{}",
-                    run.run_id,
-                    if run.timeline_more {
-                        ". Page Down loads older events"
-                    } else {
-                        ""
-                    }
-                ),
-                rows: run
-                    .timeline
-                    .iter()
-                    .enumerate()
-                    .map(|(i, event)| {
-                        (
-                            A11Y_RIGHT + 1 + i as u64,
-                            event.clone(),
-                            i == state.selected,
-                        )
-                    })
-                    .collect(),
+                label,
+                rows,
             });
             return out;
         }

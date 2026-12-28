@@ -341,6 +341,9 @@ pub struct KindManifest {
     /// How the older `integration.hook_install` installs this kind's hooks; `None` means it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_hooks: Option<LegacyHooks>,
+    /// Explicit opt-in to the private cooperative screen-reply frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_reply: Option<ScreenReplyProfile>,
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
@@ -356,6 +359,12 @@ pub struct KindManifest {
     /// `None` for an entry written as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::profile::ProfileMeta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenReplyProfile {
+    pub protocol: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -579,6 +588,13 @@ impl Manifest {
                 .and_then(|t| validate_transcript(k, t))
             {
                 return Err(e);
+            }
+            if let Some(profile) = &m.screen_reply
+                && (profile.protocol != "seyal-frame-v1" || m.command.is_empty())
+            {
+                return Err(format!(
+                    "{k}: screen_reply needs a declared seyal-frame-v1 protocol and launch command"
+                ));
             }
             if let Some(i) = &m.instructions {
                 let plain_part = |x: &String| {
@@ -903,6 +919,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+        || a.screen_reply != b.screen_reply
         || a.instructions != b.instructions
 }
 
@@ -1007,7 +1024,7 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 7] = [
+const CAPABILITY_FIELDS: [&str; 8] = [
     "resume",
     "mcp_list",
     "mcp_add",
@@ -1015,6 +1032,7 @@ const CAPABILITY_FIELDS: [&str; 7] = [
     "hooks",
     "legacy_hooks",
     "transcript",
+    "screen_reply",
 ];
 
 impl Store {
@@ -1051,7 +1069,9 @@ impl Store {
                     "mcp_remove" => n.mcp_remove,
                     "hooks" => n.hooks,
                     "legacy_hooks" => n.legacy_hooks,
-                    _ => n.transcript,
+                    "transcript" => n.transcript,
+                    "screen_reply" => n.screen_reply,
+                    _ => false,
                 }),
             )
         };
@@ -1074,6 +1094,7 @@ impl Store {
                 hooks,
                 legacy_hooks,
                 transcript,
+                screen_reply,
             ] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
@@ -1098,6 +1119,9 @@ impl Store {
             }
             if !named(transcript) {
                 kind.transcript = active.transcript.clone();
+            }
+            if !named(screen_reply) {
+                kind.screen_reply = active.screen_reply.clone();
             }
             if name == GENERIC {
                 kind.rules = merge_rules(&active.rules, &kind.rules, &kind.drop_rules);

@@ -121,6 +121,12 @@ In a separate run on that revision, the Claude lead delegated an edit to the Cod
 
 A second, alternating series at `cb8f4dee` completed five Codex-led read journeys and five Claude-led edit journeys in eleven attempts. Nine of the ten scheduled attempts passed. In trial five, the worker supplied the correct count with an additional explanation. The host saw the expected edit and both settled replies, rejected the non-exact text and stopped before the follow-up. A fresh isolated attempt of that scenario passed with the same checks. This was a new fixture run. Seyal never resubmitted the failed task. The series demonstrates repeatability with a recorded failure, without a claim of ten consecutive passes.
 
+## Guarded PTY controls on 2026-12-28
+
+At `ca452583`, the permission fixture asked Codex CLI 0.180.0 and Claude Code 2.1.352 for a single file creation in separate, disposable checkouts. For each, Core observed a live request, rejected a stale fingerprint, refused another ordinary prompt, accepted one denial and refused a repeated answer. Both turns settled idle. The target file was absent afterward. These were live control probes. Their one-turn recordings validate structurally but lack the normal recorded submit receipt and cannot serve as two-turn replay fixtures.
+
+In a separate, mixed-provider run, interruption of a working Codex task was confirmed. Its Claude sibling reported a weekly usage limit and remained blocked. Further Claude probes stopped there. In an initial Codex pair, the sibling had visible text without a correlated reply. In a Codex pair with hooks, the other worker returned its exact result, but the interrupted worker had no proven terminal transition within the confirmation window. Core reported the cancellation as unconfirmed. A screen saying “interrupted” alone cannot release a writer or prove cancellation. These attempts do not qualify a paired, confirmed PTY interruption across all profiles.
+
 ## Opt-in ACP checks
 
 Use a local profile with a declared ACP command and an already signed-in, compatible adapter. Keep credentials out of the manifest. Each command uses real provider quota and a private service with a fresh synthetic repository. Review the command, its file permissions and its approval policy first. The recorder never grants a provider permission request.
@@ -137,7 +143,7 @@ Use `--seyal-bin DIR` to select a matched pair of binaries. The report identifie
 - `decline` needs a profile that requests permission for a file write. It checks that an invalid choice and forced prompt fail, rejects once, and checks for a replay or unexpected file.
 - `resume` needs an adapter with qualified session loading. It checks a synthetic marker after a daemon restart, refuses overlapping claims and checks turn counts for replay. It also checks that timeline metadata omits the marker.
 
-The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea`. This evidence covers those configurations only. No subscription or installation is part of these checks.
+The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea` and the pinned binaries from `af0c665a`. This evidence covers those configurations only. No subscription or installation is part of these checks.
 
 ## Limits
 

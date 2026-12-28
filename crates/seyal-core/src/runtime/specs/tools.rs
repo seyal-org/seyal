@@ -40,6 +40,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{agent, state, run_id?, message?, seq?, reply?, submission?:{session, generation}, provider_session?, agent_token?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
     ActionSpec {
+        name: "agent.screen_reply_challenge",
+        description: "Opt-in cooperative wrapper challenge for a live managed submission; the one-use nonce is returned only to the directly launched profile-qualified process and the resulting frame is untrusted evidence",
+        scope: "control",
+        params: "{agent, run_id, task}",
+    },
+    ActionSpec {
         name: "agent.close",
         description: "End an agent and its pane's process. Children are detached, open delegations reported as orphaned. A working or blocked agent needs confirm:true; detach:true ends only the record and leaves the process running as a plain pane",
         scope: "control",
