@@ -22,6 +22,18 @@ fn admitted_scope_matches(ext: &TaskExt) -> bool {
         }
 }
 
+fn verified_session_cwd(rt: &Runtime, session: &str) -> Option<String> {
+    let live = rt.get(session).ok()?;
+    crate::runtime::state::verified_cwd(&live)
+}
+
+fn exact_acp_child(rt: &Runtime, child: &str, session: &str, ext: &TaskExt) -> bool {
+    let Some(run_id) = ext.run_id.as_deref() else {
+        return false;
+    };
+    rt.run_identity_has_driver(run_id, child, session, "acp")
+}
+
 impl Runtime {
     /// Close only when the exact admitted checkout and observed cwd stay clean and unchanged.
     pub(super) fn close_when_clean(
@@ -52,12 +64,19 @@ impl Runtime {
         if !scope_matches() {
             return keep("the task's admitted working directory changed identity; kept".into());
         }
-        let now_dir = self
-            .get(session)
-            .ok()
-            .and_then(|x| x.snapshot().screen.cwd.clone());
+        let acp_child = exact_acp_child(self, child, session, ext);
+        let now_dir = if acp_child {
+            None
+        } else {
+            let Some(dir) = verified_session_cwd(self, session) else {
+                return keep(
+                    "the live PTY working directory is unavailable, so uncommitted work cannot be ruled out".into(),
+                );
+            };
+            Some(dir)
+        };
         let mut dirs: Vec<(String, (u64, u64))> = Vec::new();
-        if let Some(dir) = now_dir {
+        if let Some(dir) = now_dir.clone() {
             let Some(identity) = physical_identity(&dir) else {
                 return keep(format!("{dir} changed identity; kept"));
             };
@@ -93,6 +112,11 @@ impl Runtime {
             if !scope_matches() || physical_identity(dir) != Some(*identity) {
                 return keep(format!("{dir} changed identity during the Git check; kept"));
             }
+            if now_dir.is_some() && verified_session_cwd(self, session) != now_dir {
+                return keep(
+                    "the verified PTY working directory changed during the Git check; kept".into(),
+                );
+            }
         }
         if busy_now() {
             return keep("another task is still using this agent".into());
@@ -101,6 +125,7 @@ impl Runtime {
             || dirs
                 .iter()
                 .any(|(dir, identity)| physical_identity(dir) != Some(*identity))
+            || (now_dir.is_some() && verified_session_cwd(self, session) != now_dir)
         {
             return keep("the task's working directory changed identity; kept".into());
         }
