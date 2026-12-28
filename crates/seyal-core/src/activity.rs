@@ -298,7 +298,9 @@ impl<'a> Tree<'a> {
         let (mut seen, mut stack, mut out) = (HashSet::from([root]), vec![root], Vec::new());
         while let Some(pid) = stack.pop() {
             for row in self.kids.get(&pid).into_iter().flatten() {
-                if !seen.insert(row.pid) { continue; }
+                if !seen.insert(row.pid) {
+                    continue;
+                }
                 stack.push(row.pid);
                 if !row.stat.starts_with('Z') && out.len() < limit {
                     out.push((*row).clone());

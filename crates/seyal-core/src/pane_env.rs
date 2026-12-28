@@ -566,8 +566,12 @@ impl Runtime {
             ));
             // Metadata receipts require a declared event and an existing pane occupant. They
             // are inert evidence and are retained even when the event has no state mapping.
-            if profile.events.iter().any(|declared| declared.event == h.event) {
-                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &fields);
+            if profile
+                .events
+                .iter()
+                .any(|declared| declared.event == h.event)
+            {
+                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &h.fields);
             }
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));

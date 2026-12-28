@@ -256,12 +256,18 @@ impl Runtime {
         }
     }
 
-    fn scan_projection(&self, row: &Record, final_scan: bool, allow_new_links: bool) -> io::Result<Projection> {
+    fn scan_projection(
+        &self,
+        row: &Record,
+        final_scan: bool,
+        allow_new_links: bool,
+    ) -> io::Result<Projection> {
         let mut links = row.worktrees.clone();
         let mut events = Vec::new();
         let mut discovered = Vec::new();
         if row.is_live() {
             self.observe_agent_dir(&row.agent, &row.session);
+            self.observe_agent_descendants(&row.agent, &row.session);
             let places = self.agent_places(&row.agent, &row.session);
             for place in places["repos"]
                 .as_array()
@@ -270,7 +276,9 @@ impl Runtime {
                 .filter_map(Value::as_str)
                 .take(MAX_LINKS)
             {
-                if !allow_new_links { continue; }
+                if !allow_new_links {
+                    continue;
+                }
                 let path = Path::new(place);
                 let prior = links.iter().position(|l| l.path == path);
                 if prior.is_some_and(|i| links[i].anchor.is_some())
@@ -359,7 +367,12 @@ impl Runtime {
         })
     }
 
-    fn refresh_evidence(&self, id: &str, final_scan: bool, allow_new_links: bool) -> Result<(), ErrorBody> {
+    fn refresh_evidence(
+        &self,
+        id: &str,
+        final_scan: bool,
+        allow_new_links: bool,
+    ) -> Result<(), ErrorBody> {
         if allow_new_links {
             self.require_run_owner()?;
         }
@@ -561,7 +574,11 @@ mod tests {
             vcs::git(repo, &["commit", "--allow-empty", "-m", "base"], None).unwrap();
         }
         let rt = Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
-        rt.call("settings.set", json!({"key":"runs.git_evidence","value":true})).unwrap();
+        rt.call(
+            "settings.set",
+            json!({"key":"runs.git_evidence","value":true}),
+        )
+        .unwrap();
         let run = rt.call("agent.start", json!({"kind":"generic","argv":["/bin/sh","-c",format!("cd '{}' && sleep 30", second.display())],"name":"paths","cwd":first}))
             .unwrap()["run_id"].as_str().unwrap().to_owned();
         rt.refresh_evidence(&run, false, true).unwrap();
@@ -569,7 +586,13 @@ mod tests {
 
         // A path receipt is inert and cannot make a baseline from an untrusted absolute hint.
         let receipt = rt.run_record(&run).unwrap();
-        super::super::paths::append_hook(&rt, &run, &receipt.session, "metadata", &json!({"cwd":second}));
+        super::super::paths::append_hook(
+            &rt,
+            &run,
+            &receipt.session,
+            "metadata",
+            &json!({"cwd":second}),
+        );
         let after_receipt = rt.run_record(&run).unwrap();
         assert_eq!(after_receipt.worktrees.len(), before);
         assert!(after_receipt.events.iter().any(|event| {
@@ -580,13 +603,25 @@ mod tests {
 
         // A live descendant in a second repository is observed through its actual OS cwd, but
         // the background scanner cannot attach a new repository using its ambient authority.
-        rt.observe_agent_dir("paths", &receipt.session);
-        assert!(rt.agent_places("paths", &receipt.session)["repos"].as_array().unwrap()
-            .iter().any(|p| p == second.to_str().unwrap()));
+        rt.observe_agent_descendants("paths", &receipt.session);
+        assert!(
+            rt.agent_places("paths", &receipt.session)["repos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == second.to_str().unwrap())
+        );
         rt.refresh_evidence(&run, false, false).unwrap();
         assert_eq!(rt.run_record(&run).unwrap().worktrees.len(), before);
         rt.refresh_evidence(&run, false, true).unwrap();
-        assert!(rt.run_record(&run).unwrap().worktrees.iter().any(|l| l.path == second));
-        rt.call("agent.close", json!({"agent":"paths","confirm":true})).unwrap();
+        assert!(
+            rt.run_record(&run)
+                .unwrap()
+                .worktrees
+                .iter()
+                .any(|l| l.path == second)
+        );
+        rt.call("agent.close", json!({"agent":"paths","confirm":true}))
+            .unwrap();
     }
 }
