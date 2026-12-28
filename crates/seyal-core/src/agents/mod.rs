@@ -357,6 +357,9 @@ impl Runtime {
                 format!("agent {name} changed sessions"),
             ));
         }
+        if self.is_acp(name) {
+            return Ok(());
+        }
         self.check_spawn_session(sid)
     }
 

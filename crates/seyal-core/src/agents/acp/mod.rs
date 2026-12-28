@@ -4,6 +4,8 @@
 //! Wire contract: official ACP schema v1.39.1, pinned at
 //! `agentclientprotocol/agent-client-protocol@ab8f3f9691c6f31a79acd98ac5163244b5553f7b`.
 
+pub(crate) mod managed;
+
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 pub(crate) const SCHEMA_VERSION: &str = "1.39.1";
 const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 const MESSAGE_QUEUE: usize = 64;
+const CONTROL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// ACP command from a validated profile. Arguments are literal argv entries, never shell text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +126,10 @@ pub(crate) struct PermissionOption {
 pub(crate) struct Binding {
     pub run_id: String,
     pub connection_id: String,
+    /// Opaque Core correlation session (`acp-<hex>`).
     pub session: String,
+    /// Agent-provided ACP session id, never exposed as the Core session identity.
+    pub provider_session: String,
     pub generation: u64,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -185,6 +191,7 @@ pub(crate) enum Error {
     Protocol(String),
     Unsupported(String),
     Permission(PermissionError),
+    TimedOut,
     Exited,
 }
 impl std::fmt::Display for Error {
@@ -245,10 +252,14 @@ impl Driver {
             .take()
             .ok_or_else(|| Error::Io("ACP stdout unavailable".into()))?;
         let (tx, rx) = mpsc::sync_channel(MESSAGE_QUEUE);
-        thread::Builder::new()
+        if let Err(error) = thread::Builder::new()
             .name("seyal-acp-reader".into())
             .spawn(move || read_messages(stdout, tx))
-            .map_err(|e| Error::Io(e.to_string()))?;
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(error.to_string()));
+        }
         Ok(Self {
             transport: Arc::new(Transport {
                 writer: Arc::new(Mutex::new(stdin)),
@@ -305,7 +316,7 @@ impl Driver {
         let response = self.call("initialize", json!({
             "protocolVersion": 1,
             "clientInfo": {"name":"Seyal","version":env!("CARGO_PKG_VERSION")},
-            "clientCapabilities": {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}
+            "clientCapabilities": {}
         }))?;
         if response["protocolVersion"].as_u64() != Some(1) {
             return Err(Error::Protocol("agent did not negotiate ACP v1".into()));
@@ -352,7 +363,7 @@ impl Driver {
             .operation
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let session = binding.session.as_str();
+        let session = binding.provider_session.as_str();
         if session.is_empty() || session.len() > 1024 || text.len() > 256 * 1024 {
             return Err(Error::Protocol("invalid session or prompt size".into()));
         }
@@ -443,7 +454,17 @@ impl Driver {
             .get("id")
             .cloned()
             .ok_or_else(|| Error::Protocol("permission request omitted id".into()))?;
-        if sid != binding.session {
+        let valid_id = match &req_id {
+            Value::String(id) => {
+                !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+            }
+            Value::Number(number) => number.is_i64() || number.is_u64(),
+            _ => false,
+        };
+        if !valid_id {
+            return Err(Error::Protocol("permission request has invalid id".into()));
+        }
+        if sid != binding.provider_session {
             return Err(Error::Protocol(
                 "permission request has foreign sessionId".into(),
             ));
@@ -563,7 +584,7 @@ impl Driver {
             .unwrap_or_else(|p| p.into_inner());
         let id = self.request(method, params)?;
         loop {
-            let message = self.receive()?;
+            let message = self.receive_timeout(CONTROL_TIMEOUT)?;
             if message.get("id") == Some(&json!(id))
                 && (message.get("result").is_some() || message.get("error").is_some())
             {
@@ -596,6 +617,20 @@ impl Driver {
             Ok(Incoming::Message(v)) => Ok(v),
             Ok(Incoming::Failed(e)) => Err(Error::Protocol(e)),
             Ok(Incoming::Eof) | Err(_) => Err(Error::Exited),
+        }
+    }
+    fn receive_timeout(&self, timeout: std::time::Duration) -> Result<Value, Error> {
+        match self
+            .transport
+            .rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .recv_timeout(timeout)
+        {
+            Ok(Incoming::Message(v)) => Ok(v),
+            Ok(Incoming::Failed(e)) => Err(Error::Protocol(e)),
+            Ok(Incoming::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Exited),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::TimedOut),
         }
     }
     fn write(&self, v: &Value) -> Result<(), Error> {
@@ -756,6 +791,7 @@ mod tests {
             run_id: "run-a".into(),
             connection_id: "conn-a".into(),
             session: "session-a".into(),
+            provider_session: "provider-a".into(),
             generation: 3,
         };
         let request = PermissionRequest {
@@ -798,6 +834,13 @@ mod tests {
     }
     const INIT: &str = "read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}'; read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fixture-session\"}}';";
     #[test]
+    fn initialization_advertises_no_client_capabilities() {
+        let d = fixture(&format!(
+            "read line; case $line in *'\"clientCapabilities\":{{}}'*) ;; *) exit 7 ;; esac; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}}}}}}'"
+        ));
+        assert!(!d.initialize().unwrap().close);
+    }
+    #[test]
     fn handshake_session_prompt_events_and_exact_permission_option() {
         let d = fixture(&format!(
             "{INIT} read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"fixture-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"ok\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/request_permission\",\"params\":{{\"sessionId\":\"fixture-session\",\"toolCall\":{{}},\"options\":[{{\"optionId\":\"allow-once\",\"name\":\"Allow once\",\"kind\":\"allow_once\"}},{{\"optionId\":\"deny\",\"name\":\"Deny\",\"kind\":\"reject_once\"}}]}}}}'; read decision; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"end_turn\"}}}}'"
@@ -822,6 +865,7 @@ mod tests {
             run_id: "run-1".into(),
             connection_id: "connection-1".into(),
             session: sid.clone(),
+            provider_session: sid.clone(),
             generation: 4,
         };
         let mut seen = 0;
@@ -856,6 +900,7 @@ mod tests {
             run_id: "run-1".into(),
             connection_id: "connection-1".into(),
             session: sid,
+            provider_session: "fixture-session".into(),
             generation: 1,
         };
         assert!(matches!(
@@ -875,6 +920,7 @@ mod tests {
             run_id: "run-1".into(),
             connection_id: "connection-1".into(),
             session: sid.clone(),
+            provider_session: sid.clone(),
             generation: 1,
         };
         let worker = d.clone();

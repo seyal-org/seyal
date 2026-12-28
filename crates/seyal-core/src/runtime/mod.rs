@@ -158,6 +158,8 @@ pub struct Runtime {
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
     /// Core run history outlives its agent. No pack owns the process lifecycle or this archive.
     pub(crate) runs: Mutex<crate::agents::runs::Book>,
+    /// Core-owned ACP child processes, separate from the packed agent-domain state.
+    pub(crate) acp: Mutex<crate::agents::acp::managed::Registry>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
     pub(crate) sx: crate::runtime::scripting::State,
@@ -577,6 +579,7 @@ impl Runtime {
             }),
             agents: Mutex::new(HashMap::new()),
             runs: Mutex::default(),
+            acp: Mutex::new(Default::default()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
