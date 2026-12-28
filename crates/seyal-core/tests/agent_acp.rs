@@ -10,53 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ADAPTER: &str = r#"#!/bin/sh
-set -eu
-fail_close=0
-emit() { printf '%s\n' "$1"; }
-reply() { emit "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"; }
-update() { emit "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"test-session\",\"update\":$1}}"; }
-while IFS= read -r line; do
-    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-    case "$line" in
-      *'"method":"initialize"'*)
-        case "$line" in *'"clientCapabilities":{}'*) : ;; *) exit 8 ;; esac
-        reply '{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{},"close":{}}}}' ;;
-      *'"method":"session/new"'*) echo new >> requests; reply '{"sessionId":"test-session"}' ;;
-      *'"method":"session/resume"'*) echo resume >> requests; reply '{}' ;;
-      *'"method":"session/close"'*) echo close >> requests; if [ "$fail_close" = 1 ]; then exit 13; fi; reply '{}' ;;
-      *'"method":"session/prompt"'*)
-        echo prompt >> requests
-        case "$line" in
-          *cancel-write-failure*)
-            echo 'api_key: diagnostic-secret' >&2
-            exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
-          *close-failure*) fail_close=1 ;;
-          *permission-fixture*)
-            emit '{"jsonrpc":"2.0","id":"tool-a","method":"session/request_permission","params":{"sessionId":"test-session","toolCall":{"toolCallId":"fixture-operation","title":"Inspect synthetic file","kind":"read"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
-            IFS= read -r answer
-            case "$answer" in
-                *'"method":"session/cancel"'*) IFS= read -r decision; echo cancelled >> requests; reply '{"stopReason":"cancelled"}'; continue ;;
-                *'"optionId":"no"'*) echo rejected >> requests ;;
-                *) exit 9 ;;
-            esac ;;
-          *slow-fixture*)
-            IFS= read -r cancel
-            case "$cancel" in *'"method":"session/cancel"'*) reply '{"stopReason":"cancelled"}'; continue ;; *) exit 10 ;; esac ;;
-          *foreign-fixture*)
-            emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"different-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"wrong reply"}}}}'
-            continue ;;
-        esac
-        update '{"sessionUpdate":"plan","entries":[{"content":"inspect","priority":"medium","status":"completed"}]}'
-        update '{"sessionUpdate":"tool_call","toolCallId":"fixture-operation","title":"Inspect","kind":"read","status":"completed","locations":[{"path":"/synthetic/fixture"}]}'
-        update '{"sessionUpdate":"usage_update","used":12,"size":6400}'
-        update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"verified "}}'
-        update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture"}}'
-        reply '{"stopReason":"end_turn"}' ;;
-      *) exit 11 ;;
-    esac
-done
-"#;
+const ADAPTER: &str = include_str!("fixtures/acp-adapter.sh");
 
 fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Value {
     rt.call(m, p)
@@ -66,8 +20,17 @@ fn service(dir: &Path) -> Arc<Runtime> {
     Runtime::try_with_state(Some(dir.join("state/layout.json"))).unwrap()
 }
 fn fixture_profile(dir: &Path, command: &str) -> String {
+    fixture_profile_traced(dir, command, None)
+}
+fn fixture_profile_traced(dir: &Path, command: &str, trace: Option<&Path>) -> String {
     let adapter = dir.join("adapter.sh");
     let takeover = dir.join("takeover.sh");
+    let mut argv = vec![command.to_owned(), adapter.to_string_lossy().into_owned()];
+    if let Some(trace) = trace {
+        argv.push("--trace".into());
+        argv.push(trace.to_string_lossy().into_owned());
+    }
+    let command = serde_json::to_string(&argv).unwrap();
     format!(
         r#"id="fixture"
 version="1"
@@ -75,10 +38,9 @@ engine=1
 [launch]
 command=["/bin/cat"]
 [drivers.acp]
-command=["{command}","{}"]
+command={command}
 takeover=["/bin/sh","{}","{{session}}"]
 "#,
-        adapter.display(),
         takeover.display()
     )
 }
@@ -212,6 +174,49 @@ fn a_profile_drives_two_structured_turns_with_the_same_run_evidence_and_no_pty()
     );
     close(&rt);
     assert_eq!(count(&dir, "close"), 1);
+}
+
+#[test]
+fn fixture_wire_trace_is_opt_in_and_keeps_protocol_output_separate() {
+    let (rt, dir) = fixture();
+    let trace = dir.join("wire.ndjson");
+    call(
+        &rt,
+        "agent.manifest_load",
+        json!({"json":fixture_profile_traced(&dir, "/bin/sh", Some(&trace))}),
+    );
+    start(&rt, &dir);
+    let receipt = submit(&rt, "trace-fixture");
+    assert_eq!(receipt["sent"], true);
+    let view = wait(&rt, "idle");
+    assert_eq!(view["reply"]["text"], "verified fixture");
+    close(&rt);
+
+    let frames = fs::read_to_string(trace).unwrap();
+    assert!(
+        frames
+            .lines()
+            .any(|line| line.starts_with("client {") && line.contains("initialize"))
+    );
+    assert!(
+        frames
+            .lines()
+            .any(|line| line.starts_with("agent {") && line.contains("session/update"))
+    );
+    assert!(
+        frames
+            .lines()
+            .any(|line| line.starts_with("client {") && line.contains("session/prompt"))
+    );
+    assert!(
+        frames
+            .lines()
+            .any(|line| line.starts_with("agent {") && line.contains("end_turn"))
+    );
+    assert!(
+        frames.contains("trace-fixture"),
+        "trace captures exact synthetic fixture bytes"
+    );
 }
 
 #[test]
