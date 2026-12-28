@@ -2,6 +2,9 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn open_workspace_row_menu(&mut self) {
+        if self.cx_right_press() {
+            return;
+        }
         let anchor = self.logical_pointer();
         let geometry = self.geometry();
         if self.overlay == Overlay::Workspaces {
@@ -461,7 +464,7 @@ impl App {
                 Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
-                Some(SidebarHit::Host) => self.toggle_connections(),
+                Some(SidebarHit::Host) => self.open_connections_at_focus(),
                 _ => {
                     self.panels.focus = Some(PanelFocus::Sidebar);
                     self.panels.keyboard_focus = false;
@@ -474,12 +477,18 @@ impl App {
         if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
-            match right_hit(&layout, point) {
-                Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
-                Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
+            match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
+                Some(RightHit::Tab(RightMode::Changes)) => {
+                    self.clear_run_detail_for_context_change();
+                    self.set_panel("changes", true, true);
+                }
+                Some(RightHit::Tab(RightMode::Files)) => {
+                    self.clear_run_detail_for_context_change();
+                    self.set_panel("files", true, true);
+                }
                 Some(RightHit::Tab(RightMode::Activity)) => self.set_panel("activity", true, true),
                 Some(RightHit::Activity) => {
                     let items = self.panels.act_items();
@@ -526,25 +535,22 @@ impl App {
 
     /// A click on a list row selects it; a second click on the selected row opens it.
     fn click_row(&mut self, row: usize) {
-        match self.panels.mode {
+        if let Some(run) = &self.panels.run_evidence
+            && (run.view != panels::RunView::Changes || !run.git_loaded)
+        {
+            let index = self.panels.first + row;
+            if index >= self.panels.changes_rows() {
+                return;
+            }
+            if run.view == panels::RunView::Tasks && self.panels.selected == index {
+                self.inspect_selected_run_target();
+            } else {
+                self.panels.selected = index;
+            }
+            return;
+        }
+        match self.panels.content_mode() {
             RightMode::Changes => {
-                if let Some(run) = &self.panels.run_evidence {
-                    if run.view == panels::RunView::Tasks {
-                        let index = self.panels.first + row;
-                        if index >= run.tasks.len() + run.approvals.len() {
-                            return;
-                        }
-                        if self.panels.selected == index {
-                            self.inspect_selected_run_target();
-                        } else {
-                            self.panels.selected = index;
-                        }
-                        return;
-                    }
-                    if run.view != panels::RunView::Changes {
-                        return;
-                    }
-                }
                 let index = self.panels.first + row;
                 if index >= self.panels.changes_rows() {
                     return;
@@ -601,16 +607,24 @@ impl App {
         } else if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
                 let lines = self.panels.selected_file().map_or(0, |f| {
                     super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
                 });
                 self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
-            } else if self.panels.mode == RightMode::Activity {
+            } else if self.panels.run_evidence.is_some()
+                && self.panels.content_mode() == RightMode::Activity
+            {
+                self.panels.first = step(
+                    self.panels.first,
+                    self.panels.changes_rows(),
+                    layout.list_rows(),
+                );
+            } else if self.panels.content_mode() == RightMode::Activity {
                 let items = self.panels.act_items();
                 self.panels.act_first = step(self.panels.act_first, items.len(), 1);
-            } else if self.panels.mode == RightMode::Changes {
+            } else if self.panels.content_mode() == RightMode::Changes {
                 self.panels.first = step(
                     self.panels.first,
                     self.panels.changes_rows(),
@@ -623,9 +637,59 @@ impl App {
         } else {
             return false;
         }
+        self.keep_panel_selection_in_view();
         self.force_dirty = true;
         self.sync();
         true
+    }
+
+    /// After the wheel, the row Enter would act on in the panel with the keyboard is one that
+    /// shows.
+    fn keep_panel_selection_in_view(&mut self) {
+        let geometry = self.geometry();
+        let within = |at: usize, first: usize, shown: usize| {
+            at.clamp(first, first + shown.saturating_sub(1))
+        };
+        match (self.panels.focus, geometry.left_panel, geometry.right_panel) {
+            (Some(PanelFocus::Sidebar), Some(rect), _) => {
+                let shown = self.panels.sidebar_view(rect).visible;
+                let first = self.panels.sidebar_first;
+                self.panels.sidebar_sel = within(self.panels.sidebar_sel, first, shown);
+            }
+            (Some(PanelFocus::Right), _, Some(rect)) => {
+                let layout = panel_layout(rect, &self.panels);
+                match self.panels.mode {
+                    RightMode::Changes => {
+                        let lit =
+                            within(self.panels.selected, self.panels.first, layout.list_rows());
+                        if lit != self.panels.selected {
+                            (self.panels.selected, self.panels.diff_first) = (lit, 0);
+                        }
+                    }
+                    RightMode::Files => {
+                        let files = &mut self.panels.files;
+                        files.selected = within(files.selected, files.first, layout.list_rows());
+                    }
+                    RightMode::Activity => {
+                        let items = self.panels.act_items();
+                        let first = self.panels.act_first;
+                        let height = layout.list[3];
+                        let shows =
+                            |at: usize| act_keep_visible(&items, first, at, height) == first;
+                        let above = items.iter().take(first).filter_map(|item| match item {
+                            ActItem::Row(at) => Some(*at),
+                            _ => None,
+                        });
+                        let mut lit = self.panels.act_sel.max(above.max().map_or(0, |at| at + 1));
+                        while lit > 0 && !shows(lit) {
+                            lit -= 1;
+                        }
+                        self.panels.act_sel = lit;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     // ---------------------------------------------------------- keyboard
@@ -650,7 +714,7 @@ impl App {
             return false;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Activity
+            && self.panels.run_evidence.is_some()
             && let WinitKey::Character(character) = key
             && character.eq_ignore_ascii_case("e")
         {
@@ -658,7 +722,6 @@ impl App {
             return true;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self.panels.run_evidence.is_some()
             && let WinitKey::Character(character) = key
             && character.eq_ignore_ascii_case("t")
@@ -677,10 +740,23 @@ impl App {
             return true;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self.panels.run_evidence.is_some()
             && let WinitKey::Character(character) = key
         {
+            if character.eq_ignore_ascii_case("v") {
+                let view = if self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .is_some_and(|run| run.view == panels::RunView::Reply)
+                {
+                    panels::RunView::Now
+                } else {
+                    panels::RunView::Reply
+                };
+                self.show_run_view(view);
+                return true;
+            }
             let view = match character.to_ascii_lowercase().as_str() {
                 "n" => Some(panels::RunView::Now),
                 "c" => Some(panels::RunView::Changes),
@@ -693,7 +769,6 @@ impl App {
             }
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self
                 .panels
                 .run_evidence
@@ -705,7 +780,6 @@ impl App {
             return true;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self.panels.run_evidence.is_some()
             && let WinitKey::Character(character) = key
             && character.eq_ignore_ascii_case("r")
@@ -714,7 +788,6 @@ impl App {
             return true;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self
                 .panels
                 .run_evidence
@@ -726,7 +799,6 @@ impl App {
             return true;
         }
         if focus == PanelFocus::Right
-            && self.panels.mode == RightMode::Changes
             && self.panels.run_evidence.is_some()
             && self
                 .panels
@@ -743,12 +815,19 @@ impl App {
             self.switch_run_worktree(delta);
             return true;
         }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && self.panels.content_mode() == RightMode::Activity
+            && *key == WinitKey::Named(NamedKey::Enter)
+        {
+            return true;
+        }
         let WinitKey::Named(named) = key else {
             return false;
         };
         let (rows, page) = match focus {
             PanelFocus::Sidebar => (self.panels.navigator_len(), 4),
-            PanelFocus::Right => match self.panels.mode {
+            PanelFocus::Right => match self.panels.content_mode() {
                 RightMode::Changes => (self.panels.changes_rows(), 4),
                 RightMode::Files => (self.panels.files.row_count(), 8),
                 RightMode::Activity => (self.panels.list_len(), 4),
@@ -757,13 +836,11 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
-            NamedKey::Space
-                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
-            {
+            NamedKey::Space if focus == PanelFocus::Right && self.panels.run_evidence.is_some() => {
                 self.toggle_selected_run_pin();
             }
             NamedKey::Delete
-                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
+                if focus == PanelFocus::Right && self.panels.run_evidence.is_some() =>
             {
                 self.preview_selected_run_prune();
             }
@@ -800,7 +877,7 @@ impl App {
                 }
             }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
-                if self.panels.mode == RightMode::Changes {
+                if self.panels.content_mode() == RightMode::Changes {
                     let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
                     let n = self.panels.diff_first as i64 + sign * 10;
                     self.panels.diff_first = n.max(0) as usize;
@@ -844,7 +921,7 @@ impl App {
                         self.activate_sidebar_row(at);
                     }
                 }
-                PanelFocus::Right => match self.panels.mode {
+                PanelFocus::Right => match self.panels.content_mode() {
                     RightMode::Changes => self.open_selected_diff(),
                     RightMode::Files => self.open_selected_entry(),
                     RightMode::Activity => self.open_selected_activity(),
@@ -879,13 +956,16 @@ impl App {
                     .saturating_add(delta)
                     .clamp(0, rows as i64 - 1) as usize
             };
-            match (focus, self.panels.mode) {
+            match (focus, self.panels.content_mode()) {
                 (PanelFocus::Sidebar, _) => {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
                     self.panels.selected = move_to(self.panels.selected);
                     self.panels.diff_first = 0;
+                }
+                (_, RightMode::Activity) if self.panels.run_evidence.is_some() => {
+                    self.panels.selected = move_to(self.panels.selected);
                 }
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)
@@ -904,7 +984,7 @@ impl App {
                 }
             }
         }
-        if focus == PanelFocus::Sidebar
+        if (focus == PanelFocus::Sidebar || self.panels.focus == Some(PanelFocus::Sidebar))
             && let Some(rect) = self.geometry().left_panel
         {
             let visible = self.panels.sidebar_view(rect).visible;

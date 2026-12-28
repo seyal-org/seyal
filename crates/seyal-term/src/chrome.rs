@@ -293,6 +293,10 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
     scene.transform_from(start, center, 0.0, super::icon_metrics::LINE_SCALE);
 }
 
+#[path = "chrome/header_row.rs"]
+mod header_row;
+pub(in crate::app) use header_row::location_rect;
+use header_row::{HeaderRow, header_right, header_row, place_chips};
 #[path = "chrome/toolbar.rs"]
 mod toolbar;
 pub(super) use toolbar::{PaneControl, Tool, Toolbar, tabs_in_titlebar};
@@ -689,7 +693,23 @@ pub(super) fn header(
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
     let pop_out = app.pop_out_state(&view.pane);
-    let mut right = x + w - 8.0;
+    let right = header_right(app, view, bounds, pane.card);
+    let row = header_row(
+        app,
+        view,
+        bounds,
+        right,
+        &HeaderText {
+            title,
+            cwd,
+            process,
+            tile,
+            status,
+            status_words,
+            location,
+            likely_remote,
+        },
+    );
     // The pane controls are tertiary ink on every pane, focused or not.
     let color = super::tokens::text_tertiary(colors.dark);
     let wanted = controls_visible(app, view, pane.card);
@@ -698,11 +718,6 @@ pub(super) fn header(
     let show_controls = reveal > 0.0;
     let controls_start = scene.len();
     for (rect, control) in header_buttons(bounds, pop_out.is_some()) {
-        // Room is reserved only while the controls are (or are about to be) shown: a pane
-        // without them gives the title and path the whole header.
-        if wanted {
-            right = right.min(rect[0] - 4.0);
-        }
         if !show_controls {
             continue;
         }
@@ -733,7 +748,6 @@ pub(super) fn header(
     let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
     let mid = y + first_line * 0.5;
     let tile_x = x + 14.0;
-    let mut title_x = x + 14.0;
     if w >= 60.0 && first_line >= HEADER_TILE + 4.0 {
         // Over the tile the header can be grabbed: the program's logo gives way to four arrows
         // while the pointer is there (or the pane is being dragged), which is how a person learns
@@ -771,56 +785,18 @@ pub(super) fn header(
             );
             scene.fade_from(glyph, grab);
         }
-        title_x = tile_x + HEADER_TILE + super::icon_metrics::TILE_LABEL_GAP;
     }
-    let process = process
-        .filter(|_| appearance.show_process)
-        .filter(|process| !process.eq_ignore_ascii_case(title));
-    let status = status
-        .filter(|_| appearance.show_status)
-        .filter(|status| *status != Status::Idle || process.is_some());
-    let words = status.map(|status| status_words.map_or_else(|| status.label(), str::to_owned));
-    let cwd = cwd.filter(|_| appearance.show_cwd);
-    // Every density is one header row: what it adds after the title is metadata on that row
-    // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
-    // or moves the terminal down.
-    let detail = header_detail(appearance.header, cwd, process, likely_remote);
-    // With more rows (`ui.pane_header_lines`) the detail leaves the title's row: two rows put it
-    // on the second; three put the folder on the second and the program, a "likely remote"
-    // note and the status chip on the third, moving up when a row above has nothing to say.
-    // Controls and the grab handle stay on the first.
-    let lines = appearance.header_lines.clamp(1, 3);
-    let (detail, second, third) = match lines {
-        1 => (detail, None, None),
-        2 => (None, detail, None),
-        _ => (
-            None,
-            cwd.map(str::to_owned),
-            header_detail(HeaderDensity::Compact, None, process, likely_remote),
-        ),
-    };
-    let chip_on_first = lines < 3;
-    // Every width is measured in the face it is drawn in.
-    let title_weight = if focused {
-        super::kit::Weight::Semibold
-    } else {
-        super::kit::Weight::Medium
-    };
-    let alloc = allocate_header(
-        right - title_x,
-        HeaderWant {
-            title: super::kit::text_width_w(title, HEADER_TITLE_SIZE, title_weight),
-            location: location.map_or(0.0, super::connections::location_width)
-                + environment.map_or(0.0, |tag| tag.width() + 8.0),
-            path: detail
-                .as_deref()
-                .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
-            chip: words
-                .as_deref()
-                .filter(|_| chip_on_first)
-                .map(status_pill_width_for),
-        },
-    );
+    let HeaderRow {
+        title_x,
+        detail,
+        second,
+        third,
+        status,
+        words,
+        chip_on_first,
+        lines,
+        alloc,
+    } = row;
     scene.text(UiText {
         rect: [title_x, y, alloc.title, first_line],
         text: title.to_owned(),
@@ -837,26 +813,14 @@ pub(super) fn header(
     });
     let mut cursor = title_x + alloc.title + HEADER_GAP;
     // The environment label first, then the host's name and state, right after the title.
-    let mut place_room = alloc.location;
-    if let Some(tag) = environment.filter(|_| place_room > 0.0) {
-        let used =
-            super::environment_tag::draw(scene, [cursor, y, place_room, first_line], tag, colors);
-        if used > 0.0 {
-            cursor += used + 8.0;
-            place_room = (place_room - used - 8.0).max(0.0);
-        }
-    }
-    if let Some(place) = location.filter(|_| place_room > 0.0) {
-        let used = super::connections::draw_location(
-            scene,
-            [cursor, y, place_room, first_line],
-            place,
-            colors,
-        );
-        if used > 0.0 {
-            cursor += used + 8.0;
-        }
-    }
+    (_, cursor) = place_chips(
+        scene,
+        [cursor, y, alloc.location, first_line],
+        environment,
+        location,
+        app.chip_kind(&view.pane).is_some(),
+        colors,
+    );
     // The muted folder and program (the start elided so the end stays visible), then the chip.
     if let Some(text) = detail.filter(|_| alloc.path > 0.0) {
         scene.text(UiText {

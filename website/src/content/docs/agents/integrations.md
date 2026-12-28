@@ -121,7 +121,7 @@ Session start and end events do not make a prompt ready. The profile can report 
 
 ## Use an ACP adapter from a profile
 
-An ACP command is opt-in in your local agent profile. Copy the complete built-in profile to `<config>/agents/codex.toml` or `<config>/agents/claude.toml`, then add one of these blocks. The block alone is not a full profile; a profile file replaces that kind's complete profile.
+**Unreleased.** Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
 
 For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
 
@@ -137,4 +137,20 @@ For Claude, the [Claude Agent ACP adapter](https://github.com/agentclientprotoco
 command = ["claude-agent-acp"]
 ```
 
-Select `driver: "acp"` for an ACP run. The regular terminal launch remains the default. These examples do not install an adapter or authenticate it; each adapter uses its own documented authentication flow. If the command is elsewhere on your system, use its absolute executable path or your own wrapper command in the argv array. There is no preferred ACP provider or forced default.
+For OpenCode, the development build was tested with OpenCode 2.5.1 and an existing sign-in. Choose a model you can use in the worker’s project before delegating. For guarded edits, configure the agent to ask permission for the relevant operation.
+
+```toml
+[drivers.acp]
+command = ["opencode", "acp"]
+```
+
+Select `driver: "acp"` for a structured run. Terminal launch remains the default. Sign in through the adapter before starting. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
+
+### Continue a structured session
+
+**Unreleased.** Use the local owner connection and a run ID from `run.list`. Check `run.get` for the state of the original writer before choosing how to continue.
+
+- `seyal --ctl run.resume '{"run_id":"<run-id>"}'` resumes a stopped conversation through a compatible adapter. A successful resume creates a new run with `resumed_from` pointing to the earlier run. It sends no old prompt.
+- `seyal --ctl run.takeover '{"run_id":"<run-id>"}'` opens a terminal for the same run between turns. It needs a tested `takeover` command in the profile’s `[drivers.acp]` section. Supply the provider session ID as a single `{session}` argument. Seyal checks that the previous adapter stopped before it starts the terminal.
+
+A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.

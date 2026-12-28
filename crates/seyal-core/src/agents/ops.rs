@@ -461,7 +461,7 @@ impl Runtime {
     }
 
     fn x_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
-        self.x_cancel_in_session(p, None, None)
+        self.x_cancel_in_session(p, None, None, None)
     }
 
     /// A task interrupt must use its recorded session and hold the approval safety gate at
@@ -470,12 +470,22 @@ impl Runtime {
         self: &Arc<Self>,
         p: &Value,
         task_session: Option<&str>,
+        task_run: Option<&str>,
         task_generation: Option<u64>,
     ) -> CallResult {
         let name = req_str(p, "agent")?;
         let holder = p["holder"].as_str();
+        if let (Some(session), Some(run_id)) = (task_session, task_run) {
+            let agents = self.agents.locked();
+            if !agents
+                .get(name)
+                .is_some_and(|agent| agent.session == session && agent.run.id == run_id)
+            {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
+            }
+        }
         if self.is_acp(name) {
-            return self.structured_cancel(name, p, task_session, task_generation);
+            return self.structured_cancel(name, p, task_session, task_run, task_generation);
         }
         let (v, sid, evidence) = self.x_guard_with_evidence(name, holder, task_session)?;
         if task_generation.is_some_and(|generation| generation != evidence.generation) {
@@ -553,6 +563,9 @@ impl Runtime {
                 .get(name)
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             self.check_agent_session(name, &agent.session, Some(&sid))?;
+            if task_run.is_some_and(|run_id| run_id != agent.run.id) {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
+            }
             self.x_check_holder(name, &sid, holder)?;
             evidence.check_agent(agent)?;
             if evidence

@@ -14,8 +14,18 @@ impl App {
                 .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
             self.pane_search_pending = false;
         }
+        // Whatever opens over a chip's menu closes it for good, by whichever route.
+        if next != Overlay::None {
+            self.cancel_recovery_key_picker();
+            self.chip_menu_close();
+        }
         if self.overlay == Overlay::Palette {
             self.palette_closed();
+        }
+        let next = self.cx_leaving(next);
+        self.lit_list = Default::default();
+        if next != Overlay::Confirm {
+            self.confirm_arrived = None;
         }
         // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
         if self.overlay == Overlay::Paste && next != Overlay::Paste {
@@ -29,7 +39,10 @@ impl App {
             self.attention_query.clear();
             self.attention_shown_at = None;
             if self.motion_allowed()
-                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
+                && !matches!(
+                    self.overlay,
+                    Overlay::None | Overlay::WorkspaceMenu | Overlay::ConnectionsView
+                )
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -43,7 +56,8 @@ impl App {
             }
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
-            .then_some((Instant::now(), true));
+            .then_some((Instant::now(), true))
+            .filter(|_| next != Overlay::ConnectionsView);
         }
         self.force_dirty = true;
     }
@@ -501,31 +515,30 @@ impl App {
         if self.selected != 0 {
             return;
         }
-        if std::mem::take(&mut self.workspace_name_selected) {
-            self.query.clear();
-            self.workspace_name_caret = 0;
-        }
+        let Some(text) = self.field_text(text) else {
+            return;
+        };
         // These byte bounds mirror Core's workspace name and pane title limits.
         let limit: usize = match self.pending_action.as_deref() {
             Some("pane.title") => 256,
             Some("pane.objective.set") => 1024,
             _ => 128,
         };
-        let mut remaining = limit.saturating_sub(self.query.len());
-        let insertion: String = text
-            .chars()
-            .filter(|c| !c.is_control())
-            .take_while(|c| {
-                if let Some(next) = remaining.checked_sub(c.len_utf8()) {
-                    remaining = next;
-                    true
-                } else {
-                    false
-                }
-            })
-            .collect();
-        self.query.insert_str(self.workspace_name_caret, &insertion);
-        self.workspace_name_caret += insertion.len();
+        // A selected name is replaced. Return saves it: the whole text goes in, or none.
+        let held = if self.workspace_name_selected {
+            0
+        } else {
+            self.query.len()
+        };
+        if held + text.len() > limit {
+            return self.failed("Not added", crate::app::cx::NOT_ADDED);
+        }
+        if std::mem::take(&mut self.workspace_name_selected) {
+            self.query.clear();
+            self.workspace_name_caret = 0;
+        }
+        self.query.insert_str(self.workspace_name_caret, &text);
+        self.workspace_name_caret += text.len();
     }
 
     pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
@@ -619,8 +632,26 @@ impl App {
         if chord && matches!(key, WinitKey::Character(_)) {
             return;
         }
+        if self.confirm_arrived.is_some()
+            && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
+            && !rules::seen_long_enough(self.confirm_arrived, self.typed_before, Instant::now())
+        {
+            return;
+        }
+        let layout = self.confirm_layout();
+        let (review_width, review_visible) = layout.as_ref().map_or((560.0 - 96.0, 12), |layout| {
+            (
+                (layout.review_body[2] - 24.0).max(0.0),
+                layout.review_visible_lines,
+            )
+        });
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
-            c.key(key, self.modifiers.shift_key())
+            c.key_with_review_metrics(
+                key,
+                self.modifiers.shift_key(),
+                review_width,
+                review_visible,
+            )
         });
         match outcome {
             confirm::Outcome::Pending => self.force_dirty = true,
@@ -771,7 +802,7 @@ impl App {
     }
     pub(super) fn refresh_search_results(&mut self) {
         // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
-        if self.query.trim().is_empty() {
+        if super::form::trim_spaces(&self.query).is_empty() {
             self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
             self.pane_search_latest
                 .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
@@ -782,18 +813,7 @@ impl App {
                 .min(self.search_results.len().saturating_sub(1));
             return;
         }
-        let query: String = self
-            .query
-            .trim()
-            .chars()
-            .scan(0usize, |bytes, ch| {
-                let next = *bytes + ch.len_utf8();
-                (next <= 128).then(|| {
-                    *bytes = next;
-                    ch
-                })
-            })
-            .collect();
+        let query = super::palette_input::bounded_pane_query(super::form::trim_spaces(&self.query));
         if query.is_empty() {
             return;
         }
@@ -950,7 +970,7 @@ pub(super) fn split_param_fields(body: &str) -> Vec<&str> {
     fields
 }
 pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
-    let text = input.trim();
+    let text = super::form::trim_spaces(input);
     if let Some(hint) = hint {
         let hint = hint.trim();
         if hint == "string" {

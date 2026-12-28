@@ -462,9 +462,9 @@ fn queued_startup_prompt_blocks_handoff_before_the_worker_changes_owners() {
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    let ok = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": 0}});
+    let old = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":0}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(
         check_compat(&old)
             .unwrap_err()
@@ -473,23 +473,49 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
     for incompatible in [
         "seyal.handoff.live/1",
         "seyal.handoff.live/2",
-        "seyal.handoff.live/4",
+        "seyal.handoff.live/3",
+        "seyal.handoff.live/5",
     ] {
-        let msg =
-            json!({"schema":incompatible, "daemon": {"protocol": seyal_core::proto::VERSION}});
+        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&msg).unwrap_err().contains("schema"));
     }
+    let exact = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+    assert!(check_compat(&exact).is_ok());
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }
 
-// ---- STATE-014: descendants reparented to init are still found and ended ------------------
+#[test]
+fn handoff_refuses_legacy_position_based_history_before_adoption() {
+    use seyal_core::persistence::live::check_compat;
+    for schema in [
+        "seyal.handoff.live/1",
+        "seyal.handoff.live/2",
+        "seyal.handoff.live/3",
+    ] {
+        let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":{}}});
+        assert!(check_compat(&offer).unwrap_err().contains("schema"));
+    }
+    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[3,2]],"others":{}}});
+    assert!(
+        check_compat(&malformed)
+            .unwrap_err()
+            .contains("history format")
+    );
+    for others in [
+        json!({"s2":[{"from":["s1"],"mark":{"Restored":"legacy"},"count":1,"lines":[]}]}),
+        json!(7),
+    ] {
+        let offer = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":others}});
+        assert!(check_compat(&offer).unwrap_err().contains("history format"));
+    }
+}
 
 fn ppid_of(pid: i64) -> Option<i64> {
-    let o = Command::new("ps")
+    let output = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[test]
@@ -572,7 +598,7 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
     // One that is still running when the daemon is killed hard.
     let live = start(
         &mut c,
-        json!({"argv":["/bin/sh","-c","echo started; sleep 6012"],"retain_secs":3600}),
+        json!({"argv":["/bin/sh","-c","echo started-$$; exec sleep 6012"],"retain_secs":3600}),
     );
     for j in [&done, &short, &flood] {
         c.call("job.wait", json!({"job": j, "timeout_ms": 20000}))
@@ -583,12 +609,19 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
         json!({"job": live, "contains": "started", "timeout_ms": 20000}),
     )
     .unwrap();
-    let live_pid = {
-        let g = c.call("job.get", json!({"job": live})).unwrap();
-        assert_eq!(g["state"], "running");
-        g
-    };
-    let _ = live_pid;
+    let g = c.call("job.get", json!({"job": live})).unwrap();
+    assert_eq!(g["state"], "running");
+    let running = c.call("job.output", json!({"job": live})).unwrap();
+    let live_pid = running["text"]
+        .as_str()
+        .unwrap()
+        .trim()
+        .strip_prefix("started-")
+        .unwrap()
+        .parse()
+        .unwrap();
+    // The job may outlive its daemon's forced stop. Reap only this fixture.
+    d.extra.push(live_pid);
     let before = c.call("job.log", json!({"job": done})).unwrap();
     let jobs_dir = dir.join("jobs");
     for f in std::fs::read_dir(&jobs_dir).unwrap().flatten() {
@@ -665,8 +698,6 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
     assert!(jobs_dir.join("j999.corrupt").exists());
     let _ = c.call("core.stop", json!({}));
     let _ = d3.wait();
-    // SAFETY: the sleeping job outlived its killed daemon; clean it up by process group.
-    let _ = Command::new("pkill").args(["-f", "sleep 6012"]).status();
 }
 
 use seyal_core::runtime::Runtime;
@@ -1237,8 +1268,7 @@ fn topology_edits_from_many_clients_are_ordered_and_copy_cursors_stay_per_client
 fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_after_a_restart() {
     let dir = tmp("hist");
     let sock = dir.join("core.sock");
-    let marker = PathBuf::from(format!("/tmp/sfc{}-pwned", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let marker = dir.join("history-was-run");
     let mut d = start_daemon(&sock);
     let mut c = Client::connect(&sock).unwrap();
     c.call("history.policy", json!({"enabled": true, "max_lines": 60}))
@@ -1248,7 +1278,7 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
         .unwrap()
         .to_string();
     let script = format!(
-        "i=0; while [ $i -lt 100 ]; do echo row-$i; i=$((i+1)); done; echo 'touch {}'; sleep 6011",
+        "i=0; while [ $i -lt 100 ]; do echo row-$i; i=$((i+1)); done; echo 'touch {}'; exec sleep 6011",
         marker.display()
     );
     c.call(
@@ -1301,23 +1331,31 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
     });
     wait_text(&sock, &s, "end of restored history");
     let mut c = Client::connect(&sock).unwrap();
-    c.call("history.policy", json!({"enabled": true, "max_lines": 300}))
+    let capture = c
+        .call(
+            "pane.capture",
+            json!({"session": s, "scope": "all", "unwrap": true}),
+        )
         .unwrap();
-    c.call("history.save", json!({"session": s})).unwrap();
-    let h = c.call("history.get", json!({"session": s})).unwrap();
-    let text = h["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|l| l.as_str().unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = capture["text"].as_str().unwrap();
     let begin = text.find("restored history: ").expect("start boundary");
     let end = text.find("end of restored history").expect("end boundary");
     let row = text.find("row-99").expect("old output shown");
     assert!(
         begin < row && row < end,
         "history sits between the boundaries"
+    );
+
+    c.call("history.policy", json!({"enabled": true, "max_lines": 300}))
+        .unwrap();
+    c.call("history.save", json!({"session": s})).unwrap();
+    let h = c.call("history.get", json!({"session": s})).unwrap();
+    let lines = h["lines"].as_array().unwrap();
+    assert!(lines.iter().any(|line| line == "row-99"));
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.as_str().unwrap().contains("restored history"))
     );
     std::thread::sleep(Duration::from_millis(400));
     assert!(!marker.exists(), "restored text is never run");
@@ -1328,7 +1366,6 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
     assert!(c.call("history.get", json!({"session": s})).is_err());
     let _ = c.call("core.stop", json!({"discard": false, "restore": false}));
     let _ = d.wait();
-    let _ = Command::new("pkill").args(["-f", "sleep 6011"]).status();
 }
 
 // ---- STATE-005: native agent resume against a stand-in harness on PATH --------------------
@@ -1345,7 +1382,7 @@ fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_
     std::fs::write(
         bin.join("claude"),
         format!(
-            "#!/bin/sh\necho \"$*\" > {}\necho HARNESS-READY-$1\nsleep 6021\n",
+            "#!/bin/sh\necho \"$*\" > {}\necho HARNESS-READY-$1\nexec sleep 6021\n",
             record.display()
         ),
     )
@@ -1434,7 +1471,6 @@ fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_
     assert!(read(&mut c, &sid).contains("no such session"));
     let _ = c.call("core.stop", json!({}));
     let _ = d.wait();
-    let _ = Command::new("pkill").args(["-f", "sleep 6021"]).status();
 }
 
 #[path = "fr_c/reported_resume.rs"]

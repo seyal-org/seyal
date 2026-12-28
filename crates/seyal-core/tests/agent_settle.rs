@@ -122,9 +122,20 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
     );
     let historical = until("scrollback to show the old prompt", || {
         let view = get();
-        (view["state"] == "idle").then_some(view)
+        view["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('>'))
+            .then_some(view)
     });
-    assert_eq!(historical["lifecycle_state"], "working");
+    assert!(
+        historical["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('>'))
+    );
+    assert_ne!(
+        historical["state"], "idle",
+        "historical prompt is not live readiness"
+    );
     common::report_ok(
         &r,
         json!({
@@ -203,7 +214,7 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
 fn a_direct_prompt_delivers_once_or_refuses_a_new_approval() {
     let script = "
         stty -echo
-        echo '>'
+        printf '> '
         read trigger
         printf '%s\n' \"$1\"
         while IFS= read -r line; do printf 'received:%s\n' \"$line\"; done

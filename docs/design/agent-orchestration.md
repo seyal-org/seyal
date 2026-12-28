@@ -2,7 +2,7 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.reply` and `agent.grant` remain proposals. These additions are absent from release 2026.12.16.
+**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. An exact reply read exposes its provenance and availability. These additions are absent from release 2026.12.16.
 
 Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
 
@@ -66,13 +66,9 @@ ended without a result. At timeout → `pending`; the caller loops (keeps MCP to
 `agent.task_cancel {task, tree?: true}`: children first; ACP `session/cancel`, else the profile's
 cancel capability, else the interrupt key; outcome `requested` vs `confirmed` (AGT-026).
 
-`agent.reply {task | run, turn?}` → the full reply text of that turn (up to 64 KiB, per
-`runs.reply_text`), for summarizing beyond the bounded await result.
+`agent.reply {task}` belongs to Teamwork. It uses the same task-giver boundary as `agent.await`. The local owner can also call `run.reply {run_id, turn?}` with Teamwork off. `turn` is the numeric submission generation. Both paths can return up to 64 KiB of a live structured reply after a qualified end. Receipt text and the optional 500-character retained run excerpt have separate limits. Every response identifies its source, provenance, availability and untrusted text.
 
-**Fix loop.** A wrong or failed result is followed up on the same child with `thread` (same run,
-same context, same pane). If that child was closed meanwhile, `agent.task {thread}` answers
-`orphaned` with `resumable: true` when its profile can resume the provider session; `new: {resume:
-<run>}` starts the agent again with its earlier conversation (STATE-005 path, profile-driven).
+**Follow-up.** Continue a live assignment with `agent.task {thread: …}`. A failed check requires an explicit follow-up. Inspect an orphaned assignment before starting new work. Resuming a qualified provider conversation and submitting a new task are separate decisions.
 
 ## Result sources (labelled in every result)
 1. `acp` identifies the negotiated protocol turn’s reply.
@@ -99,7 +95,7 @@ A child's permission request (ACP `session/request_permission`, or a screen/hook
 becomes one Core request in the cross-agent inbox (`run.inbox`), notifying per the user's settings.
 Decided by, in order: a matching user policy rule (`agents.approval_rules`, e.g. `{root, kind,
 tool_kinds: ["read","search"], decision: "allow_once"}`), an approve grant a person gave to an
-ancestor run (`agent.grant {run, scope: subtree, tool_kinds?, expires_secs}`), else a person. The
+ancestor session (`agent.grant {agent|session, scope: subtree, rules, kinds?, expires_secs}`), else a person. The
 orchestrator sees `blocked` in `agent.await` and may tell its user; it cannot answer without a
 grant. For `pty` children the answer uses the profile's approve/deny keys (`agent.answer`). Every
 decision is logged with its decider.
@@ -181,16 +177,12 @@ line naming the task and `agent.await`, never the result body, only when it is i
 types; for an ACP orchestrator, a turn is not started (it is told on its next await). Opt out per run.
 
 ## Persistence
-Tasks live in the run store (`$STATE/runs/tasks.jsonl`, projections rebuilt on start), globally
-unique ids. On restart: queued deliveries resume if the child run is live; ACP children are
-resumable (`run.resume`), otherwise `orphaned`. Aliases `agent.delegate`, `agent.handover`,
-`agent.handovers`, `agent.delegation` keep their fields.
 
-## MCP (curated profile)
-Add `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply`, `seyal_agent_task_cancel`,
-`seyal_run_now`, `seyal_run_tree`; keep `seyal_agent_handover` as alias. Descriptions lead with the flow:
-task (new or to) → await → follow-up with `thread` → close. Verified as in mcp-surface.md with real
-Claude, Codex and Bob orchestrators when installed and signed in.
+The service rebuilds bounded history from `$STATE/runs/tasks.jsonl`. At cold start it preserves terminal outcomes and marks unfinished tasks `orphaned`. An uncertain write stays uncertain. No queued prompt is replayed. A matching keyed retry returns the original task ID even after the task body is compacted. A qualified `run.resume` creates a linked run and sends no prompt. `agent.delegate`, `agent.handover`, `agent.handovers` and `agent.delegation` keep their fields.
+
+## MCP discovery
+
+The curated profile includes `seyal_agent_guide`, `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply` and `seyal_agent_task_cancel` where the connection and pack settings allow them. The full profile also lists the legacy `seyal_agent_handover` schema. Direct calls to the alias keep their existing checks. A lead can discover eligible workers, assign a task, wait for it, inspect its exact reply and submit an explicit follow-up with `thread`. See the [recorded trials](agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) for qualified combinations.
 
 ## The reference workflow (acceptance scenario)
 A person asks an orchestrator (Claude, Codex or Bob, in a Seyal pane): "in separate panes, use Codex
@@ -206,7 +198,7 @@ agent.await {tasks:[t1b]} → done, verified:true on current candidate
 # Only now submit task 3 using the accepted corrected result; do not attach t1.
 t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1b,t2],
                  context:{results:[t1b,t2]}}
-agent.await {tasks:[t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
+agent.await {tasks:[t3]} → done → agent.reply {task:t3} → check availability and evidence → summarize
 ```
 This example uses explicit caller verification before submission; an optional team recipe would enforce the same readiness condition in Core before dispatch, without relying on the lead to obey instructions. If the accepted candidate changes, the gate must revalidate; no automatic correction or retry.
 

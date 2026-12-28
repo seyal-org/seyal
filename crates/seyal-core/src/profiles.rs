@@ -105,12 +105,17 @@ const NEVER: &[&str] = &[
     "host.edit",
     "host.import_ssh_config",
     "host.remove",
+    "host.rename_group",
+    "host.typed_remove",
     // Saved forward rules are host administration too (an auto-start rule opens on connect).
     "forward.rule_add",
     "forward.rule_edit",
     "forward.rule_remove",
     "host.api",
     "remote.open_session",
+    "remote.open_typed",
+    "remote.reopen_session",
+    "connections.show",
     "host.install_key",
 ];
 
@@ -184,9 +189,9 @@ pub(crate) fn programs_withheld(caller: &Caller, method: &str, params: &Value) -
     let set = |v: &Value| !v.is_null();
     match method {
         "agent.start" | "agent.delegate" => set(&params["argv"]),
-        "fan.start" => params["attempts"].as_array().is_some_and(|attempts| {
-            attempts.iter().any(|attempt| set(&attempt["argv"]))
-        }),
+        "fan.start" => params["attempts"]
+            .as_array()
+            .is_some_and(|attempts| attempts.iter().any(|attempt| set(&attempt["argv"]))),
         "agent.handover" => set(&params["new"]["argv"]),
         "agent.task" => set(&params["new"]["argv"]) || set(&params["verify"]),
         "gate.run" => set(&params["argv"]),

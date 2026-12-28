@@ -32,7 +32,7 @@ use handoff::ReaderControl;
 use interest::Interest;
 pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
-use reap::{bounded_signal, reap_after_eof};
+use reap::reap_after_eof;
 #[cfg(test)]
 pub(crate) use rejected::IsolatedRejectedCleaner;
 pub(crate) use rejected::RejectedPermit;
@@ -61,9 +61,17 @@ const READ_CHUNK: usize = 64 * 1024;
 /// The longest a program's synchronized update may hold the screen back. A program that never
 /// ends one (or sends garbage) is shown anyway after this.
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
+/// How long dropping a session waits for its reader and engine threads before detaching them.
+const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// What a terminal shows, as one reply of its engine.
+pub(crate) struct Shown {
+    pub text: String,
+    pub owned: Option<Vec<Vec<crate::engine::vt::history::Span>>>,
+}
 
 enum Msg {
-    Output(Vec<u8>, std::time::Instant),
+    Output(Vec<u8>, std::time::Instant, bool),
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -113,6 +121,9 @@ enum Msg {
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
     /// Writer queue barrier used to transfer PTY ownership without a late old write.
     HandoffBarrier(mpsc::Sender<Result<(), String>>),
+    /// The whole text and which screen it is, of one moment.
+    Shown(mpsc::Sender<Option<Shown>>),
+    HistoryReplay(mpsc::Sender<Result<crate::engine::vt::history::Replay, EngineTimeout>>),
     Stop,
 }
 
@@ -156,6 +167,9 @@ pub struct Start {
     pub scrollback: usize,
     /// The cursor shape and blink until the program asks for another (DECSCUSR).
     pub cursor: Option<(CursorStyle, bool)>,
+    /// The program's output is not read until [`Session::release`], so that what is put on the
+    /// screen there is above all of it.
+    pub hold: bool,
 }
 
 impl Default for Start {
@@ -164,6 +178,7 @@ impl Default for Start {
             theme: None,
             scrollback: MAX_SCROLLBACK,
             cursor: None,
+            hold: false,
         }
     }
 }
@@ -257,7 +272,11 @@ impl Shared {
 pub type Tap = Box<dyn FnMut(&[u8]) -> bool + Send>;
 
 pub struct Session {
+    /// Keeps the reader of a held start waiting; see [`Session::release`].
+    held: Mutex<Option<mpsc::Sender<()>>>,
     tx: SyncSender<Msg>,
+    /// Only sessions with restored output need to consult the engine for handoff provenance.
+    has_history: std::sync::atomic::AtomicBool,
     tap: Arc<Mutex<Option<Tap>>>,
     screen_reply_tap: Arc<Mutex<Option<Tap>>>,
     /// Any accepted input or view operation revokes a cooperative reply observation.
@@ -478,6 +497,7 @@ impl Session {
             theme,
             scrollback,
             cursor,
+            hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
         defer_io: bool,
@@ -494,10 +514,14 @@ impl Session {
 
         let reader = spawned.reader;
         let out = tx.clone();
+        let has_history = !replay.is_empty() && crate::engine::vt::history::is_owned_replay(replay);
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
-            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
+            let _ = tx.send(Msg::Output(replay.to_vec(), received_at, has_history));
         }
+        // Dropping the sender (released, or the session discarded) lets the reader start.
+        let (held, go) = mpsc::channel::<()>();
+        let held = hold.then_some(held);
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
         let screen_reply_tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
@@ -506,22 +530,23 @@ impl Session {
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
-        let (mut writer, writer_thread, input_gauge, input_control) =
-            crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
         let interest = Arc::new(Interest::new());
         let engine_interest = interest.clone();
-        let engine_input_control = input_control.clone();
         let reader_state = shared.clone();
         let poll_fd = Arc::new(spawned.pty.duplicate_poll_fd()?);
         let (wake_read, wake_write) = UnixStream::pair()?;
+        let (mut writer, writer_thread, input_gauge, input_control) =
+            crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
+        let engine_input_control = input_control.clone();
         let reader_control = Arc::new(ReaderControl {
             poll_fd: Arc::downgrade(&poll_fd),
             active: std::sync::atomic::AtomicBool::new(!defer_io),
+            stopped: std::sync::atomic::AtomicBool::new(false),
             paused_ack: Mutex::new(false),
             cv: Condvar::new(),
             wake: Mutex::new(wake_write),
         });
-        let reader_thread = handoff::spawn_pty_reader(
+        let reader_thread = match handoff::spawn_pty_reader(
             reader,
             poll_fd,
             wake_read,
@@ -532,7 +557,15 @@ impl Session {
             reader_state,
             child.clone(),
             closing.clone(),
-        )?;
+            go,
+        ) {
+            Ok(thread) => thread,
+            Err(error) => {
+                input_control.stop();
+                let _ = writer_thread.join();
+                return Err(error.into());
+            }
+        };
 
         let state = shared.clone();
         let pty = Arc::new(Mutex::new(spawned.pty));
@@ -540,7 +573,7 @@ impl Session {
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
         let engine_thread =
-            thread::Builder::new()
+            match thread::Builder::new()
                 .name("seyal-engine".into())
                 .spawn(
                     move || match VtEngine::with_scrollback(cols, rows, scrollback) {
@@ -585,13 +618,37 @@ impl Session {
                             let _ = ready_tx.send(Err(e.to_string()));
                         }
                     },
-                )?;
-        ready
-            .recv()?
-            .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
+                ) {
+                Ok(thread) => thread,
+                Err(error) => {
+                    reader_control.stop();
+                    input_control.stop();
+                    drop(held);
+                    pty.locked().close_master();
+                    let _ = reader_thread.join();
+                    let _ = writer_thread.join();
+                    return Err(error.into());
+                }
+            };
+        if let Err(error) = ready
+            .recv()
+            .map_err(anyhow::Error::from)
+            .and_then(|result| result.map_err(anyhow::Error::msg))
+        {
+            reader_control.stop();
+            input_control.stop();
+            drop(held);
+            pty.locked().close_master();
+            let _ = reader_thread.join();
+            let _ = writer_thread.join();
+            let _ = engine_thread.join();
+            return Err(anyhow::anyhow!("terminal engine: {error}"));
+        }
 
         Ok(Session {
+            has_history: std::sync::atomic::AtomicBool::new(has_history),
             tx,
+            held: Mutex::new(held),
             tap,
             screen_reply_tap,
             screen_reply_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -720,11 +777,30 @@ impl Session {
         self.screen_reply_epoch.clone()
     }
 
+    /// Puts `above` on the screen of a session started with [`Start::hold`], then reads its
+    /// program's output.
+    pub(crate) fn release(&self, above: Vec<u8>) {
+        if !above.is_empty() {
+            self.inject_output(above);
+        }
+        drop(self.held.locked().take());
+    }
+
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
     /// itself is not touched; used to clear or reset the emulator without killing the child.
     pub fn inject_output(&self, bytes: Vec<u8>) {
+        self.inject(bytes, false);
+    }
+
+    pub(crate) fn inject_history(&self, bytes: Vec<u8>) {
+        self.has_history
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.inject(bytes, true);
+    }
+
+    fn inject(&self, bytes: Vec<u8>, owned: bool) {
         let received_at = self.shared.0.locked().register_output();
-        let _ = self.tx.send(Msg::Output(bytes, received_at));
+        let _ = self.tx.send(Msg::Output(bytes, received_at, owned));
     }
 
     pub fn key(&self, press: KeyPress) {
@@ -905,7 +981,8 @@ impl Session {
         expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft).map(|_| ())
+        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
+            .map(|_| ())
     }
 
     pub(crate) fn try_submit_prompt_with_epoch(
@@ -923,7 +1000,8 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), expected_screen, true).map(|_| ())
+        self.try_submit(Msg::Raw(bytes), expected_screen, true)
+            .map(|_| ())
     }
 
     /// Queue an automated interrupt against the live screen that allowed it.
@@ -932,7 +1010,8 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false).map(|_| ())
+        self.try_submit(Msg::Key(key), expected_screen, false)
+            .map(|_| ())
     }
 
     fn try_submit(
@@ -985,8 +1064,11 @@ impl Session {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
             });
-        let epoch = sent.as_ref().ok().map(|_| self.screen_reply_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        let epoch = sent.as_ref().ok().map(|_| {
+            self.screen_reply_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1
+        });
         if sent.is_ok() && !leaves_draft {
             // The line was sent (a forced merge included), or an interrupt cleared it.
             self.clear_person_unsent();
@@ -1099,6 +1181,22 @@ impl Session {
                 Msg::History(back, count, styled, unwrap, r)
             })?
             .flatten())
+    }
+
+    /// All of history and screen as plain unwrapped text, and which screen that is.
+    pub(crate) fn shown(&self) -> Result<Option<Shown>, EngineTimeout> {
+        Ok(self.ask(ENGINE_REPLY_TIMEOUT, Msg::Shown)?.flatten())
+    }
+
+    pub(crate) fn history_replay(
+        &self,
+    ) -> Result<Option<crate::engine::vt::history::Replay>, EngineTimeout> {
+        if !self.has_history.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.ask(ENGINE_REPLY_TIMEOUT, Msg::HistoryReplay)?
+            .ok_or(EngineTimeout)?
+            .map(Some)
     }
 
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.
@@ -1294,182 +1392,7 @@ impl Session {
     ) -> Result<Option<String>, EngineTimeout> {
         Ok(self.ask(wait, |r| Msg::Hyperlink(x, y, r))?.flatten())
     }
-
-    /// The child's exit code once it has exited (None while running or when unknown). It is known
-    /// from the post-EOF reap (`reap_after_eof`) or, for a child that exited before its output
-    /// ended, from one non-blocking check here.
-    pub fn exit_code(&self) -> Option<u32> {
-        self.exit_info().map(|(code, _)| code)
-    }
-
-    /// The exit code and, when a signal ended the child, its description (the code is then 1:
-    /// the PTY library reports a signalled child that way). `None` while it runs.
-    pub fn exit_info(&self) -> Option<(u32, Option<String>)> {
-        {
-            let s = self.shared.0.locked();
-            if let Some(code) = s.exit {
-                return Some((code, s.exit_signal.clone()));
-            }
-        }
-        self.child
-            .locked()
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|s| (s.exit_code(), s.signal().map(bounded_signal)))
-    }
-
-    /// Whether the child has exited, without waiting: `false` while the child lock is held
-    /// (`terminate` holds it while it signals the child, up to about 200 ms). For callers that
-    /// hold a runtime table lock and may only count a child as gone once that is certain.
-    pub(crate) fn exited_now(&self) -> bool {
-        if self.shared.0.locked().exit.is_some() {
-            return true;
-        }
-        let mut child = match self.child.try_lock() {
-            Ok(child) => child,
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return false,
-        };
-        matches!(child.try_wait(), Ok(Some(_)))
-    }
-
-    /// Ends the child and the session's threads without waiting for them: the child is killed
-    /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
-    /// threads are joined when the last reference is dropped.
-    /// SIGHUP to the child without waiting for it (CNC-03); `terminate` follows for survivors.
-    pub(crate) fn hangup(&self) {
-        if let Some(pid) = self
-            .child
-            .locked()
-            .process_id()
-            .and_then(|pid| i32::try_from(pid).ok())
-        {
-            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::HUP);
-        }
-    }
-
-    /// Whether the child is gone (reaped or never running), without waiting.
-    pub(crate) fn child_gone(&self) -> bool {
-        self.child.locked().try_wait().ok().flatten().is_some()
-    }
-
-    /// SIGKILL to the child's group and the child at once, for survivors of a hangup.
-    pub(crate) fn kill_now(&self) {
-        if let Some(pid) = self
-            .child
-            .locked()
-            .process_id()
-            .and_then(|pid| i32::try_from(pid).ok())
-        {
-            let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
-            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::KILL);
-        }
-    }
-
-    pub fn terminate(&self) {
-        if !self
-            .child_termination_owned
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            let mut child = self.child.locked();
-            // `ChildKiller::kill` may signal a cached PID after it was reaped. Check and take
-            // the one signal attempt under the same child mutex.
-            if !matches!(child.try_wait(), Ok(Some(_))) {
-                let _ = child.kill();
-            }
-        }
-        self.stop_engine();
-    }
-
-    fn prepare_rejected(&self) {
-        // Disarm Drop before ownership reaches the worker. Signal the still-owned group and
-        // leader together: descendants may hold the PTY slave after the shell exits.
-        self.rejected_drop_disarmed
-            .store(true, std::sync::atomic::Ordering::Release);
-        if !self
-            .child_termination_owned
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            let mut child = self.child.locked();
-            if matches!(child.try_wait(), Ok(None)) {
-                if let Some(pid) = child.process_id().and_then(|pid| i32::try_from(pid).ok()) {
-                    let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
-                }
-                let _ = child.kill();
-            }
-        }
-        self.stop_engine();
-        self.pty.locked().close_master();
-    }
-
-    fn rejected_child_reaped(&self) -> bool {
-        self.child.locked().try_wait().ok().flatten().is_some()
-    }
-
-    fn join_finished_threads(&mut self) -> bool {
-        let mut pending = Vec::new();
-        for thread in self.threads.drain(..) {
-            if thread.is_finished() {
-                let _ = thread.join();
-            } else {
-                pending.push(thread);
-            }
-        }
-        self.threads = pending;
-        let writer_finished = self
-            .writer_thread
-            .as_ref()
-            .is_none_or(JoinHandle::is_finished);
-        if writer_finished && let Some(writer) = self.writer_thread.take() {
-            let _ = writer.join();
-        }
-        self.threads.is_empty() && self.writer_thread.is_none()
-    }
-
-    /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
-    /// floods output the queue is full and a `Stop` message does not fit, but then the engine is
-    /// busy draining and sees the flag; with room in the queue the message wakes an idle engine.
-    fn stop_engine(&self) {
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = self.tx.try_send(Msg::Stop);
-    }
-
-    pub fn exit_status(&mut self) -> Option<u32> {
-        self.exit_code()
-    }
 }
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.closing
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        if !self
-            .rejected_drop_disarmed
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            self.terminate();
-        } else {
-            self.stop_engine();
-        }
-        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close. A
-        // reader that a descendant of the child keeps alive is detached after a bound, never
-        // waited for (SYS-06).
-        self.pty.locked().close_master();
-        let deadline = std::time::Instant::now() + TEARDOWN_JOIN;
-        for t in self.threads.drain(..) {
-            while !t.is_finished() && std::time::Instant::now() < deadline {
-                thread::sleep(std::time::Duration::from_millis(2));
-            }
-            if t.is_finished() {
-                let _ = t.join();
-            }
-        }
-    }
-}
-
-/// How long dropping a session waits for its reader and engine threads before detaching them.
-const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -1482,5 +1405,6 @@ mod interest;
 mod reap;
 mod rejected;
 mod report_poll;
+mod termination;
 #[cfg(test)]
 mod tests;

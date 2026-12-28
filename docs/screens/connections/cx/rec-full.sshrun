@@ -1,0 +1,5 @@
+# Sourced by the ssh stand-in: a pane full of output, then a lost connection.
+i=0
+while [ $i -lt 80 ]; do i=$((i + 1)); printf '10.0.8.4 GET /health/%s 200\r\n' "$i"; done
+printf 'client_loop: send disconnect: Broken pipe\r\n'
+exit 255

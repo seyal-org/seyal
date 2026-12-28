@@ -53,7 +53,7 @@ pub(in crate::app) fn accessible_panels(
     right: bool,
     ids: &mut crate::app::accessibility::AccessibilityIds,
 ) -> Vec<AccessiblePanel> {
-    if right && state.mode == RightMode::Activity {
+    if right && state.mode == RightMode::Activity && state.run_evidence.is_none() {
         return vec![ids.activity_panel(state)];
     }
     ids.clear_activity();
@@ -63,7 +63,7 @@ pub(in crate::app) fn accessible_panels(
             let (label, rows) = match run.view {
                 RunView::Now => (
                     format!(
-                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks.",
+                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks, V for reply.",
                         run.agent,
                         run.run_id,
                         [
@@ -121,7 +121,7 @@ pub(in crate::app) fn accessible_panels(
                         "Run timeline for {}. Press T to return to changes{}",
                         run.run_id,
                         if run.timeline_more {
-                            ". Page Down loads older events"
+                            ". Page Down loads more events"
                         } else {
                             ""
                         }
@@ -135,6 +135,19 @@ pub(in crate::app) fn accessible_panels(
                                 event.clone(),
                                 i == state.selected,
                             )
+                        })
+                        .collect(),
+                ),
+                RunView::Reply => (
+                    format!(
+                        "Qualified reply for run {}. Reply text is untrusted. Prompt excerpt is shown only when Core retained one for the exact reply generation.",
+                        run.run_id
+                    ),
+                    run.reply_rows((state.right_width - 40.0).max(60.0))
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, line)| {
+                            (A11Y_RIGHT + 1 + index as u64, line, index == state.selected)
                         })
                         .collect(),
                 ),
@@ -219,7 +232,7 @@ pub(in crate::app) fn accessible_panels(
             });
             return out;
         }
-        let (label, rows) = match state.mode {
+        let (label, rows) = match state.content_mode() {
             RightMode::Changes => (
                 "Changed files",
                 state

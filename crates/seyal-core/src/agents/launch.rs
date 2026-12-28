@@ -99,10 +99,7 @@ pub(crate) fn take_resolved(
         .as_deref()
         .is_some_and(|expected| expected != profile_sha256)
     {
-        return Err(err(
-            "stale",
-            "the launch profile changed after admission",
-        ));
+        return Err(err("stale", "the launch profile changed after admission"));
     }
     Ok(Some(bound.launch))
 }
@@ -117,9 +114,15 @@ pub(crate) fn bind_name(
             return Ok(());
         };
         if bound.runtime != std::sync::Arc::as_ptr(runtime) as usize
-            || bound.name.as_deref().is_some_and(|expected| expected != name)
+            || bound
+                .name
+                .as_deref()
+                .is_some_and(|expected| expected != name)
         {
-            return Err(err("stale", "the composed launch name changed after admission"));
+            return Err(err(
+                "stale",
+                "the composed launch name changed after admission",
+            ));
         }
         bound.name = Some(name.to_owned());
         Ok(())

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
-const KINDS: [&str; 5] = ["layout", "agent", "tab", "pane", "workspace"];
+const KINDS: [&str; 6] = ["layout", "agent", "tab", "pane", "workspace", "host"];
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)

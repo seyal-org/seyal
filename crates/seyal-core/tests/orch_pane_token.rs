@@ -672,6 +672,47 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
 }
 
 #[test]
+fn guide_install_binds_mcp_consent_before_writing_the_skill_file() {
+    let rt = Runtime::new();
+    let leaf = format!(".seyal-guide-consent-{}", std::process::id());
+    let kind = format!("guide-consent-{}", std::process::id());
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let target = home.join(&leaf).join("SKILL.md");
+    let _ = common::remove_own(home.join(&leaf));
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json": json!({"version":1,"kinds":{
+        kind.clone(): {"command":["guide-consent-tool"], "mcp_list":["--list"], "mcp_add":["--add","{name}"],
+            "instructions":{"mode":"skill_dir","path":[leaf.clone()],"verified":true}}
+    }}).to_string()}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"mcp.grant","value":false}),
+    );
+    let preview = ok(&rt, "skill.install", json!({"kind":kind,"mcp":true}));
+    let confirm = json!({"kind":kind,"mcp":true,"confirm":true,"digest":preview["digest"]});
+    assert_eq!(
+        rt.call("skill.install", confirm.clone()).unwrap_err().code,
+        "denied"
+    );
+    assert!(
+        !target.exists(),
+        "missing MCP consent must refuse before writing the guide"
+    );
+
+    ok(&rt, "settings.set", json!({"key":"mcp.grant","value":true}));
+    assert_eq!(rt.call("skill.install", confirm).unwrap_err().code, "stale");
+    assert!(
+        !target.exists(),
+        "consent drift invalidates the reviewed digest before writes"
+    );
+    common::remove_own(home.join(&leaf)).unwrap();
+}
+
+#[test]
 fn worker_guide_is_bounded_private_and_requires_a_live_teamwork_lead() {
     let rt = Runtime::new();
     let owner = ok(&rt, "agent.guide", json!({"workers":true}));

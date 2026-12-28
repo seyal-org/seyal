@@ -1,16 +1,49 @@
 //! Notifications, approval actions and keyboard navigation for the inbox.
 
+fn bell_row_identity(row: &Value) -> Option<String> {
+    let kind = row["type"].as_str().unwrap_or("agent");
+    let id = match kind {
+        "request" => row["request_id"].as_str()?.to_owned(),
+        "notice" => row["notice_id"].as_u64()?.to_string(),
+        "alert" => row["alert_id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| row["alert_id"].as_u64().map(|id| id.to_string()))?,
+        "background" => row["bg"].as_u64()?.to_string(),
+        "mail" | "agent" => format!(
+            "{}:{}:{}",
+            row["agent"].as_str()?,
+            row["session"].as_str().unwrap_or(""),
+            row["run_id"].as_str().unwrap_or("")
+        ),
+        _ => return None,
+    };
+    Some(format!("{kind}:{id}"))
+}
+
 use super::*;
 
 impl App {
     /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
     /// The badge on the bell and the inbox's Needs-you group count the same things.
     pub(in crate::app) fn attention_count(&self) -> usize {
+        let unwoken_mail = self
+            .agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| {
+                agent["state"] != "blocked"
+                    && crate::app::panels::mail_summary(&agent["mail"])
+                        .is_some_and(|mail| mail.unwoken > 0)
+            })
+            .count();
         crate::app::panels::needs_you_count(
             self.agent_status
                 .values()
                 .filter(|(_, state, _)| state == "blocked")
-                .count(),
+                .count()
+                .saturating_add(unwoken_mail),
             self.pending_total.max(self.pending_requests.len()),
             self.notices.open_errors(),
         )
@@ -60,6 +93,75 @@ impl App {
         self.panels.bell.extend(background);
         let finished = self.finished_turn_rows();
         self.panels.bell.extend(finished);
+    }
+
+    /// Rebinds only metadata for an already-open inbox to the exact recipient rows just fetched
+    /// by the agent status worker. No mailbox body or acknowledgement is requested.
+    pub(in crate::app) fn refresh_open_bell_mail(&mut self, agents: &Value) {
+        if self.overlay != Overlay::Bell {
+            return;
+        }
+        let Some(items) = agents.as_array() else {
+            return;
+        };
+        let selected = self
+            .inbox_entries()
+            .get(self.selected)
+            .and_then(|entry| self.panels.bell.get(entry.source))
+            .and_then(bell_row_identity);
+        for row in &mut self.panels.bell {
+            if row["type"].is_string() {
+                continue;
+            }
+            let Some(name) = row["agent"].as_str() else {
+                continue;
+            };
+            if let Some(agent) = items.iter().find(|item| {
+                item["agent"] == name
+                    && row["session"]
+                        .as_str()
+                        .is_some_and(|session| item["session"] == session)
+                    && row["run_id"]
+                        .as_str()
+                        .is_some_and(|run_id| item["run_id"] == run_id)
+            }) {
+                row["mail"] = agent["mail"].clone();
+            }
+        }
+        self.panels.bell.retain(|row| row["type"] != "mail");
+        for agent in items.iter().filter(|agent| {
+            !matches!(
+                agent["state"].as_str(),
+                Some("blocked" | "working" | "done" | "failed")
+            )
+        }) {
+            let Some(mail) = crate::app::panels::mail_summary(&agent["mail"]) else {
+                continue;
+            };
+            let Some(name) = agent["agent"].as_str() else {
+                continue;
+            };
+            self.panels.bell.push(json!({
+                "type":"mail", "agent":name, "pane":agent["pane"], "session":agent["session"], "run_id":agent["run_id"],
+                "kind":agent["kind"], "workspace":agent["workspace"],
+                "mail":agent["mail"], "source":"mail",
+                "state":if mail.unwoken > 0 { "blocked" } else { "working" }
+            }));
+        }
+        let entries = self.inbox_entries();
+        let restored = selected.and_then(|identity| {
+            entries.iter().position(|entry| {
+                self.panels
+                    .bell
+                    .get(entry.source)
+                    .and_then(bell_row_identity)
+                    .as_deref()
+                    == Some(identity.as_str())
+            })
+        });
+        self.selected = restored.unwrap_or(entries.len());
+        self.inbox_first = self.inbox_first.min(entries.len().saturating_sub(1));
+        self.force_dirty = true;
     }
 
     /// The inbox's entries in the order they are drawn and walked with the keys.
@@ -237,11 +339,19 @@ impl App {
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {
-                self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                self.selected = if self.selected >= count {
+                    0
+                } else {
+                    (self.selected + 1).min(count.saturating_sub(1))
+                };
                 self.inbox_act = 0;
             }
             WinitKey::Named(NamedKey::ArrowUp) => {
-                self.selected = self.selected.saturating_sub(1);
+                self.selected = if self.selected >= count {
+                    count.saturating_sub(1)
+                } else {
+                    self.selected.saturating_sub(1)
+                };
                 self.inbox_act = 0;
             }
             WinitKey::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
@@ -271,21 +381,6 @@ impl App {
             crate::app::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
         self.force_dirty = true;
         self.sync();
-    }
-
-    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
-    pub(in crate::app) fn bell_wheel(&mut self, rows: isize) -> bool {
-        let [_, _, width, height] = self.geometry().viewport;
-        let entries = self.inbox_entries();
-        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
-        if !contains(layout.frame, self.logical_pointer()) {
-            return false;
-        }
-        self.inbox_first =
-            crate::app::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
-        self.force_dirty = true;
-        self.sync();
-        true
     }
 
     /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the

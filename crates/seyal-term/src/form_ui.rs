@@ -14,6 +14,8 @@ use crate::app::{
 
 const WIDTH: f32 = 600.0;
 const HEADER: f32 = 48.0;
+/// What a list with no choices says.
+pub(in crate::app) const NOTHING_TO_CHOOSE: &str = "Nothing to choose from.";
 /// Room for the description line under the title.
 const DESCRIPTION: f32 = 22.0;
 const FOOTER: f32 = 60.0;
@@ -83,7 +85,7 @@ fn list_window(field: &Field, room: f32) -> (usize, usize) {
 }
 
 /// Where one field's parts are.
-pub(super) struct FieldBox {
+pub(in crate::app) struct FieldBox {
     pub index: usize,
     pub label: UiRect,
     pub control: UiRect,
@@ -98,12 +100,14 @@ pub(super) struct FieldBox {
     pub note: UiRect,
 }
 
-pub(super) struct Layout {
+pub(in crate::app) struct Layout {
     pub panel: UiRect,
     pub back: UiRect,
     pub fields: Vec<FieldBox>,
     pub cancel: UiRect,
     pub run: UiRect,
+    /// The form's second button, when it has one.
+    pub also: Option<UiRect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +115,8 @@ pub(in crate::app) enum Hit {
     Back,
     Cancel,
     Run,
+    /// The form's second button.
+    Also,
     /// A text, number or folder box, a toggle, or an option (`Some`) of a choice or picker.
     Field(usize, Option<usize>),
     Choose(usize),
@@ -134,13 +140,14 @@ fn control_height(field: &Field, room: f32) -> f32 {
             OPTION * list_window(field, room).1.max(1).min(options.len().max(1)) as f32
         }
         Control::Repository(_) => INPUT + OPTION * list_window(field, room).1 as f32,
+        Control::Multiline { rows, .. } => ((*rows).max(2) as f32 * 20.0 + 10.0).min(room),
         Control::Toggle => 28.0,
         _ => INPUT,
     }
 }
 
 /// What a choice says about the option it is on (a warning about a permission mode).
-fn option_note(field: &Field) -> Option<&str> {
+pub(in crate::app) fn option_note(field: &Field) -> Option<&str> {
     match field.control {
         Control::Choice(_) => field.picked().and_then(|c| c.detail.as_deref()),
         _ => None,
@@ -214,6 +221,9 @@ fn first_field(form: &Form, room: f32) -> usize {
 }
 
 pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
+    if matches!(form.kind, Kind::Forward(_)) {
+        return crate::app::cx::forward_form::layout(form, width, height);
+    }
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let head = header(form);
     let room_total = (height - 2.0 * MARGIN).max(head + FOOTER + 60.0);
@@ -270,7 +280,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 aux2 = Some([x + 164.0 + INPUT + 4.0, control_y, INPUT, INPUT]);
             }
             Control::Toggle => control[2] = 48.0,
-            Control::Text | Control::Value => {}
+            Control::Text | Control::Multiline { .. } | Control::Value => {}
         }
         fields.push(FieldBox {
             index,
@@ -317,6 +327,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
             34.0,
         ],
         run: [panel[0] + w - 20.0 - 110.0, foot_y + 14.0, 110.0, 34.0],
+        also: None,
         // `inner` keeps text clear of the panel edge on both sides.
     }
 }
@@ -354,6 +365,9 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     }
     if inside(l.run) {
         return Some(Hit::Run);
+    }
+    if l.also.is_some_and(inside) {
+        return Some(Hit::Also);
     }
     for f in &l.fields {
         if f.aux.is_some_and(inside) {
@@ -414,6 +428,98 @@ fn input_box(
     }
 }
 
+fn multiline_box(
+    scene: &mut UiScene,
+    rect: UiRect,
+    field: &Field,
+    focused: bool,
+    preedit: &str,
+    rows: usize,
+    colors: &Colors,
+) {
+    let border = if field.error.is_some() {
+        colors.chrome.danger
+    } else if focused {
+        colors.chrome.accent
+    } else {
+        colors.border
+    };
+    shape(scene, rect, colors.inset, border, 8.0, 0.0);
+    let inner = inset(rect, GUTTER, 4.0);
+    let rows = rows.min(((rect[3] - 8.0) / 20.0).floor().max(1.0) as usize);
+    let lines: Vec<&str> = field.text.split('\n').collect();
+    let at = field.caret();
+    let line_index = field.text[..at]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    let mut first = field.window.get().min(lines.len().saturating_sub(1));
+    if focused {
+        if line_index < first {
+            first = line_index;
+        } else if line_index >= first + rows {
+            first = line_index + 1 - rows;
+        }
+        field.window.set(first);
+    }
+    for row in 0..rows {
+        let index = first + row;
+        if index >= lines.len() {
+            break;
+        }
+        let line = lines[index];
+        let (line_caret, start_col) = if focused && index == line_index {
+            let before = &field.text[..at];
+            let column = before.rsplit('\n').next().unwrap_or("").chars().count();
+            let chars: Vec<char> = line.chars().collect();
+            let mut start = 0;
+            let mut cursor_x: f32 = chars[..column.min(chars.len())]
+                .iter()
+                .map(|character| crate::app::approval::char_px(*character, 14.0))
+                .sum();
+            while cursor_x > inner[2].max(1.0) && start < column {
+                cursor_x -= crate::app::approval::char_px(chars[start], 14.0);
+                start += 1;
+            }
+            (Some(column), start)
+        } else {
+            (None, 0)
+        };
+        let mut text: String = line.chars().skip(start_col).collect();
+        let caret_index = line_caret.map(|column| {
+            let local = column.saturating_sub(start_col);
+            let byte_at = text
+                .char_indices()
+                .nth(local)
+                .map_or(text.len(), |(byte, _)| byte);
+            if focused && index == line_index && !preedit.is_empty() {
+                text.insert_str(byte_at, preedit);
+                byte_at + preedit.len()
+            } else {
+                byte_at
+            }
+        });
+        paint_text(
+            scene,
+            UiText {
+                rect: [inner[0], inner[1] + row as f32 * 20.0, inner[2], 20.0],
+                text,
+                color: colors.primary,
+                size: 14.0,
+                caret: focused && index == line_index,
+                caret_index,
+                clip: Some(rect),
+                ..Default::default()
+            },
+        );
+    }
+    if field.text.is_empty()
+        && let Some(hint) = field.placeholder.as_deref()
+    {
+        text(scene, inner, hint, colors.muted, 14.0, false);
+    }
+}
+
 fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {
     super::button(
         scene,
@@ -430,6 +536,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     let Some(form) = &app.form else {
         return;
     };
+    if matches!(form.kind, Kind::Forward(_)) {
+        return crate::app::cx::forward_form::draw(app, scene, form, width, height);
+    }
     let l = layout(form, width, height);
     super::dialog_surface(scene, l.panel, colors);
     let left = if form.can_back {
@@ -492,6 +601,15 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
             Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Multiline { rows, .. } => multiline_box(
+                scene,
+                f.control,
+                field,
+                focused,
+                &app.preedit,
+                (*rows).max(2),
+                colors,
+            ),
             Control::Value => {
                 let shown = if field.key == "path" {
                     fit_path(&field.text, f.control[2])
@@ -672,7 +790,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     text(
                         scene,
                         f.control,
-                        "Nothing to choose from.",
+                        NOTHING_TO_CHOOSE,
                         colors.muted,
                         13.0,
                         false,
@@ -721,7 +839,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         );
                     }
                     let label = [r[0] + 34.0, r[1], 150.0, r[3]];
-                    text(scene, label, o.label.as_str(), ink, 14.0, true);
+                    // With nothing beside it, a long label has the row.
+                    let alone = o.detail.is_none() && o.badge.is_none();
+                    let shown = if alone { r[2] - 46.0 } else { label[2] };
+                    let shown = [label[0], label[1], shown.max(0.0), label[3]];
+                    text(scene, shown, o.label.as_str(), ink, 14.0, true);
                     let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
                     if let Some(detail) = &o.detail {
                         text(

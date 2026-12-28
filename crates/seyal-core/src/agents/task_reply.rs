@@ -20,8 +20,6 @@ struct TaskReplyRecord {
 }
 
 const DENIED: &str = "reply is unavailable to this caller";
-const TASK_REPLY_LIMIT_BYTES: usize = 16 * 1024;
-
 impl Runtime {
     pub(crate) fn x_agent_reply(self: &Arc<Self>, p: &Value) -> CallResult {
         #[derive(Deserialize)]
@@ -89,8 +87,11 @@ impl Runtime {
                 "retained",
             ));
         };
+        let scrubbed = self.scrub_text(&text);
+        let truncated = scrubbed.len() > crate::agents_api::REPLY_MAX;
+        let text = crate::platform::clip(&scrubbed, crate::agents_api::REPLY_MAX);
         let source = snapshot.source;
-        let availability = if text.len() >= TASK_REPLY_LIMIT_BYTES {
+        let availability = if truncated || text.len() >= crate::agents_api::REPLY_MAX {
             "truncated"
         } else {
             // Task storage contains the bounded, redacted result but does not persist whether its
@@ -198,6 +199,26 @@ mod tests {
         let pending = rt.call("agent.reply", json!({"task":"t1"})).unwrap();
         assert_eq!(pending["text"], Value::Null);
         assert_eq!(pending["availability"], "unavailable");
+    }
+
+    #[test]
+    fn retained_task_reply_uses_current_literals_and_reply_byte_limit() {
+        let rt = Runtime::new();
+        seed_task(&rt, "done", Some("before ADDED-AFTER-RETENTION after"));
+        rt.call(
+            "privacy.config",
+            json!({"redact":["ADDED-AFTER-RETENTION"]}),
+        )
+        .unwrap();
+        let reply = rt.call("agent.reply", json!({"task":"t1"})).unwrap();
+        assert_eq!(reply["text"], "before *** after");
+
+        seed_task(&rt, "done", Some(&"é".repeat(crate::agents_api::REPLY_MAX)));
+        let reply = rt.call("agent.reply", json!({"task":"t1"})).unwrap();
+        let text = reply["text"].as_str().unwrap();
+        assert!(text.len() <= crate::agents_api::REPLY_MAX);
+        assert!(text.is_char_boundary(text.len()));
+        assert_eq!(reply["availability"], "truncated");
     }
 
     #[test]

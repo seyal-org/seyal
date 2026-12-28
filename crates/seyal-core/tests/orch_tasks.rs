@@ -1421,3 +1421,6 @@ mod consent;
 
 #[path = "orch_tasks/scope.rs"]
 mod scope;
+
+#[path = "orch_tasks/worktree_identity.rs"]
+mod worktree_identity;

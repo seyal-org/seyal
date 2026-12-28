@@ -266,25 +266,9 @@ fn record_first_screens_of_installed_harnesses() {
 
 // ---------------------------------------------------------------- AGT-015 recorded screens
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/screens")
-        .join(name)
-}
-
-fn show_file(r: &Arc<Runtime>, agent: &str, kind: &str, file: &Path, wrap: bool) {
-    let script = if wrap {
-        // a launcher in front: banner lines and a gutter on every line, as a container or VM
-        // wrapper would draw them
-        format!(
-            "echo '[wrapper] starting sandbox...'; sed 's/^/| /' '{}'; sleep 60",
-            file.display()
-        )
-    } else {
-        format!("cat '{}'; sleep 60", file.display())
-    };
-    start(r, agent, kind, &script);
-}
+#[path = "agents_finish/screen_fixtures.rs"]
+mod screen_fixtures;
+use screen_fixtures::{fixture, show_file};
 
 #[test]
 fn recorded_harness_screens_are_classified_without_guessing() {
@@ -1246,7 +1230,7 @@ fn start_validates_the_program_and_can_wait_for_a_settled_screen() {
         &r,
         "agent.start",
         json!({"name": "slow", "kind": "x", "wait_ready": true, "ready_timeout_ms": 10000,
-        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; echo ' >'; sleep 60"]}),
+        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; printf ' >'; sleep 60"]}),
     );
     assert_eq!(v["ready"]["ready"], true, "{v}");
     assert_eq!(v["ready"]["reason"], "settled");
@@ -1283,7 +1267,7 @@ fn prompt_wait_reports_observed_outcomes_and_wait_matches_immediately() {
         &r,
         "pw",
         "x",
-        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; echo ' >'; done",
+        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; printf ' >'; done",
     );
     wait_text(&r, "pw", "ready");
     let v = ok(
@@ -1693,7 +1677,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
         "tb",
         "x",
         &format!(
-            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> \n'; sleep 60",
+            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> '; sleep 60",
             d.display(),
             go.display()
         ),

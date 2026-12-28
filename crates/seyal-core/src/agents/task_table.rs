@@ -9,6 +9,11 @@ pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
     let Some(ext) = t.ext.as_ref() else {
         return true;
     };
+    // An in-process launcher owns cleanup until its exact child is either absent or stopped.
+    // This fence takes precedence over a cancellation receipt that already says not_sent.
+    if ext.launch_claimed && !ext.access_read {
+        return true;
+    }
     if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
         return false;
     }
@@ -138,7 +143,7 @@ impl crate::runtime::Runtime {
         &self,
         root: &str,
         root_session: &str,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<(String, String, String, u64)> {
         let a = self.agents.locked();
         if a.get(root)
             .is_none_or(|agent| agent.session != root_session)
@@ -153,7 +158,15 @@ impl crate::runtime::Runtime {
                 .filter(|x| x.parent.as_deref() == Some(n.as_str()))
             {
                 if out.len() < 64 {
-                    out.push((d + 1, (k.name.clone(), k.session.clone())));
+                    out.push((
+                        d + 1,
+                        (
+                            k.name.clone(),
+                            k.session.clone(),
+                            k.run.id.clone(),
+                            k.submission_generation,
+                        ),
+                    ));
                     stack.push((k.name.clone(), d + 1));
                 }
             }

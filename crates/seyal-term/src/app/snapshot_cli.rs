@@ -1,5 +1,5 @@
 use super::gpu::UiColor;
-use super::panels::{PanelFocus, RightMode, RunView};
+use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;
 
@@ -259,20 +259,24 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     };
                     app.wheel(delta);
                 }
+                "right" if app.cx_right_press() => {}
                 "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
-                    if !app.activate_toolbar_at_pointer()
+                    if !app.cx_press()
+                        && !app.activate_toolbar_at_pointer()
                         && !app.begin_float_drag()
                         && !app.begin_divider_drag()
+                        && !app.begin_pane_drag_at_pointer()
                     {
-                        app.begin_pane_drag_at_pointer();
+                        app.recovery_press();
                     }
                 }
                 "move" if app.tab_drag.is_some() => app.update_tab_drag(),
                 "move" if app.resize_drag.is_some() => app.update_divider_drag(),
                 "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
+                "move" if app.cx_open() => app.cx_hover(),
                 "move" => app.update_hover_link(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
@@ -348,7 +352,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.open_confirm(action, params);
         } else if let Some(text) = step["confirm_type"].as_str() {
             if let Some(card) = app.confirm.as_mut() {
-                card.type_text(text);
+                let _ = card.type_text(text);
                 app.force_dirty = true;
             }
         } else if let Some(refusal) = step["worktree_refused"].as_object() {
@@ -433,19 +437,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.settings_activate(hit.target);
         } else if step["type"].as_str() == Some("text") && app.settings_open() {
             app.settings_text(step["text"].as_str().unwrap_or(""));
+        } else if step["type"].as_str() == Some("text") && app.cx_open() {
+            app.cx_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
             if app.overlay == Overlay::Find {
                 if let Some(find) = &mut app.find {
                     find.query.push_str(step["text"].as_str().unwrap_or(""));
                 }
                 app.find_run(None);
-                app.force_dirty = true;
-                app.sync();
-                continue;
-            }
-            if app.overlay == Overlay::Connections {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                app.selected = 0;
                 app.force_dirty = true;
                 app.sync();
                 continue;
@@ -466,7 +465,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 } else if app.pick.is_some() {
                     app.pick_text(typed);
                 } else {
-                    app.query.push_str(typed);
+                    // As typing does, so that a scope word makes its pill.
+                    app.push_palette_query(typed);
                     app.refilter_now();
                 }
                 app.force_dirty = true;
@@ -495,6 +495,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     .map_err(|e| e.message)?;
             }
         } else if let Some(key) = step["key"].as_str() {
+            if app.cx_script_key(key) {
+                app.cx_hear(&mut events, &mut events_after);
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             let named = match key {
                 "Down" => Some(NamedKey::ArrowDown),
                 "Up" => Some(NamedKey::ArrowUp),
@@ -503,6 +509,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "Enter" => Some(NamedKey::Enter),
                 "Tab" => Some(NamedKey::Tab),
                 "Backspace" => Some(NamedKey::Backspace),
+                "Space" => Some(NamedKey::Space),
                 "Escape" => Some(NamedKey::Escape),
                 "PageDown" => Some(NamedKey::PageDown),
                 "End" => Some(NamedKey::End),
@@ -573,12 +580,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(named) = named
-                && app.overlay == Overlay::Connections
-            {
-                app.connections_key(&WinitKey::Named(named), None);
-                continue;
-            }
-            if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
                 app.bell_key(&WinitKey::Named(named));
@@ -608,12 +609,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if app.overlay == Overlay::None
                 && app.panels.focus == Some(PanelFocus::Right)
-                && app.panels.mode == RightMode::Changes
                 && app.panels.run_evidence.is_some()
                 && key.chars().count() == 1
                 && matches!(
                     key.to_ascii_lowercase().as_str(),
-                    "n" | "t" | "c" | "k" | "r"
+                    "n" | "t" | "c" | "k" | "r" | "v"
                 )
                 && app.panel_key(&WinitKey::Character(key.to_owned().into()))
             {
@@ -623,8 +623,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
                 app.toggle_workspaces();
-            } else if key.eq_ignore_ascii_case("Connections") {
-                app.toggle_connections();
             } else if key.eq_ignore_ascii_case("Keymap") {
                 app.open_keymap();
             } else if key.eq_ignore_ascii_case("SearchPanes") {
@@ -709,16 +707,43 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("Cmd+Q") {
                 app.request_quit(quit::Verb::Quit);
             } else if app.overlay == Overlay::Confirm
-                && matches!(key, "Escape" | "Enter" | "Tab" | "Left" | "Right")
+                && matches!(
+                    key,
+                    "Escape"
+                        | "Enter"
+                        | "Tab"
+                        | "Shift+Tab"
+                        | "Left"
+                        | "Right"
+                        | "Up"
+                        | "Down"
+                        | "PageUp"
+                        | "PageDown"
+                        | "Home"
+                        | "End"
+                )
             {
                 let named = match key {
                     "Escape" => NamedKey::Escape,
                     "Enter" => NamedKey::Enter,
                     "Tab" => NamedKey::Tab,
                     "Left" => NamedKey::ArrowLeft,
-                    _ => NamedKey::ArrowRight,
+                    "Right" => NamedKey::ArrowRight,
+                    "Up" => NamedKey::ArrowUp,
+                    "Down" => NamedKey::ArrowDown,
+                    "PageUp" => NamedKey::PageUp,
+                    "PageDown" => NamedKey::PageDown,
+                    "Home" => NamedKey::Home,
+                    "End" => NamedKey::End,
+                    _ => NamedKey::Tab,
+                };
+                app.modifiers = if key == "Shift+Tab" {
+                    ModifiersState::SHIFT
+                } else {
+                    ModifiersState::empty()
                 };
                 app.confirm_key(&WinitKey::Named(named));
+                app.modifiers = ModifiersState::empty();
             } else if key == "Escape" && app.overlay == Overlay::Find {
                 app.close_find();
             } else if key == "Escape" {
@@ -767,6 +792,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             let actual = app.panels.run_evidence.as_ref().map(|run| match run.view {
                 RunView::Now => "now",
                 RunView::Timeline => "timeline",
+                RunView::Reply => "reply",
                 RunView::Changes => "changes",
                 RunView::Tasks => "tasks",
             });
@@ -861,7 +887,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "tab.create" && params.get("workspace").is_none() {
                 params["workspace"] = json!(app.workspace);
             }
-            if action == "agent.start" && params.get("workspace").is_none() {
+            if action == "agent.start"
+                && params.get("workspace").is_none()
+                && params["driver"] != "acp"
+            {
                 params["workspace"] = json!(app.workspace);
             }
             if app.snapshot_mode
@@ -896,20 +925,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 // As the window does when the request event arrives.
                 app.open_attention_if_allowed();
             }
-        } else if let Some(path) = step["ssh_import"].as_str() {
-            // "Import from SSH Config…" of the Connections popover, reading this config file
-            // (relative to the working directory) through Core's dry run.
-            let path =
-                std::fs::canonicalize(path).map_err(|e| format!("ssh_import {path}: {e}"))?;
-            if app.overlay != Overlay::Connections {
-                app.toggle_connections();
-            }
-            app.start_ssh_import(Some(path.display().to_string()));
-        } else if let Some(destination) = step["open_host_pane"].as_str() {
-            // The Open Pane path of the Connections popover, for a fixture host.
-            app.open_host_pane(destination);
-            app.refresh_layout();
-            app.refresh_hosts();
         } else if let Some(path) = step["snapshot"].as_str() {
             app.refresh_agent_status();
             // A window looks again every few seconds; a capture looks right now.

@@ -149,6 +149,24 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
     }
 }
 
+/// The right panel layout after applying state-owned Run Detail geometry. Run Detail uses the
+/// Activity surface even when the user's underlying panel mode is Changes.
+pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayout {
+    let mut layout = right_layout(rect, state.content_mode(), state.list_len());
+    if state.run_evidence.is_some() && layout.mode == RightMode::Activity {
+        let reserve = kit::GROUP_HEIGHT - PAD;
+        layout.title = [
+            layout.list[0],
+            layout.list[1] - PAD,
+            layout.list[2],
+            kit::GROUP_HEIGHT,
+        ];
+        layout.list[1] += reserve;
+        layout.list[3] = (layout.list[3] - reserve).max(0.0);
+    }
+    layout
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RightHit {
     Tab(RightMode),
@@ -160,7 +178,11 @@ pub(in crate::app) enum RightHit {
     Body,
 }
 
-pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<RightHit> {
+pub(in crate::app) fn right_hit(
+    layout: &RightLayout,
+    point: Point,
+    run_detail: bool,
+) -> Option<RightHit> {
     if let Some((_, mode)) = layout.tabs.iter().find(|(r, _)| contains(*r, point)) {
         return Some(RightHit::Tab(*mode));
     }
@@ -168,6 +190,11 @@ pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<Ri
         return Some(RightHit::Close);
     }
     if contains(layout.list, point) {
+        if run_detail {
+            return Some(RightHit::Row(
+                ((point[1] - layout.list[1]) / LIST_ROW) as usize,
+            ));
+        }
         if layout.mode == RightMode::Activity {
             return Some(RightHit::Activity);
         }
@@ -255,6 +282,9 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
             } else {
                 detail
             };
+            let sub = super::mail_summary(&item["mail"])
+                .map(|mail| format!("{sub} · {}", mail.detail))
+                .unwrap_or(sub);
             let host = item["host"]
                 .as_str()
                 .or_else(|| item["host_id"].as_str())
@@ -292,6 +322,34 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                 name,
             });
         }
+    }
+    for item in items.iter().filter(|item| {
+        !matches!(
+            item["state"].as_str(),
+            Some("blocked" | "working" | "done" | "failed")
+        )
+    }) {
+        let Some(mail) = super::mail_summary(&item["mail"]) else {
+            continue;
+        };
+        let name = opt(&item["agent"], 48).unwrap_or_else(|| "Agent".into());
+        rows.push(ActRow {
+            key: Some(format!("agent:{name}")),
+            run_id: None,
+            name,
+            tile: opt(&item["kind"], 48),
+            chip: Some((
+                "Mail".to_owned(),
+                if mail.unwoken > 0 {
+                    ChipTone::Need
+                } else {
+                    ChipTone::Work
+                },
+            )),
+            age: None,
+            sub: mail.detail,
+            place: place(item),
+        });
     }
     rows
 }
@@ -643,10 +701,10 @@ pub(in crate::app) fn draw_right(
         shadows: tokens::elevation(tokens::Elevation::Card, colors.dark),
         ..UiShape::default()
     });
-    let layout = right_layout(rect, state.mode, state.list_len());
+    let layout = panel_layout(rect, state);
     let selected = SEGMENTS
         .iter()
-        .position(|(_, mode)| *mode == state.mode)
+        .position(|(_, mode)| *mode == state.segment_mode())
         .unwrap_or(0);
     kit::segmented(
         scene,
@@ -678,7 +736,13 @@ pub(in crate::app) fn draw_right(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    match state.mode {
+    if let Some(run) = state.run_evidence.as_ref()
+        && (run.view != RunView::Changes || !run.git_loaded)
+    {
+        run_evidence::draw(scene, &layout, state, run, pointer, colors);
+        return;
+    }
+    match state.content_mode() {
         RightMode::Changes => draw_changes(scene, &layout, state, pointer, colors),
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),
         RightMode::Activity => draw_activity(scene, &layout, state, pointer, colors),

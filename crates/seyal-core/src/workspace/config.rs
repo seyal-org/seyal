@@ -41,6 +41,8 @@ pub struct Parsed {
     pub workspace_colors: BTreeMap<String, String>,
     /// `[environments.<name>]` tables (CONN-004): labels, their groups and contexts.
     pub environments: BTreeMap<String, crate::remote::environments::Spec>,
+    /// `[palette.scopes.<id>]` words, by scope; absent: the shipped words.
+    pub scopes: BTreeMap<String, Vec<String>>,
     pub problems: Vec<Problem>,
     /// Nothing may be applied (a syntax error, or a legacy file with any problem).
     pub fatal: bool,
@@ -89,6 +91,7 @@ pub(crate) fn parse(text: &str) -> Parsed {
         keys: vec![],
         workspace_colors: BTreeMap::new(),
         environments: BTreeMap::new(),
+        scopes: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };

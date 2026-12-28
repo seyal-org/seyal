@@ -313,24 +313,17 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "task, context?",
         "task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?",
     ),
-    // #147: recovery can bind the restore to the pane's expected missing session.
-    (
-        "pane.restore",
-        "scheme?:alternating|spiral|longest_side|aspect_sensitive}",
-        "scheme?:alternating|spiral|longest_side|aspect_sensitive, expected_missing_session?:string}",
-    ),
-    // The interruption notice acknowledges one service boot.
-    (
-        "notice.claim",
-        "{notice}",
-        "{notice, expected_boot?:string}",
-    ),
     // Jump can match pane objectives without sampling the terminal buffer.
     (
         "session.search",
         "{query, limit?}",
         "{query, limit?, metadata_only?}",
     ),
+    // A host action needs a host to be available (#555).
+    ("actions.search", "task?}", "task?, host_id?}"),
+    // An explicit test asks afresh, and the rules of every host are read at once (#555).
+    ("host.check", "timeout_ms?}", "timeout_ms?, force?:bool}"),
+    ("forward.rule_list", "{host_id}", "{host_id?}"),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",
@@ -342,6 +335,13 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "visibility?:[string], limit?, offset?, brief?}",
         "visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
     ),
+    // A cold restore names the session it found missing (#684).
+    (
+        "pane.restore",
+        "aspect_sensitive}",
+        "aspect_sensitive, expected_missing_session?:string}",
+    ),
+    ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
     ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
     (

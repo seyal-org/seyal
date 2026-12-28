@@ -11,7 +11,11 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
 3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to its pane, or press **Cmd+J** to go to the next blocked agent. On the development branch, click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
-For agents you launch regularly, search the command palette for agent actions. On the development branch, type "start agent" or "launch agent" to find **New Agent Task…**: describe the task, and Seyal makes a worktree on a new branch, opens it in a tab, starts the agent there and tracks it in the sidebar. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
+**Unreleased.** Search the command palette for **New Agent Task…**. Describe the work, choose an installed agent and check its folder. In a Git repository, Seyal proposes a new branch and worktree. Choose **This folder** to stay in the current checkout. The agent opens in a tab and appears in the sidebar.
+
+The picker uses `seyal --ctl agent.presets`. If a profile declares a launch command and no approval modes, the agent keeps its own defaults. Sign in and review prompts in its terminal. **Unknown** means that Seyal hasn’t recognized a ready screen. Starting the program can succeed while the task is still waiting.
+
+For a task queued at launch, run `seyal --ctl agent.get '{"agent":"review"}'` with the name shown in the sidebar. The `initial_prompt` receipt belongs to that session and run. `waiting` means the prompt is still queued. `delivered` means Seyal wrote the prompt, which doesn’t establish that the work finished. `undelivered` means the wait ended without sending it. If the receipt says `uncertain`, check the pane and the files before trying again. The receipt contains a reason and no task text.
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
@@ -19,9 +23,11 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 
 | How you use Seyal | Agents |
 | --- | --- |
-| Built-in detection rules | Claude Code and Codex |
-| Known launch commands | Claude Code, Codex, Gemini CLI, OpenCode, Amp, Pi, Droid, and GitHub Copilot CLI |
+| Built-in screen rules | Claude Code, Codex and OpenCode |
+| Built-in launch commands on the development branch | Amp, Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
 | Optional hooks and automatic MCP registration | Claude Code and Codex |
+
+Discovery checks whether Seyal can find the program. Sign-in, screen recognition, hooks and structured execution need separate checks. See [agent integrations](/agents/integrations/) for their limits. To keep a profile out of the picker, set `hide_presets = true` under `[launch]` in its local profile.
 
 Other agents can run as ordinary terminal programs. To launch one as a tracked agent, supply its command and arguments through [agent automation](/agents/automation/). The detection rules, launch commands, and hooks each serve a different purpose. Check the rules available on your running version with `seyal --ctl agent.manifest`.
 
@@ -91,7 +97,17 @@ For a structured ACP run with a qualified `takeover` profile command, an owner c
 
 A pane started by an app with a state directory has `seyalctl` on its `PATH` and `$SEYAL_CLI` set to a path that stays valid when the app moves or updates (without a state directory `$SEYAL_CLI` is the program's own path and `PATH` is unchanged). An agent in a pane can start and drive other agents with the pane token alone, for the panes and agents it started. `seyalctl skill --short` prints a short, version-matched guide for it (start, prompt, wait, read, close, errors and scope rules).
 
-To place that guide where an agent reads instructions, run `seyalctl skill.install '{"kind":"claude"}'`. It shows the path, a diff and a digest first; repeat with `"confirm":true` and that digest to write it (a changed file, a symbolic link or an unreadable file is refused; the file's permissions are kept). `"mcp":true` also registers the tool server from the kind's manifest entry. Placements built into Seyal are the profile's declaration, not verified against the real agent (`verified` is false until a manifest says otherwise). A kind's manifest entry says where (`instructions`: a skill folder, or a marked block in a file); a kind without one is not written to. Registration of the MCP server stops with a clear message when the registered program no longer exists.
+**Unreleased.** To install the guide, use the owner connection. Choose an enabled kind with an `instructions` entry. Replace `<kind>` with its identifier and review the proposed file path and diff.
+
+```sh
+seyalctl agent.guide '{"kind":"<kind>"}'
+seyalctl skill.install '{"kind":"<kind>","mcp":false}'
+seyalctl skill.install '{"kind":"<kind>","mcp":false,"confirm":true,"digest":"<digest-from-preview>"}'
+```
+
+For MCP registration, set `mcp` to `true` in both install commands and review the registration command. Registration needs consent. Check its outcome separately from the file write. Changing the destination, file contents or registration choice invalidates the preview. If it is stale, inspect a fresh preview before confirming.
+
+The profile selects a skill folder or a marked block within an instructions file. `verified:false` means the location has not been checked with that agent. Seyal preserves the surrounding instructions and file permissions. It refuses unreadable files, links and ambiguous ownership markers. A profile without an instructions location can still use the guide from the CLI.
 
 ### Approval prompts of the agents it started
 
@@ -120,6 +136,6 @@ An agent, a person or an MCP client can send work to an agent of any kind and fo
 - Delivery waits for the agent to be ready, whatever its kind, and says what ended the wait. A recognised idle prompt (the kind's profile rule) or the agent's own report ends it; the row's `delivered.ready_evidence` is `report`, `rule:<id>` or `settled`. A screen no rule recognises (a static tool display) is never typed into: the wait ends at `agent.task_wait_secs` (or the call's `delivery_timeout_secs`) with `reason: "timed_out"` and `ready_evidence: "deadline: the agent last read unknown"`. `agent.start` with `wait_ready` reports the same as `ready.evidence`.
 - A child that needs you is shown, not left pending. When the agent asks a question or waits for an approval, or its turn failed with a rate limit, the task row (and the handover row) carries `needs_attention: {kind, reason, since_ms}` with `kind` `input`, `approval` or `rate_limited`. A question keeps the task's `blocked` status and a rate limit reads `needs_attention`; both return from `agent.await` at once and clear when the agent goes on. Seyal raises `agent.task_attention` and tells an idle orchestrating agent in one line (no text from the child). You are told through the notifications and the sidebar mark that already follow the agent's own state; an orchestrator cannot answer the question or lift the limit.
 - Task intent is synced to the state folder before a worker starts or a prompt is sent. If the configured store cannot be written, the effect is refused; if a send or its receipt is uncertain, inspect the existing task and worker instead of replaying it. After a restart, finished tasks are listed with their results and tasks that were in flight read `orphaned`; a tool inside a pane cannot read tasks from before the restart (its pane is new), you and your own client can. Turning Teamwork off suspends active coordination and marks tasks `suspended`; workers keep running, and turning it back on does not resend old prompts. Submit an explicit follow-up with `thread` or reconcile the worker yourself.
-- `privacy.delete` uses `what:[]`, `confirm:"delete"` and `agent_tasks:true` to erase Teamwork task bodies. Opaque replay receipts remain so deleting history cannot make an earlier keyed request run again. The existing `what:["tasks"]` selector continues to address Review tasks.
+- To erase settled Teamwork task bodies, call `privacy.delete` with `what:[]`, `confirm:"delete"` and `agent_tasks:true`. Seyal keeps the highest assigned task number and opaque retry receipts. A new task gets a fresh ID, even after restart. Repeating a previously accepted keyed request returns its archived ID without running it again. The `what:["tasks"]` selector applies to Review tasks.
 
 For a worked example of waiting, verification and recovery, see [Agent coordination](/agents/coordination/). ACP, durable task receipts and run history described here are development features. They are absent from release 2026.12.16. Each profile and adapter needs its own qualification.

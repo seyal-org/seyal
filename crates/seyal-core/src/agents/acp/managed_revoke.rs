@@ -11,7 +11,7 @@ impl Runtime {
         name: &str,
         expected_session: &str,
     ) -> CallResult {
-        let (run_id, connection_id, driver, control, starting) = {
+        let (run_id, connection_id, driver, control, starting, takeover) = {
             let agents = self.agents.locked();
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(agent) = agents
@@ -21,17 +21,24 @@ impl Runtime {
                 let run_id = agent.run.id.clone();
                 let managed = registry
                     .by_run
-                    .get(&run_id)
+                    .get_mut(&run_id)
                     .filter(|managed| managed.session == expected_session)
                     .ok_or_else(|| {
                         crate::runtime::err("unsupported_driver", "agent is not an ACP run")
                     })?;
+                let takeover = managed.status == Status::TakingOver;
+                // Close admission before dropping the registry. A concurrent takeover cannot
+                // claim a status observed before revocation; a takeover already in flight is
+                // marked cancelled and stopped without waiting for its close response.
+                managed.status = Status::CancelRequested;
+                managed.updated_ms = crate::agents::now_ms();
                 (
                     run_id,
                     managed.connection_id.clone(),
                     managed.driver.clone(),
                     managed.control.clone(),
                     false,
+                    takeover,
                 )
             } else {
                 let (run_id, pending) = registry
@@ -50,14 +57,16 @@ impl Runtime {
                     pending.driver.clone(),
                     pending.control.clone(),
                     true,
+                    false,
                 )
             }
         };
 
-        // No registry or agent lock is held across process I/O. This bounded group stop also
-        // wakes permission waits; their exact request is withdrawn when the run entry disappears.
-        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        if !starting {
+        // Serialize ordinary permission and prompt admission with their final control write.
+        // Takeover is the exception: it may be waiting on session/close, so revoke its exact
+        // source immediately and stop the process group without waiting for that response.
+        if !starting && !takeover {
+            let _control = control.lock().unwrap_or_else(|p| p.into_inner());
             let agents = self.agents.locked();
             let Some(agent) = agents
                 .get(name)
@@ -82,6 +91,9 @@ impl Runtime {
             managed.status = Status::CancelRequested;
             managed.updated_ms = crate::agents::now_ms();
         }
+
+        // Process I/O runs without registry or agent locks. For a takeover, status was marked
+        // before this call so its later exact retirement cannot remove a replacement.
         driver.stop_and_confirm().map_err(driver_error)?;
         if !starting {
             self.confirm_stopped(&run_id);

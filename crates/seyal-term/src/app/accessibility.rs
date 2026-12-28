@@ -266,7 +266,9 @@ pub(super) fn accessibility_tree(
             let input_id = NodeId::from(2u64);
             let list_id = NodeId::from(3u64);
             let mut input = Node::new(Role::TextInput);
-            input.set_label(match &choosing {
+            // A scope pill names the field through its first row.
+            let pill = actions.first().and_then(|a| a["field_label"].as_str());
+            input.set_label(match choosing.as_deref().or(pill) {
                 Some(words) => safe_text(words, 200),
                 None => "Action search".to_owned(),
             });
@@ -304,7 +306,9 @@ pub(super) fn accessibility_tree(
                     200,
                 ));
                 let available = action["available"] != false;
-                let detail = if available {
+                let detail = if action["note"] == true {
+                    String::new()
+                } else if available {
                     action["description"].as_str().unwrap_or("").to_owned()
                 } else {
                     format!(
@@ -357,9 +361,16 @@ pub(super) fn accessibility_tree(
                 let id = take();
                 let mut after = None;
                 let mut node = match &field.control {
-                    Control::Text | Control::Folder => {
+                    Control::Text | Control::Folder | Control::Multiline { .. } => {
                         let mut n = Node::new(Role::TextInput);
-                        n.set_value(safe_text(&field.text, 400));
+                        n.set_value(safe_text(
+                            &field.text,
+                            if matches!(field.control, Control::Multiline { .. }) {
+                                4096
+                            } else {
+                                400
+                            },
+                        ));
                         n
                     }
                     // A result line: its label and value are read as they are.
@@ -458,11 +469,16 @@ pub(super) fn accessibility_tree(
                 if !field.optional {
                     node.set_required();
                 }
+                // The note drawn under the field, in the order the form picks it.
+                let note = super::popover::form_ui::option_note(field)
+                    .or(field.help.as_deref())
+                    .or(matches!(&field.control, Control::Pick(o) if o.is_empty())
+                        .then_some(super::popover::form_ui::NOTHING_TO_CHOOSE));
                 if let Some(error) = &field.error {
                     node.set_invalid(Invalid::True);
                     node.set_description(safe_text(error, 200));
-                } else if let Some(help) = &field.help {
-                    node.set_description(safe_text(help, 200));
+                } else if let Some(note) = note {
+                    node.set_description(safe_text(note, 200));
                 }
                 if form.focus == index {
                     focus_node = Some(id);
@@ -470,6 +486,25 @@ pub(super) fn accessibility_tree(
                 nodes.push((id, node));
                 members.push(id);
                 members.extend(after);
+            }
+            // Sentences drawn on their own: the description before the fields, and the line
+            // under a forward's sentence after them.
+            let under = crate::app::cx::forward_form::line_under(form);
+            let refusal = crate::app::cx::forward_form::refusal(form);
+            let lines = [
+                (true, form.description.clone()),
+                (false, under),
+                (false, refusal),
+            ];
+            for (first, words) in lines {
+                let Some(words) = words else {
+                    continue;
+                };
+                let id = take();
+                let mut line = Node::new(Role::Label);
+                line.set_label(safe_text(&words, 400));
+                nodes.push((id, line));
+                members.insert(if first { 0 } else { members.len() }, id);
             }
             let cancel = take();
             let run = take();
@@ -491,8 +526,19 @@ pub(super) fn accessibility_tree(
                 focus_node = Some(run);
             }
             nodes.push((cancel, c));
+            members.push(cancel);
+            if let Some(label) = &form.also {
+                let id = take();
+                let mut also = Node::new(Role::Button);
+                also.set_label(safe_text(label, 80));
+                if Some(form.focus) == form.also_stop() {
+                    focus_node = Some(id);
+                }
+                nodes.push((id, also));
+                members.push(id);
+            }
             nodes.push((run, r));
-            members.extend([cancel, run]);
+            members.push(run);
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label(safe_text(&form.title, 200));
             dialog.set_children(members);
@@ -651,7 +697,7 @@ pub(super) fn accessibility_tree(
             if let Some(rich) = &card.rich {
                 let mut push = |id: u64, role: Role, text: String, kids: &mut Vec<NodeId>| {
                     let mut item = Node::new(role);
-                    item.set_label(safe_text(&text, 400));
+                    item.set_label(safe_text(&text, 4200));
                     kids.push(NodeId::from(id));
                     nodes.push((NodeId::from(id), item));
                 };
@@ -668,6 +714,16 @@ pub(super) fn accessibility_tree(
                         text,
                         &mut kids,
                     );
+                }
+                if let Some(review) = &rich.review {
+                    for (i, (label, value)) in review.sections.iter().enumerate().take(16) {
+                        push(
+                            A11Y_CONFIRM_BODY + 200 + i as u64,
+                            Role::ListItem,
+                            format!("{label}: {value}"),
+                            &mut kids,
+                        );
+                    }
                 }
                 if let Some(note) = &rich.note {
                     push(
@@ -689,7 +745,7 @@ pub(super) fn accessibility_tree(
             kids.extend([cancel_id, accept_id]);
             dialog.set_children(kids);
             let mut cancel = Node::new(Role::Button);
-            cancel.set_label("Cancel");
+            cancel.set_label(card.cancel_label());
             cancel.set_keyboard_shortcut("Escape");
             let mut accept = Node::new(Role::Button);
             accept.set_label(safe_text(&card.label, 100));
@@ -904,6 +960,15 @@ pub(super) fn accessibility_tree(
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
         group.set_label(safe_text(&panel.label, 120));
+        if super::cx::owns(panel.id) {
+            // An open overlay holds the keyboard: the reader is put on it.
+            let at = panel
+                .rows
+                .iter()
+                .find(|row| row.2)
+                .map_or(panel.id, |row| row.0);
+            focus = NodeId::from(at);
+        }
         let mut rows = Vec::new();
         for (row_id, text, selected) in &panel.rows {
             let row = NodeId::from(*row_id);

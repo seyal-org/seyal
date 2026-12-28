@@ -34,6 +34,11 @@ impl Choice {
 pub(super) enum Control {
     /// Free text.
     Text,
+    /// Preserved multiline text with a UTF-8 byte limit and a bounded visible row count.
+    Multiline {
+        max_bytes: usize,
+        rows: usize,
+    },
     /// A number, with a stepper. `integer` rounds the step and refuses fractions.
     Number {
         min: Option<f64>,
@@ -121,7 +126,11 @@ impl Field {
     fn accepts_text(&self) -> bool {
         matches!(
             self.control,
-            Control::Text | Control::Number { .. } | Control::Folder | Control::Repository(_)
+            Control::Text
+                | Control::Multiline { .. }
+                | Control::Number { .. }
+                | Control::Folder
+                | Control::Repository(_)
         )
     }
 
@@ -132,9 +141,22 @@ impl Field {
 
     fn move_caret(&mut self, key: &FormKey, selected: bool) -> bool {
         let at = self.caret();
+        let multiline = matches!(self.control, Control::Multiline { .. });
+        let line_start = if multiline {
+            self.text[..at].rfind('\n').map_or(0, |index| index + 1)
+        } else {
+            0
+        };
+        let line_end = if multiline {
+            self.text[at..]
+                .find('\n')
+                .map_or(self.text.len(), |index| at + index)
+        } else {
+            self.text.len()
+        };
         let to = match key {
-            FormKey::Home => 0,
-            FormKey::End => self.text.len(),
+            FormKey::Home => line_start,
+            FormKey::End => line_end,
             FormKey::Left if selected => 0,
             FormKey::Right if selected => self.text.len(),
             FormKey::Left => self.text[..at]
@@ -142,6 +164,27 @@ impl Field {
                 .next_back()
                 .map_or(0, |(i, _)| i),
             FormKey::Right => at + self.text[at..].chars().next().map_or(0, char::len_utf8),
+            FormKey::Up | FormKey::Down if multiline => {
+                let column = self.text[line_start..at].chars().count();
+                let target_start = if matches!(key, FormKey::Up) {
+                    line_start
+                        .checked_sub(1)
+                        .map(|before| self.text[..before].rfind('\n').map_or(0, |index| index + 1))
+                } else {
+                    (line_end < self.text.len()).then_some(line_end + 1)
+                };
+                let Some(target_start) = target_start else {
+                    return false;
+                };
+                let target_end = self.text[target_start..]
+                    .find('\n')
+                    .map_or(self.text.len(), |index| target_start + index);
+                target_start
+                    + self.text[target_start..target_end]
+                        .char_indices()
+                        .nth(column)
+                        .map_or(target_end - target_start, |(index, _)| index)
+            }
             _ => return false,
         };
         self.caret = Some(to);
@@ -152,6 +195,17 @@ impl Field {
         let at = self.caret();
         self.text.insert_str(at, text);
         self.caret = Some(at + text.len());
+    }
+
+    fn insert_checked(&mut self, text: &str) -> bool {
+        if let Control::Multiline { max_bytes, .. } = self.control
+            && self.text.len().saturating_add(text.len()) > max_bytes
+        {
+            self.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+            return false;
+        }
+        self.insert(text);
+        true
     }
 
     /// The listed repository the text names, if it names one.
@@ -188,7 +242,7 @@ pub(super) enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FormKey {
     Text(String),
-    /// Clipboard text for the focused field (first line, cleaned).
+    /// Clipboard or composed text for the focused field, taken whole or not at all.
     Paste(String),
     /// Select everything in the focused field.
     SelectAll,
@@ -231,6 +285,8 @@ pub(super) enum Kind {
     /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
     /// Cancel returns to the view.
     Pods,
+    /// The sentence that saves a port forward (`cx/forward_form.rs`).
+    Forward(Box<super::cx::forward_form::Sheet>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -264,10 +320,104 @@ pub(super) struct Form {
     pub wheel: f32,
     /// Run with ⌥⏎: open beside the focused pane rather than in a new tab.
     pub split: bool,
+    /// A second way to run the form, a button between Cancel and the submit button.
+    pub also: Option<String>,
 }
 
 /// The most a paste adds to one field.
 const MAX_PASTE: usize = 1024;
+/// Several lines in a field that connects.
+pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
+/// Several lines in any other field.
+pub(crate) const PASTE_LINE: &str = "Paste one line at a time";
+/// A paste into a number field that holds anything else.
+pub(crate) const PASTE_NUMBER: &str = "Paste a number only";
+/// Why a line that would be run or saved is not taken: cleaning it would change it.
+pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
+pub(crate) const TOO_LONG_PASTE: &str =
+    "Too long for this field (1024 characters). Nothing was added.";
+
+/// The one line `text` stands for where it is run or saved: trailing newlines go, a line ending
+/// in a backslash joins the next, and `None` when any further line says something.
+pub(super) fn one_line(text: &str) -> Option<String> {
+    // Typed text, a space included, is what it is.
+    if !text.contains(['\n', '\r']) {
+        return Some(text.to_owned());
+    }
+    let joined = text.replace("\r\n", "\n").replace("\\\n", "");
+    let mut lines = joined
+        .split(['\n', '\r'])
+        .filter(|line| !line.trim().is_empty());
+    let first = lines.next().unwrap_or("");
+    lines.next().is_none().then(|| first.to_owned())
+}
+
+/// `text` as the one line a field whose Return can open or run something takes, else why it is
+/// not taken. Nothing in it is changed or left out: several lines, and a line that cleaning
+/// would change, are refused whole. Newlines go and joined lines join as in [`one_line`].
+pub(crate) fn field_line(text: &str) -> Result<String, &'static str> {
+    let line = one_line(text).ok_or(PASTE_LINE)?;
+    if crate::app::text_safe::needs_clean(&line) {
+        return Err(UNSHOWN_TEXT);
+    }
+    Ok(line)
+}
+
+/// [`field_line`] for a field that connects, which speaks of commands.
+pub(crate) fn connection_line(text: &str) -> Result<String, &'static str> {
+    field_line(text).map_err(|why| if why == PASTE_LINE { PASTE_ONE } else { why })
+}
+
+/// Whether the form of `action` says where to connect or what to save about it.
+fn connects(action: &str) -> bool {
+    ["host.", "remote.", "forward.", "key.", "token.", "kube."]
+        .iter()
+        .any(|family| action.starts_with(family))
+}
+
+/// `text` without the plain spaces at its ends. Any other space character is part of what was
+/// typed.
+pub(crate) fn trim_spaces(text: &str) -> &str {
+    text.trim_matches(' ')
+}
+
+/// `text` as a typed query and a row are compared: lower case in any script, except that a
+/// letter beyond ASCII whose lower case is or holds an ASCII one (the Kelvin sign, a dotted
+/// capital I) stays itself, so it is only ever equal to itself. Words are then parted by plain
+/// spaces only, and any other space is a character like any other.
+pub(crate) fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if folds_to_ascii(c) {
+            out.push(c);
+        } else if c == 'ς' {
+            // The small sigma at the end of a word is the letter it is anywhere else.
+            out.push('σ');
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+fn folds_to_ascii(c: char) -> bool {
+    !c.is_ascii() && c.to_lowercase().any(|l| l.is_ascii())
+}
+
+/// Whether a row ranked by Core's own search stays listed for `query`. Core folds and parts
+/// words its own way: where that could differ, this window's comparison has to find it too.
+pub(crate) fn also_found(row: &serde_json::Value, query: &str) -> bool {
+    let differs = |c: char| !c.is_ascii() && (c.is_whitespace() || folds_to_ascii(c));
+    if !query.chars().any(differs) {
+        return true;
+    }
+    let fields = row.as_object().into_iter().flatten();
+    let words: Vec<&str> = fields.filter_map(|(_, value)| value.as_str()).collect();
+    let words = fold(&words.join(" "));
+    fold(trim_spaces(query))
+        .split(' ')
+        .all(|word| words.contains(word))
+}
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with
 /// control and bidirectional-override characters dropped so a paste cannot hide or reorder what
@@ -285,6 +435,17 @@ pub(super) fn clean_line(text: &str, max: usize) -> String {
                 )
         })
         .take(max)
+        .collect()
+}
+
+/// Keeps ordinary multiline spacing while removing control and bidi formatting characters.
+pub(super) fn clean_multiline(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|character| {
+            *character == '\n' || *character == '\t' || !super::text_safe::risky(*character)
+        })
         .collect()
 }
 
@@ -312,6 +473,7 @@ impl Form {
             cancel: "Cancel".into(),
             wheel: 0.0,
             split: false,
+            also: None,
         }
     }
 
@@ -319,8 +481,19 @@ impl Form {
         self.fields.len()
     }
 
+    pub(super) fn also_stop(&self) -> Option<usize> {
+        self.also.as_ref().map(|_| self.fields.len() + 1)
+    }
+
     pub(super) fn submit_stop(&self) -> usize {
-        self.fields.len() + 1
+        self.fields.len() + 1 + usize::from(self.also.is_some())
+    }
+
+    /// The second button was chosen (`plain`) or another way of running the form.
+    pub(super) fn choose_also(&mut self, plain: bool) {
+        if let Kind::Forward(sheet) = &mut self.kind {
+            sheet.plain = plain;
+        }
     }
 
     fn folder_at_focus(&self) -> bool {
@@ -333,7 +506,7 @@ impl Form {
     /// then Cancel, then the submit button.
     fn move_focus(&mut self, forward: bool) {
         self.selected = false;
-        let stops = self.fields.len() + 2;
+        let stops = self.submit_stop() + 1;
         if forward {
             if self.folder_at_focus() && !self.on_choose {
                 self.on_choose = true;
@@ -380,6 +553,17 @@ impl Form {
                 self.move_focus(false);
                 return Outcome::Changed;
             }
+            FormKey::Enter
+                if self.focus < self.fields.len()
+                    && matches!(self.fields[self.focus].control, Control::Multiline { .. })
+                    && !self.on_choose =>
+            {
+                let at = self.focus;
+                let field = &mut self.fields[at];
+                field.error = None;
+                field.insert_checked("\n");
+                return Outcome::Changed;
+            }
             FormKey::AltEnter => {
                 if !matches!(self.kind, Kind::StartAgent { .. }) || self.focus == self.cancel_stop()
                 {
@@ -396,17 +580,19 @@ impl Form {
                 if self.on_choose {
                     return Outcome::ChooseFolder(self.focus);
                 }
+                self.choose_also(Some(self.focus) == self.also_stop());
                 return self.try_submit();
             }
             FormKey::Space if self.on_choose => return Outcome::ChooseFolder(self.focus),
             _ => {}
         }
-        if self.focus == self.cancel_stop() || self.focus == self.submit_stop() {
+        if self.focus >= self.cancel_stop() && self.focus <= self.submit_stop() {
             return match key {
                 FormKey::Space => {
                     if self.focus == self.cancel_stop() {
                         Outcome::Cancel
                     } else {
+                        self.choose_also(Some(self.focus) == self.also_stop());
                         self.try_submit()
                     }
                 }
@@ -425,7 +611,73 @@ impl Form {
             return Outcome::Nothing;
         }
         let at = self.focus;
+        // A paste goes in whole or not at all, and says why not.
+        let key = match key {
+            FormKey::Paste(text) => {
+                if let Some(field) = self.fields.get(at)
+                    && matches!(field.control, Control::Multiline { .. })
+                {
+                    return self.put(at, FormKey::Paste(clean_multiline(&text)));
+                }
+                let replacing = self.selected;
+                let line = if connects(&self.action) {
+                    connection_line
+                } else {
+                    field_line
+                };
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        let held = if replacing {
+                            0
+                        } else {
+                            field.text.chars().count()
+                        };
+                        let number = matches!(field.control, Control::Number { .. });
+                        let why = match line(&text).and_then(|line| {
+                            // A number goes in as pasted, never as the digits found in it.
+                            if !number {
+                                return Ok(line);
+                            }
+                            let line = trim_spaces(&line).to_owned();
+                            let digit = |c: char| c.is_ascii_digit() || matches!(c, '-' | '.');
+                            line.chars().all(digit).then_some(line).ok_or(PASTE_NUMBER)
+                        }) {
+                            Err(why) => why,
+                            Ok(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
+                            Ok(line) => return self.put(at, FormKey::Paste(line)),
+                        };
+                        field.error = Some(why.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Paste(text),
+                }
+            }
+            FormKey::Text(text) if crate::app::text_safe::needs_clean(&text) => {
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        field.error = Some(UNSHOWN_TEXT.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Text(text),
+                }
+            }
+            key => key,
+        };
+        self.put(at, key)
+    }
+
+    /// [`Form::key`] once a paste is known to fit.
+    fn put(&mut self, at: usize, key: FormKey) -> Outcome {
         let replacing = std::mem::take(&mut self.selected);
+        if replacing
+            && let Some(field) = self.fields.get_mut(at)
+            && let Control::Multiline { max_bytes, .. } = field.control
+            && let FormKey::Text(text) | FormKey::Paste(text) = &key
+            && clean_multiline(text).len() > max_bytes
+        {
+            field.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+            return Outcome::Changed;
+        }
         if let Some(field) = self.fields.get_mut(at)
             && field.accepts_text()
             && field.move_caret(&key, replacing)
@@ -530,25 +782,35 @@ impl Form {
                 Outcome::Changed
             }
             FormKey::Space if field.accepts_text() => {
-                field.insert(" ");
+                field.insert_checked(" ");
                 Outcome::Changed
             }
             FormKey::Paste(text) if field.accepts_text() => {
-                let text: String = clean_line(&text, MAX_PASTE)
+                let multiline = matches!(field.control, Control::Multiline { .. });
+                let cleaned = if multiline {
+                    clean_multiline(&text)
+                } else {
+                    clean_line(&text, MAX_PASTE)
+                };
+                let text: String = cleaned
                     .chars()
                     .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert(&text);
+                field.insert_checked(&text);
                 Outcome::Changed
             }
             FormKey::Text(text) if field.accepts_text() => {
-                let text: String = text
+                let multiline = matches!(field.control, Control::Multiline { .. });
+                let cleaned = if multiline {
+                    clean_multiline(&text)
+                } else {
+                    text.chars().filter(|c| !c.is_control()).collect()
+                };
+                let text: String = cleaned
                     .chars()
-                    .filter(|c| {
-                        !c.is_control() && (!number || c.is_ascii_digit() || matches!(c, '-' | '.'))
-                    })
+                    .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert(&text);
+                field.insert_checked(&text);
                 Outcome::Changed
             }
             _ => Outcome::Nothing,
@@ -574,6 +836,9 @@ impl Form {
                     name.error = None;
                 }
             }
+        }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::changed(self, at);
         }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
@@ -638,12 +903,20 @@ impl Form {
             }
             let blank = match &field.control {
                 Control::Text
+                | Control::Multiline { .. }
                 | Control::Folder
                 | Control::Repository(_)
                 | Control::Number { .. } => is_blank(&field.text),
                 Control::Choice(_) | Control::Pick(_) => field.picked().is_none(),
                 Control::Toggle | Control::Value => false,
             };
+            if let Control::Multiline { max_bytes, .. } = field.control
+                && field.text.len() > max_bytes
+            {
+                field.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
+                ok = false;
+                continue;
+            }
             if field.key == "to" && self.action == "agent.handover" && !blank && {
                 let from = self.preset.get("from").and_then(Value::as_str);
                 field.picked().map(|c| c.value.as_str()) == from && from.is_some()
@@ -688,6 +961,9 @@ impl Form {
                 ok &= field.error.is_none();
             }
         }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::reword(self);
+        }
         if ok && matches!(self.kind, Kind::StartAgent { .. }) {
             ok = super::agent_form::check(self);
         }
@@ -712,9 +988,10 @@ impl Form {
                     && (f.optional
                         || match f.control {
                             Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
-                            Control::Text | Control::Folder | Control::Repository(_) => {
-                                !is_blank(&f.text)
-                            }
+                            Control::Text
+                            | Control::Multiline { .. }
+                            | Control::Folder
+                            | Control::Repository(_) => !is_blank(&f.text),
                             _ => true,
                         })
             })
@@ -785,6 +1062,7 @@ impl Form {
                     .map(|n| if *integer { json!(n as i64) } else { json!(n) }),
                 Control::Text | Control::Folder => (!is_blank(&field.text))
                     .then(|| super::parse_param_value(&field.text, field.hint.as_deref())),
+                Control::Multiline { .. } => (!is_blank(&field.text)).then(|| json!(field.text)),
                 // A path is always text, never read back as a number or JSON.
                 Control::Repository(_) => {
                     (!is_blank(&field.text)).then(|| json!(field.text.trim()))
@@ -831,343 +1109,5 @@ fn step_number(field: &mut Field, delta: f64) -> Outcome {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_long_command_can_be_reviewed_and_edited_at_either_end() {
-        let mut command = Field::new("argv", "Command", Control::Text);
-        let argument = format!("{} λ", "two  spaces ".repeat(15));
-        command.text = json!(["/bin/sh", argument]).to_string();
-        command.hint = Some("[".into());
-        let mut form = Form::new("recovery", "Recovery", "Save", vec![command]);
-        assert_eq!(form.key(FormKey::Home), Outcome::Changed);
-        assert_eq!(form.fields[0].caret(), 0);
-        assert_eq!(form.key(FormKey::Right), Outcome::Changed);
-        assert_eq!(form.fields[0].caret(), 1);
-        assert_eq!(form.key(FormKey::End), Outcome::Changed);
-        assert_eq!(form.fields[0].caret(), form.fields[0].text.len());
-        form.key(FormKey::Left);
-        form.key(FormKey::Left);
-        form.key(FormKey::Backspace);
-        form.key(FormKey::Text("界".into()));
-        assert_eq!(
-            form.values()["argv"],
-            json!(["/bin/sh", argument.replace('λ', "界")])
-        );
-    }
-
-    fn text_field(key: &str, optional: bool) -> Field {
-        let mut f = Field::new(key, &key.to_uppercase(), Control::Text);
-        f.optional = optional;
-        f
-    }
-
-    fn typed(form: &mut Form, text: &str) {
-        form.key(FormKey::Text(text.into()));
-    }
-
-    #[test]
-    fn tab_walks_the_fields_then_cancel_and_run_and_wraps() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![text_field("a", false), text_field("b", true)],
-        );
-        let mut seen = vec![form.focus];
-        for _ in 0..4 {
-            form.key(FormKey::Tab);
-            seen.push(form.focus);
-        }
-        assert_eq!(seen, [0, 1, 2, 3, 0]);
-        form.key(FormKey::BackTab);
-        assert_eq!(form.focus, form.submit_stop());
-    }
-
-    #[test]
-    fn a_required_text_field_blocks_run_with_an_inline_error_and_focus() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![text_field("a", true), text_field("b", false)],
-        );
-        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
-        assert_eq!(form.fields[1].error.as_deref(), Some("B is required."));
-        assert_eq!(form.focus, 1);
-        typed(&mut form, "go");
-        assert_eq!(form.key(FormKey::Enter), Outcome::Submit);
-        assert_eq!(form.values()["b"], "go");
-        assert!(
-            !form.values().contains_key("a"),
-            "an empty optional field sends nothing"
-        );
-    }
-
-    #[test]
-    fn escape_cancels_and_enter_on_cancel_cancels() {
-        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
-        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
-        form.focus = form.cancel_stop();
-        assert_eq!(form.key(FormKey::Enter), Outcome::Cancel);
-    }
-
-    #[test]
-    fn a_toggle_flips_with_space_and_sends_a_boolean() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![Field::new("on", "On", Control::Toggle)],
-        );
-        assert_eq!(form.values()["on"], false);
-        form.key(FormKey::Space);
-        assert_eq!(form.values()["on"], true);
-    }
-
-    #[test]
-    fn a_choice_moves_with_arrows_and_skips_disabled_options() {
-        let mut off = Choice::new("b", "B");
-        off.disabled = true;
-        let options = vec![Choice::new("a", "A"), off, Choice::new("c", "C")];
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![Field::new("k", "K", Control::Choice(options))],
-        );
-        form.key(FormKey::Right);
-        assert_eq!(form.values()["k"], "c");
-        assert_eq!(
-            form.key(FormKey::Right),
-            Outcome::Nothing,
-            "stays at the end"
-        );
-        form.key(FormKey::Left);
-        assert_eq!(form.values()["k"], "a");
-        assert!(!form.select(0, 1), "a disabled option cannot be clicked");
-    }
-
-    #[test]
-    fn a_number_steps_within_its_bounds_and_validates_typing() {
-        let control = Control::Number {
-            min: Some(1.0),
-            max: Some(5.0),
-            integer: true,
-        };
-        let mut form = Form::new("x.y", "T", "Run", vec![Field::new("n", "Count", control)]);
-        form.key(FormKey::Up);
-        assert_eq!(form.fields[0].text, "1");
-        for _ in 0..9 {
-            form.key(FormKey::Up);
-        }
-        assert_eq!(form.fields[0].text, "5");
-        form.key(FormKey::Down);
-        assert_eq!(form.fields[0].text, "4");
-        // Letters are not typed into a number.
-        typed(&mut form, "x7");
-        assert_eq!(form.fields[0].text, "47");
-        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
-        assert_eq!(form.fields[0].error.as_deref(), Some("Must be at most 5."));
-        form.fields[0].text = "2.5".into();
-        form.validate();
-        assert_eq!(
-            form.fields[0].error.as_deref(),
-            Some("Enter a whole number.")
-        );
-        form.fields[0].text = "3".into();
-        assert!(form.validate());
-        assert_eq!(form.values()["n"], 3);
-    }
-
-    #[test]
-    fn a_folder_asks_the_window_to_choose_and_a_picker_must_have_a_choice() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![
-                Field::new("cwd", "Folder", Control::Folder),
-                Field::new("pane", "Pane", Control::Pick(vec![])),
-            ],
-        );
-        form.key(FormKey::Tab);
-        assert_eq!(form.key(FormKey::Enter), Outcome::ChooseFolder(0));
-        form.fields[0].text = "/work/api".into();
-        assert!(!form.validate());
-        assert_eq!(form.fields[1].error.as_deref(), Some("Choose pane."));
-        let mut picked = Field::new(
-            "pane",
-            "Pane",
-            Control::Pick(vec![Choice::new("p1", "api")]),
-        );
-        picked.optional = false;
-        form.fields[1] = picked;
-        assert!(form.validate());
-        assert_eq!(form.values()["pane"], "p1");
-        assert_eq!(form.values()["cwd"], "/work/api");
-    }
-
-    #[test]
-    fn a_blocked_form_cannot_run() {
-        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
-        form.blocked = Some("No agent is installed.".into());
-        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
-    }
-
-    #[test]
-    fn escape_steps_back_only_when_the_form_came_from_the_list() {
-        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
-        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
-        form.can_back = true;
-        assert_eq!(form.key(FormKey::Escape), Outcome::Back);
-    }
-
-    #[test]
-    fn a_folder_has_a_choose_button_reached_by_tab_and_down_does_not_open_it() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![
-                Field::new("cwd", "Folder", Control::Folder),
-                text_field("a", true),
-            ],
-        );
-        assert_ne!(form.key(FormKey::Down), Outcome::ChooseFolder(0));
-        form.key(FormKey::Tab);
-        assert!(
-            form.on_choose && form.focus == 0,
-            "Tab lands on Choose first"
-        );
-        assert_eq!(form.key(FormKey::Enter), Outcome::ChooseFolder(0));
-        assert_eq!(form.key(FormKey::Space), Outcome::ChooseFolder(0));
-        assert_eq!(
-            form.key(FormKey::Text("x".into())),
-            Outcome::Nothing,
-            "no typing on the button"
-        );
-        form.key(FormKey::Tab);
-        assert!(!form.on_choose && form.focus == 1);
-        form.key(FormKey::BackTab);
-        assert!(form.on_choose && form.focus == 0, "back lands on Choose");
-        form.key(FormKey::BackTab);
-        assert!(!form.on_choose && form.focus == 0);
-    }
-
-    #[test]
-    fn a_pasted_line_is_the_first_one_cleaned_and_bounded() {
-        assert_eq!(clean_line("one\ntwo", 50), "one");
-        assert_eq!(clean_line("a\u{202e}b\u{7}c\u{2066}d", 50), "abcd");
-        assert_eq!(
-            clean_line("\u{e9}\u{e9}\u{e9}", 2),
-            "\u{e9}\u{e9}",
-            "cut on a character"
-        );
-        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
-        form.key(FormKey::Paste("path/to\nsecond".into()));
-        assert_eq!(form.fields[0].text, "path/to");
-    }
-
-    #[test]
-    fn select_all_makes_the_next_typing_replace_the_field() {
-        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
-        typed(&mut form, "abc");
-        form.key(FormKey::SelectAll);
-        typed(&mut form, "x");
-        assert_eq!(form.fields[0].text, "x");
-        typed(&mut form, "yz");
-        form.key(FormKey::SelectAll);
-        form.key(FormKey::Backspace);
-        assert_eq!(form.fields[0].text, "");
-    }
-
-    fn repositories() -> Field {
-        let mut one = Choice::new("/work/one", "one");
-        one.detail = Some("/work/one".into());
-        let list = vec![one, Choice::new("/work/two", "two")];
-        Field::new("repo", "Repository", Control::Repository(list))
-    }
-
-    #[test]
-    fn a_repository_is_chosen_with_the_arrows_or_typed_and_stays_text() {
-        let mut form = Form::new("worktree.create", "T", "Run", vec![repositories()]);
-        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
-        assert!(
-            form.fields[0]
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("Choose a repository")
-        );
-        form.key(FormKey::Down);
-        assert_eq!(form.fields[0].text, "/work/one");
-        form.key(FormKey::Down);
-        assert_eq!(form.fields[0].text, "/work/two");
-        assert_eq!(
-            form.key(FormKey::Down),
-            Outcome::Nothing,
-            "the end of the list"
-        );
-        form.key(FormKey::Up);
-        assert_eq!(form.fields[0].repository_at(), Some(0));
-        // Another folder is typed over it and is not in the list.
-        form.key(FormKey::SelectAll);
-        typed(&mut form, "/elsewhere");
-        assert_eq!(form.fields[0].repository_at(), None);
-        assert_eq!(form.values()["repo"], "/elsewhere");
-        // A path that reads as a number or JSON is still the text typed.
-        form.fields[0].text = "123".into();
-        assert_eq!(form.values()["repo"], json!("123"));
-    }
-
-    #[test]
-    fn a_repository_box_has_two_tab_stops_like_a_folder_and_a_busy_form_ignores_keys() {
-        let mut form = Form::new(
-            "x.y",
-            "T",
-            "Run",
-            vec![repositories(), text_field("name", false)],
-        );
-        let mut seen = vec![(form.focus, form.on_choose)];
-        for _ in 0..2 {
-            form.key(FormKey::Tab);
-            seen.push((form.focus, form.on_choose));
-        }
-        assert_eq!(seen, [(0, false), (0, true), (1, false)]);
-        form.busy = true;
-        assert_eq!(form.key(FormKey::Text("x".into())), Outcome::Nothing);
-        assert_eq!(form.key(FormKey::Enter), Outcome::Nothing);
-        assert!(!form.select(0, 1), "a click is ignored too");
-        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
-    }
-
-    #[test]
-    fn remove_follows_the_repository_with_its_worktrees_and_keeps_a_choice_while_it_is_unchanged() {
-        let mut name = Field::new("name", "Name", Control::Text);
-        name.optional = false;
-        let mut form = Form::new("worktree.remove", "T", "Remove", vec![repositories(), name]);
-        form.kind = Kind::RemoveWorktree {
-            by_repo: vec![
-                (
-                    "/work/one".into(),
-                    vec![Choice::new("a", "a"), Choice::new("b", "b")],
-                ),
-                ("/work/two".into(), vec![]),
-            ],
-        };
-        form.key(FormKey::Down);
-        assert!(matches!(&form.fields[1].control, Control::Pick(o) if o.len() == 2));
-        assert!(form.fields[1].unset, "the person chooses");
-        form.fields[1].unset = false;
-        form.fields[1].index = 1;
-        form.field_changed(0);
-        assert_eq!(form.fields[1].index, 1, "same repository: the choice stays");
-        form.key(FormKey::Down);
-        assert!(matches!(&form.fields[1].control, Control::Pick(o) if o.is_empty()));
-        form.fields[0].text = "/elsewhere".into();
-        form.field_changed(0);
-        assert_eq!(form.fields[1].control, Control::Text);
-    }
-}
+#[path = "form/tests.rs"]
+mod tests;

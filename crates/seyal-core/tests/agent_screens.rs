@@ -69,7 +69,18 @@ fn show(r: &Arc<Runtime>, name: &str, kind: &str, file: &str, extra: Value) -> V
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/screens")
         .join(file);
-    let mut p = json!({"name": name, "kind": kind, "argv": ["sh", "-c", format!("cat '{}'; sleep 60", path.display())]});
+    let (target_row, col) = match kind {
+        "claude" if file.ends_with("idle.txt") => (21, 2),
+        "codex" => (19, 2),
+        "opencode" => (18, 4),
+        _ => (0, 0),
+    };
+    let reposition = if target_row > 0 {
+        format!("printf '\\033[{};{}H'", target_row, col)
+    } else {
+        ":".into()
+    };
+    let mut p = json!({"name": name, "kind": kind, "argv": ["sh", "-c", format!("cat '{}'; {}; sleep 60", path.display(), reposition)]});
     for (k, v) in extra.as_object().into_iter().flatten() {
         p[k] = v.clone();
     }

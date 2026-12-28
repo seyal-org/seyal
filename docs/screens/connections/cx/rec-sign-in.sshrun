@@ -1,0 +1,3 @@
+# Sourced by the ssh stand-in: what this scene's pane prints.
+printf '%s\r\n' "ops@10.0.4.33: Permission denied (publickey,password)."
+exit 255

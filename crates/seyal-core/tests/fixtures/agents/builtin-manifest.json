@@ -7,7 +7,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -29,7 +29,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "hooks": {
     "events": [
      {
@@ -535,6 +535,11 @@
    "identify": [
     "codex"
    ],
+   "input": {
+    "borders": [],
+    "marks": ["›"],
+    "placeholders": ["Ask Codex to do anything"]
+   },
    "instructions": {
     "mode": "managed_block",
     "path": [
@@ -655,7 +660,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -676,7 +681,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -697,7 +702,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -1350,7 +1355,12 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
+   "input": {
+    "borders": ["│", "|"],
+    "marks": ["┃"],
+    "placeholders": []
+   },
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -1379,7 +1389,8 @@
      "confidence": "medium",
      "contains": [
       "ctrl+p commands",
-      "╹▀▀▀"
+      "╹▀▀▀",
+      "┃"
      ],
      "deny_keys": [],
      "id": "composer-idle",
@@ -1395,7 +1406,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],

@@ -301,7 +301,7 @@ fn direct_sampling_retries_and_applies_the_queued_in_band_approval() {
     use std::{cell::Cell, sync::mpsc};
 
     let rt = Runtime::new();
-    let script = r#"stty -echo; echo '>'; read trigger
+    let script = r#"stty -echo; printf '> '; read trigger
 printf '\033]7501;{"token":"%s","seq":1,"state":"blocked","wait":{"kind":"approval"}}\007' "$SEYAL_AGENT_TOKEN"
 sleep 60"#;
     let agent = rt
@@ -404,7 +404,7 @@ fn one_osc_batch_preserves_completion_before_the_next_turn_starts() {
 fn an_approval_after_the_first_file_batch_is_still_applied() {
     let rt = Runtime::new();
     rt.call("agent.start", json!({
-        "name":"file-batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+        "name":"file-batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
     })).unwrap();
     let (path, token) = rt.x_inner(|inner| {
         let per = &inner.per["file-batch"];
@@ -629,7 +629,7 @@ fn prompt_wait_report_batch(approval_first: bool) -> (Value, Value) {
 fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
     let rt = Runtime::new();
     let started = rt.call("agent.start", json!({
-        "name":"report-recovery", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+        "name":"report-recovery", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
     })).unwrap();
     let sid = started["session"].as_str().unwrap();
     let session = rt.get(sid).unwrap();
@@ -676,6 +676,62 @@ fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
         )
         .unwrap();
     assert_eq!(result["satisfied"], true);
+}
+
+#[test]
+fn concurrent_waiters_observe_a_report_appended_mid_wait_without_pty_output() {
+    use std::io::Write;
+
+    let rt = Runtime::new();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"wait-report-live", "kind":"generic",
+                "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
+            }),
+        )
+        .unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["wait-report-live"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+
+    let waiters = (0..3)
+        .map(|_| {
+            let rt = rt.clone();
+            std::thread::spawn(move || {
+                rt.call(
+                    "agent.wait",
+                    json!({
+                        "agents":["wait-report-live"], "until":["blocked"],
+                        "timeout_ms":4000,
+                    }),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    std::thread::sleep(Duration::from_millis(350));
+    let mut report = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(
+        report,
+        "{}",
+        json!({"token":token,"seq":1,"state":"blocked","wait":{"kind":"approval"}})
+    )
+    .unwrap();
+
+    for waiter in waiters {
+        let result = waiter.join().unwrap().unwrap();
+        assert_eq!(result["satisfied"], true, "{result}");
+        assert_eq!(result["agents"][0]["state"], "blocked", "{result}");
+        assert_eq!(result["agents"][0]["source"], "reported", "{result}");
+    }
+    assert_eq!(rt.x_session("wait-report-live").unwrap(), sid);
 }
 
 #[test]
@@ -830,7 +886,7 @@ fn something_other_than_a_private_file_in_the_report_files_place_never_holds_the
     ] {
         let rt = Runtime::new();
         let started = rt.call("agent.start", json!({
-            "name": name, "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+            "name": name, "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
         })).unwrap();
         let sid = started["session"].as_str().unwrap().to_owned();
         let path = rt.x_inner(|i| i.per[name].report_path.clone().unwrap());

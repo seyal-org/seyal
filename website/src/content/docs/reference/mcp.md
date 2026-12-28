@@ -89,7 +89,9 @@ Ask the MCP client to use `tools/list` and try a read action such as listing the
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
 
-With a pane token that can delegate, discovery includes `seyal_agent_task`. Each request must target an agent in that pane’s own tree or start an authorized child. **Not in release 2026.12.16.**
+**Unreleased.** With a pane token that can delegate, use `seyal_agent_guide` with `{"workers":true}` to discover eligible profiles. Use `seyal_agent_task` to assign work in that pane’s own tree or start an authorized child. Wait with `seyal_agent_await`, then read the [reply for the assignment](/agents/coordination/#read-an-agents-reply) with `seyal_agent_reply`. Worker discovery requires a live lead or the local owner. An external client with access to `agent.presets` can use `seyal_call` with `{"action":"agent.presets","params":{}}` to get the same profiles as **New Agent Task**.
+
+The older `seyal_agent_handover` name still accepts calls subject to the same permissions. Choose the full profile to see its schema in `tools/list`.
 
 ## Long waits and concurrent calls
 

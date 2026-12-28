@@ -37,7 +37,7 @@ impl App {
         ))
     }
     pub(super) fn header_control_at(&self, pointer: Point) -> Option<(&str, Rect, PaneControl)> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let (view, pane, point) = self.pane_at(pointer)?;
@@ -78,7 +78,7 @@ impl App {
     /// The pane whose header handle (its leading tile) is under `point`: the part of a header
     /// that says "grab here to move this pane". The whole header starts the same drag.
     pub(super) fn header_handle_at(&self, point: Point) -> Option<String> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let (view, geometry, local) = self.pane_at(point)?;
@@ -87,7 +87,7 @@ impl App {
             .map(|_| view.pane.clone())
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let pointer = self.logical_pointer();
@@ -133,7 +133,7 @@ impl App {
     }
     /// Middle-click on a tab closes it, after the usual confirmation.
     pub(super) fn middle_press(&mut self) {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return;
         }
         let width = self.geometry().viewport[2];
@@ -159,18 +159,6 @@ impl App {
         }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
-        if self.overlay == Overlay::Connections {
-            let chip = self
-                .geometry()
-                .left_panel
-                .map(|rect| self.panels.sidebar_view(rect).host);
-            if chip.is_some_and(|host| host[2] > 0.0 && contains(host, point)) {
-                self.toggle_connections();
-                self.sync();
-                return true;
-            }
-            return self.connections_click();
-        }
         if self.overlay == Overlay::Workspaces {
             let dropdown = super::workspaces::Dropdown::new(self, width, height);
             if let Some(target) = dropdown.hit(point) {
@@ -256,7 +244,7 @@ impl App {
             // The same palette the menu's Command Palette item and its shortcut open.
             Tool::Jump => self.open_palette_list(""),
             // Tooltip targets of the rail: never in the bar, so never hit there.
-            Tool::RailEmpty | Tool::RailHost => return false,
+            Tool::RailEmpty | Tool::HostChip => return false,
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
@@ -433,6 +421,9 @@ impl App {
             return false;
         }
         let pane = view.pane.clone();
+        if self.chip_menu_click(&pane, (point[0], point[1])) {
+            return true;
+        }
         let pop_out = self.pop_out_state(&pane).is_some();
         if let Some((_, control)) = chrome::header_buttons(geometry.header, pop_out)
             .find(|(rect, _)| contains(*rect, point))
@@ -714,6 +705,9 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.cx_press() {
+            return;
+        }
         if self.toast_click() || self.strip_click() || self.restore_notice_click() {
             return;
         }
@@ -776,7 +770,10 @@ impl App {
             }
             return;
         }
-        if self.begin_float_drag() || self.begin_divider_drag() || self.begin_pane_drag_at_pointer()
+        if self.begin_float_drag()
+            || self.begin_divider_drag()
+            || self.begin_pane_drag_at_pointer()
+            || self.recovery_press()
         {
             return;
         }
@@ -845,6 +842,9 @@ impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
         self.hover_selects_row();
+        if self.cx_open() {
+            return self.cx_hover();
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
@@ -1027,6 +1027,13 @@ impl App {
             return false;
         }
         let [_, _, width, height] = self.geometry().viewport;
+        let by = self.wheel_points(delta, ROW);
+        if let Some(form) = self.form.as_mut()
+            && crate::app::cx::forward_form::wheel(form, width, height, by)
+        {
+            self.force_dirty = true;
+            return true;
+        }
         let point = self.logical_pointer();
         let Some((at, first, shown)) =
             super::popover::form_wheel_target(self, width, height, point)
@@ -1046,6 +1053,27 @@ impl App {
             let first = super::kit::wheel_window(first, total, shown, steps as isize);
             field.window.set(first);
             field.browsing = true;
+            // Enter runs the form with what is chosen: that stays an option that shows.
+            let chosen = match field.repository_at() {
+                Some(at) => Some(at),
+                None => (!field.unset && !field.options().is_empty()).then_some(field.index),
+            };
+            let next = chosen.and_then(|chosen| {
+                let window = first..(first + shown).min(total);
+                let enabled = |i: &usize| !field.options()[*i].disabled;
+                (!window.contains(&chosen))
+                    .then(|| window.filter(enabled).min_by_key(|i| i.abs_diff(chosen)))
+                    .flatten()
+            });
+            if let Some(next) = next {
+                // A picker that must be chosen goes back to unchosen: scrolling chooses
+                // nothing. One that may be left out would then act on a default instead.
+                if matches!(field.control, super::form::Control::Pick(_)) && !field.optional {
+                    field.unset = true;
+                } else {
+                    form.select(at, next);
+                }
+            }
             self.force_dirty = true;
         }
         true
@@ -1067,10 +1095,7 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if self.scroll_title_tabs(delta)
-            || self.scroll_overflow(delta)
-            || self.connections_wheel(delta)
-        {
+        if self.cx_wheel(delta) || self.scroll_title_tabs(delta) || self.scroll_overflow(delta) {
             return;
         }
         let geometry = self.geometry();
@@ -1094,6 +1119,29 @@ impl App {
             if dy != 0.0 {
                 self.scroll_card(dy);
             }
+            return;
+        }
+        if self.overlay == Overlay::Confirm
+            && let Some(layout) = self.confirm_layout()
+            && contains(layout.review_body, point)
+            && let Some(review) = self
+                .confirm
+                .as_mut()
+                .and_then(|card| card.rich.as_mut())
+                .and_then(|rich| rich.review.as_mut())
+        {
+            self.wheel_remainder = WheelRemainder::default();
+            let delta = match delta {
+                MouseScrollDelta::LineDelta(_, y) => -y.round() as isize,
+                MouseScrollDelta::PixelDelta(p) => {
+                    -(p.y / f64::from(self.scale) / 19.0).round() as isize
+                }
+            };
+            let total = review.lines((layout.review_body[2] - 24.0).max(0.0)).len();
+            let max = total.saturating_sub(layout.review_visible_lines.max(1));
+            review.scroll = review.scroll.saturating_add_signed(delta).min(max);
+            self.force_dirty = true;
+            self.sync();
             return;
         }
         let (target, (x, y)) = if geometry
@@ -1146,23 +1194,11 @@ impl App {
     /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
     /// the tab overflow) moves the selection there, so the lens follows the pointer.
     pub(super) fn hover_selects_row(&mut self) {
-        if self.overlay == Overlay::Connections && self.conn.agents.is_some() {
-            return self.agents_hover();
-        }
-        if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
-            return self.forwards_hover();
-        }
-        if self.overlay == Overlay::Connections && self.conn.pods.is_some() {
-            return self.pods_hover();
-        }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();
         let picked = match self.overlay {
             Overlay::Sessions => super::popover::overflow::row_at(self, width, height, point),
             Overlay::Workspaces => super::workspaces::row_at(self, width, height, point),
-            Overlay::Connections => {
-                super::connections::Popover::new(self, width, height).row_at(point)
-            }
             Overlay::Palette if self.form.is_none() && self.pending_action.is_none() => {
                 match super::popover::palette_hit(self, width, height, point) {
                     Some(super::popover::PaletteHit::Row(index)) => Some(index),
@@ -1175,6 +1211,7 @@ impl App {
             && index != self.selected
         {
             self.selected = index;
+            self.list_is_mine();
             self.force_dirty = true;
             self.sync();
         }
@@ -1210,6 +1247,7 @@ impl App {
                 self.overflow_first = first;
                 // The selection stays among the rows shown.
                 self.selected = self.selected.clamp(first, first + layout.capacity - 1);
+                self.list_is_mine();
                 self.force_dirty = true;
                 self.sync();
             }

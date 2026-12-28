@@ -758,9 +758,6 @@ fn handle_inner(
             'bind: {
                 match rt.call("core.auth", req.params.clone()) {
                     Ok(v) => {
-                        let g = strings(&v["scopes"]).unwrap_or_default();
-                        // `spawn` is granted by the token, and only to a connection that has not
-                        // already narrowed itself.
                         // A valid token is the grant, from anywhere: inside a pane it replaces the
                         // cap that applies to a client with no token, and its scopes are exactly
                         // what it was issued with (a token never carries `approve`; dropped here
@@ -794,41 +791,13 @@ fn handle_inner(
                         {
                             acc.caller = Caller::full();
                         }
-                        let untouched = crate::access::ALL_SCOPES
-                            .iter()
-                            .all(|s| acc.caller.scopes.iter().any(|c| c == s));
-                        acc.caller.scopes.retain(|s| g.contains(s));
+                        acc.caller.bind(&v);
                         if acc.origin.is_some() {
                             acc.caller.scopes.retain(|s| s != "approve");
-                        }
-                        if untouched && g.iter().any(|s| s == crate::access::SPAWN_SCOPE) {
-                            acc.caller.scopes.push(crate::access::SPAWN_SCOPE.into());
                         }
                         acc.token = v["token_id"].as_str().map(String::from);
                         // A token is now the grant: the opt-in no longer is.
                         acc.mcp_opt_in = false;
-                        acc.caller.token = acc.token.clone();
-                        if let Some(l) = strings(&v["actions"]) {
-                            acc.caller.actions = Some(match acc.caller.actions.take() {
-                                Some(prev) => prev.into_iter().filter(|a| l.contains(a)).collect(),
-                                None => l,
-                            });
-                        }
-                        if let Some(list) = strings(&v["sessions"]) {
-                            Caller::narrow(&mut acc.caller.sessions, list);
-                        }
-                        if let Some(list) = strings(&v["panes"]) {
-                            Caller::narrow(&mut acc.caller.panes, list);
-                        }
-                        if let Some(list) = strings(&v["hosts"]) {
-                            Caller::narrow(&mut acc.caller.hosts, list);
-                        }
-                        if let Some(list) = strings(&v["kube_contexts"]) {
-                            Caller::narrow(&mut acc.caller.kube_contexts, list);
-                        }
-                        if let Some(list) = strings(&v["families"]) {
-                            Caller::narrow(&mut acc.caller.families, list);
-                        }
                         Response {
                             id: req.id,
                             ok: true,

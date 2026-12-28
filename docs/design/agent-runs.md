@@ -1,7 +1,7 @@
 # Agent runs: record, event log, monitoring, changes, worktrees, audit, retention
 (AGT-055..059, AGT-068, AGT-071, AGT-072, ADR-0007; overview: agent-platform.md)
 
-**Development build.** The [action registry](../../crates/seyal-core/src/runtime/specs/runs.rs) exposes `run.list`, `run.get`, `run.timeline`, `run.scan`, `run.changes`, `run.export`, `run.pin`, `run.prune`, `run.resume` and `run.takeover`. The [operator guide](../../website/src/content/docs/agents/coordination.md#inspect-a-run-after-its-pane-closes) covers retention, evidence and cleanup. Other names and record sketches below describe proposals. Release 2026.12.16 predates these actions.
+**Development build.** The [action registry](../../crates/seyal-core/src/runtime/specs/runs.rs) exposes `run.list`, `run.get`, `run.reply`, `run.timeline`, `run.scan`, `run.changes`, `run.export`, `run.pin`, `run.prune`, `run.resume` and `run.takeover`. The [operator guide](../../website/src/content/docs/agents/coordination.md#inspect-a-run-after-its-pane-closes) covers retention, evidence and cleanup. Other names and record sketches below describe proposals. Release 2026.12.16 predates these actions.
 
 **Goal.** For any agent, during and after the work: which worktree and branch it used, what it
 changed and committed, what its subagents and child agents did, and a timeline, kept for a bounded
@@ -42,26 +42,13 @@ Kinds: `started`, `state{state, authority}`, `turn_start`, `turn_end{stop_reason
 `subagent{id, kind, status}`, `task_out`, `task_in`, `result{source}`, `worktree_seen/removed`,
 `checkpoint`, `commit_seen`, `repo_seen{root, how}`,
 `pushed{repo, remote, branch, old, new, rewritten, how}`, `ship`, `stall/stall_cleared`, `adapter_error`, `driver_change`, `ended`.
-Bounds: `runs.max_events` (5000) and `runs.max_event_bytes` (2 MiB) per run; tool events coalesce
-(start+end → one), message chunks coalesce per turn; on overflow the oldest non-pinned kinds
-(tool, state) drop first with a `truncated{count}` marker; `permission_*`, `task_*`, `result`,
-`ended` are never dropped. Text policies: `runs.prompt_text` and `runs.reply_text`
-(`summary` default: first 2 KiB redacted | `none` | `full` up to 64 KiB), `runs.thought_text`
-(`none` default). No scrollback, no transcript content (pointers only).
+The retained timeline is bounded by 256 events and 128 KiB per run, with a 4 KiB event limit. Read `run.timeline` using the returned `next` sequence as `after`. A `gap` reports that older events are no longer retained. Live replies, the 64 most recent task receipts with preference for unfinished work, and the Teamwork admission journal have separate retention rules.
 
 ## Monitoring (AGT-068)
-Projections (seyal-agents `monitor`), updated per event, served by `run.now` / `run.tree` and the
-`run.updated` event (coalesced to ≤ 4/s per run for clients):
-- **now**: state + source + since, current activity (last open tool: kind + target, e.g.
-  `edit src/auth.rs`), turn count and current turn age, tool calls (total, failed), files touched,
-  usage/cost when reported (never estimated), plan `done/total`, mode, subagents, blocked reason.
-- **stall**: working, no event and no screen change for `agents.stall_after_secs` (300) → `stall`
-  event and an attention item (not a state change; clears on any activity).
-- **health**: adapter errors, unknown ACP updates, hook reports rejected as stale, profile not
-  qualified for the claimed authority.
-- **inbox** (`run.inbox`): every blocked run and pending permission across all roots, oldest
-  first, with the exact request to answer.
-- **rollups**: per root: counts by state, total usage, files, commits (feeds AGT-024 views).
+
+The owner can read a live or retained `run.get` projection. The window combines the current state with `run.list`, `run.timeline` and the open request list. A coalesced `run.updated` event carries only `run_id` and tells the owner to refresh. Restricted connections do not receive it. The event carries no prompt, tool parameters, reply or checkout path. A timeline gap requires reading the retained range again.
+
+`runs.quiet_secs` defaults to 900. A quiet working run can be flagged as stalled without changing its lifecycle state. Usage appears only when reported. Opening Reply explicitly requests `run.reply` for the selected run. The window pairs a retained prompt excerpt with the matching submission generation only. A cancelled or incomplete structured turn cannot supply a successful reply.
 
 ## Changes and pinned evidence
 - Live: `run.changes` = `changes.get` per linked worktree since the run's baseline, plus
@@ -137,47 +124,24 @@ Commits are local evidence; a push is the moment work leaves the machine, so it 
 - Never: install git hooks, change `core.hooksPath`, set git config, or contact a remote.
 
 ## Retention and cleanup
-Settings: `runs.enabled` (true), `runs.retain_days` (30), `runs.max_runs` (1000),
-`runs.max_bytes` (256 MiB), `runs.auto_prune` (true), `runs.snapshot_on_end` (true),
-`runs.prompt_text` (`summary` | `none` | `full`), `runs.scan_interval_ms` (30000), `runs.max_repos` (16).
-- Auto prune (idle, at most hourly): ended, unpinned runs over the limits, oldest first; removes the
-  record directory and `refs/seyal/runs/<id>/*` only.
-- `run.cleanup {dry_run: true}` → plan with digest: prunable runs; orphan `refs/seyal/runs/*`;
-  worktrees whose runs all ended and that `worktree.remove` would allow (clean, merged) →
-  `removable`; dirty/unmerged → `kept: reason`; not created by Seyal → `foreign` (only with
-  per-item `include`). `run.cleanup {digest, include?}` applies exactly that plan (approve scope).
-- Never deletes branches. Never touches a worktree with a live run.
+
+The default limits are 30 days, 256 records and 32 MiB. `run.pin` protects a run. `run.prune` previews the eligible records and private refs, then applies the same selection with its digest. A changed plan needs a new preview. Live and pinned runs count toward the limits and stay protected. This operation leaves working directories and branches in place.
 
 ## Restore after restart (AGT-076)
-After a cold restart (or a machine reboot) the layout is restored (existing) and each run that was
-live is offered for resume on the startup card (`core.restore_card`, on by default) and resumes only
-through an explicit `resume.run` (nothing resumes on its own). Once accepted, a `pty`
-run reopens in its restored pane with the profile's `resume` argv and its provider session id
-(STATE-005/008 rules: only restored panes, caller-visible argv, origin recorded); an `acp` run uses
-`session/resume`. The resumed process is a new run linked by `resumed_from`, so the history stays
-one chain; open tasks of the old run continue on the new one or end `orphaned` when resume is
-declined. Nothing is reported as continuous without evidence.
+
+A missing process becomes `orphaned`. A qualified ACP continuation uses an explicit `run.resume` and records a new run with `resumed_from`, without replaying prompts. A qualified `run.takeover` instead changes the driver on the existing run after the old writer stops. A saved layout or a reused agent name gives no authority to resume a task.
 
 ## Storage
-`$STATE/runs/index.json` (id, kind, root, started, ended, bytes, pinned) and
-`$STATE/runs/<id>/{run.json, timeline.jsonl}`; dirs 0700, files 0600, atomic writes, redaction at
-the writer, corrupt files quarantined, never fatal. Service restart: live runs whose process is
-gone end with `service_stop`.
+
+The service writes bounded, redacted snapshots under `$STATE/runs/<id>/run.json`. Prompt and reply excerpts require `runs.save_text`. The separate Teamwork journal preserves task receipts and keyed admission history. See the [operator guide](../../website/src/content/docs/agents/coordination.md#inspect-a-run-after-its-pane-closes) for the current retention and export settings.
 
 ## Audit export (AGT-071)
-`run.export {root|run, format: json|markdown, include: [timeline, changes, diffs?, approvals]}` →
-a file in the state dir (or returned bounded): run tree, profile versions, drivers, prompts and
-replies per the text policies, tool calls, every approval with decider, tasks and results with
-sources, worktrees and link kinds, commits and pinned refs, retention status. Redacted; diffs only
-on request and bounded. Same data the UI shows; nothing extra is collected for export.
 
-## Actions (registry; CLI, MCP, Term derive)
-`run.list {root?, kind?, live?, repo?, since?}`, `run.get`, `run.now`, `run.tree {root}` (runs +
-subagents + tasks), `run.timeline {run, after_seq?, kinds?}` (paged), `run.inbox`, `run.changes`,
-`run.diff`, `run.diagnostics` (ACP stderr ring, rejected reports), `run.export`, `run.pin`,
-`run.cleanup`, `run.resume` (ACP session resume), `run.takeover` (agent-acp.md).
-Events: `run.started`, `run.updated`, `run.ended`, `run.worktree`, `run.stall`. Scope: read for
-views, approve for cleanup. Pane tokens read their own subtree only.
+`run.export {run_id, tree?, format?, limit?, cursor?}` returns JSON or Markdown assembled from stored evidence. A partial response includes a snapshot-bound `next` cursor. Repeat the same selection and format with that cursor. On `stale`, discard the partial export and begin a new snapshot. No new provider or Git operation is triggered by exporting.
+
+## Read authority
+
+Retained run evidence and cleanup are owner operations. Task givers can retrieve their own assignment results via `agent.await` and `agent.reply` while Teamwork is available. The run ID on its own grants no access.
 
 ## Limits (state in UI and docs)
 Shared worktrees cannot attribute files to one writer (AGT-031); the same holds for a repository

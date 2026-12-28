@@ -5,7 +5,9 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RunIoOperation {
     Open { live: bool },
+    Update,
     Timeline { after: u64 },
+    Reply,
     Refresh { worktree: usize },
     Changes { worktree: usize },
     Pin { pinned: bool },
@@ -55,7 +57,12 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                 );
                 let agent = if *live {
                     let name = run["agent"].as_str().unwrap_or("");
-                    call(&mut conn, "agent.get", json!({"agent":name}))
+                    let agent = call(&mut conn, "agent.get", json!({"agent":name}));
+                    if exact_agent_for_run(&run, &agent) {
+                        agent
+                    } else {
+                        Value::Null
+                    }
                 } else {
                     Value::Null
                 };
@@ -67,11 +74,31 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                 json!({"run":run,"timeline":timeline,"agent":agent,"requests":requests})
             }
         }
+        RunIoOperation::Update => {
+            let run = call(&mut conn, "run.get", json!({"run_id":run_id}));
+            if run.get("error").is_some() {
+                json!({"run":run})
+            } else {
+                let agent = call(&mut conn, "agent.get", json!({"agent":run["agent"]}));
+                let exact = exact_agent_for_run(&run, &agent);
+                let requests = call(
+                    &mut conn,
+                    "request.list",
+                    json!({"status":"pending","limit":128}),
+                );
+                json!({
+                    "run":run,
+                    "agent":if exact { agent } else { Value::Null },
+                    "requests":requests,
+                })
+            }
+        }
         RunIoOperation::Timeline { after } => call(
             &mut conn,
             "run.timeline",
             json!({"run_id":run_id,"after":after,"limit":64}),
         ),
+        RunIoOperation::Reply => call(&mut conn, "run.reply", json!({"run_id":run_id})),
         RunIoOperation::Refresh { worktree } => {
             let run = call(&mut conn, "run.scan", json!({"run_id":run_id}));
             if run.get("error").is_some() {
@@ -143,4 +170,35 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
         RunIoOperation::PrunePreview => call(&mut conn, "run.prune", json!({"run_id":run_id})),
     };
     RunIoReply { ticket, result }
+}
+
+fn exact_agent_for_run(run: &Value, agent: &Value) -> bool {
+    run["run_id"]
+        .as_str()
+        .is_some_and(|id| agent["run_id"] == id)
+        && run["session"]
+            .as_str()
+            .is_some_and(|session| agent["session"] == session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_update_accept_only_exact_live_run_session_pairs() {
+        let run = json!({"run_id":"run-a","session":"session-a"});
+        assert!(exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-a","session":"session-a"})
+        ));
+        assert!(!exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-b","session":"session-a"})
+        ));
+        assert!(!exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-a","session":"session-b"})
+        ));
+    }
 }

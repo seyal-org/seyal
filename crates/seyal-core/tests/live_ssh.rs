@@ -97,6 +97,25 @@ fn free_port() -> u16 {
 }
 
 #[test]
+fn the_raw_ssh_helpers_round_trip_through_the_private_fixture() {
+    let _fixture = need_live!();
+    use seyal_core::remote::{exec, read_file, write_file_run};
+
+    let timeout = Duration::from_secs(8);
+    let result = exec("livebox", "echo ok", timeout).unwrap();
+    assert_eq!(result.status, Some(0), "{}", result.stderr);
+    assert_eq!(result.stdout, b"ok\n");
+
+    let path = format!("/tmp/seyal-remote-{}", std::process::id());
+    let contents = b"it's \"fine\"\n";
+    let written = write_file_run("livebox", &path, contents, timeout).unwrap();
+    assert_eq!(written.status, Some(0), "{}", written.stderr);
+    assert_eq!(read_file("livebox", &path, timeout).unwrap(), contents);
+    let removed = exec("livebox", &format!("rm -f {path}"), timeout).unwrap();
+    assert_eq!(removed.status, Some(0), "{}", removed.stderr);
+}
+
+#[test]
 fn live_connect_exec_reuse_and_user_config() {
     let _l = need_live!();
     let (r, _d) = rt("conn");
@@ -467,9 +486,8 @@ fn live_check_copy_forward_and_ports() {
 fn live_connection_loss_closes_forwards_and_reconnect_is_independent() {
     let l = need_live!();
     let (r, _d) = rt("loss");
-    // A keepalive value unique to this process: the pkill below must match only this test's own
-    // ssh master, almost never one of a concurrent run of the same test (another checkout, another job).
-    let ka = 100 + std::process::id() % 200; // 100..=299 (profiles cap keepalive at 300)
+    // The keepalive distinguishes these two connections within this fixture's private config.
+    let ka = 120;
     let a = add(&r, "a", "livebox", json!({"keepalive_secs": ka}));
     let b = add(
         &r,
@@ -483,15 +501,38 @@ fn live_connection_loss_closes_forwards_and_reconnect_is_independent() {
         &r,
         json!({"host_id": a, "direction": "local", "target_port": 22}),
     );
-    // Network loss for `a` only: its private ssh master (the one with the unique keepalive
-    // value) dies; b's master and every other test's connection are untouched.
-    assert!(
-        Command::new("pkill")
-            .args(["-f", &format!("ServerAliveInterval={ka} .*ControlMaster")])
-            .status()
-            .unwrap()
-            .success()
-    );
+    // Identify the exact fixture's master using the config created in its isolated directory.
+    let config = l.dir.join("config");
+    let keepalive = format!("ServerAliveInterval={ka}");
+    let processes = Command::new("ps")
+        .args(["-ww", "-axo", "pid=,command="])
+        .output()
+        .unwrap();
+    assert!(processes.status.success());
+    let pids: Vec<_> = String::from_utf8_lossy(&processes.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_ascii_whitespace();
+            let pid = words
+                .next()?
+                .parse()
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)?;
+            let args: Vec<_> = words.collect();
+            let ours = args
+                .windows(2)
+                .any(|pair| pair[0] == "-F" && Path::new(pair[1]) == config);
+            (ours && args.contains(&keepalive.as_str()) && args.contains(&"ControlMaster=yes"))
+                .then_some(pid)
+        })
+        .collect();
+    let [master] = pids.as_slice() else {
+        panic!(
+            "expected a single master for the fixture, found {}",
+            pids.len()
+        );
+    };
+    rustix::process::kill_process(*master, rustix::process::Signal::TERM).unwrap();
     let mut gone = false;
     for _ in 0..40 {
         if ok(&r, "host.status", json!({"host_id": a}))["state"] != "connected" {
@@ -701,12 +742,10 @@ fn live_remote_files_and_urls_open_only_on_explicit_requests() {
     );
     // URLs: a remote web server on the remote's loopback becomes reachable locally.
     let web = d.join("web.sh");
-    std::fs::write(
+    crate::common::write_program(
         &web,
         "#!/bin/sh\nprintf 'HTTP/1.0 200 OK\\r\\n\\r\\nweb-ok'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&web, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     sh(
         "docker",
         &[

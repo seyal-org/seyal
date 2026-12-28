@@ -82,7 +82,7 @@ pub const KEY_NAMES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-fn line_of(text: &str, offset: usize) -> usize {
+pub(crate) fn line_of(text: &str, offset: usize) -> usize {
     text[..offset.min(text.len())]
         .bytes()
         .filter(|b| *b == b'\n')
@@ -90,7 +90,11 @@ fn line_of(text: &str, offset: usize) -> usize {
         + 1
 }
 
-fn problem(line: usize, field: impl Into<String>, message: impl Into<String>) -> Problem {
+pub(crate) fn problem(
+    line: usize,
+    field: impl Into<String>,
+    message: impl Into<String>,
+) -> Problem {
     Problem {
         line,
         field: field.into(),
@@ -126,6 +130,10 @@ fn flatten<'a>(
                     | ENVIRONMENTS
             )
         {
+            continue;
+        }
+        // Read by `workspace::scopes`, not as a setting.
+        if prefix == "palette" && k.get_ref().as_ref() == "scopes" {
             continue;
         }
         let key = if prefix.is_empty() {
@@ -289,6 +297,7 @@ pub fn parse(text: &str) -> Parsed {
         keys: vec![],
         workspace_colors: BTreeMap::new(),
         environments: BTreeMap::new(),
+        scopes: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };
@@ -344,6 +353,12 @@ pub fn parse(text: &str) -> Parsed {
     }
     if let Some(value) = doc.get_ref().get(ENVIRONMENTS) {
         environments(text, value, &mut out);
+    }
+    if let Some(value) = doc.get_ref().get("palette")
+        && let DeValue::Table(palette) = value.get_ref()
+        && let Some(value) = palette.get("scopes")
+    {
+        crate::workspace::scopes::parse(text, value, &mut out);
     }
     if let Some(value) = doc.get_ref().get(crate::presentation::USER_TABLE) {
         match value.get_ref() {
@@ -488,6 +503,13 @@ pub fn starter_text() -> String {
                 toml_literal(&(d.default)())
             ));
         }
+        if sec == "palette" {
+            s.push_str(
+                "#\n# Scope words: typing one narrows the palette to SSH, Kubernetes or Forward.\n\
+                 # Each list replaces the shipped words of its scope; words = [] switches them off.\n\
+                 # [palette.scopes.ssh]\n#   words = [\"ssh\", \"host\", \"box\"]\n",
+            );
+        }
         if sec == "connections" {
             s.push_str(
                 "#\n# Environment labels: one [environments.<name>] table each, over the shipped dev, staging\n\
@@ -517,6 +539,61 @@ pub fn starter_text() -> String {
 mod tests {
     use super::*;
     use seyal_client::channel::DIR;
+
+    #[test]
+    fn scope_words_load_and_bad_ones_are_reported_with_lines() {
+        let long = "a".repeat(25);
+        let text = format!(
+            "version = 1\n\
+             [palette.scopes.ssh]\n\
+             words = [\"SSH\", \"box\", \"{long}\", \"a b\"]\n\
+             [palette.scopes.kubernetes]\n\
+             words = [\"box\", \"k\", \"host\"]\n\
+             [palette.scopes.forward]\n\
+             words = []\n\
+             [palette.scopes.files]\n\
+             words = [\"f\"]\n"
+        );
+        let p = parse(&text);
+        assert_eq!(p.scopes["ssh"], ["ssh", "box"]);
+        assert_eq!(p.scopes["kubernetes"], ["k", "host"]);
+        assert!(p.scopes["forward"].is_empty());
+        assert_eq!(p.scopes.len(), 3);
+        let said: Vec<(usize, &str)> = p
+            .problems
+            .iter()
+            .map(|x| (x.line, x.field.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (3, "palette.scopes.ssh.words"),
+                (3, "palette.scopes.ssh.words"),
+                (5, "palette.scopes.kubernetes.words"),
+                (8, "palette.scopes.files"),
+            ],
+            "{:?}",
+            p.problems.iter().map(|x| &x.message).collect::<Vec<_>>()
+        );
+        for bad in [
+            "words = \"ssh\"",
+            "words = [\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]",
+        ] {
+            let p = parse(&format!("version = 1\n[palette.scopes.ssh]\n{bad}\n"));
+            assert!(p.scopes.is_empty(), "{bad}");
+            assert_eq!((p.problems.len(), p.problems[0].line), (1, 3), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_palette_setting_next_to_a_scopes_table_still_loads() {
+        let p = parse(
+            "version = 1\n[palette]\nfavorite_key = \"ctrl+f\"\n[palette.scopes.ssh]\nwords = [\"box\"]\n",
+        );
+        assert!(p.problems.is_empty(), "{}", p.problems.len());
+        assert_eq!(p.values["palette.favorite_key"].0, "ctrl+f");
+        assert_eq!(p.scopes["ssh"], ["box"]);
+    }
 
     #[test]
     fn path_prefers_explicit_then_xdg_then_home() {

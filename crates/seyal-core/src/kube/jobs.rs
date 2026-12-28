@@ -583,7 +583,12 @@ impl Runtime {
     ) -> Result<(Context, String, View, Vec<std::path::PathBuf>), ErrorBody> {
         let context = text_param(p, "context")
             .filter(|c| c.len() <= MAX_NAME && !c.contains('\0'))
-            .ok_or_else(|| err("invalid_params", "context must name a context"))?;
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "context must name a context, at most 253 bytes",
+                )
+            })?;
         if let Some(ns) = text_param(p, "namespace")
             && !namespace_ok(&ns)
         {
@@ -600,6 +605,7 @@ impl Runtime {
                 format!("no context {context} in your kubeconfig"),
             )
         })?;
+        ctx.usable()?;
         let namespace = text_param(p, "namespace")
             .or_else(|| ctx.namespace.clone())
             .unwrap_or_else(|| "default".to_owned());
@@ -672,6 +678,8 @@ impl Runtime {
         })?;
         let mut out = pods_reply(&ctx.name, &namespace, a.selector.as_deref(), &pods, omitted);
         out["command"] = json!(display(&argv));
+        // When the cluster answered, on this machine's clock: the list only ages from here.
+        out["as_of"] = json!(crate::runtime::local_time());
         Ok(out)
     }
 
@@ -726,7 +734,7 @@ impl Runtime {
             }
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call("pane.focus", json!({"pane": pane}))?;
+        self.call(super::PANE_FOCUS, json!({"pane": pane}))?;
         let mut out = json!({
             "pane": pane, "session": session, "kind": kind.word(), "context": ctx.name,
             "namespace": namespace, "target": plan.target, "command": display(&plan.argv),

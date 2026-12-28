@@ -148,7 +148,10 @@ fn bob_profile_contains_only_documented_launch_acp_and_hook_facts() {
     // The profile parser keeps `{session}` as the final runtime argument, so the manifest stores
     // the argv prefix and appends the provider task ID when it launches.
     assert_eq!(bob.resume, ["bob", "chat", "--resume"]);
-    assert!(bob.hide_presets);
+    assert!(
+        !bob.hide_presets,
+        "the shipped launch-only profile is discoverable"
+    );
     assert!(bob.permissions.is_empty(), "never select Bob permissions");
 
     let profile = bob.profile.as_ref().expect("profile provenance");

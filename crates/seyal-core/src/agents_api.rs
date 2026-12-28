@@ -306,39 +306,14 @@ impl Runtime {
         Ok(reports)
     }
 
-    /// What the active manifest's screen rules make of `text` for `kind`, and the rule that
-    /// matched. The manifest is the only list: there are no other markers.
-    fn observe_agent_screen(
-        &self,
-        kind: &str,
-        text: &str,
-    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
-        let detection = self.x_inner(|i| i.manifest.active.detect(kind, text));
-        let wait = detection
-            .rule
-            .as_ref()
-            .and_then(|r| r.wait)
-            .map(|w| match w {
-                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-            });
-        (detection.observed(), detection.rule.map(|r| r.id), wait)
-    }
-
-    /// Preserve full-viewport blocked/working rules, but require live idle evidence to reach the
-    /// exact cursor row (or an explicitly recognized empty composer from the manifest input map).
+    /// Detect once from a bounded physical live-screen window, preserving the manifest's state
+    /// priority and cursor requirements.
     pub(crate) fn observe_agent_live_screen(
         &self,
         kind: &str,
         screen: &seyal_protocol::screen::Screen,
-        text: &str,
     ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
-        let full = self.observe_agent_screen(kind, text);
-        if matches!(full.0, State::Blocked | State::Working) {
-            return full;
-        }
-        let detection =
-            self.x_inner(|inner| inner.manifest.active.detect_cursor_idle(kind, screen));
+        let detection = self.x_inner(|inner| inner.manifest.active.detect_live(kind, screen));
         let wait = detection
             .rule
             .as_ref()
@@ -424,7 +399,7 @@ impl Runtime {
         let (raw_observed, rule, screen_wait) = if input_echo {
             (State::Unknown, None, None)
         } else {
-            self.observe_agent_live_screen(&kind, &snap.screen, &text)
+            self.observe_agent_live_screen(&kind, &snap.screen)
         };
         let settle_window = self.settle_window();
         let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);
@@ -767,9 +742,7 @@ impl Runtime {
             ..
         } = self.sample_agent_state(name, expected)?;
         // Whether a person has an unsent draft: automated text waits while one is there.
-        let person_draft = with_text
-            .then(|| self.draft_present(name, &sid, false).ok())
-            .flatten();
+        let person_draft = self.draft_present(name, &sid, false).ok();
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -1136,13 +1109,55 @@ impl Runtime {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
-                crate::paging::listing(
-                    names
-                        .iter()
-                        .filter_map(|n| self.agent_json(n, false, None).ok())
-                        .collect(),
-                    page,
-                )
+                let mut places_cache = crate::agents::places::PlacesRequestCache::new();
+                let rows = names
+                    .iter()
+                    .filter_map(|name| {
+                        self.agent_json_with_current_dir(name, false, None)
+                            .ok()
+                            .map(|(mut view, current_dir)| {
+                                if let Some(session) = view["session"].as_str() {
+                                    let places = self.scoped_agent_places_cached_at(
+                                        name,
+                                        session,
+                                        &mut places_cache,
+                                        current_dir.as_deref(),
+                                    );
+                                    view["home"] = places["home"].clone();
+                                    view["repos"] = places["repos"].clone();
+                                    view["repos_more"] = places["repos_more"].clone();
+                                }
+                                view
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                let current_sessions: std::collections::HashMap<String, String> = self
+                    .agents
+                    .locked()
+                    .iter()
+                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
+                    .collect();
+                let mut rows: Vec<Value> = rows
+                    .into_iter()
+                    .filter(|view| {
+                        view["agent"]
+                            .as_str()
+                            .zip(view["session"].as_str())
+                            .is_some_and(|(name, session)| {
+                                current_sessions
+                                    .get(name)
+                                    .is_some_and(|current| current == session)
+                            })
+                    })
+                    .collect();
+                if !places_cache.still_current() {
+                    for view in &mut rows {
+                        view["home"] = Value::Null;
+                        view["repos"] = json!([]);
+                        view["repos_more"] = json!(0);
+                    }
+                }
+                crate::paging::listing(rows, page)
             }
             "agent.get" => {
                 let a: One = params(p)?;

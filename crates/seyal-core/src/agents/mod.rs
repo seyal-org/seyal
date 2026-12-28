@@ -57,6 +57,7 @@ mod task_await;
 mod task_borrowed;
 mod task_budget;
 mod task_cancel;
+mod task_launch;
 mod task_limits;
 mod task_model;
 mod task_ready;
@@ -71,6 +72,7 @@ mod task_view;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod transcript;
+mod view;
 pub(crate) mod workflow;
 
 /// Automation will not type into a prompt a person touched this recently.
@@ -379,89 +381,6 @@ impl Runtime {
         // Sampling may already hold the registry. The exact session, including a headless
         // one, must pass the same caller-ownership check without re-entering that lock.
         self.check_spawn_session(sid)
-    }
-
-    /// The existing `agent.get` view (state, source, text); no ext hooks.
-    /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
-    pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        let mut view = match self.agent_json(name, true, None) {
-            Ok(view) => view,
-            Err(error) if error.code == "foreground_changed" => {
-                let agents = self.agents.locked();
-                let agent = agents
-                    .get(name)
-                    .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-                let mut view = self.agent_view_identity(agent);
-                view["text"] = json!("");
-                view["state"] = json!(State::Unknown);
-                view["source"] = json!(Source::Observed);
-                view["lifecycle_state"] = json!(State::Unknown);
-                view["lifecycle_source"] = json!(Source::Observed);
-                view["process"] = json!({"exited": false});
-                view["submission_settled"] = json!(false);
-                view["wait"] = agent
-                    .report
-                    .as_ref()
-                    .and_then(|report| report.wait.as_ref())
-                    .map(|wait| wait.to_json(0))
-                    .unwrap_or(Value::Null);
-                view
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(session) = view["session"].as_str() {
-            if let Some(mail) = self.packs.mail_facts(self, name, session) {
-                view["mail"] = json!({
-                    "unread_count": mail.unread_count,
-                    "unwoken_count": mail.unwoken_count,
-                    "last_unwoken_reason": mail.last_unwoken_reason,
-                });
-            }
-        }
-        if view["driver"] == "acp" {
-            return Ok(view);
-        }
-        view["approval_pending"] = json!(
-            self.agents
-                .locked()
-                .get(name)
-                .is_some_and(|agent| agent.approval_guard.is_some())
-        );
-        self.add_reported_turn(name, &mut view);
-        self.add_blocked_request(&mut view);
-        Ok(view)
-    }
-
-    fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        self.retry_agent_sample(name, expected, |sid| {
-            self.x_view_with_evidence(name, Some(sid))
-                .map(|(view, _)| view)
-        })
-    }
-
-    fn x_view_with_evidence(
-        self: &Arc<Self>,
-        name: &str,
-        expected: Option<&str>,
-    ) -> Result<(Value, StateEvidence), ErrorBody> {
-        let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
-        self.add_reported_turn(name, &mut v);
-        self.add_blocked_request(&mut v);
-        Ok((v, evidence))
-    }
-
-    fn add_reported_turn(&self, name: &str, v: &mut Value) {
-        let turn = self
-            .ext
-            .inner
-            .locked()
-            .per
-            .get(name)
-            .filter(|p| v["session"].as_str() == Some(p.session.as_str()))
-            .and_then(|p| p.turn.clone());
-        if let Some(t) = turn {
-            v["turn"] = json!({"id": t, "source": "reported"});
-        }
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
@@ -847,9 +766,17 @@ impl Runtime {
             "agent.screen_reply_challenge" => return self.x_screen_reply_challenge(p),
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
-                self.poll_reports();
                 let name = p["agent"].as_str().unwrap_or("");
+                let sid = self.x_session(name)?;
+                if let Err(error) = self.poll_report(name, Some(&sid))
+                    && !crate::agents::transient_state_error(&error)
+                {
+                    return Err(error);
+                }
                 let mut v = self.x_view(name)?;
+                if v["session"].as_str() != Some(sid.as_str()) {
+                    return Err(err("stale", "agent occupant changed while reading"));
+                }
                 if let Some(session) = v["session"].as_str() {
                     let places = self.scoped_agent_places(name, session);
                     v["home"] = places["home"].clone();
@@ -864,7 +791,7 @@ impl Runtime {
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
                 let mut places_cache = places::PlacesRequestCache::new();
-                return Ok(json!(
+                let mut result = json!(
                     names
                         .iter()
                         .filter_map(|n| self.x_view(n).ok())
@@ -891,7 +818,19 @@ impl Runtime {
                             v
                         })
                         .collect::<Vec<_>>()
-                ));
+                );
+                if !places_cache.still_current()
+                    && let Some(rows) = result.as_array_mut()
+                {
+                    for row in rows {
+                        if let Some(object) = row.as_object_mut() {
+                            object.insert("home".into(), Value::Null);
+                            object.insert("repos".into(), json!([]));
+                            object.insert("repos_more".into(), json!(0));
+                        }
+                    }
+                }
+                return Ok(result);
             }
             "agent.wait" => {
                 self.poll_reports();
@@ -905,7 +844,7 @@ impl Runtime {
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 if let Some(name) = p["agent"].as_str().filter(|a| self.is_acp(a)) {
-                    return self.structured_cancel(name, &p, None, None);
+                    return self.structured_cancel(name, &p, None, None, None);
                 }
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
                 return self.agent_call(m, p);
@@ -1126,8 +1065,9 @@ impl Runtime {
         }
         // A first prompt is written when the agent is idle, never into a half-booted screen.
         if let Some(text) = prompt {
-            self.deliver_when_ready(&name, &sid, &text, None, 120);
+            self.deliver_initial_prompt_when_ready(&name, &sid, &run_id, &text, 120);
             r["prompt"] = json!("queued");
+            r["initial_prompt"] = json!({"status":"waiting", "reason":"awaiting_readiness"});
         }
         r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_RUN", "SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
             "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});

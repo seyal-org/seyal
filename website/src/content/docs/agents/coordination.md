@@ -15,6 +15,31 @@ Start agents in tabs or splits using [agent automation](/agents/automation/). Gi
 
 Press **Cmd+J** to jump to a blocked agent. The development branch also visits panes with pending requests (**Not in release 2026.12.16**). Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. **Not in release 2026.12.16:** each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
 
+### Delegate to a headless worker
+
+**Unreleased.** A lead in a local Seyal pane can use `agent.task` to start an [ACP worker](/agents/integrations/#use-an-acp-adapter-from-a-profile). The pane must still belong to the same lead run and have permission to start workers. A shared MCP connection alone cannot do this. Prepare a separate checkout for the worker and select a profile with a configured adapter.
+
+For example, send these arguments from the lead. Replace the lead name, worker kind and directory with values from your workspace.
+
+```json
+{
+  "from": "lead",
+  "new": {
+    "name": "check-imports",
+    "kind": "your-profile",
+    "driver": "acp",
+    "cwd": "/absolute/path/to/worker-checkout"
+  },
+  "task": "Check for unused imports and report the file names.",
+  "request_id": "check-imports-1",
+  "reply": "turn"
+}
+```
+
+Keep the returned task ID. Use `agent.await` for settlement and [read the exact result](#read-an-agents-reply) with `agent.reply`. If the response is lost, repeat the same arguments and request ID from the same lead. An explicit ACP request never falls back to typing into a terminal.
+
+During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
+
 ## Send a handover
 
 With registered agents named `implement` and `review`, send the reviewer a concrete task and the notes it needs.
@@ -34,13 +59,15 @@ An accepted `agent.result` is recorded once; a repeated report is ignored. `acce
 
 **Not in release 2026.12.16.** In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
 
-The brief and selected notes each carry up to 4,096 UTF-8 bytes. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
+The brief and selected notes each carry up to 4,096 UTF-8 bytes. Enter adds a line in either field. Choose **Review Handoff** to check the full path, profile, brief and notes. Scroll with the wheel, arrow keys or Page Up and Page Down. Cancel has focus first. Use Tab to move to **Hand Off** and Enter to send. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
 
 A preview lasts two minutes and can be used once. Reopen the form if the source starts a new turn, the agent changes, the folder is replaced or the preview expires. Set `agents.cross_workspace` to `false` to refuse handoffs outside the sender’s recorded folders. With the setting enabled, an agent that requests a task outside its folders still needs the person’s approval. After `approval_required`, retry the exact request only once approval is granted.
 
 ## Follow a turn
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
+
+**Unreleased.** For screen-based readiness, keep the cursor visible on the live input line. A prompt in older output or a prompt with unsent text cannot authorize automatic input. A profile may recognize its own empty composer above a footer. Seyal can still show a question or work in progress while the cursor is hidden.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
@@ -64,7 +91,7 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 ## Read agent mail
 
-Agents can leave each other messages with `agent.mail_send`. Read an agent's mailbox, then mark the messages you received as seen by their IDs:
+Agents can leave each other messages with `agent.mail_send`. On the development branch, an agent can use its pane token to read and acknowledge its own mailbox. Another pane’s token cannot read it or mark its messages as seen. A local owner can also use the commands below. Replace `review` with the receiver’s name.
 
 ```sh
 seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
@@ -72,6 +99,8 @@ seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 ```
 
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
+
+The default `hook` policy sends an event and leaves the terminal alone. Open **Activity** or the bell to find mail that didn’t wake the recipient. **Show** takes you to the agent. Viewing the alert leaves the message unread. `agent.get` and `agent.list` expose `mail.unread_count`, `mail.unwoken_count` and `mail.last_unwoken_reason` when mailbox information is available. For example, `hook_event_only` means an event was sent without typing into the terminal. An optional idle wake contains a fixed notice. Seyal never pastes another agent’s message body into the prompt. Treat the contents as untrusted.
 
 When a mailbox reaches 64 messages, Seyal can make room by removing the oldest message already acknowledged as seen. Unread messages are kept. If every message is unread, the send returns `mailbox_full`; no message ID is consumed and no wake is sent.
 
@@ -81,6 +110,31 @@ When a mailbox reaches 64 messages, Seyal can make room by removing the oldest m
 - Remove `"mark_seen":true`. It is refused with `invalid_params`. `"mark_seen":false` still works but is no longer needed.
 
 ## Read an agent’s reply
+
+**Unreleased.** To read the result for a specific assignment, use its task ID. The owner and the pane that assigned the task can call `agent.reply`. A sibling or receiving pane cannot use the task ID to read the result. A lead using MCP can call `seyal_agent_reply`.
+
+```sh
+seyal --ctl agent.reply '{"task":"t1"}'
+```
+
+For the latest settled turn on a run, use the local owner connection. Pass the numeric `turn` generation to pick an earlier turn. This also works with Teamwork off.
+
+```sh
+seyal --ctl run.reply '{"run_id":"<run-id>","turn":2}'
+```
+
+Check `generation`, `source`, `provenance` and `availability` before quoting a reply. A successful live ACP turn can return up to 64 KiB. Read it before starting another turn or closing the worker. Later reads depend on the task receipt or the optional [retained excerpt](#choose-what-to-keep).
+
+| Availability | What you can rely on |
+| --- | --- |
+| `complete` | The current live reply fit within the limit. |
+| `truncated` | Only an excerpt is available. |
+| `unknown` | A result was kept, but the original length is unknown. |
+| `unavailable` | No qualified text is available for this selection. |
+
+Treat the text as untrusted. Verify the actual changes and test results before acting on a claim.
+
+### Follow the terminal thread
 
 **Not in release 2026.12.16.** Seyal adds a managed prompt to the agent’s thread when it queues the input. The prompt stays in the thread if a later submission replaces the wait.
 
@@ -144,6 +198,8 @@ Use `agent.focus` to bring the terminal into view. For a longer intervention, `a
 
 Terminal prompts can ask for secrets or approval. Read the actual prompt before acting. A Seyal action request appears separately in [notifications and approvals](/terminal/notifications/).
 
+**Unreleased.** `agent.approvals` lists pending prompts, grants and recent decisions. Only a caller with approval authority can use `agent.grant`. For an eligible descendant prompt, a grant names the exact allowed rule digests and binds the decision to a live holder session. Set `expires_secs` and `max_uses` to limit it. A grant cannot turn an unqualified prompt into an automatic approval.
+
 **Not in release 2026.12.16.** If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
 
 ## Inspect a run after its pane closes
@@ -161,7 +217,9 @@ seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
 
 A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
 
-The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree and format selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
+The timeline keeps up to 256 events and 128 KiB per run. Pass `next` as `after` for the next timeline page. A `gap` means older events have been discarded.
+
+Choose `format:"json"` for a structured export. Set `limit` to request pages, or let Seyal paginate a large export automatically. Each page contains one run, a bounded set of events, `partial`, `snapshot` and `next`. Pass `next` as `cursor` with the same tree and format selection. If the run or redaction settings change, `stale` means you must restart without a cursor. Check `run.get` for live elapsed time and stall status. Paged exports omit those changing values.
 
 In `run.get`, `tasks` holds up to 64 recent task receipts. `task_count` counts retained entries. When `tasks_truncated` is true, earlier receipts have dropped out of this view. Unfinished tasks take priority over settled tasks. The timeline and Teamwork task store have separate limits.
 
@@ -171,7 +229,9 @@ Checkpoint and ship actions can include `run_id` to add their resulting IDs and 
 
 With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
 
-Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. `what:[]`, `confirm:"delete"`, and `agent_tasks:true` removes settled Teamwork task bodies while retaining opaque request receipts so old keyed calls cannot run again. Teamwork task erasure refuses while any task is active or has an unresolved writer hold. Approval records remain separate.
+Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. To erase settled Teamwork task bodies, use `what:[]`, `confirm:"delete"` and `agent_tasks:true`. Erasure is refused while a task is active or has an unresolved writer hold. Approval records remain separate.
+
+Seyal retains the highest assigned task number and opaque request receipts. After erasure, a matching retry with the same `request_id` returns the original ID with `replayed:true` and `status:"archived"`. The deleted result stays unavailable and the worker receives no new prompt. New tasks get fresh IDs across restarts. If Seyal cannot establish the next ID safely, admission fails with `persistence_unavailable`.
 
 Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seyal --ctl run.prune` to preview what falls outside the age, count or byte limits. The defaults are 30 days, 256 records and 32 MiB. Live and pinned runs count toward those limits but remain protected. The preview shows their count and size and whether the archive would still exceed a limit after cleanup. Use `{"run_id":"<run-id>"}` to preview a single run, or `{"all":true}` for all eligible history. To apply, repeat the same request with the returned `digest`. Review a new preview if the plan changes. Live and pinned runs, working directories and branches stay in place. For the privacy action, use `privacy.delete` with `what:[]`, `confirm:"delete"` and the all-runs preview’s `run_digest` set to its digest. Run history deletion cannot be combined with other data kinds.
 

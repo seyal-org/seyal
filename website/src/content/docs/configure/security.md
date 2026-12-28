@@ -31,24 +31,26 @@ Key bindings run with your own authority when you press the key, so only you can
 
 ## What Seyal runs on your machines
 
-Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or refreshing the Connections popover, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
+Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or searching Quick Connect or Connections, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
 
 The first table lists each action that can touch a remote machine and exactly what it runs there. "No command" means the action opens or closes the connection, or asks your local ssh client for a forward or the connection's state: it runs no command, though a sign-in and a forward request can appear in the remote's ssh log. The second table lists actions that reach a host only by calling one of the first table's actions. (**Not in release 2026.12.16**)
 
 <!-- remote-commands:begin -->
 | Action | On the remote | Command | When |
 |---|---|---|---|
-| `host.connect` | no command | `ssh <base> -O check -- <dest>` | managed profile: is the connection already up |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile: is the connection already up |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
 | `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
 | `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
-| `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
+| `host.status` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile marked connected |
 | `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
 | `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
 | `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
 | `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
 | `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
+| `host.check` | no command | `ssh -F /dev/null <base> -O check -- <dest> (unmanaged: <user-base>)` | first: is a shared connection already open, so that the run would check nothing anew |
+| `host.check` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | then: your local StrictHostKeyChecking for the host; connects to nothing |
 | `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
 | `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
 | `host.exec` | runs this command | `<command>` | exactly the command given |
@@ -67,9 +69,12 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added, and only a leading `~/` of a `-F` or `-E` file is written out in full. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host |
+| `remote.reopen_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` | Reconnect: the saved host of the pane, again in that pane |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
 | `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
+| `host.known_hosts_path` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
@@ -100,7 +105,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
-| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
+| `<your words>` | the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full |
+| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
 | `<part>` | the partial upload, `<remote_path>.seyal-part` |
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
@@ -119,7 +125,7 @@ On the development branch, panes and hosts with a protected environment label (o
 
 ## Agent access to hosts and contexts
 
-On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. The Connections popover lists the agents that reach each host, with a Revoke button. (**Not in release 2026.12.16**)
+On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. A command it is already running on a host with `host.exec` or `remote.exec` is not stopped. The Connections view lists the agents that reach each host, on its **Agent Access** page and in a host's **Agents** tab, with a **Stop Access** button. (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

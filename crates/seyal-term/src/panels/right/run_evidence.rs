@@ -14,16 +14,18 @@ pub(super) fn draw(
         RunView::Now if !run.agent.is_empty() => format!("Now · {}", plain(&run.agent, 20)),
         RunView::Now => "Run now".into(),
         RunView::Timeline => "Run timeline".into(),
+        RunView::Reply => "Run reply".into(),
         RunView::Changes => "Run changes".into(),
         RunView::Tasks => "Run tasks and approvals".into(),
     };
     let id = run.run_id.chars().take(12).collect::<String>();
     let hint = match run.view {
-        RunView::Now => format!("#{id} · T timeline · C changes · K tasks"),
+        RunView::Now => format!("#{id} · V reply · T timeline · K tasks"),
+        RunView::Reply => format!("Run {id} · V now"),
         RunView::Timeline => format!(
-            "Run {id} · T changes{}{}{}",
+            "Run {id} · T changes · V reply{}{}{}{}",
             if run.timeline_more {
-                " · PageDown older"
+                " · PageDown more"
             } else {
                 ""
             },
@@ -37,10 +39,15 @@ pub(super) fn draw(
             } else {
                 " · metadata only; no conversation text retained"
             },
+            if run.timeline_new_activity {
+                " · new activity"
+            } else {
+                ""
+            },
         ),
-        RunView::Changes => format!("Run {id} · R refresh Git evidence"),
+        RunView::Changes => format!("Run {id} · R refresh · V reply"),
         RunView::Tasks => format!(
-            "Run {id} · Enter opens exact task or approval{}",
+            "Run {id} · Enter opens exact task or approval · V reply{}",
             if run.tasks_truncated {
                 if run.unresolved_tasks_included > 0 {
                     format!(
@@ -88,9 +95,27 @@ pub(super) fn draw(
     match run.view {
         RunView::Now => draw_now(scene, layout, state, run, colors),
         RunView::Timeline => draw_timeline(scene, layout, state, run, pointer, colors),
+        RunView::Reply => draw_reply(scene, layout, state, run, colors),
         RunView::Tasks => draw_tasks(scene, layout, state, run, colors),
         RunView::Changes => draw_unloaded_changes(scene, layout, run, colors),
     }
+}
+
+fn draw_reply(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    run: &RunEvidence,
+    colors: ChromeColors,
+) {
+    draw_rows(
+        scene,
+        layout,
+        run.reply_rows((state.right_width - 40.0).max(60.0)),
+        state.first,
+        state.selected,
+        colors,
+    );
 }
 
 fn draw_now(
@@ -123,10 +148,10 @@ fn draw_now(
         rows.push("Stalled · no recent progress recorded".into());
     }
     let mut run_stats = Vec::new();
-    if let Some(driver) = &run.driver {
-        if !driver.eq_ignore_ascii_case("unknown") {
-            run_stats.push(format!("Driver {}", plain(driver, 24)));
-        }
+    if let Some(driver) = &run.driver
+        && !driver.eq_ignore_ascii_case("unknown")
+    {
+        run_stats.push(format!("Driver {}", plain(driver, 24)));
     }
     if let Some(turns) = run.turns {
         run_stats.push(format!("{turns} turn{}", if turns == 1 { "" } else { "s" }));

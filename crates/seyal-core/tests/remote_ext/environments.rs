@@ -324,6 +324,26 @@ fn an_agent_needs_a_protected_grant_for_a_protected_target() {
             "{m}"
         );
     }
+    // Another spelling of the host is the same machine.
+    for (m, host) in [
+        ("remote.exec", "me@PROD-Web.example"),
+        ("remote.exec", "me@prod-web.example."),
+    ] {
+        let p = json!({"host": host, "command": "uptime"});
+        assert_eq!(
+            as_agent(&plain, &r, m, p).unwrap_err().code,
+            "protected_target",
+            "{host}"
+        );
+    }
+    let spelled = ok(&r, "remote.session", json!({"host": "me@Prod-Web.EXAMPLE"}));
+    let spelled = json!({"session": spelled["session"], "text": "x"});
+    assert_eq!(
+        as_agent(&plain, &r, "session.send_text", spelled)
+            .unwrap_err()
+            .code,
+        "protected_target"
+    );
     // An ad-hoc ssh pane on the same destination carries the saved host's label.
     let adhoc = ok(&r, "remote.session", json!({"host": "me@prod-web.example"}));
     let adhoc = adhoc["session"].as_str().unwrap();

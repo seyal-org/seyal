@@ -18,8 +18,11 @@ contains = ["esc interrupt"]
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"
-contains = ["ctrl+p commands", "╹▀▀▀"]
+contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
 command = ["opencode"]
-hide_presets = true
+
+[input]
+marks = ["┃"]
+borders = ["│", "|"]

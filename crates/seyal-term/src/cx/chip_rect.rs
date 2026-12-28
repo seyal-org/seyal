@@ -1,0 +1,63 @@
+//! Where a pane header's host chip is, worked out from the same words the header is drawn with.
+
+use super::{App, UiRect};
+use crate::app::{chrome, display_cwd, panels, tabstrip};
+
+impl App {
+    /// The title and folder `pane`'s header shows: its own title or its folder's name, and the
+    /// folder's path when that says more than the title.
+    pub(in crate::app) fn header_words(
+        &self,
+        pane: &str,
+        screen_cwd: Option<&str>,
+    ) -> (String, Option<String>) {
+        let model = self.last_layout["model"]["panes"]
+            .as_array()
+            .and_then(|panes| panes.iter().find(|p| p["id"] == pane));
+        let cwd = self
+            .panels
+            .pane_metadata(pane)
+            .and_then(|row| row.cwd.as_deref())
+            .or(screen_cwd)
+            .or_else(|| model.and_then(|pane| pane["cwd"].as_str()));
+        let directory = cwd
+            .filter(|_| self.appearance.show_cwd)
+            .map(tabstrip::cwd_name);
+        let title = model
+            .and_then(|pane| pane["title_override"].as_str())
+            .or(directory.as_deref())
+            .unwrap_or("Terminal")
+            .to_owned();
+        let cwd = cwd.map(display_cwd).filter(|path| *path != title);
+        (title, cwd)
+    }
+
+    /// The host chip of `pane`'s header, in the pane's coordinates. `None` when the pane is not
+    /// shown or its header has no chip.
+    #[allow(dead_code, reason = "a press on the chip is tested against it")]
+    pub(in crate::app) fn pane_location_rect(&self, pane: &str) -> Option<UiRect> {
+        let view = self.views.iter().find(|view| view.pane == pane)?;
+        let (screen, _) = self.rt.screen(&view.session)?;
+        let metadata = self.panels.pane_metadata(pane);
+        let (title, cwd) = self.header_words(pane, screen.cwd.as_deref());
+        let location = self.header_location(metadata);
+        let status = metadata.and_then(panels::PaneRow::header_status);
+        chrome::location_rect(
+            self,
+            view,
+            self.geometry().view(view).header,
+            &chrome::HeaderText {
+                title: &title,
+                cwd: cwd.as_deref(),
+                process: metadata.and_then(|row| row.process.as_deref()),
+                tile: metadata.and_then(|row| row.tile.as_deref()),
+                status: status.as_ref().map(|(status, _)| *status),
+                status_words: status.as_ref().map(|(_, words)| words.as_str()),
+                location: location.as_ref(),
+                likely_remote: metadata.is_some_and(|row| {
+                    row.identity.likely_remote() && row.identity.typed.is_none()
+                }),
+            },
+        )
+    }
+}
