@@ -340,6 +340,9 @@ impl Runtime {
                 )
             })?;
         let newly = self.mail_mark(name, &sid, &ids)?;
+        if newly > 0 {
+            self.emit("agent.mail", json!({"to": name, "acknowledged": newly}));
+        }
         Ok(json!({"agent": name, "marked": newly}))
     }
 

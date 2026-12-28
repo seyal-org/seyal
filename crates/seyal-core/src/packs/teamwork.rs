@@ -265,6 +265,10 @@ impl PackHooks for TeamworkPack {
         self.team.locked().facts(name, session, slots)
     }
 
+    fn mail_facts(&self, name: &str) -> Option<super::hooks::MailFacts> {
+        self.team.locked().mail_facts(name)
+    }
+
     fn assigned_objective(&self, ag: &crate::agent::Agent) -> Option<(String, String)> {
         let team = self.team.locked();
         let (id, task) = team.current_assignment(&ag.name, &ag.session)?;

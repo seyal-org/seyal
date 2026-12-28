@@ -32,8 +32,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         if let Some(session) = view["session"].as_str() {
-            let facts = self.packs.agent_facts(self, name, session, None);
-            if let Some(mail) = facts.mail {
+            if let Some(mail) = self.packs.mail_facts(self, name, session) {
                 view["mail"] = json!({
                     "unread_count": mail.unread_count,
                     "unwoken_count": mail.unwoken_count,
