@@ -153,7 +153,7 @@ pub(in crate::app) fn accessible_panels(
                 ),
                 RunView::Tasks => (
                     format!(
-                        "Tasks and pending approvals for run {}. Enter opens the exact task record or reviews the exact pending request.{}",
+                        "Tasks and pending approvals for run {}. Enter expands the exact Teamwork receipt or reviews the exact pending request.{}",
                         run.run_id,
                         if run.tasks_truncated {
                             if run.unresolved_tasks_included > 0 {
@@ -186,9 +186,9 @@ pub(in crate::app) fn accessible_panels(
                         .map(|(i, task)| {
                             (
                                 A11Y_RIGHT + 1 + i as u64,
-                                format!(
-                                    "Task {} · {} · {} · {}",
-                                    task.id, task.status, task.delivery, task.source
+                                task.display_label(
+                                    &run.run_id,
+                                    run.expanded_task_id.as_deref() == Some(task.id.as_str()),
                                 ),
                                 i == state.selected,
                             )

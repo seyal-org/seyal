@@ -158,7 +158,7 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
         .as_ref()
         .filter(|_| layout.mode == RightMode::Activity)
     {
-        let context_height = run_evidence::context_height(run);
+        let context_height = run_evidence::context_height(run, (layout.list[2] - 16.0).max(0.0));
         let reserve = kit::GROUP_HEIGHT - PAD + context_height;
         layout.title = [
             layout.list[0],

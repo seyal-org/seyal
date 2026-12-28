@@ -542,10 +542,16 @@ impl App {
             if index >= self.panels.changes_rows() {
                 return;
             }
-            if run.view == panels::RunView::Tasks && self.panels.selected == index {
+            let current_target = run.target_key_at(index);
+            if run.view == panels::RunView::Tasks
+                && !run.selection_disarmed
+                && run.selected_target == current_target
+                && self.panels.selected == index
+            {
                 self.inspect_selected_run_target();
             } else {
                 self.panels.selected = index;
+                self.remember_selected_run_target();
             }
             return;
         }
@@ -963,9 +969,13 @@ impl App {
                 (_, RightMode::Changes) => {
                     self.panels.selected = move_to(self.panels.selected);
                     self.panels.diff_first = 0;
+                    if self.panels.run_evidence.is_some() {
+                        self.remember_selected_run_target();
+                    }
                 }
                 (_, RightMode::Activity) if self.panels.run_evidence.is_some() => {
                     self.panels.selected = move_to(self.panels.selected);
+                    self.remember_selected_run_target();
                 }
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)

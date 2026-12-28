@@ -11,11 +11,65 @@ pub(in crate::app) enum RunView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct RunTask {
     pub id: String,
+    pub kind: String,
     pub status: String,
     pub delivery: String,
     pub source: String,
-    pub child_run_id: Option<String>,
-    pub detail: Option<String>,
+    pub inferred_source: Option<String>,
+    pub run_id: Option<String>,
+    pub verified: Option<bool>,
+    pub submission_generation: Option<u64>,
+    pub thread: Option<String>,
+}
+
+impl RunTask {
+    pub(in crate::app) fn display_label(&self, selected_run_id: &str, expanded: bool) -> String {
+        let mut parts = vec![self.id.clone()];
+        if !self.kind.is_empty() && self.kind != "unknown" {
+            parts.push(self.kind.clone());
+        }
+        for value in [&self.status, &self.delivery] {
+            if !value.is_empty() && value != "unknown" {
+                parts.push(value.clone());
+            }
+        }
+        if self.source == "unavailable" {
+            parts.push("reply unavailable".into());
+        } else if !self.source.is_empty() && self.source != "unknown" {
+            parts.push(self.source.clone());
+        }
+        if expanded {
+            parts.push(format!(
+                "verified {}",
+                self.verified
+                    .map(|verified| verified.to_string())
+                    .unwrap_or_else(|| "unknown".into())
+            ));
+            if let Some(source) = self.inferred_source.as_deref().filter(|s| !s.is_empty()) {
+                parts.push(format!("inferred source {source}"));
+            }
+            if let Some(generation) = self.submission_generation {
+                parts.push(format!("submission generation {generation}"));
+            }
+            if let Some(thread) = self.thread.as_deref().filter(|s| !s.is_empty()) {
+                parts.push(format!("thread {thread}"));
+            }
+        }
+        if let Some(run_id) = self
+            .run_id
+            .as_deref()
+            .filter(|run_id| !run_id.is_empty() && *run_id != selected_run_id)
+        {
+            parts.push(format!("worker run {run_id}"));
+        }
+        parts.join(" · ")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunTargetKey {
+    Task(String),
+    Approval(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,6 +131,9 @@ pub(in crate::app) struct RunEvidence {
     pub parent_run_id: Option<String>,
     pub root_run_id: String,
     pub tasks: Vec<RunTask>,
+    pub selected_target: Option<RunTargetKey>,
+    pub selection_disarmed: bool,
+    pub expanded_task_id: Option<String>,
     pub tasks_truncated: bool,
     pub unresolved_tasks_included: usize,
     pub unresolved_tasks_omitted: usize,
@@ -103,6 +160,26 @@ pub(in crate::app) struct RunEvidence {
 }
 
 impl RunEvidence {
+    pub(in crate::app) fn target_key_at(&self, index: usize) -> Option<RunTargetKey> {
+        if let Some(task) = self.tasks.get(index) {
+            return Some(RunTargetKey::Task(task.id.clone()));
+        }
+        self.approvals
+            .get(index.saturating_sub(self.tasks.len()))
+            .map(|approval| RunTargetKey::Approval(approval.id.clone()))
+    }
+
+    pub(in crate::app) fn target_index(&self, target: &RunTargetKey) -> Option<usize> {
+        match target {
+            RunTargetKey::Task(id) => self.tasks.iter().position(|task| task.id == *id),
+            RunTargetKey::Approval(id) => self
+                .approvals
+                .iter()
+                .position(|approval| approval.id == *id)
+                .map(|index| self.tasks.len() + index),
+        }
+    }
+
     pub(super) fn reply_rows(&self, width: f32) -> Vec<String> {
         let mut rows = vec![if self.reply_loading {
             "Loading qualified reply…".into()

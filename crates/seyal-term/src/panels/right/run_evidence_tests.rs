@@ -31,7 +31,9 @@ fn timeline_context_and_critical_notes_have_reserved_nonselectable_geometry() {
             ..Default::default()
         });
         let layout = panel_layout(rect, &state);
-        let context_top = layout.list[1] - context_height(state.run_evidence.as_ref().unwrap());
+        let width = (layout.list[2] - 16.0).max(0.0);
+        let context_top =
+            layout.list[1] - context_height(state.run_evidence.as_ref().unwrap(), width);
         assert!(layout.title[1] + layout.title[3] <= context_top + 0.01);
         assert_eq!(
             right_hit(&layout, [layout.list[0] + 4.0, context_top + 4.0], true),
@@ -115,10 +117,10 @@ fn short_context_only_reserves_lines_it_draws_and_shortens_no_git_copy() {
         ..Default::default()
     });
     let run = state.run_evidence.as_ref().unwrap();
-    assert_eq!(context_height(run), 30.0);
     let layout = panel_layout([0.0, 0.0, 320.0, 560.0], &state);
-    let context_top = layout.list[1] - context_height(run);
-    assert_eq!(layout.list[1] - context_top, 30.0);
+    assert_eq!(context_height(run, layout.list[2] - 16.0), 34.0);
+    let context_height = context_height(run, layout.list[2] - 16.0);
+    assert_eq!(context_height, 34.0);
     let mut scene = UiScene::default();
     draw_right(
         &mut scene,
@@ -162,4 +164,58 @@ fn short_context_only_reserves_lines_it_draws_and_shortens_no_git_copy() {
             .any(|line| { line.contains("History remains.") }),
         "{text:?}"
     );
+}
+
+#[test]
+fn expanded_receipt_uses_shared_nonselectable_context_geometry() {
+    let mut state = PanelsState::new();
+    state.run_evidence = Some(RunEvidence {
+        view: RunView::Tasks,
+        run_id: "run-parent".into(),
+        expanded_task_id: Some("t5".into()),
+        tasks: vec![RunTask {
+            id: "t5".into(),
+            kind: "delegate".into(),
+            status: "done".into(),
+            delivery: "delivered".into(),
+            source: "result".into(),
+            verified: Some(false),
+            inferred_source: Some("screen".into()),
+            submission_generation: Some(3),
+            thread: Some("thread-5".into()),
+            run_id: Some("run-child".into()),
+        }],
+        ..Default::default()
+    });
+    let layout = panel_layout([0.0, 0.0, 320.0, 560.0], &state);
+    let run = state.run_evidence.as_ref().unwrap();
+    let height = context_height(run, layout.list[2] - 16.0);
+    assert!(height > 34.0);
+    assert_eq!(
+        right_hit(
+            &layout,
+            [layout.list[0] + 12.0, layout.list[1] - height + 4.0],
+            true
+        ),
+        None
+    );
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [0.0, 0.0, 320.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(),
+    );
+    let text = texts(&scene);
+    let joined = text.join(" ");
+    for expected in [
+        "verified false",
+        "inferred source screen",
+        "submission generation 3",
+        "thread-5",
+        "worker run run-child",
+    ] {
+        assert!(joined.contains(expected), "missing {expected}: {text:?}");
+    }
 }

@@ -123,6 +123,96 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
 }
 
 #[test]
+fn run_task_identity_survives_reordering_and_disarms_when_replaced_by_approval() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 22;
+    app.panels.selected = 1;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-identity".into(),
+        session: "session-identity".into(),
+        agent: "worker".into(),
+        pane: Some("pane-identity".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Tasks,
+        tasks: vec![
+            crate::app::panels::RunTask {
+                id: "t10".into(),
+                ..Default::default()
+            },
+            crate::app::panels::RunTask {
+                id: "t9".into(),
+                ..Default::default()
+            },
+        ],
+        selected_target: Some(crate::app::panels::RunTargetKey::Task("t9".into())),
+        expanded_task_id: Some("t9".into()),
+        ..Default::default()
+    });
+    let connection_epoch = app.rt.restarts();
+    let tab = app.tab.clone();
+    let pane = app.focused.clone();
+    let ticket = |id| super::RunIoTicket {
+        id,
+        connection_epoch,
+        run_id: "run-identity".into(),
+        checkout: String::new(),
+        tab: tab.clone(),
+        pane: pane.clone(),
+        activity_view: false,
+        view_generation: 22,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(1);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(1),
+        result: json!({
+            "run":{"run_id":"run-identity","session":"session-identity","agent":"worker","pane":"pane-identity","disposition":"live","state":"working",
+                "tasks":{"t9":{"kind":"delegate","status":"running"},"t10":{"kind":"delegate","status":"done"},"t11":{"kind":"delegate","status":"running"}}},
+            "requests":{"items":[]}
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(
+        run.tasks
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect::<Vec<_>>(),
+        ["t11", "t10", "t9"]
+    );
+    assert_eq!(app.panels.selected, 2);
+    assert_eq!(
+        run.selected_target,
+        Some(crate::app::panels::RunTargetKey::Task("t9".into()))
+    );
+    assert_eq!(run.expanded_task_id.as_deref(), Some("t9"));
+
+    app.panels.run_io_tickets.insert(2);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(2),
+        result: json!({
+            "run":{"run_id":"run-identity","session":"session-identity","agent":"worker","pane":"pane-identity","disposition":"live","state":"working","tasks":{}},
+            "requests":{"items":[{"id":"approval-new","status":"pending","agent":"worker","session":"session-identity","return_pane":"pane-identity"}]}
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(run.selection_disarmed);
+    assert_eq!(run.selected_target, None);
+    assert_eq!(run.expanded_task_id, None);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
+    assert!(app.panels.run_evidence.as_ref().unwrap().selection_disarmed);
+    assert!(app.panels.run_io_tickets.is_empty());
+    app.remember_selected_run_target();
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().selected_target,
+        Some(crate::app::panels::RunTargetKey::Approval(
+            "approval-new".into()
+        ))
+    );
+}
+
+#[test]
 fn replacement_with_the_same_agent_name_cannot_supply_run_task_or_approval() {
     let mut app = sidebar_app();
     app.set_panel("changes", true, true);
@@ -465,54 +555,86 @@ fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
 }
 
 #[test]
-fn run_tasks_open_exact_metadata_and_never_show_the_task_prompt() {
+fn run_tasks_expand_cached_receipts_without_work_board_lookup() {
     let mut app = sidebar_app();
     app.set_panel("changes", true, true);
     app.panels.run_view_generation = 12;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-task-parent".into(),
         view: crate::app::panels::RunView::Tasks,
+        selected_target: Some(crate::app::panels::RunTargetKey::Task("task-42".into())),
         tasks: vec![crate::app::panels::RunTask {
             id: "task-42".into(),
+            kind: "delegate".into(),
             status: "running".into(),
             delivery: "sent".into(),
             source: "hook".into(),
-            child_run_id: Some("run-task-child".into()),
-            detail: None,
+            inferred_source: Some("screen".into()),
+            run_id: Some("run-task-child".into()),
+            verified: None,
+            submission_generation: Some(7),
+            thread: Some("thread-3".into()),
         }],
         ..Default::default()
     });
+    app.inspect_selected_run_target();
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.expanded_task_id.as_deref(), Some("task-42"));
+    let label = run.tasks[0].display_label(&run.run_id, true);
+    for expected in [
+        "delegate",
+        "running",
+        "sent",
+        "hook",
+        "verified unknown",
+        "inferred source screen",
+        "submission generation 7",
+        "thread thread-3",
+        "worker run run-task-child",
+    ] {
+        assert!(label.contains(expected), "missing {expected}: {label}");
+    }
+    assert!(!label.contains("prompt"));
+    let spoken =
+        super::super::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids);
+    assert!(
+        spoken
+            .iter()
+            .flat_map(|node| node.rows.iter())
+            .any(|(_, text, _)| text == &label),
+        "{:?}",
+        spoken.iter().map(|node| &node.label).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn run_export_reports_core_error_before_missing_run_identity() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-export-error".into(),
+        view: crate::app::panels::RunView::Now,
+        ..Default::default()
+    });
     let ticket = super::RunIoTicket {
-        id: 5,
+        id: 30,
         connection_epoch: app.rt.restarts(),
-        run_id: "run-task-parent".into(),
+        run_id: "run-export-error".into(),
         checkout: String::new(),
         tab: app.tab.clone(),
         pane: app.focused.clone(),
         activity_view: false,
-        view_generation: 12,
+        view_generation: app.panels.run_view_generation,
         cursor: None,
-        operation: super::RunIoOperation::Task {
-            task_id: "task-42".into(),
-        },
+        operation: super::RunIoOperation::Export,
     };
     app.panels.run_io_tickets.insert(ticket.id);
     app.run_io_finished(super::RunIoReply {
         ticket,
-        result: json!({
-            "id":"task-42","title":"Review parser","stage":"doing",
-            "blocked":false,"work":"workspace","prompt":"private prompt must stay hidden"
-        }),
+        result: json!({"error":{"code":"not_found","message":"Core no longer retains this run"}}),
     });
-    let task = &app.panels.run_evidence.as_ref().unwrap().tasks[0];
-    assert_eq!(task.id, "task-42");
-    assert!(task.detail.as_deref().unwrap().contains("Review parser"));
-    assert!(!task.detail.as_deref().unwrap().contains("private prompt"));
-    assert!(
-        super::super::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids)[0]
-            .label
-            .contains("Tasks and pending approvals")
-    );
+    let notice = app.notices.recent().next().expect("Core error notice");
+    assert!(notice.text.contains("Core no longer retains this run"));
 }
 
 #[test]
@@ -590,7 +712,7 @@ fn run_approval_opens_only_the_matching_pending_pane_request() {
 }
 
 #[test]
-fn run_tasks_show_newest_numeric_ids_and_keep_selection_by_id() {
+fn run_tasks_show_newest_numeric_ids_and_metadata() {
     let mut app = sidebar_app();
     app.set_panel("changes", true, true);
     app.panels.run_view_generation = 14;
@@ -598,23 +720,11 @@ fn run_tasks_show_newest_numeric_ids_and_keep_selection_by_id() {
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-task-order".into(),
         view: crate::app::panels::RunView::Tasks,
-        tasks: vec![
-            crate::app::panels::RunTask {
-                id: "t8".into(),
-                status: "done".into(),
-                ..Default::default()
-            },
-            crate::app::panels::RunTask {
-                id: "t7".into(),
-                status: "running".into(),
-                ..Default::default()
-            },
-            crate::app::panels::RunTask {
-                id: "t6".into(),
-                status: "open".into(),
-                ..Default::default()
-            },
-        ],
+        tasks: vec![crate::app::panels::RunTask {
+            id: "t7".into(),
+            status: "running".into(),
+            ..Default::default()
+        }],
         ..Default::default()
     });
     let tasks = (1..=12)
@@ -675,9 +785,5 @@ fn run_tasks_show_newest_numeric_ids_and_keep_selection_by_id() {
             .unwrap()
             .status,
         "running"
-    );
-    assert_eq!(
-        app.panels.selected, 5,
-        "selection follows t7 after numeric reorder"
     );
 }
