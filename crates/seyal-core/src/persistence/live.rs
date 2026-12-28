@@ -523,7 +523,7 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
             crate::proto::VERSION
         ));
     }
-    if !super::restore::supports_handoff_history(msg, true) {
+    if !super::restore::supports_handoff_history(msg) {
         return Err("this history format needs a cold restart".into());
     }
     Ok(())
@@ -784,7 +784,7 @@ mod endpoint_tests {
         missing.as_object_mut().unwrap().remove("history");
         assert!(check_compat(&missing).is_err());
         let mut malformed = valid;
-        malformed["history"]["cleared_ranges"] = json!([[2, 2]]);
+        malformed["history"]["cleared_ranges"] = json!([[3, 2]]);
         assert!(check_compat(&malformed).is_err());
     }
 

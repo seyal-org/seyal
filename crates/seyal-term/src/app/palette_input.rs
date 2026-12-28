@@ -11,6 +11,19 @@ use std::sync::atomic::Ordering;
 /// The most of a plain search, and of any query the command search is asked about.
 const SEARCH_QUERY_CHARS: usize = 200;
 
+pub(super) fn bounded_pane_query(query: &str) -> String {
+    query
+        .chars()
+        .scan(0usize, |bytes, ch| {
+            let next = *bytes + ch.len_utf8();
+            (next <= 128).then(|| {
+                *bytes = next;
+                ch
+            })
+        })
+        .collect()
+}
+
 /// Whether a row's parameters include a saved layout to choose.
 fn names_a_layout(args: &Value) -> bool {
     args.as_array()
@@ -198,11 +211,12 @@ impl App {
         while let Ok((seq, query, response)) = self.pane_search_rx.try_recv() {
             if seq == self.pane_search_seq
                 && self.overlay == Overlay::Search
-                && query == form::trim_spaces(&self.query)
+                && query == bounded_pane_query(form::trim_spaces(&self.query))
             {
                 self.pane_search_pending = false;
                 self.search_results = pane_search_results(response);
-                self.search_results.retain(|row| form::also_found(row, &query));
+                self.search_results
+                    .retain(|row| form::also_found(row, &query));
                 self.selected = self
                     .selected
                     .min(self.search_results.len().saturating_sub(1));

@@ -912,6 +912,12 @@ mod tests {
 
     fn put_task(rt: &Arc<Runtime>, id: &str, status: &str) {
         rt.x_team(|i| {
+            if let Some(number) = id
+                .strip_prefix('t')
+                .and_then(|digits| digits.parse::<u64>().ok())
+            {
+                i.next_task = i.next_task.max(number);
+            }
             i.tasks.insert(
                 id.into(),
                 Task {
