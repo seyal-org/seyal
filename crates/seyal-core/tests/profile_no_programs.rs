@@ -131,6 +131,16 @@ fn a_program_of_the_callers_own_is_refused_to_an_agent_start_but_not_a_kind_by_n
         let e = as_caller(&rt, &m, n, p).expect_err(n);
         assert!(e.contains("not a program of its own"), "{n}: {e}");
     }
+    let no_program_fan = named(&["fan.start"]);
+    let e = as_caller(
+        &rt,
+        &no_program_fan,
+        "fan.start",
+        json!({"id":"restricted-fan", "repo":"/not/a/repo", "prompt":"p",
+            "attempts":[{"kind":"k", "argv":["/bin/sh"]}]}),
+    )
+    .expect_err("fan caller argv requires the arbitrary-program grant");
+    assert!(e.contains("not a program of its own"), "{e}");
     // By kind name the gate lets it through (it fails later: no such kind installed here).
     let e = as_caller(
         &rt,
