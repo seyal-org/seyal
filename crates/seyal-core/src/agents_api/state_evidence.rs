@@ -62,7 +62,7 @@ pub(super) fn approval_answered_on_screen(
 ) -> bool {
     evidence.shell_back
         || ((evidence.observed == State::Working
-            || (evidence.observed == State::Idle && evidence.confirmed_idle))
+            || (evidence.observed == State::Idle && evidence.confirmed_idle && guard.recognized))
             && evidence.generation > guard.screen_gen
             && evidence.output_at.is_some_and(|at| at > guard.at)
             && evidence.changed_after_baseline

@@ -570,13 +570,14 @@ impl Runtime {
         self.check_agent_session(name, &ag.session, Some(&sid))?;
         evidence.check_agent(ag)?;
         if live_observed == State::Blocked
-            && screen_wait == Some(crate::agent::WaitKind::Approval)
+            && screen_wait != Some(crate::agent::WaitKind::Input)
             && snap.screen.scroll.offset == 0
             && session.matches_screen(snap.generation, snap.exited)
             && let Some(mut guard) = approval_guard
         {
             guard.screen = live_screen_fingerprint(&snap.screen);
             guard.screen_gen = snap.generation;
+            guard.recognized = true;
             ag.approval_guard = Some(guard);
             approval_guard = Some(guard);
             evidence.approval_guard = Some(guard);

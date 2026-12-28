@@ -254,6 +254,7 @@ pub(crate) struct ApprovalGuard {
     pub screen_gen: u64,
     pub screen: Option<u64>,
     pub generation: u64,
+    pub recognized: bool,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -857,6 +858,7 @@ impl Agent {
                 screen_gen: report.screen_gen,
                 screen: approval_screen,
                 generation: self.submission_generation,
+                recognized: false,
             });
         }
         if report.state == State::Working {

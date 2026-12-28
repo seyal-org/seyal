@@ -10,6 +10,7 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         screen_gen: 10,
         screen: Some(7),
         generation: 2,
+        recognized: true,
     };
     let evidence = |observed, generation, output_at, screen, confirmed_idle| {
         ApprovalAnswerEvidence {
@@ -40,6 +41,7 @@ fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() 
         screen_gen: 10,
         screen: Some(7),
         generation: 2,
+        recognized: true,
     };
     let terminal = Report {
         state: State::Idle,
