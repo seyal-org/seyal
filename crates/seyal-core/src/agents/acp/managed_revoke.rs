@@ -30,7 +30,7 @@ impl Runtime {
                 // Close admission before dropping the registry. A concurrent takeover cannot
                 // claim a status observed before revocation; a takeover already in flight is
                 // marked cancelled and stopped without waiting for its close response.
-                managed.status = Status::CancelRequested;
+                managed.status = Status::Revoking;
                 managed.updated_ms = crate::agents::now_ms();
                 (
                     run_id,
@@ -88,7 +88,7 @@ impl Runtime {
                 .ok_or_else(|| {
                     crate::runtime::err("agent_replaced", "ACP occupancy changed before stop")
                 })?;
-            managed.status = Status::CancelRequested;
+            managed.status = Status::Revoking;
             managed.updated_ms = crate::agents::now_ms();
         }
 

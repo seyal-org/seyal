@@ -10,6 +10,7 @@ pub(crate) enum Status {
     Blocked,
     Settled,
     CancelRequested,
+    Revoking,
     TakingOver,
     Cancelled,
     Refused,
@@ -45,7 +46,7 @@ impl Status {
 
     pub(crate) fn projected(self) -> &'static str {
         match self {
-            Self::Working | Self::CancelRequested | Self::TakingOver => "working",
+            Self::Working | Self::CancelRequested | Self::Revoking | Self::TakingOver => "working",
             Self::Idle | Self::Settled | Self::Cancelled => "idle",
             Self::Blocked => "blocked",
             Self::Refused | Self::PromptFailed => "failed",
