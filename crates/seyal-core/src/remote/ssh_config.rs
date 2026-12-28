@@ -69,6 +69,8 @@ pub struct Listing {
     pub problems: Vec<String>,
     /// What each alias's own `Host` lines say below them, for showing only.
     pub written: std::collections::HashMap<String, Written>,
+    /// One number for what was read: it changes when the files do.
+    pub stamp: u64,
 }
 
 /// The values written under a `Host` line that names an alias, with no wildcard on that line and
@@ -85,42 +87,221 @@ pub struct Written {
     pub proxy_jump: Option<String>,
 }
 
-/// Takes one line of the block that names `aliases`; the first value written wins, as in ssh.
-fn note_written(l: &mut Listing, aliases: &[String], key: &str, args: &[String]) {
-    let [value] = args else { return };
-    if value.len() > MAX_WRITTEN
-        || value.contains(['%', '$'])
-        || value.chars().any(crate::remote::ssh_text::is_hidden)
-    {
-        return;
-    }
-    for alias in aliases {
-        let w = l.written.entry(alias.clone()).or_default();
-        let host = || crate::remote::typed_hosts::valid_host(value).then(|| value.clone());
-        match key {
-            "hostname" => w.hostname = w.hostname.take().or_else(host),
-            "user" => {
-                let user = || crate::remote::profile::valid_user(value).then(|| value.clone());
-                w.user = w.user.take().or_else(user);
-            }
-            "port" => w.port = w.port.or_else(|| value.parse().ok().filter(|p| *p != 0)),
-            "proxyjump" => {
-                let jump = || crate::remote::profile::valid_jump(value).then(|| value.clone());
-                let jump = || jump().filter(|j| !j.eq_ignore_ascii_case("none"));
-                w.proxy_jump = w.proxy_jump.take().or_else(jump);
-            }
-            _ => {}
+/// The fields a listing shows.
+const HOSTNAME: u8 = 1;
+const USER: u8 = 2;
+const PORT: u8 = 4;
+const PROXY_JUMP: u8 = 8;
+
+/// Where the lines being read apply.
+enum Scope {
+    /// Before the first `Host` line: to every host.
+    Global,
+    /// A wildcard or `Match` block: to whatever it matches, which may be any alias.
+    Broad,
+    /// A `Host` line that only names: its aliases, what it says below them, and the fields an
+    /// earlier block for every host may have set first.
+    Named {
+        aliases: Vec<String>,
+        says: Written,
+        taken: u8,
+        /// An `Include` stands above what follows, and may have set anything.
+        shut: bool,
+    },
+    /// A file included from a block: what it says holds only there.
+    Conditional,
+}
+
+struct Walk {
+    listing: Listing,
+    /// Every pattern already dealt with, and of those the listed aliases.
+    seen: std::collections::HashSet<String>,
+    listed: std::collections::HashSet<String>,
+    /// Fields set for every host, or for hosts a wildcard or `Match` picks, so far.
+    taken: u8,
+}
+
+impl Walk {
+    /// Gives a block's values, read once, to its aliases; the first value written wins.
+    fn give(&mut self, scope: Scope) {
+        let Scope::Named {
+            aliases,
+            says,
+            taken,
+            ..
+        } = scope
+        else {
+            return;
+        };
+        let free = |field: u8| taken & field == 0;
+        let says = Written {
+            hostname: says.hostname.filter(|_| free(HOSTNAME)),
+            user: says.user.filter(|_| free(USER)),
+            port: says.port.filter(|_| free(PORT)),
+            proxy_jump: says.proxy_jump.filter(|_| free(PROXY_JUMP)),
+        };
+        if says == Written::default() {
+            return;
         }
+        for alias in aliases {
+            let w = self.listing.written.entry(alias).or_default();
+            w.hostname = w.hostname.take().or_else(|| says.hostname.clone());
+            w.user = w.user.take().or_else(|| says.user.clone());
+            w.port = w.port.or(says.port);
+            w.proxy_jump = w.proxy_jump.take().or_else(|| says.proxy_jump.clone());
+        }
+    }
+
+    fn line(&mut self, scope: &mut Scope, key: &str, args: &[String]) {
+        let field = match key {
+            "hostname" => HOSTNAME,
+            "user" => USER,
+            "port" => PORT,
+            "proxyjump" => PROXY_JUMP,
+            _ => return,
+        };
+        let says = match scope {
+            Scope::Global | Scope::Broad => {
+                self.taken |= field;
+                return;
+            }
+            Scope::Named { says, shut, .. } if !*shut => says,
+            _ => return,
+        };
+        let [value] = args else { return };
+        if value.len() > MAX_WRITTEN
+            || value.contains(['%', '$'])
+            || value.chars().any(crate::remote::ssh_text::is_hidden)
+        {
+            return;
+        }
+        let kept = |ok: bool| ok.then(|| value.clone());
+        match field {
+            HOSTNAME => {
+                let host = || kept(crate::remote::typed_hosts::valid_host(value));
+                says.hostname = says.hostname.take().or_else(host);
+            }
+            USER => {
+                let user = || kept(crate::remote::profile::valid_user(value));
+                says.user = says.user.take().or_else(user);
+            }
+            PORT => {
+                let port = || value.parse().ok().filter(|p| *p != 0);
+                says.port = says.port.or_else(port);
+            }
+            _ => {
+                let jump = || {
+                    let jumps = crate::remote::profile::valid_jump(value);
+                    kept(jumps && !value.eq_ignore_ascii_case("none"))
+                };
+                says.proxy_jump = says.proxy_jump.take().or_else(jump);
+            }
+        }
+    }
+
+    /// Reads one file in `scope`.
+    fn file(&mut self, path: &Path, text: &str, home: &Path, depth: usize, mut scope: Scope) {
+        let file = path.display().to_string();
+        for byte in file.bytes().chain([0]).chain(text.bytes()).chain([0]) {
+            self.listing.stamp =
+                (self.listing.stamp ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+        }
+        self.listing.files.push(file.clone());
+        for (n, raw) in text.lines().enumerate() {
+            let Some((key, args)) = split_line(raw) else {
+                self.listing.problems.push(format!(
+                    "{file}:{}: unterminated quote, line ignored",
+                    n + 1
+                ));
+                continue;
+            };
+            let key = key.to_ascii_lowercase();
+            match key.as_str() {
+                "host" => {
+                    let conditional = matches!(scope, Scope::Conditional);
+                    let broad = args
+                        .iter()
+                        .any(|p| p.starts_with('!') || p.contains(['*', '?']));
+                    let mut aliases = Vec::new();
+                    for pat in args {
+                        host_pattern(pat.clone(), &file, self);
+                        if self.listed.contains(&pat) && aliases.len() < MAX_ALIASES {
+                            aliases.push(pat);
+                        }
+                    }
+                    let next = match (conditional, broad) {
+                        (true, _) => Scope::Conditional,
+                        (false, true) => Scope::Broad,
+                        (false, false) => Scope::Named {
+                            aliases,
+                            says: Written::default(),
+                            taken: self.taken,
+                            shut: false,
+                        },
+                    };
+                    self.give(std::mem::replace(&mut scope, next));
+                }
+                "match" => {
+                    self.listing.match_blocks += 1;
+                    let next = match scope {
+                        Scope::Conditional => Scope::Conditional,
+                        _ => Scope::Broad,
+                    };
+                    self.give(std::mem::replace(&mut scope, next));
+                }
+                "include" => {
+                    if let Scope::Named { shut, .. } = &mut scope {
+                        *shut = true;
+                    }
+                    for arg in args {
+                        if depth + 1 > MAX_DEPTH {
+                            self.listing.problems.push(format!(
+                                "{file}:{}: Include nested deeper than {MAX_DEPTH}, not followed",
+                                n + 1
+                            ));
+                            continue;
+                        }
+                        for inc in expand_include(&arg, home) {
+                            if self.listing.files.len() >= MAX_FILES {
+                                self.listing.problems.push(format!(
+                                    "more than {MAX_FILES} files, the rest not read"
+                                ));
+                                return;
+                            }
+                            let inner = match scope {
+                                Scope::Global => Scope::Global,
+                                _ => Scope::Conditional,
+                            };
+                            // ssh skips an include it cannot read; so does the listing, visibly.
+                            match read_capped(&inc) {
+                                Ok(t) => self.file(&inc, &t, home, depth + 1, inner),
+                                Err(e) => self.listing.problems.push(e.0),
+                            }
+                        }
+                    }
+                }
+                _ => self.line(&mut scope, &key, &args),
+            }
+        }
+        self.give(scope);
     }
 }
 
 /// Lists the concrete aliases of `path`. Only a missing or unreadable top file is an error;
 /// relative `Include` paths resolve under `<home>/.ssh`, as ssh does for a user config.
 pub fn list_aliases(path: &Path, home: &Path) -> Result<Listing, ReadError> {
-    let mut l = Listing::default();
+    let mut walk = Walk {
+        listing: Listing {
+            stamp: 0xcbf2_9ce4_8422_2325,
+            ..Listing::default()
+        },
+        seen: Default::default(),
+        listed: Default::default(),
+        taken: 0,
+    };
     let text = read_capped(path)?;
-    walk(path, &text, home, 0, &mut l);
-    Ok(l)
+    walk.file(path, &text, home, 0, Scope::Global);
+    Ok(walk.listing)
 }
 
 fn read_capped(path: &Path) -> Result<String, ReadError> {
@@ -136,67 +317,12 @@ fn read_capped(path: &Path) -> Result<String, ReadError> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn walk(path: &Path, text: &str, home: &Path, depth: usize, l: &mut Listing) {
-    let file = path.display().to_string();
-    l.files.push(file.clone());
-    // The aliases the current `Host` line names by itself.
-    let mut block: Vec<String> = Vec::new();
-    for (n, raw) in text.lines().enumerate() {
-        let Some((key, args)) = split_line(raw) else {
-            l.problems.push(format!(
-                "{file}:{}: unterminated quote, line ignored",
-                n + 1
-            ));
-            continue;
-        };
-        let key = key.to_ascii_lowercase();
-        match key.as_str() {
-            "host" => {
-                block = if args
-                    .iter()
-                    .any(|p| p.starts_with('!') || p.contains(['*', '?']))
-                {
-                    Vec::new()
-                } else {
-                    args.iter().filter(|p| valid_alias(p)).cloned().collect()
-                };
-                for pat in args {
-                    host_pattern(pat, &file, l);
-                }
-            }
-            "match" => {
-                l.match_blocks += 1;
-                block.clear();
-            }
-            "include" => {
-                for arg in args {
-                    if depth + 1 > MAX_DEPTH {
-                        l.problems.push(format!(
-                            "{file}:{}: Include nested deeper than {MAX_DEPTH}, not followed",
-                            n + 1
-                        ));
-                        continue;
-                    }
-                    for inc in expand_include(&arg, home) {
-                        if l.files.len() >= MAX_FILES {
-                            l.problems
-                                .push(format!("more than {MAX_FILES} files, the rest not read"));
-                            return;
-                        }
-                        // ssh skips an include it cannot read; so does the listing, visibly.
-                        match read_capped(&inc) {
-                            Ok(t) => walk(&inc, &t, home, depth + 1, l),
-                            Err(e) => l.problems.push(e.0),
-                        }
-                    }
-                }
-            }
-            _ => note_written(l, &block, &key, &args),
-        }
+fn host_pattern(pat: String, file: &str, walk: &mut Walk) {
+    // Once per pattern, however often it is written.
+    if !walk.seen.insert(pat.clone()) {
+        return;
     }
-}
-
-fn host_pattern(pat: String, file: &str, l: &mut Listing) {
+    let l = &mut walk.listing;
     let reason = if pat.starts_with('!') {
         Some("negated pattern")
     } else if pat.contains(['*', '?']) {
@@ -212,7 +338,7 @@ fn host_pattern(pat: String, file: &str, l: &mut Listing) {
             file: file.into(),
             reason,
         });
-    } else if l.aliases.iter().all(|a| a.name != pat) {
+    } else {
         if l.aliases.len() >= MAX_ALIASES {
             if !l.problems.iter().any(|p| p.contains("aliases, the rest")) {
                 l.problems.push(format!(
@@ -221,6 +347,7 @@ fn host_pattern(pat: String, file: &str, l: &mut Listing) {
             }
             return;
         }
+        walk.listed.insert(pat.clone());
         l.aliases.push(Alias {
             name: pat,
             file: file.into(),
@@ -244,15 +371,26 @@ pub fn split_line(raw: &str) -> Option<(String, Vec<String>)> {
     if let Some(r) = rest.strip_prefix('=') {
         rest = r.trim_start();
     }
-    let (mut args, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
-    for c in rest.chars() {
+    // As `ssh` splits arguments: either quote groups, and a backslash keeps a quote, another
+    // backslash or (outside quotes) a blank.
+    let (mut args, mut cur, mut quote, mut any) = (Vec::new(), String::new(), None, false);
+    let mut chars = rest.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
-            '"' => {
-                quoted = !quoted;
+            '\\' => {
+                let kept = chars.next_if(|n| {
+                    matches!(n, '"' | '\'' | '\\') || quote.is_none() && n.is_whitespace()
+                });
+                cur.push(kept.unwrap_or(c));
                 any = true;
             }
-            '#' if !quoted && !any => break,
-            c if c.is_whitespace() && !quoted => {
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(c);
+                any = true;
+            }
+            c if quote == Some(c) => quote = None,
+            '#' if quote.is_none() && !any => break,
+            c if c.is_whitespace() && quote.is_none() => {
                 if any {
                     args.push(std::mem::take(&mut cur));
                     any = false;
@@ -264,7 +402,7 @@ pub fn split_line(raw: &str) -> Option<(String, Vec<String>)> {
             }
         }
     }
-    if quoted {
+    if quote.is_some() {
         return None;
     }
     if any {
@@ -604,6 +742,10 @@ mod tests {
         );
         assert_eq!(s("# c").0, "");
         assert!(split_line(r#"Host "open"#).is_none());
+        assert_eq!(s("Host 'a' \"b c\"").1, ["a", "b c"]);
+        assert_eq!(s(r"User o\ps").1, [r"o\ps"]);
+        assert_eq!(s(r#"User \"q\""#).1, [r#""q""#]);
+        assert!(split_line("Host 'open").is_none());
     }
 
     #[test]

@@ -216,6 +216,11 @@ pub(super) fn run(
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }
+                Msg::Shown(reply) => {
+                    let alt = engine.alt_screen();
+                    let text = engine.history_text(0, usize::MAX, false, true).ok();
+                    let _ = reply.send(text.map(|(text, rows)| Shown { text, rows, alt }));
+                }
                 Msg::Stop => done = true,
             }
             if !done && !eof && batch < OUTPUT_QUEUE {

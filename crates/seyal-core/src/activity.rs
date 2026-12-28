@@ -246,7 +246,12 @@ pub(crate) fn redact(args: &str) -> String {
                 continue;
             }
         }
-        out.push(mask_url_password(&crate::redact::mask_passwords(w)));
+        // A URL keeps its user name; anything else that carries a password is masked.
+        let url = mask_url_password(w);
+        out.push(match url == w {
+            true => crate::redact::mask_passwords(w),
+            false => url,
+        });
     }
     out.join(" ")
 }

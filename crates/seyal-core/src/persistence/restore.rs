@@ -237,8 +237,7 @@ struct HistoryWrites {
     cleared_through: u64,
     /// Where the lines other sessions put on a session's screen are, the reconnect's first.
     others: std::collections::HashMap<String, Vec<Block>>,
-    /// The number of the last restored history's marks, and of the last block put.
-    restores: u64,
+    /// The order number of the last block put.
     put: u64,
 }
 
@@ -260,35 +259,34 @@ impl HistoryWrites {
     /// What of `lines`, the screen text of `session` as shown, is its own: what a save keeps.
     /// A block of which nothing is left is forgotten, if it was put before `read` (the text
     /// holds it then) and `lines` are the session's whole text (`whole`).
-    fn own(
-        &mut self,
-        session: &str,
-        mut lines: Vec<String>,
-        read: u64,
-        whole: bool,
-    ) -> Vec<String> {
+    fn own(&mut self, session: &str, text: ScreenText, read: u64) -> Vec<String> {
+        let ScreenText { mut lines, screen } = text;
         if let Some(blocks) = self.others.get_mut(session) {
-            blocks.retain(|block| block.cut(&mut lines) || !whole || block.seq > read);
+            blocks.retain(|block| {
+                block.cut(&mut lines, &screen) || !screen.whole || block.seq > read
+            });
         }
         lines
     }
 
-    /// What of `lines` a Reconnect of `session` shows again, and whose lines those are.
+    /// What of `screen` a Reconnect of `session` shows again, and whose lines those are: of a
+    /// session whose history was cleared since, none, and every other line stays.
     fn carried(
         &self,
         session: &str,
-        mut lines: Vec<String>,
+        screen: ScreenText,
         deleted_through: u64,
     ) -> (Vec<String>, Vec<String>) {
         if self.is_gone(session, deleted_through) {
             return Default::default();
         }
+        let ScreenText { mut lines, screen } = screen;
         let mut from = vec![session.to_owned()];
         for block in self.others.get(session).into_iter().flatten() {
-            if !block.from.iter().any(|f| self.is_gone(f, deleted_through)) {
+            if block.from.iter().any(|f| self.is_gone(f, deleted_through)) {
+                block.cut(&mut lines, &screen);
+            } else {
                 from.extend(block.from.iter().cloned());
-            } else if !block.cut_at_line(&mut lines) {
-                return Default::default();
             }
         }
         (lines, from)
@@ -409,8 +407,6 @@ fn masked(line: &str, literals: &[String]) -> String {
 struct Handed {
     cleared: std::collections::BTreeSet<u64>,
     cleared_through: u64,
-    #[serde(default)]
-    restores: u64,
     /// By session, read one at a time: one that cannot be read concerns that session only.
     others: std::collections::HashMap<String, Value>,
 }
@@ -423,7 +419,6 @@ pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
         let handed = Handed {
             cleared: history.cleared.clone(),
             cleared_through: history.cleared_through,
-            restores: history.restores,
             others: Default::default(),
         };
         (handed, history.others.clone())
@@ -432,26 +427,27 @@ pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
         let Some(session) = rt.sessions.locked().get(&id).cloned() else {
             continue;
         };
-        let entry = raw_lines(&session)
+        let entry = raw_lines(rt, &session)
             .ok()
             .flatten()
-            .map(|all| on_the_screen(&session, &all, blocks));
+            .map(|_| on_the_screen(&session, blocks));
         handed.others.insert(id, json!(entry));
     }
     json!(handed)
 }
 
-/// `blocks` as far as the visible screen of `session`, whose whole text is `all`, shows them.
-fn on_the_screen(
-    session: &crate::session::Session,
-    all: &[String],
-    mut blocks: Vec<Block>,
-) -> Vec<Block> {
+/// `blocks` as far as the visible screen of `session` shows them.
+fn on_the_screen(session: &crate::session::Session, blocks: Vec<Block>) -> Vec<Block> {
     let screen = session.snapshot().screen;
     let rows: Vec<String> = crate::runtime::screen_text(&screen)
         .lines()
         .map(shown)
         .collect();
+    handed_blocks(blocks, &rows)
+}
+
+/// What is passed on of `blocks` with the screen's `rows`.
+fn handed_blocks(mut blocks: Vec<Block>, rows: &[String]) -> Vec<Block> {
     let on_screen: std::collections::HashSet<u64> = rows
         .iter()
         .map(|row| history_blocks::line_of(row))
@@ -460,15 +456,10 @@ fn on_the_screen(
         block.lines.retain(|line| on_screen.contains(line));
         // A wrapped line arrives as several.
         block.count += rows.len();
-        if let Mark::Above(line) = &mut block.mark
-            && let Some((separator, among)) = line.take()
-        {
-            let count = |lines: &[String]| lines.iter().filter(|l| **l == separator).count();
-            let above_view = count(all).saturating_sub(count(&rows));
+        block.trimmed = true;
+        if let Mark::Above(line) = &mut block.mark {
             // Scrolled off with the lines it stood under: there is nothing left to cut at.
-            *line = among
-                .checked_sub(above_view)
-                .map(|among| (separator, among));
+            line.take_if(|line| !rows.contains(line));
         }
     }
     blocks
@@ -486,13 +477,15 @@ pub(crate) fn history_from_wire(rt: &Runtime, message: &Value, adopted: &[String
     if let Some(handed) = &handed {
         history.cleared.extend(&handed.cleared);
         history.cleared_through = history.cleared_through.max(handed.cleared_through);
-        history.restores = history.restores.max(handed.restores);
     }
     for id in adopted {
         let entry = handed.as_ref().map(|h| h.others.get(id));
         match entry.map(|e| e.map(Vec::<Block>::deserialize)) {
             Some(None) => {}
             Some(Some(Ok(others))) => {
+                // What is put from here on is newer than every block handed over.
+                let newest = others.iter().map(|b| b.seq).max().unwrap_or(0);
+                history.put = history.put.max(newest);
                 history.others.insert(id.clone(), others);
             }
             _ => {
@@ -515,16 +508,54 @@ fn shown(line: &str) -> String {
     sanitize(line.trim_end())
 }
 
-/// The lines of the scrollback and screen text of `session`, oldest first, as shown (a line
-/// wrapped over several rows is read as one). `None` when the terminal does not answer. They are
-/// masked before any of them is kept or shown again.
+/// The lines of the scrollback and screen of a session, oldest first, as shown (a line wrapped
+/// over several rows is read as one). They are masked before any of them is kept or shown again.
+struct ScreenText {
+    lines: Vec<String>,
+    screen: history_blocks::Screen,
+}
+
+/// Bytes of history limit for one cell at which the history counts as at its limit: the engine
+/// keeps about one cell for every nine bytes, and half that many already counts.
+const BYTES_PER_CELL_AT_LIMIT: u64 = 20;
+
+fn screen_text_of(text: &str, rows: u64, size: (u16, u16), limit: usize, alt: bool) -> ScreenText {
+    let (cols, high) = size;
+    ScreenText {
+        lines: text.lines().map(shown).collect(),
+        screen: history_blocks::Screen {
+            full: rows.saturating_mul(u64::from(cols)) >= limit as u64 / BYTES_PER_CELL_AT_LIMIT,
+            whole: !alt,
+            scrolled: rows > u64::from(high),
+        },
+    }
+}
+
+/// `None` when the terminal does not answer.
 fn raw_lines(
+    rt: &Runtime,
     session: &crate::session::Session,
-) -> Result<Option<Vec<String>>, crate::session::EngineTimeout> {
-    let Some((text, _)) = session.history_text(0, usize::MAX, false, true)? else {
+) -> Result<Option<ScreenText>, crate::session::EngineTimeout> {
+    let Some(read) = session.shown()? else {
         return Ok(None);
     };
-    Ok(Some(text.lines().map(shown).collect()))
+    let screen = session.snapshot().screen;
+    let size = (
+        screen.cols,
+        u16::try_from(screen.rows.len()).unwrap_or(u16::MAX),
+    );
+    let limit = rt.setting_scrollback();
+    Ok(Some(screen_text_of(
+        &read.text, read.rows, size, limit, read.alt,
+    )))
+}
+
+/// `lines` as a saved history holds them.
+fn saved_lines(lines: Vec<String>, literals: &[String], max: usize) -> Vec<String> {
+    newest(masked_all(lines, literals), max)
+        .iter()
+        .map(|l| history_blocks::unmarked(&bounded(l)))
+        .collect()
 }
 
 /// `lines` masked, without the empty ones at the end.
@@ -559,14 +590,18 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         .max_lines
         .clamp(1, 20_000);
     let literals = rt.redactions();
-    let all = raw_lines(session).ok().flatten().unwrap_or_default();
+    let all = raw_lines(rt, session)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| screen_text_of("", 0, (0, 0), usize::MAX, false));
     let (epoch, from, lines) = {
         let history = rt.history.gate.locked();
         // What cannot be established counts as deleted.
         let through = deleted_through(rt).unwrap_or(u64::MAX);
         let (lines, from) = history.carried(id, all, through);
         let lines = masked_all(lines, &literals);
-        let lines = newest(lines.into_iter().flat_map(folded).collect(), max);
+        let lines = lines.into_iter().flat_map(folded);
+        let lines = newest(lines.map(|l| history_blocks::unmarked(&l)).collect(), max);
         (history.epoch, from, lines)
     };
     OldLines {
@@ -574,6 +609,37 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         epoch,
         literals,
         lines,
+    }
+}
+
+/// The line a Reconnect draws under the old lines, with a value of its own.
+pub(crate) fn reconnect_line(time: &str) -> String {
+    history_blocks::reconnected(time, &history_blocks::tag())
+}
+
+/// What a Reconnect puts on the new screen: the old lines, dim, and its line.
+fn reconnect_text(lines: &[String], line: &str) -> Vec<u8> {
+    let mut out = String::new();
+    for l in lines {
+        out.push_str("\x1b[2m");
+        out.push_str(l);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
+    out.into_bytes()
+}
+
+fn reconnect_block(from: Vec<String>, lines: &[String], line: &str) -> Block {
+    Block {
+        from,
+        mark: Mark::Above(Some(line.to_owned())),
+        count: lines.len(),
+        lines: lines
+            .iter()
+            .map(|l| history_blocks::line_of(&shown(l)))
+            .collect(),
+        seq: 0,
+        trimmed: false,
     }
 }
 
@@ -592,24 +658,9 @@ pub(crate) fn show_old_lines(
     let unchanged = history.epoch == old.epoch && rt.redactions() == old.literals;
     let lines = if unchanged { old.lines } else { Vec::new() };
     if !lines.is_empty() {
-        let among = lines.iter().filter(|l| *l == line).count();
-        let block = Block {
-            from: old.from,
-            mark: Mark::Above(Some((line.to_owned(), among))),
-            count: lines.len(),
-            lines: lines.iter().map(|l| history_blocks::line_of(l)).collect(),
-            seq: 0,
-        };
-        history.put(rt, id, block);
+        history.put(rt, id, reconnect_block(old.from, &lines, line));
     }
-    let mut out = String::new();
-    for l in &lines {
-        out.push_str("\x1b[2m");
-        out.push_str(l);
-        out.push_str("\x1b[0m\r\n");
-    }
-    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
-    session.release(out.into_bytes());
+    session.release(reconnect_text(&lines, line));
     lines.len()
 }
 
@@ -641,14 +692,11 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let file = hist_file(rt, session)?;
     // Scrollback and screen, oldest first; the newest `max` lines are kept.
     let session_now = rt.get(session)?;
-    // The other screen shows none of what the first one holds.
-    let whole = !session_now.snapshot().screen.alt_screen;
-    let lines = raw_lines(&session_now)?
+    let screen = raw_lines(rt, &session_now)?
         .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
     // Read under the gate after the screen: what was put on it is noted before it shows.
-    let lines = rt.history.gate.locked().own(session, lines, read, whole);
-    let lines = masked_all(lines, &rt.redactions());
-    let lines: Vec<String> = newest(lines, max).iter().map(|l| bounded(l)).collect();
+    let lines = rt.history.gate.locked().own(session, screen, read);
+    let lines = saved_lines(lines, &rt.redactions(), max);
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
     commit_history(
         rt,
@@ -688,6 +736,39 @@ fn load(file: &Path) -> Option<Value> {
     (v["schema"] == 1).then_some(v)
 }
 
+/// What a restore puts on a screen: the lines, dim, between two marks.
+fn restored_text(lines: &[String], saved_at_ms: &Value, tag: &str) -> Vec<u8> {
+    let mut out = format!(
+        "\r\n\x1b[7m{} {} lines saved at {saved_at_ms} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
+        history_blocks::head(tag),
+        lines.len(),
+    );
+    for l in lines {
+        out.push_str("\x1b[2m");
+        out.push_str(l);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str(&format!(
+        "\x1b[7m{} new shell output below ──\x1b[0m\r\n",
+        history_blocks::foot(tag)
+    ));
+    out.into_bytes()
+}
+
+fn restored_block(from: &str, lines: &[String], tag: &str) -> Block {
+    Block {
+        from: vec![from.to_owned()],
+        mark: Mark::Restored(tag.to_owned()),
+        count: lines.len(),
+        lines: lines
+            .iter()
+            .map(|l| history_blocks::line_of(&shown(l)))
+            .collect(),
+        seq: 0,
+        trimmed: false,
+    }
+}
+
 /// Shows saved history in `session` between boundary lines. Output only.
 pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
     let file = hist_file(rt, from)?;
@@ -700,29 +781,11 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|l| l.as_str().map(|l| bounded(&masked(l, &literals))))
+        .filter_map(Value::as_str)
+        .map(|l| history_blocks::unmarked(&bounded(&masked(l, &literals))))
         .collect();
-    // A number of its own tells these marks from any other text.
-    let number = {
-        let mut history = rt.history.gate.locked();
-        history.restores += 1;
-        history.restores
-    };
-    let mut out = format!(
-        "\r\n\x1b[7m{} {} lines saved at {} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
-        history_blocks::head(number),
-        lines.len(),
-        v["saved_at_ms"]
-    );
-    for l in &lines {
-        out.push_str("\x1b[2m");
-        out.push_str(l);
-        out.push_str("\x1b[0m\r\n");
-    }
-    out.push_str(&format!(
-        "\x1b[7m{} new shell output below ──\x1b[0m\r\n",
-        history_blocks::foot(number)
-    ));
+    let tag = history_blocks::tag();
+    let out = restored_text(&lines, &v["saved_at_ms"], &tag);
     let target = rt.get(session)?;
     {
         // Under the gate: a clear since the file was read puts nothing on screen.
@@ -731,19 +794,9 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
             return Err(err("conflict", "history changed during restore"));
         }
         if from != session {
-            let block = Block {
-                from: vec![from.to_owned()],
-                mark: Mark::Restored(number),
-                count: lines.len(),
-                lines: lines
-                    .iter()
-                    .map(|l| history_blocks::line_of(&shown(l)))
-                    .collect(),
-                seq: 0,
-            };
-            history.put(rt, session, block);
+            history.put(rt, session, restored_block(from, &lines, &tag));
         }
-        target.inject_output(out.into_bytes());
+        target.inject_output(out);
     }
     rt.emit(
         "history.restored",
@@ -1332,3 +1385,7 @@ impl History {
         *self.gate.locked() = Default::default();
     }
 }
+
+#[cfg(test)]
+#[path = "history_property.rs"]
+mod property;

@@ -60,6 +60,14 @@ const READ_CHUNK: usize = 64 * 1024;
 /// ends one (or sends garbage) is shown anyway after this.
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
 
+/// What a terminal shows, as one reply of its engine.
+pub(crate) struct Shown {
+    pub text: String,
+    /// Rows of history and screen.
+    pub rows: u64,
+    pub alt: bool,
+}
+
 enum Msg {
     Output(Vec<u8>, std::time::Instant),
     /// The output side of the PTY ended (the child may still be running).
@@ -109,6 +117,8 @@ enum Msg {
         Arc<std::sync::atomic::AtomicBool>,
     ),
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
+    /// The whole text and which screen it is, of one moment.
+    Shown(mpsc::Sender<Option<Shown>>),
     Stop,
 }
 
@@ -988,6 +998,11 @@ impl Session {
                 Msg::History(back, count, styled, unwrap, r)
             })?
             .flatten())
+    }
+
+    /// All of history and screen as plain unwrapped text, and which screen that is.
+    pub(crate) fn shown(&self) -> Result<Option<Shown>, EngineTimeout> {
+        Ok(self.ask(ENGINE_REPLY_TIMEOUT, Msg::Shown)?.flatten())
     }
 
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.

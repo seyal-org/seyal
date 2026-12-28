@@ -341,11 +341,13 @@ impl Runtime {
             }
             if Instant::now() >= end {
                 crate::childenv::kill_group(&mut child);
+                let _ = std::fs::remove_file(&errf);
                 return Err((Fail::Timeout, "timed out connecting".into()));
             }
             std::thread::sleep(Duration::from_millis(20));
         };
         let msg = std::fs::read_to_string(&errf).unwrap_or_default();
+        let msg = crate::redact::mask_passwords(&msg);
         let _ = std::fs::remove_file(&errf);
         if status.success() {
             Ok(())

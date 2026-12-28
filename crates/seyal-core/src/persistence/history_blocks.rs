@@ -7,23 +7,75 @@ use serde::{Deserialize, Serialize};
 /// their marks, which is what finds them.
 pub(crate) const MAX_HELD_LINES: usize = 100_000;
 
+/// The fewest lines of a block, in order at the very top, that are taken once both its marks
+/// are gone from a history at its limit.
+const RUN: usize = 3;
+
+/// The rows a mark's own wrapped remainder may add to a block.
+const MARK_ROWS: usize = 3;
+
+/// How a mark starts. A line that starts so anywhere else is no mark, and is not put on a screen
+/// or saved as one.
+const MARKS: [&str; 3] = [
+    "── restored history:",
+    "── end of restored history",
+    "— reconnected ",
+];
+
+/// A value no program can guess, one for each block's marks.
+pub(crate) fn tag() -> String {
+    crate::security::token::random_hex(3).unwrap_or_else(|_| {
+        // Without the system's randomness: still different each time.
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!(
+            "{:06x}",
+            line_of(&format!("{n} {}", crate::platform::now_ms())) & 0xff_ffff
+        )
+    })
+}
+
+/// `line`, made not to be a mark when it is shaped like one.
+pub(crate) fn unmarked(line: &str) -> String {
+    let text = line.trim_start();
+    if !MARKS.iter().any(|mark| text.starts_with(mark)) {
+        return line.to_owned();
+    }
+    line.replacen("──", "--", 1).replacen('—', "-", 1)
+}
+
 /// The line above restored lines starts with this.
-pub(crate) fn head(restore: u64) -> String {
-    format!("── restored history: #{restore},")
+pub(crate) fn head(tag: &str) -> String {
+    format!("── restored history: #{tag},")
 }
 
 /// The line below restored lines starts with this.
-pub(crate) fn foot(restore: u64) -> String {
-    format!("── end of restored history #{restore};")
+pub(crate) fn foot(tag: &str) -> String {
+    format!("── end of restored history #{tag};")
+}
+
+/// The line below the lines a Reconnect carried.
+pub(crate) fn reconnected(time: &str, tag: &str) -> String {
+    format!("— reconnected {time} · {tag} —")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum Mark {
-    /// Restored history, between a numbered line above and one below.
-    Restored(u64),
-    /// The lines a Reconnect carried, from the top down to its line: that line (`None` once it
-    /// has scrolled off a screen handed over) and how many of the carried ones read the same.
-    Above(Option<(String, usize)>),
+    /// Restored history, between a line above and one below that carry this value.
+    Restored(String),
+    /// The lines a Reconnect carried, from the top down to its line (`None` once that has
+    /// scrolled off a screen handed over).
+    Above(Option<String>),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Screen {
+    /// The history is at its limit: the oldest lines may have been pushed out.
+    pub full: bool,
+    /// `text` is the history and screen, not the other (full screen) screen.
+    pub whole: bool,
+    /// Lines have scrolled off the screen into the history.
+    pub scrolled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,11 +85,14 @@ pub(crate) struct Block {
     pub mark: Mark,
     /// The most lines the block's inside takes.
     pub count: usize,
-    /// What the lines read, in order, for a block whose marks a program has wiped.
+    /// What the lines read, in order, for a block whose marks are gone.
     pub lines: Vec<u64>,
     /// The order blocks were put; a save drops only one that was there before it read.
     #[serde(default)]
     pub seq: u64,
+    /// Handed over with a screen: what was above it is gone, as from a history at its limit.
+    #[serde(default)]
+    pub trimmed: bool,
 }
 
 /// One number per text, the same in every build: a handoff passes them on.
@@ -48,39 +103,49 @@ pub(crate) fn line_of(text: &str) -> u64 {
 }
 
 impl Block {
-    /// Takes the block out of `text`, the lines of a screen. False when nothing of it is there.
-    pub(crate) fn cut(&self, text: &mut Vec<String>) -> bool {
+    /// Takes the block out of `text`, the lines of `screen`. False when nothing of it is there.
+    pub(crate) fn cut(&self, text: &mut Vec<String>, screen: &Screen) -> bool {
+        let full = screen.whole && (screen.full || self.trimmed);
         match &self.mark {
-            Mark::Restored(n) => self.cut_between(text, &head(*n), &foot(*n)),
-            Mark::Above(_) => self.cut_at_line(text) || self.cut_run(text, 0, None),
-        }
-    }
-
-    /// Takes a Reconnect's block out by its line. False without that line.
-    pub(crate) fn cut_at_line(&self, text: &mut Vec<String>) -> bool {
-        match &self.mark {
-            Mark::Above(Some((separator, among))) => {
-                let found = text
+            Mark::Restored(tag) => {
+                self.cut_between(text, &head(tag), &foot(tag), full, screen.scrolled)
+            }
+            // Its line had scrolled off the screen handed over, and all above it with it.
+            Mark::Above(None) => false,
+            Mark::Above(Some(line)) => {
+                let at = text
                     .iter()
-                    .enumerate()
-                    .filter(|(_, l)| *l == separator)
-                    .nth(*among)
-                    .map(|(at, _)| at)
+                    .position(|l| l == line)
                     // One further down than the block can reach is a program's.
                     .filter(|at| *at <= self.count);
-                found.map(|at| text.drain(..=at)).is_some()
+                if let Some(at) = at {
+                    text.drain(..=at);
+                    return true;
+                }
+                // Its line is wiped. A wipe of the screen takes all of the block that had not
+                // scrolled off, so only with scrolled lines is anything of it left, at the top.
+                (screen.scrolled || full) && self.cut_top(text, 1, screen.scrolled)
             }
-            _ => false,
         }
     }
 
-    fn cut_between(&self, text: &mut Vec<String>, head: &str, foot: &str) -> bool {
+    fn cut_between(
+        &self,
+        text: &mut Vec<String>,
+        head: &str,
+        foot: &str,
+        full: bool,
+        scrolled: bool,
+    ) -> bool {
         let above = text.iter().position(|l| l.starts_with(head));
-        let below = text.iter().position(|l| l.starts_with(foot));
-        if let Some(below) = below {
+        if let Some(below) = text.iter().position(|l| l.starts_with(foot)) {
             // With the line above gone, the block's rest is the top of the text.
             let from = above.filter(|above| *above < below);
-            if below - from.map_or(0, |a| a + 1) <= self.count {
+            let reaches = match from {
+                Some(above) => below - above - 1 <= self.count,
+                None => below <= self.count + MARK_ROWS,
+            };
+            if reaches {
                 text.drain(from.unwrap_or(0)..=below);
                 return true;
             }
@@ -88,29 +153,52 @@ impl Block {
         match above {
             Some(above) => {
                 text.remove(above);
-                self.cut_run(text, above, Some(0));
+                let run = self.run(text, above, Some(0));
+                text.drain(above..above + run);
                 true
             }
-            None => self.cut_run(text, 0, None),
+            // Both marks gone: what reads like the block's lines is the session's own, unless
+            // the oldest lines were pushed out.
+            // Handed over, only the lines the screen showed are held, so even one of them at the
+            // top, once something has scrolled off, is the block's.
+            None => {
+                let least = if self.trimmed && scrolled { 1 } else { RUN };
+                full && self.cut_top(text, least, scrolled)
+            }
         }
     }
 
-    /// Takes the run of the block's lines that starts at `at`, in order, from its line `first`
-    /// (`None`: from wherever the line at `at` stands in the block).
-    fn cut_run(&self, text: &mut Vec<String>, at: usize, first: Option<usize>) -> bool {
-        let Some(start) = text.get(at).map(|l| line_of(l)) else {
-            return false;
-        };
-        let Some(first) = first.or_else(|| self.lines.iter().position(|l| *l == start)) else {
-            return false;
-        };
-        let run = text[at..]
-            .iter()
+    /// How many lines from `at` are the block's, in order, from its line `first`.
+    fn run(&self, text: &[String], at: usize, first: Option<usize>) -> usize {
+        let first = first.unwrap_or(0);
+        text.iter()
+            .skip(at)
             .zip(self.lines.iter().skip(first))
             .take_while(|(line, held)| line_of(line) == **held)
-            .count();
-        text.drain(at..at + run);
-        run > 0
+            .count()
+    }
+
+    /// Takes a run of at least `least` of the block's lines at the very top, where the first
+    /// line may be what is left of a wrapped one cut in two.
+    fn cut_top(&self, text: &mut Vec<String>, least: usize, scrolled: bool) -> bool {
+        let longest = |from: usize| {
+            let top = text.get(from).map(|l| line_of(l));
+            (0..self.lines.len())
+                .filter(|at| Some(self.lines[*at]) == top)
+                .map(|at| self.run(text, from, Some(at)))
+                .max()
+                .unwrap_or(0)
+        };
+        let (whole, cut) = (longest(0), longest(1));
+        let end = if whole >= least {
+            whole
+        } else if scrolled && whole == 0 && cut >= least.max(RUN) {
+            cut + 1
+        } else {
+            0
+        };
+        text.drain(..end);
+        end > 0
     }
 }
 
@@ -138,10 +226,19 @@ mod tests {
     fn restored(lines: &[&str]) -> Block {
         Block {
             from: vec!["s1".into()],
-            mark: Mark::Restored(7),
+            mark: Mark::Restored("7".into()),
             count: lines.len(),
             lines: lines.iter().map(|l| line_of(l)).collect(),
             seq: 0,
+            trimmed: false,
+        }
+    }
+
+    fn screen(full: bool) -> Screen {
+        Screen {
+            full,
+            whole: true,
+            scrolled: false,
         }
     }
 
@@ -150,8 +247,15 @@ mod tests {
 
     fn left(block: &Block, lines: &[&str]) -> (bool, Vec<String>) {
         let mut text = text(lines);
-        let found = block.cut(&mut text);
+        let found = block.cut(&mut text, &screen(false));
         (found, text)
+    }
+
+    /// As from a history at its limit.
+    fn left_full(block: &Block, lines: &[&str]) -> Vec<String> {
+        let mut text = text(lines);
+        block.cut(&mut text, &screen(true));
+        text
     }
 
     #[test]
@@ -183,18 +287,37 @@ mod tests {
         // The mark below, printed again far down by a program, does not reach back.
         let (_, kept) = left(&block, &[HEAD, "a", "own", "more", "yet", "and", FOOT]);
         assert_eq!(kept, text(&["own", "more", "yet", "and", FOOT]));
-        // Both marks gone: a run at the top, never one further down.
-        assert_eq!(left(&block, &["b", "c", "own"]).1, text(&["own"]));
-        assert!(!left(&block, &["own", "a", "b", "c"]).0);
+    }
+
+    #[test]
+    fn with_both_marks_gone_only_a_full_history_loses_a_run_at_the_top() {
+        let block = restored(&["a", "b", "c", "d"]);
+        for lines in [
+            &["a", "b", "c", "own"][..],
+            &["b", "c", "d"],
+            &["own", "a", "b", "c"],
+        ] {
+            assert_eq!(left(&block, lines), (false, text(lines)));
+        }
+        assert_eq!(left_full(&block, &["b", "c", "d", "own"]), text(&["own"]));
+        // Fewer than three, or further down, is the session's own.
+        assert_eq!(
+            left_full(&block, &["c", "d", "own"]),
+            text(&["c", "d", "own"])
+        );
+        assert_eq!(
+            left_full(&block, &["own", "a", "b", "c"]),
+            text(&["own", "a", "b", "c"])
+        );
     }
 
     #[test]
     fn a_reconnect_block_ends_at_its_line_and_no_further_than_it_reaches() {
+        let line = "— reconnected 10:00 · abc —";
         let block = Block {
-            mark: Mark::Above(Some(("— reconnected 10:00 —".into(), 0))),
+            mark: Mark::Above(Some(line.into())),
             ..restored(&["a", "b"])
         };
-        let line = "— reconnected 10:00 —";
         assert_eq!(
             left(&block, &["a", "b", line, "a", line]).1,
             text(&["a", line])
@@ -203,6 +326,27 @@ mod tests {
             left(&block, &["own", "x", "y", line, "z"]).1,
             text(&["own", "x", "y", line, "z"])
         );
+        // Its line wiped: with lines scrolled off, what is left stands at the top; without, a
+        // wipe took all of it, and what reads like it is the session's own.
+        let gone = ["a", "b", "own"];
+        assert_eq!(left(&block, &gone).1, text(&gone));
+        let mut lines = text(&["b", "own"]);
+        let scrolled = Screen {
+            scrolled: true,
+            ..screen(false)
+        };
+        assert!(block.cut(&mut lines, &scrolled));
+        assert_eq!(lines, text(&["own"]));
+    }
+
+    #[test]
+    fn a_line_shaped_like_a_mark_is_made_none() {
+        for line in [head("abc"), foot("abc"), reconnected("10:00", "abc")] {
+            let made = unmarked(&line);
+            assert!(!MARKS.iter().any(|m| made.starts_with(m)), "{made}");
+            assert!(made.contains("abc"), "{made}");
+        }
+        assert_eq!(unmarked("a — reconnected b"), "a — reconnected b");
     }
 
     #[test]

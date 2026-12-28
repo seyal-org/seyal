@@ -23,7 +23,7 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     if target
         .user
         .as_deref()
-        .is_some_and(|name| name.contains(':'))
+        .is_some_and(|name| name.contains(':') || name.to_ascii_lowercase().contains("%3a"))
     {
         return None;
     }

@@ -3,6 +3,11 @@
 use super::{keys::physical, *};
 
 impl VtEngine {
+    /// Whether the other (full screen) screen is up.
+    pub(crate) fn alt_screen(&self) -> bool {
+        matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate))
+    }
+
     /// Updates the default blink, leaving any active DECSCUSR override in effect.
     pub(crate) fn set_default_cursor_blink(&mut self, blink: bool) -> Result<()> {
         self.terminal.enable_default_cursor_blink(blink)?;

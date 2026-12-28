@@ -100,27 +100,30 @@ pub fn strip_url_userinfo(text: &str) -> String {
     out
 }
 
-/// Masks a password in the user information of what may name a machine: written encoded
-/// (`user%3Apassword@host`, with or without a scheme), or plain in an `ssh://` word.
+/// Whether `destination` carries a password in its user information: a `:`, plain or encoded,
+/// before the last `@`. The one rule for every place that takes or records a machine.
+pub(crate) fn carries_password(destination: &str) -> bool {
+    let Some(at) = destination.rfind('@') else {
+        return false;
+    };
+    let user = destination[..at].to_ascii_lowercase();
+    let user = user.rfind("://").map_or(&user[..], |i| &user[i + 3..]);
+    user.contains(':') || user.contains("%3a")
+}
+
+/// Masks every password that [`carries_password`] finds in the words of `text`.
 pub(crate) fn mask_passwords(text: &str) -> String {
     let words = text.split_inclusive(char::is_whitespace);
     words.map(mask_password_word).collect()
 }
 
 fn mask_password_word(word: &str) -> String {
-    let Some(at) = word.rfind('@') else {
-        return word.to_owned();
-    };
-    let lower = word[..at].to_ascii_lowercase();
-    let scheme = lower.find("://").map(|i| i + 3);
-    let secret = lower.contains("%3a")
-        || lower
-            .find("ssh://")
-            .is_some_and(|i| lower[i + 6..].contains(':'));
-    if !secret {
+    if !carries_password(word) {
         return word.to_owned();
     }
-    format!("{}***{}", &word[..scheme.unwrap_or(0)], &word[at..])
+    let at = word.rfind('@').unwrap_or_default();
+    let scheme = word[..at].find("://").map_or(0, |i| i + 3);
+    format!("{}***{}", &word[..scheme], &word[at..])
 }
 
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.

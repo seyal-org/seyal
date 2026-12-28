@@ -237,9 +237,9 @@ pub const SPECS: &[ActionSpec] = &[
     // OpenSSH config import and export (#447).
     spec(
         "host.import_ssh_config",
-        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only. names_only:true (with path, after and limit only) starts no process: it lists each alias with its file, new or saved, and what its own Host block says literally",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only. names_only:true (with path, after, stamp and limit only; after is the alias `next` gave, with that page's stamp, and changed:true says the files changed) starts no process: it lists each alias with its file, new or saved, and what its own Host block says literally",
         "control",
-        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, limit?, names_only?:bool}",
+        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, stamp?, limit?, names_only?:bool}",
     ),
     spec(
         "host.export_ssh_config",
