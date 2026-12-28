@@ -217,7 +217,9 @@ seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
 
 A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
 
-The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree and format selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
+The timeline keeps up to 256 events and 128 KiB per run. Pass `next` as `after` for the next timeline page. A `gap` means older events have been discarded.
+
+Choose `format:"json"` for a structured export. Set `limit` to request pages, or let Seyal paginate a large export automatically. Each page contains one run, a bounded set of events, `partial`, `snapshot` and `next`. Pass `next` as `cursor` with the same tree and format selection. If the run or redaction settings change, `stale` means you must restart without a cursor. Check `run.get` for live elapsed time and stall status. Paged exports omit those changing values.
 
 In `run.get`, `tasks` holds up to 64 recent task receipts. `task_count` counts retained entries. When `tasks_truncated` is true, earlier receipts have dropped out of this view. Unfinished tasks take priority over settled tasks. The timeline and Teamwork task store have separate limits.
 
