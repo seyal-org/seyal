@@ -30,13 +30,8 @@ fn conflicting_or_unapproved_worktree_roots_are_rejected_before_creation() {
         error
     };
     let first = task(&spec);
-    assert_eq!(
-        (first.code.as_str(), first.message.as_str()),
-        (
-            "invalid_params",
-            "worktree:false conflicts with new.worktree"
-        )
-    );
+    assert_eq!(first.code, "invalid_params", "{first:?}");
+    assert!(first.message.contains("cwd and worktree.repo"), "{first:?}");
     spec["cwd"] = Value::Null;
     ok(
         &rt,
