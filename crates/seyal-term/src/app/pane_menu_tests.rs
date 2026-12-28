@@ -183,6 +183,18 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
         "Review deployment notes"
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+    app.finish_workspace_menu(Some(1));
+    assert_eq!(
+        app.query, "Review deployment notes",
+        "editing a manual objective is prefilled"
+    );
+    app.workspace_rename_text("Review deployment notes and owner");
+    app.finish_workspace_rename(true);
+    assert_eq!(
+        app.call("pane.objective.get", json!({"pane":pane}))["objective"],
+        "Review deployment notes and owner"
+    );
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
     app.finish_workspace_menu(Some(2));
     assert!(
         app.notices
@@ -350,6 +362,13 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
     assert!(started.get("error").is_none(), "{started}");
     std::thread::sleep(Duration::from_millis(100));
     app.call("agent.get", json!({"agent":"run-changes-ui"}));
+    for index in 0..140 {
+        let state = if index % 2 == 0 { "working" } else { "idle" };
+        app.call(
+            "agent.report",
+            json!({"agent":"run-changes-ui","state":state}),
+        );
+    }
     std::fs::write(work.join("tracked.txt"), "after\n").unwrap();
     let list = app.call("run.list", json!({"limit":20}));
     let run_id = list["items"]
@@ -368,10 +387,28 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         app.panels
             .run_evidence
             .as_ref()
-            .is_some_and(|run| run.run_id == run_id && !run.stale && !run.timeline.is_empty())
+            .is_some_and(|run| run.run_id == run_id
+                && run.stale
+                && !run.git_loaded
+                && !run.timeline.is_empty()),
+        "opening a run shows retained timeline without scanning Git"
     );
     assert!(app.panel_key(&WinitKey::Character("t".into())));
     assert!(app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert!(app.panels.run_evidence.as_ref().unwrap().timeline_more);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    let timeline = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(
+        timeline.timeline.len(),
+        128,
+        "the visible timeline stays bounded"
+    );
+    assert!(timeline.timeline_gap, "dropped older page is called out");
+    assert!(
+        timeline.timeline[0].starts_with('#'),
+        "timeline rows carry their Core sequence"
+    );
     assert!(
         panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids,)[0]
             .label
@@ -379,6 +416,8 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
     );
     assert!(app.panel_key(&WinitKey::Character("t".into())));
     assert!(!app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert!(app.panel_key(&WinitKey::Character("r".into())));
+    assert!(app.panels.run_evidence.as_ref().unwrap().git_loaded);
     assert!(
         app.panels
             .changes
@@ -406,6 +445,39 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
             .as_deref()
             .is_some_and(|markdown| markdown.contains(&run_id))
     );
+}
+
+#[test]
+fn no_git_run_opens_retained_run_history_without_git_evidence() {
+    let cwd = crate::test_support::unique_dir("term-no-git-run");
+    let state = crate::test_support::unique_dir("term-no-git-run-state").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    let mut app = App::with_runtime(None, rt);
+    let workspace = app.call("workspace.create", json!({"name":"No Git run"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":workspace,"argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.refresh_layout();
+    let started = app.call(
+        "agent.start",
+        json!({
+            "name":"plain-history-ui", "kind":"generic", "argv":["/bin/sh","-c","sleep 30"],
+            "placement":"split", "cwd":cwd
+        }),
+    );
+    assert!(started.get("error").is_none(), "{started}");
+    let run_id = started["run_id"].as_str().unwrap();
+    app.open_run_changes(run_id);
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.run_id, run_id);
+    assert!(!run.git_loaded);
+    assert!(!run.timeline.is_empty());
+    assert!(app.panel_key(&WinitKey::Character("t".into())));
+    assert!(app.panels.run_evidence.as_ref().unwrap().timeline_view);
 }
 
 #[test]
