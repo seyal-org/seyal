@@ -88,28 +88,14 @@ impl Scopes {
             .find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(field)))
             .map(|(kind, _)| *kind)
     }
-
-    /// `<word> <rest>` entered in one go: the pill and what stays in the field. A rest with
-    /// options or several words is a command line, which is read as one and makes no pill.
-    pub(in crate::app) fn split(&self, field: &str) -> Option<(Kind, String)> {
-        let (word, rest) = field.split_once(' ')?;
-        let kind = self.lone(word)?;
-        let mut words = rest.split(' ').filter(|w| !w.is_empty());
-        let first = words.next().unwrap_or("");
-        if words.next().is_some() || first.starts_with('-') {
-            return None;
-        }
-        Some((kind, first.to_owned()))
-    }
 }
 
-/// A pasted ssh command line, which `host.read_address` reads and no pill takes.
+/// An ssh command line, which `host.read_address` reads and no pill takes: `ssh` and anything
+/// after it. A line typed by hand gets a pill at the space after the word, so one that reads like
+/// this came in one piece, and is what it says.
 pub(in crate::app) fn is_command_line(field: &str) -> bool {
     let mut words = field.split_whitespace();
-    words.next() == Some("ssh") && {
-        let rest: Vec<&str> = words.collect();
-        rest.len() > 1 || rest.first().is_some_and(|w| w.starts_with('-'))
-    }
+    words.next() == Some("ssh") && words.next().is_some()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -698,25 +684,18 @@ mod tests {
     }
 
     #[test]
-    fn a_word_and_one_more_splits_and_a_command_line_does_not() {
-        let words = words();
-        assert_eq!(words.split("ssh "), Some((Kind::Ssh, String::new())));
-        assert_eq!(
-            words.split("ssh deploy@10.0.4.41"),
-            Some((Kind::Ssh, "deploy@10.0.4.41".into()))
-        );
+    fn ssh_and_anything_after_it_is_a_command_line() {
         for line in [
-            "ssh -i k ops@a",
+            "ssh a",
+            "ssh deploy@10.0.4.41",
+            "ssh -i ~/.ssh/ci -p 2222 ops@10.0.4.41",
             "ssh a uptime",
-            "ssh-gw ",
-            "sshd x",
-            "a ssh ",
         ] {
-            assert_eq!(words.split(line), None, "{line}");
+            assert!(is_command_line(line), "{line}");
         }
-        assert!(is_command_line("ssh -i ~/.ssh/ci -p 2222 ops@10.0.4.41"));
-        assert!(is_command_line("ssh a uptime"));
-        assert!(!is_command_line("ssh a") && !is_command_line("kubectl get -n x"));
+        for line in ["ssh", "ssh ", "sshd x", "a ssh x", "kubectl get -n x"] {
+            assert!(!is_command_line(line), "{line}");
+        }
     }
 
     #[test]

@@ -1022,7 +1022,6 @@ impl App {
                 self.scopes.unselected = Some(self.query.clone());
             }
         }
-        self.scopes_palette_typed();
     }
 
     /// Keys while the palette list is showing. Returns after handling.

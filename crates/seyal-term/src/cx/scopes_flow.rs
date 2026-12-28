@@ -502,18 +502,6 @@ pub(super) fn pop(app: &mut App) {
     }
 }
 
-/// Text was added to the field: a scope word followed by a space becomes a pill, and what came
-/// after it stays.
-pub(super) fn typed(app: &mut App) {
-    if app.scopes.pilled() || !field(app).contains(char::is_whitespace) {
-        return;
-    }
-    let text = field(app).to_owned();
-    if let Some((kind, rest)) = words(app).split(&text) {
-        push_kind(app, kind, rest);
-    }
-}
-
 /// Space or Tab on a lone scope word.
 fn make_pill(app: &mut App) -> bool {
     if app.scopes.pilled() || !app.preedit.is_empty() {
@@ -1234,17 +1222,6 @@ impl App {
             redraw(self);
         }
         taken
-    }
-
-    /// Text was added to the palette's search.
-    pub(in crate::app) fn scopes_palette_typed(&mut self) {
-        if self.overlay == Overlay::Palette
-            && self.pick.is_none()
-            && self.form.is_none()
-            && self.pending_action.is_none()
-        {
-            typed(self);
-        }
     }
 
     /// The palette is about to search. True when a pill holds the list, which needs no search.

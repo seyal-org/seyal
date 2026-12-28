@@ -48,6 +48,7 @@ fn tab(app: &mut App, back: bool) {
         Column::Rail => app.cx.view.rail_first = None,
         Column::Add => app.cx.view.rail_first = Some(0),
         Column::Switch => list::scroll(app, isize::MAX),
+        Column::List => list::reveal(app),
         _ => {}
     }
 }

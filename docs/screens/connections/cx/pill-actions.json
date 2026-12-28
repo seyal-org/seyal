@@ -27,7 +27,8 @@
   {"wait_ms": 300},
   {"key": "Cmd+Shift+P"},
   {"wait_ms": 400},
-  {"type": "text", "text": "ssh "},
+  {"type": "text", "text": "ssh"},
+  {"key": "Space"},
   {"key": "Tab"},
   {"wait_ms": 400},
   {"snapshot": "docs/screens/connections/cx/pill-actions.png"}

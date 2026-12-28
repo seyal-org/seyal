@@ -37,6 +37,10 @@ use layout::{Places, places};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(in crate::app) fn wheel_probe() -> (String, Vec<String>) {
+    tests::wheel_probe()
+}
 
 pub(in crate::app) const CAPTION: &str = "Contexts in your kubeconfig";
 pub(in crate::app) const READING: &str = "Reading your kubeconfig\u{2026}";
@@ -1394,6 +1398,47 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     true
 }
 
+/// After the wheel the selected context and pod are ones that show: Return opens a shell in the
+/// context and acts on the pod.
+fn keep_lit_in_view(app: &App) {
+    let area = app.cx.kube.0.borrow().area;
+    let at = places(app, area);
+    let contexts = shown(app);
+    let under = at.list.map_or(34.0, |list| rows_top(app, list[2]));
+    let (list_first, scroll, pod) = {
+        let state = app.cx.kube.0.borrow();
+        (state.list_first, state.scroll, state.pod)
+    };
+    // The whole rows of `height` that show in `room` after scrolling `by`.
+    let window = |by: f32, room: f32, height: f32| {
+        let first = (by / height - 0.01).ceil().max(0.0) as usize;
+        let past = ((by + room) / height + 0.01).floor().max(0.0) as usize;
+        (first, past.max(first + 1))
+    };
+    if at.list.is_some() {
+        let here = selected(app).map(|c| c.name);
+        let lit = contexts.iter().position(|c| is_here(c, here.as_deref()));
+        let (first, past) = window(list_first, (area[3] - under).max(ROW), ROW);
+        let next = lit.filter(|i| !(first..past).contains(i)).and_then(|i| {
+            contexts
+                .iter()
+                .enumerate()
+                .filter(|(n, c)| (first..past).contains(n) && c.unusable.is_none())
+                .min_by_key(|(n, _)| n.abs_diff(i))
+        });
+        if let Some((_, context)) = next {
+            choose(app, &context.name);
+        }
+    }
+    let (first, past) = window(scroll, (area[1] + area[3] - at.below).max(POD), POD);
+    let count = selected(app)
+        .and_then(|c| listed(app, &c))
+        .map_or(0, |p| p.rows.len());
+    if count > 0 {
+        app.cx.kube.0.borrow_mut().pod = pod.clamp(first, past - 1).min(count - 1);
+    }
+}
+
 pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool {
     let travel = match delta {
         MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
@@ -1409,17 +1454,19 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
     let pods = selected(app)
         .and_then(|c| listed(app, &c))
         .map_or(0, |p| p.rows.len() + 1);
+    // Before the state is borrowed to write: it reads the state too.
+    let under = at.list.map_or(34.0, |list| rows_top(app, list[2]));
     {
         let mut state = app.cx.kube.0.borrow_mut();
         if at.panel.is_some_and(|r| contains(r, pointer)) {
             let most = (pods as f32 * POD - (area[1] + area[3] - at.below)).max(0.0);
             state.scroll = (state.scroll + travel).clamp(0.0, most);
         } else {
-            let under = at.list.map_or(34.0, |list| rows_top(app, list[2]));
             let most = (count as f32 * ROW - (area[3] - under)).max(0.0);
             state.list_first = (state.list_first + travel).clamp(0.0, most);
         }
     }
     redraw(app);
+    keep_lit_in_view(app);
     true
 }

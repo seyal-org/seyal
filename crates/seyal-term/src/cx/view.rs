@@ -1188,7 +1188,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     }
     let page = app.cx.view.page.clone();
     if page.lists_hosts() {
-        list::scroll(app, whole);
+        list::wheel(app, whole);
     } else {
         pages::wheel(app, page, delta);
     }

@@ -312,7 +312,7 @@ fn a_word_core_cannot_tell_two_saved_hosts_by_selects_nothing() {
         let stub = hosts(&fleet);
         let mut app = opened_with(if pill { ssh_pill(stub) } else { stub });
         if pill {
-            type_in(&mut app, "ssh ");
+            pill_in(&mut app, "ssh");
             assert!(app.scopes.pilled());
         }
         let mut read = read_of("DB");

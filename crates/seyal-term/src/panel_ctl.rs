@@ -8,10 +8,10 @@ use super::{
     accessibility::NavigationTarget,
     appearance, chrome, links, panels,
     panels::{
-        NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit,
-        RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible, goto_actions,
-        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
-        parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
+        ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
+        RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
     workspaces,
@@ -1395,20 +1395,6 @@ impl App {
             super::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
         self.force_dirty = true;
         self.sync();
-    }
-
-    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
-    pub(super) fn bell_wheel(&mut self, rows: isize) -> bool {
-        let [_, _, width, height] = self.geometry().viewport;
-        let entries = self.inbox_entries();
-        let layout = super::panels::inbox_layout(width, height, &entries, self.inbox_first);
-        if !contains(layout.frame, self.logical_pointer()) {
-            return false;
-        }
-        self.inbox_first = super::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
-        self.force_dirty = true;
-        self.sync();
-        true
     }
 
     /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the

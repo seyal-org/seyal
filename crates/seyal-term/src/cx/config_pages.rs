@@ -1,6 +1,7 @@
-//! A dry run of the SSH config, read in the compact pages Core sends and put back together for
-//! the import page, the view's count and the panel. A file too large to be sent whole is read
-//! all the same. Quick Connect has its own reading (`quick_pages.rs`).
+//! A dry run of the SSH config, read in the pages Core sends and put back together for the import
+//! page, the view's count and the panel. Only the import page and a panel asked to read settings
+//! have Core run `ssh`; the rest read names alone. Quick Connect has its own reading
+//! (`quick_pages.rs`).
 
 use serde_json::{Value, json};
 
@@ -23,6 +24,8 @@ struct Read {
     path: Option<String>,
     /// Only this alias is wanted: the read ends with the page that holds it.
     want: Option<String>,
+    /// Aliases and what their blocks say, for which Core starts no process.
+    names: bool,
     after: u64,
     rows: Vec<Value>,
     /// The file the first page named.
@@ -31,11 +34,12 @@ struct Read {
 
 impl Read {
     fn params(&self) -> Value {
-        let mut params = json!({"compact": true, "limit": PAGE});
+        let kind = if self.names { "names_only" } else { "compact" };
+        let mut params = json!({kind: true, "limit": PAGE});
         if let Some(path) = &self.path {
             params["path"] = json!(path);
         }
-        if let Some(alias) = &self.want {
+        if let Some(alias) = self.want.as_ref().filter(|_| !self.names) {
             params["select"] = json!([alias]);
         }
         if self.after > 0 {
@@ -57,8 +61,10 @@ pub(super) fn start(
     n: u64,
     path: Option<&str>,
     want: Option<&str>,
+    names: bool,
 ) {
     let read = Read {
+        names,
         owner,
         n,
         path: path.map(str::to_owned),
@@ -93,7 +99,8 @@ pub(super) fn whole(app: &mut App, owner: &str, n: u64, value: &Value) -> Option
     let mut read = reads.swap_remove(at);
     if let Some(code) = value["error"]["code"].as_str() {
         // A service from before the pages refuses their parameters: it answers whole.
-        if code == "invalid_params" && read.file.is_none() {
+        // Names are not read any other way: that would run `ssh`.
+        if code == "invalid_params" && read.file.is_none() && !read.names {
             let params = read
                 .path
                 .as_ref()

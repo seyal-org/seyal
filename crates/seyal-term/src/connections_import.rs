@@ -179,8 +179,8 @@ fn follows(path: &str) -> String {
         _ => super::super::panels::plain(path, 300),
     };
     format!(
-        "They keep following {shown}, so a change there applies here too. Seyal never writes to \
-         that file."
+        "They keep following {shown}, which Seyal never writes to. Listing their settings runs \
+         your ssh, and any Match exec line in the file."
     )
 }
 

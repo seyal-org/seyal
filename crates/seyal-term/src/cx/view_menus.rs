@@ -194,7 +194,7 @@ pub(super) fn open(app: &mut App, kind: MenuKind, point: Option<[f32; 2]>) {
         let n = super::super::requests::next();
         app.cx.view.awaiting_config = Some(n);
         app.cx.view.data.unsaved = None;
-        super::super::config_pages::start(app, "view", n, None, None);
+        super::super::config_pages::start(app, "view", n, None, None, true);
     }
     app.cx.view.menu = Some(Menu {
         kind,

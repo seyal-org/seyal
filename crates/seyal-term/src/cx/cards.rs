@@ -493,6 +493,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
         }
         Some(Surface::Page) => {
             import::scroll(app, by);
+            import::keep_row_in_view(app);
             true
         }
         Some(Surface::Form)

@@ -7,7 +7,7 @@ use super::super::super::hosts::hosts_from;
 use super::*;
 
 const NAMES: [&str; 5] = ["web", "Web", "WEB", "web.corp", "Web.corp"];
-const TEXTS: [&str; 7] = [
+const TEXTS: [&str; 9] = [
     "web",
     "Web",
     "deploy@web",
@@ -15,6 +15,8 @@ const TEXTS: [&str; 7] = [
     "web:2222",
     "web.corp",
     "ssh web",
+    "ssh Web",
+    "ssh web.corp",
 ];
 
 /// One thing held, somewhere.
@@ -1038,3 +1040,7 @@ mod ext {
         run_model(&things2(), &TEXTS6);
     }
 }
+
+/// A nickname that reads like an address, against what the text itself names.
+#[path = "r20_resolve_tests.rs"]
+mod nicknames;

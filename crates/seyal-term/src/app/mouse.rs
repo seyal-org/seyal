@@ -1046,6 +1046,27 @@ impl App {
             let first = super::kit::wheel_window(first, total, shown, steps as isize);
             field.window.set(first);
             field.browsing = true;
+            // Enter runs the form with what is chosen: that stays an option that shows.
+            let chosen = match field.repository_at() {
+                Some(at) => Some(at),
+                None => (!field.unset && !field.options().is_empty()).then_some(field.index),
+            };
+            let next = chosen.and_then(|chosen| {
+                let window = first..(first + shown).min(total);
+                let enabled = |i: &usize| !field.options()[*i].disabled;
+                (!window.contains(&chosen))
+                    .then(|| window.filter(enabled).min_by_key(|i| i.abs_diff(chosen)))
+                    .flatten()
+            });
+            if let Some(next) = next {
+                // A picker that must be chosen goes back to unchosen: scrolling chooses
+                // nothing. One that may be left out would then act on a default instead.
+                if matches!(field.control, super::form::Control::Pick(_)) && !field.optional {
+                    field.unset = true;
+                } else {
+                    form.select(at, next);
+                }
+            }
             self.force_dirty = true;
         }
         true

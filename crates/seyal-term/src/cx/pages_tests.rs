@@ -1492,3 +1492,7 @@ fn stop_access_says_what_stays_and_what_the_setting_closes() {
 /// The list of hosts a page's button opens.
 #[path = "pages_popup_tests.rs"]
 mod popup;
+
+#[path = "pages_wheel_probe.rs"]
+mod probe;
+pub(super) use probe::wheel_probe;

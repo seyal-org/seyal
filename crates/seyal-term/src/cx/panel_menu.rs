@@ -7,6 +7,7 @@ use winit::event::MouseScrollDelta;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::super::hosts::Host;
+use super::super::quick;
 use super::super::view::{self, How};
 use super::fields::{self, Field};
 use super::{
@@ -294,7 +295,7 @@ fn hop_rows(app: &App, host: &Host) -> Vec<Row> {
         .filter_map(|h| {
             let hop = hop_of(app, &h);
             // The host called exactly what is typed leads; then one that differs in case.
-            let rank = if h.label == typed {
+            let rank = if h.label == typed && quick::nickname_stands_for(&typed, &h) {
                 0
             } else if crate::app::form::fold(&h.label) == folded {
                 2

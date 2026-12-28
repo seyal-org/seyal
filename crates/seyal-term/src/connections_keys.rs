@@ -28,6 +28,8 @@ pub(super) struct KeyRow {
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
     pub hosts: usize,
+    /// Which hosts use it was not asked, so nothing is said of that.
+    pub usage_unasked: bool,
     /// No agent holding it was found, but not every agent could be asked about it.
     pub agents_unread: bool,
     /// Some saved host's settings were not read, so it may use this key.
@@ -135,6 +137,7 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                 // Without the key's own line no agent's keys can be matched against it.
                 agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
                 hosts_unread,
+                usage_unasked: reply["usage"] == false,
             })
         })
         .collect();
@@ -186,6 +189,12 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
 
 /// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
 pub(super) fn used_by(key: &KeyRow) -> String {
+    if key.usage_unasked {
+        return match key.passphrase {
+            Passphrase::Set => "Has a passphrase".to_owned(),
+            _ => String::new(),
+        };
+    }
     let used = match key.hosts {
         0 if key.hosts_unread => "Hosts not checked".to_owned(),
         0 => "Used by no host".to_owned(),

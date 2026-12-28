@@ -63,7 +63,7 @@ pub(in super::super) fn open_import_of(app: &mut App, path: Option<&str>) {
     });
     app.cx.sheets.focus = Some(Ctl::SaveHosts);
     app.ssh_import_page_begin();
-    super::super::config_pages::start(app, "import", n, path, None);
+    super::super::config_pages::start(app, "import", n, path, None, false);
     app.force_dirty = true;
 }
 
@@ -287,6 +287,21 @@ pub(super) fn scroll(app: &mut App, by: f32) {
         *scroll = (*scroll + by).clamp(0.0, far);
     }
     app.force_dirty = true;
+}
+
+/// After the wheel the row with the keyboard is one that shows: Space ticks it.
+pub(super) fn keep_row_in_view(app: &mut App) {
+    let Some(Page::Import { scroll, .. }) = &app.cx.sheets.page else {
+        return;
+    };
+    let Some(Ctl::Row(at)) = app.cx.sheets.focus else {
+        return;
+    };
+    let height = crate::app::cx::cards::IMPORT_ROW;
+    let first = (scroll / height - 0.01).ceil().max(0.0) as usize;
+    let shown = app.ssh_import_page_capacity(view::body_area(app)).max(1);
+    let lit = crate::app::kit::lit_after_wheel(at, first, shown, None);
+    app.cx.sheets.focus = Some(Ctl::Row(lit));
 }
 
 /// Keys of the page. False leaves Tab, Return and Esc to the shared ones.

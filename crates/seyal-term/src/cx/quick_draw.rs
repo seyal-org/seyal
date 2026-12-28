@@ -395,6 +395,16 @@ pub(super) fn layout(app: &App, list: &[Item]) -> Layout {
     }
 }
 
+impl Layout {
+    /// The targets of the rows that show.
+    pub(super) fn hit_rows(&self) -> impl Iterator<Item = &Target> {
+        self.hits.iter().filter_map(|(_, hit)| match hit {
+            Hit::Row(target) => Some(target),
+            _ => None,
+        })
+    }
+}
+
 pub(super) fn new_host_width() -> f32 {
     14.0 + 7.0 + kit::text_width(NEW_HOST, 12.5) + 16.0
 }

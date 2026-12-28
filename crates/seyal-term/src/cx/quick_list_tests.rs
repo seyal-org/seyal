@@ -19,7 +19,7 @@ fn dry_run() -> Value {
 fn qc_config_hosts_list_without_a_connection() {
     let machine = rows::local_name(cfg!(target_os = "macos"));
     let mut app = opened_with(Stub::default());
-    let first = json!({"compact": true, "limit": 256});
+    let first = json!({"names_only": true, "limit": 256});
     assert!(launched(&app).contains(&(IMPORT_DRY_RUN.into(), first)));
     answer(&mut app, IMPORT_DRY_RUN, dry_run());
     assert_eq!(
@@ -769,7 +769,7 @@ fn typing_finds_config_hosts_beside_saved_ones_and_reads_at_most_every_five_minu
 #[test]
 fn an_ssh_pill_lists_config_hosts_too() {
     let mut app = opened_with(ssh_pill(hosts(&[host("h1", "bastion", json!({}))])));
-    type_in(&mut app, "ssh ");
+    pill_in(&mut app, "ssh");
     type_in(&mut app, "stag");
     assert_eq!(config_reads(&app), 1);
     answer(&mut app, IMPORT_DRY_RUN, dry_run());
@@ -795,7 +795,7 @@ fn opening_checks_the_hosts_that_look_connected() {
 #[test]
 fn letters_of_a_name_do_not_hide_the_connect_row() {
     let mut app = opened_with(ssh_pill(hosts(&[host("h1", "edge-frankfurt", json!({}))])));
-    type_in(&mut app, "ssh ");
+    pill_in(&mut app, "ssh");
     type_in(&mut app, "frk");
     answer(&mut app, "host.read_address", address("frk"));
     let shown = listed(&app);
@@ -837,7 +837,7 @@ fn return_never_opens_another_machine_than_one_typed_in_full() {
             let mut app = opened_with(ssh_pill(hosts(&fleet)));
             panes_on(&mut app, "h10", "api-10", &["p10"]);
             if pill {
-                type_in(&mut app, "ssh ");
+                pill_in(&mut app, "ssh");
                 assert!(app.scopes.pilled());
             }
             if read {
@@ -1193,7 +1193,7 @@ fn an_entry_that_cannot_be_replayed_fills_the_field_instead_of_connecting() {
                 ssh_pill(Stub::default().with("host.typed_list", remembered(replay.clone())));
             let mut app = opened_with(stub);
             if pill {
-                type_in(&mut app, "ssh ");
+                pill_in(&mut app, "ssh");
                 type_in(&mut app, "old");
             }
             let entry = row(&app, "deploy@old.example");
@@ -1439,7 +1439,7 @@ fn config_read(app: &mut App) {
 fn typed_into(stub: Stub, pill: bool, text: &str) -> App {
     let mut app = opened_with(ssh_pill(stub));
     if pill {
-        type_in(&mut app, "ssh ");
+        pill_in(&mut app, "ssh");
     }
     let stub = app.cx.quick.stub.as_mut().expect("stub");
     stub.replies

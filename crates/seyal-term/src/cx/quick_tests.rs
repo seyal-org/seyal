@@ -129,6 +129,12 @@ fn type_in(app: &mut App, words: &str) {
     text(app, words);
 }
 
+/// A scope word typed and followed by Space: the pill.
+fn pill_in(app: &mut App, word: &str) {
+    text(app, word);
+    crate::app::cx::view::tests::named(app, NamedKey::Space);
+}
+
 fn sent(app: &App) -> &[(String, Value)] {
     &app.cx.quick.stub.as_ref().expect("stub").sent
 }
@@ -788,3 +794,7 @@ fn a_kubernetes_answer_during_the_closing_fade_is_said_in_the_window() {
     let said = app.notices.latest().map(|n| n.text.clone());
     assert!(said.is_some(), "nothing was said");
 }
+
+/// Every scrolling list of the window, scrolled to its end: Return acts on a row that shows.
+#[path = "wheel_tests.rs"]
+mod wheel;

@@ -242,6 +242,11 @@ fn parse_one(row: &Value) -> Option<Host> {
 }
 
 impl Host {
+    /// The alias of an OpenSSH config it was imported from.
+    pub(in crate::app) fn alias(&self) -> Option<&str> {
+        self.saved["ssh_alias"].as_str()
+    }
+
     /// Everything that says which way this host goes and what protects it, but not its name.
     pub(in crate::app) fn way(&self) -> impl PartialEq + '_ {
         let protection = self.env.as_ref();

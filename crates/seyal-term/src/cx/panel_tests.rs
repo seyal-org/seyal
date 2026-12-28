@@ -529,12 +529,12 @@ fn a_host_from_the_ssh_config_shows_the_follow_card_and_edit_here_reveals_fields
     let asked = crate::app::cx::view::tests::launched(&app);
     assert!(asked.contains(&(
         "host.import_ssh_config".to_owned(),
-        json!({"path": "/etc/demo/config", "select": ["orders-db"]})
+        json!({"names_only": true, "limit": 256, "path": "/etc/demo/config"})
     )));
     app.cx_answered(
         "host.import_ssh_config",
-        &json!({"candidates": [{"alias": "orders-db", "effective":
-            {"hostname": "10.1.1.1", "user": "from-config", "port": 22}}]}),
+        &json!({"path": "/etc/demo/config", "candidates": [{"alias": "orders-db", "written":
+            {"hostname": "10.1.1.1", "user": "from-config"}}]}),
     );
     let text = drawn(&app).join(" ");
     assert!(text.contains("Follows /etc/demo/config."), "{text}");
@@ -773,6 +773,29 @@ fn connect_through_never_takes_another_host_for_the_one_typed() {
             edits(&app)[0]["proxy_jump"],
             json!(format!("me@bastion.example,{want}")),
             "{labels:?}"
+        );
+    }
+}
+
+/// A label that reads like an address does not stand for one that goes elsewhere.
+#[test]
+fn connect_through_keeps_the_address_typed_over_a_label_like_it() {
+    for text in ["ops@gw", "gw:2222", "ops@gw:2222"] {
+        let mut all = fleet();
+        let mut row = all[1].clone();
+        row["host_id"] = json!("g0");
+        row["label"] = json!(text);
+        row["host"] = json!("elsewhere.example");
+        row["user"] = json!("ops");
+        all.push(row);
+        let mut app = on(stub_with(all), "h1");
+        press(&mut app, Stop::Field(Field::Through));
+        named(&mut app, NamedKey::Escape);
+        app.cx_text(text);
+        named(&mut app, NamedKey::Enter);
+        assert_eq!(
+            edits(&app)[0]["proxy_jump"],
+            json!(format!("me@bastion.example,{text}")),
         );
     }
 }

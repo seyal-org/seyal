@@ -62,7 +62,7 @@ fn an_exact_alias_on_the_last_page_wins_over_a_saved_case_twin() {
         for pill in [false, true] {
             let mut app = typed_into(twin(), pill, "web");
             contexts_read(&mut app);
-            assert_eq!(asked(&app), [json!({"compact": true, "limit": 256})]);
+            assert_eq!(asked(&app), [json!({"names_only": true, "limit": 256})]);
             let mut from = 0;
             while from + 100 < total {
                 answer(&mut app, IMPORT_DRY_RUN, compact(PATH, total, from, 100));
@@ -72,7 +72,7 @@ fn an_exact_alias_on_the_last_page_wins_over_a_saved_case_twin() {
                 assert!(acts(&app).is_empty(), "{}", ran(&app));
                 assert_eq!(
                     asked(&app).last(),
-                    Some(&json!({"compact": true, "after": from, "limit": 256}))
+                    Some(&json!({"names_only": true, "after": from, "limit": 256}))
                 );
             }
             // Return was pressed while the pages were out: it acts on the whole file.
@@ -100,7 +100,7 @@ fn a_file_named_between_pages_drops_what_was_read() {
     assert!(app.cx.quick.data.config.is_empty() && !app.cx.quick.data.config_read);
     assert_eq!(
         asked(&app).last(),
-        Some(&json!({"compact": true, "limit": 256}))
+        Some(&json!({"names_only": true, "limit": 256}))
     );
     // Said only by the page itself.
     let mut app = typed_into(twin(), false, "web");
@@ -140,30 +140,15 @@ fn a_listing_core_says_is_incomplete_lets_an_exact_text_run_as_typed() {
     runs_as_typed(&mut app);
 }
 
+/// A service from before the names-only read refuses it: no alias is listed, since reading
+/// them any other way would run `ssh`, and the text runs as typed.
 #[test]
-fn a_service_from_before_the_pages_still_lists_the_file() {
-    let whole = json!({"path": PATH, "candidates": [
-        {"alias": "web", "status": "new", "effective": {"hostname": "c.example"}}]});
-    // It ignores the new parameters.
-    let mut app = typed_into(twin(), false, "web");
-    contexts_read(&mut app);
-    answer(&mut app, IMPORT_DRY_RUN, whole.clone());
-    assert_eq!(asked(&app).len(), 1);
-    enter(&mut app, ModifiersState::empty());
-    assert!(ran(&app).contains(PATH), "{}", ran(&app));
-    // Or refuses them: asked once without.
+fn a_service_from_before_the_names_read_lists_no_alias() {
     let refused = json!({"error": {"code": "invalid_params", "message": "unknown field"}});
     let mut app = typed_into(twin(), false, "web");
     contexts_read(&mut app);
-    answer(&mut app, IMPORT_DRY_RUN, refused.clone());
-    assert_eq!(asked(&app).last(), Some(&json!({})));
-    answer(&mut app, IMPORT_DRY_RUN, whole);
-    enter(&mut app, ModifiersState::empty());
-    assert!(ran(&app).contains(PATH), "{}", ran(&app));
-    // Refused without them too: that is a failed read, asked no more.
-    let mut app = typed_into(twin(), false, "web");
-    answer(&mut app, IMPORT_DRY_RUN, refused.clone());
     answer(&mut app, IMPORT_DRY_RUN, refused);
-    assert_eq!(asked(&app).len(), 2);
-    assert!(app.cx.quick.data.config_read);
+    assert_eq!(asked(&app).len(), 1);
+    assert!(app.cx.quick.data.config.is_empty());
+    runs_as_typed(&mut app);
 }

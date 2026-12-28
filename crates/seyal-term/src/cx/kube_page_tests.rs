@@ -758,3 +758,37 @@ fn the_panels_sentences_are_spoken() {
     app.cx.view.query = "nothing".to_owned();
     assert!(said(&app).iter().any(|w| w == "No context matches."));
 }
+
+/// The wheel table's Kubernetes rows: 40 contexts scrolled to the end, then Return. What it
+/// opened, and the context names the list drew.
+pub(super) fn wheel_probe() -> (String, Vec<String>) {
+    let many: Vec<Value> = (0..40)
+        .map(|i| json!({"name": format!("row-{i:02}"), "current": i == 0}))
+        .collect();
+    let mut app = app_with(json!({"contexts": many, "omitted": 0, "recent": []}));
+    focus_on(&app, Focus::List);
+    let list = places(&app, AREA).list.expect("a list");
+    app.pointer = (
+        f64::from((list[0] + 20.0) * app.scale),
+        f64::from((list[1] + 60.0) * app.scale),
+    );
+    wheel(
+        &mut app,
+        Page::Kubernetes,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -1000.0),
+    );
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, AREA, None);
+    let drawn = scene
+        .texts()
+        .iter()
+        .filter(|t| t.rect[0] < list[0] + list[2] && t.rect[1] >= list[1])
+        .map(|t| t.text.clone())
+        .collect();
+    press(&mut app, NamedKey::Enter);
+    let opened = launched(&app)
+        .into_iter()
+        .find(|(n, _)| n == "kube.open_pane")
+        .map(|(_, p)| p["context"].as_str().unwrap_or("").to_owned());
+    (opened.unwrap_or_default(), drawn)
+}

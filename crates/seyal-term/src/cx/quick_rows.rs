@@ -29,7 +29,7 @@ pub(in crate::app) use data::*;
 
 #[path = "quick_resolve.rs"]
 mod resolver;
-pub(in crate::app) use resolver::{Decision, Held, Unread, decide};
+pub(in crate::app) use resolver::{Decision, Held, Unread, decide, nickname_stands_for};
 
 #[path = "quick_scoped.rs"]
 mod scoped;

@@ -316,6 +316,8 @@ pub(in crate::app) struct Effective {
     /// The reply said which key files apply; a short row of a large read does not.
     pub key_read: bool,
     pub through: Option<String>,
+    /// `ssh` was asked: else this is only what the alias's own block says.
+    pub read: bool,
 }
 
 pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective> {
@@ -323,7 +325,10 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
         .as_array()?
         .iter()
         .find(|c| c["alias"] == alias)?;
-    let e = found["effective"].as_object()?;
+    let (e, read) = match found.get("written") {
+        Some(written) => (written.as_object()?, false),
+        None => (found["effective"].as_object()?, true),
+    };
     let text = |key: &str| {
         e.get(key)
             .and_then(Value::as_str)
@@ -331,6 +336,7 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
             .filter(|s| !s.is_empty())
     };
     Some(Effective {
+        read,
         host: text("hostname").unwrap_or_default(),
         user: text("user").unwrap_or_default(),
         port: e

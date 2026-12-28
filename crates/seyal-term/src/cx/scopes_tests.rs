@@ -276,8 +276,8 @@ fn typing_ssh_space_address_goes_straight_through() {
     let mut app = palette();
     app.push_palette_query("ssh deploy@10.0.4.41");
     app.refilter_now();
-    assert_eq!(pills(&app), ["SSH \u{203a}"]);
-    assert_eq!(app.query, "deploy@10.0.4.41");
+    assert!(pills(&app).is_empty(), "a paste is what it says");
+    assert_eq!(app.query, "ssh deploy@10.0.4.41");
 }
 
 #[test]
@@ -354,10 +354,10 @@ fn backspace_in_an_empty_field_removes_the_last_pill_and_esc_goes_back_one_step(
     assert_eq!(app.overlay, Overlay::None);
     // Quick Connect: the same steps.
     let mut app = opened_with(hosts(&saved()).with("palette.scopes", words(&palette())));
-    type_in(&mut app, "ssh ");
+    pill_in(&mut app, "ssh");
     named(&mut app, NamedKey::Backspace);
     assert!(pills(&app).is_empty() && app.overlay == Overlay::QuickConnect);
-    type_in(&mut app, "ssh ");
+    pill_in(&mut app, "ssh");
     named(&mut app, NamedKey::Escape);
     assert!(pills(&app).is_empty() && app.overlay == Overlay::QuickConnect);
     named(&mut app, NamedKey::Escape);
@@ -411,7 +411,8 @@ fn nothing_matches_offers_connect_and_search_everything() {
     assert_eq!(open.1["text"], "gpu9");
     // Quick Connect with matches also offers the word itself.
     let mut app = opened_with(hosts(&saved()).with("palette.scopes", words(&palette())));
-    type_in(&mut app, "ssh api");
+    pill_in(&mut app, "ssh");
+    type_in(&mut app, "api");
     assert_eq!(
         listed(&app),
         [
@@ -648,7 +649,7 @@ fn the_pill_is_read_aloud() {
         "orders-db, actions. Choose an action. 12 actions."
     );
     let mut app = opened_with(hosts(&saved()).with("palette.scopes", words(&palette())));
-    type_in(&mut app, "ssh ");
+    pill_in(&mut app, "ssh");
     let node = &accessible(&app).rows[0];
     assert_eq!(node.1, spoken);
 }
@@ -869,7 +870,8 @@ fn hosts_that_cannot_be_read_are_not_an_empty_ssh_pill() {
 fn a_long_ssh_address_is_never_cut_and_the_pill_takes_all_of_it() {
     let address = format!("ops@{}.example", "h".repeat(215));
     let mut app = palette();
-    app.push_palette_query(&format!("ssh {address}"));
+    typing(&mut app, "ssh ");
+    app.push_palette_query(&address);
     app.refilter();
     app.settle_palette();
     assert_eq!(pills(&app), ["SSH \u{203a}"]);
@@ -906,7 +908,10 @@ fn a_cut_search_selects_no_row() {
 #[test]
 fn return_after_a_quickly_made_pill_is_popped_runs_no_row_of_the_pill() {
     let mut app = palette_with(api_hosts());
-    app.push_palette_query("ssh api");
+    app.push_palette_query("ssh");
+    app.refilter();
+    key(&mut app, NamedKey::Space);
+    app.push_palette_query("api");
     app.refilter();
     assert!(!pills(&app).is_empty());
     press_unsettled(&mut app, NamedKey::Escape);
@@ -1075,3 +1080,6 @@ fn what_the_contexts_pill_and_a_hosts_actions_leave_out_is_said() {
         "{said:?}"
     );
 }
+
+#[path = "r20_tests.rs"]
+mod r20;

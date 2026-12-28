@@ -1,4 +1,4 @@
-//! The SSH config's aliases as Core pages them (`compact`). Nothing of a file is listed or
+//! The SSH config's aliases as Core pages them (`names_only`). Nothing of a file is listed or
 //! decided on until its last page is in: an exact alias may be on it.
 
 use serde_json::Value;
@@ -30,20 +30,25 @@ pub(super) struct Read {
 
 /// What an answer asks for next.
 pub(super) enum Step {
-    /// The service refused the compact read: ask for the file whole.
-    Whole,
     /// Ask for the page after this many.
     More(u64),
     Done(Read),
 }
 
-/// Takes one answer into `kept`. `compact` is whether a page was asked for; a service from before
-/// the pages answers the whole file, with no `next`, or refuses the parameters.
-pub(super) fn took(kept: &mut Option<Pages>, reply: &Value, compact: bool) -> Step {
+/// Takes one answer into `kept`. A service from before the names-only read refuses it, and then
+/// no alias of the config is listed: reading them any other way would run `ssh`.
+pub(super) fn took(kept: &mut Option<Pages>, reply: &Value) -> Step {
     let before = kept.take();
     let code = reply["error"]["code"].as_str();
-    if compact && before.is_none() && code == Some("invalid_params") {
-        return Step::Whole;
+    if before.is_none() && code == Some("invalid_params") {
+        return Step::Done(Read {
+            path: String::new(),
+            rows: Vec::new(),
+            barred: Vec::new(),
+            // What the file names is not known: nothing weaker passes for an alias of it.
+            cut: true,
+            failed: None,
+        });
     }
     let path = reply["path"].as_str().unwrap_or("").to_owned();
     let next = reply["next"].as_u64();

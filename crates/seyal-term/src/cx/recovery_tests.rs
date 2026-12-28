@@ -468,7 +468,10 @@ fn without_a_set_key_copy_public_key_picks_one_first() {
         json!({"public_key": "ssh-rsa BBBB"}),
     );
     press(&mut app, Act::CopyPublicKey);
-    assert_eq!(asked(&app), [("sshkey.list".to_owned(), json!({}))]);
+    assert_eq!(
+        asked(&app),
+        [("sshkey.list".to_owned(), json!({"usage": false}))]
+    );
     assert!(app.recovery_answered(
         "sshkey.list",
         &json!({"keys": [{"file": "/k/id_ed25519", "type": "ed25519"},

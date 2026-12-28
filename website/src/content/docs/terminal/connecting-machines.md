@@ -40,11 +40,11 @@ An `ssh` command you paste runs as written. An option in it, such as agent forwa
 
 ### Your SSH config hosts, before you save anything
 
-With no saved hosts, Quick Connect lists the hosts of your SSH config at once, under **From your SSH config** with the file's path, each with its address and jump host. **Return** connects to one with `ssh <alias>`, in a new tab. It saves nothing. When `remote.ssh_config_path` names another file, the row opens with that file (`ssh -F <file> <alias>`), so the alias means what it means there. (**Not in release 2026.12.16**)
+With no saved hosts, Quick Connect lists the hosts of your SSH config at once, under **From your SSH config** with the file's path, each with what its own `Host` block says. **Return** connects to one with `ssh <alias>`, in a new tab. It saves nothing. When `remote.ssh_config_path` names another file, the row opens with that file (`ssh -F <file> <alias>`), so the alias means what it means there. (**Not in release 2026.12.16**)
 
-**Save These Hosts…** saves them so you can add groups, labels and forwards. **Save as Host…** on a host of another config file opens that import with the one host ticked, so what is saved still reads that file. With no hosts and no config, the card offers **New Host…** and **Choose an SSH Config File…**. **Choose an SSH Config File…** opens a file chooser on macOS and the setting on Linux. **Tab** moves between the two, and **Return** or **Space** presses the one with the keyboard. Once you have saved hosts, the config's other hosts are not listed until you type. Typing in the card, or under the **SSH** pill, lists the matching ones that no saved host stands for, under **From your SSH config** after your saved matches. Seyal reads the config for this at most once in five minutes, and not when the card opens. A file with many aliases is read in parts, and nothing from it is listed until all are in. If part of it cannot be read, **Return** runs an exact name as you typed it rather than picking a weaker match. Use **Save Hosts from SSH Config…** in the Connections view to add them. **Save as Host…** of an `ssh` command without `-F` reads the default config, not the other file. (**Not in release 2026.12.16**)
+**Save These Hosts…** saves them so you can add groups, labels and forwards. **Save as Host…** on a host of another config file opens that import with the one host ticked, so what is saved still reads that file. With neither, the card offers **New Host…** and **Choose an SSH Config File…** (a file chooser on macOS, the setting on Linux); **Tab** moves between them. Once you have saved hosts, the config's other hosts are not listed until you type. Typing in the card, or under the **SSH** pill, lists the matching ones that no saved host stands for, under **From your SSH config** after your saved matches. Seyal reads the config for this at most once in five minutes, and not when the card opens. A file with many aliases is read in parts, and nothing from it is listed until all are in. If part of it cannot be read, **Return** runs an exact name as you typed it rather than picking a weaker match. **Save as Host…** of an `ssh` command without `-F` reads the default config, not the other file. (**Not in release 2026.12.16**)
 
-Reading the config makes no SSH connection. It runs your own `ssh -G`, which also runs any `Match exec` line in the config, as every `ssh` run does. (**Not in release 2026.12.16**)
+Listing them runs no `ssh`, so no `Match exec` line runs. (**Not in release 2026.12.16**)
 
 ### Find a host in Quick Connect
 
@@ -57,7 +57,7 @@ With nothing typed, Quick Connect lists these sections. (**Not in release 2026.1
 | **Favorites** | Hosts you marked, not already listed | **Not in release 2026.12.16** |
 | **Saved hosts** | Your saved hosts, only when none of the above has anything | **Not in release 2026.12.16** |
 
-Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. A user is matched exactly, as `ssh` does: `Root@host` never selects a host that signs in as `root`, whatever its name. (**Not in release 2026.12.16**)
+Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. Text with a user or a port is an address: a saved host is picked for it only if it goes there, whatever its name. (**Not in release 2026.12.16**)
 
 Names that differ only in upper and lower case, such as `Db` and `db`, are different names. Type one exactly to pick it. Text that matches both and neither exactly picks nothing until you choose, and neither do two saved hosts that match equally but go different ways, for example by another jump host, key or port. (**Not in release 2026.12.16**)
 
@@ -86,7 +86,7 @@ Type a word on its own, in Quick Connect or in the command palette, then press *
 | `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster | **Not in release 2026.12.16** |
 | `forward`, `fwd` | Forward | Pick a host, then a port. Turn a saved forward on or off, or start a new one from a port | **Not in release 2026.12.16** |
 
-You can also type `ssh` and an address straight through, without making a pill. (**Not in release 2026.12.16**)
+A pasted `ssh staging-web` makes no pill: it runs as pasted. (**Not in release 2026.12.16**)
 
 Change the words in your configuration file. A list replaces the shipped words for that scope, and `words = []` switches them off. See [Settings](/configure/config-reference/). (**Not in release 2026.12.16**)
 
@@ -103,7 +103,7 @@ Press **Cmd+Option+Shift+K**. The view covers the panes, and the sidebar and tit
 
 The left rail lists **All Hosts**, **Favorites**, **Recent**, **Open Now**, your groups, and under **More**: **Kubernetes**, **Forwards**, **SSH Keys**, **Activity** and **Agent Access**. In a narrower window the rail becomes a menu, and in a very narrow one the view shows one thing at a time. (**Not in release 2026.12.16**)
 
-In the list, search **Find a host, group or tag**. Click a group heading to fold it. Hosts without a group are under **No group**. **Tab** also reaches the **+** beside **Groups** and, on **Recent**, the **Remember hosts I type** switch. **Cmd+K** on a typed host under **Recent** lists **Save as Host…** and **Remove**. The mouse wheel scrolls the rail, its menu and the lists a button opens. (**Not in release 2026.12.16**)
+In the list, search **Find a host, group or tag**. Click a group heading to fold it. Hosts without a group are under **No group**. **Tab** also reaches the **+** beside **Groups** and, on **Recent**, the **Remember hosts I type** switch. **Cmd+K** on a typed host under **Recent** lists **Save as Host…** and **Remove**. After the wheel, the selection is on a row that shows. (**Not in release 2026.12.16**)
 
 - **Several hosts.** Hold **Shift** with Up or Down, or Cmd-click or Shift-click, then use **Group…** or **Label…**. Removing a protected label from hosts asks first. From the keyboard, **Tab** reaches those two buttons, and **Cmd+K** (**Ctrl+K** on Linux) lists them. (**Not in release 2026.12.16**)
 - **Groups.** A group's menu has **Rename Group…**. Renaming a group that an environment label covers is refused unless the same label covers the new name, so a rename never removes protection. (**Not in release 2026.12.16**)
@@ -117,7 +117,7 @@ Select a host to see it beside the list: its name, a star, its state and its env
 
 **Details** holds the address, user, port, **Connect through** (a jump host, or several in order), key, group, environment and tags. **More options** holds the upload folder and agent forwarding. Under **Connect through**, **Return** takes what you typed, unless a saved host is called exactly that; choose another from the list with the arrows. **Edits save as you go**: a field is saved when you leave it. A value Seyal cannot accept stays on screen with the rule under it, for example **Port must be 1 to 65535. Not saved.**, and is never saved. Turning on agent forwarding asks first. Changes to a host with open panes apply on the next connect. (**Not in release 2026.12.16**)
 
-A host saved from your SSH config says which file it follows. **Open the File** opens it. **Edit Here Instead** lets you set a value in Seyal, which then wins. **Remove…** forgets the host and its saved forwards, changes nothing on the host, and needs its panes closed first. (**Not in release 2026.12.16**)
+A host saved from your SSH config says which file it follows. **Open the File** opens it. **Edit Here Instead** lets you set a value in Seyal, which then wins. Until you press it, **Test Connection**, **Connect** or **Read Settings**, the panel shows the file’s own lines and runs no `ssh`. **Remove…** forgets the host and its saved forwards, changes nothing on the host, and needs its panes closed first. (**Not in release 2026.12.16**)
 
 ### Save a host
 
@@ -194,7 +194,7 @@ The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `
 
 ### Import hosts from your SSH config
 
-**Save Hosts from SSH Config…** in the Connections view's `···` menu, or **Save These Hosts…** in Quick Connect, lists the hosts in `~/.ssh/config`, or in the file the `remote.ssh_config_path` setting names. Seyal follows `Include` lines (globs and relative paths resolve under `~/.ssh`), leaves out wildcard and negated `Host` patterns and says how many, and asks your own `ssh -G <alias>` for each host's settings. (**Not in release 2026.12.16**)
+**Save Hosts from SSH Config…** in the Connections view's `···` menu, or **Save These Hosts…** in Quick Connect, lists the hosts in `~/.ssh/config`, or in the file the `remote.ssh_config_path` setting names. Seyal follows `Include` lines (globs and relative paths resolve under `~/.ssh`), leaves out wildcard and negated `Host` patterns and says how many, and asks your own `ssh -G <alias>` for each host's settings, running any `Match exec` line. (**Not in release 2026.12.16**)
 
 | What a row shows | Meaning | Availability |
 |---|---|---|
@@ -339,13 +339,7 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so. (**Not in release 2026.12.16**)
 
-Open the **SSH Keys** page of the Connections view to see: (**Not in release 2026.12.16**)
-
-- each key pair in your key folder, by name;
-- whether the key has a passphrase and whether an agent holds it;
-- how many saved hosts would offer it.
-
-Reading all of this has a time limit. A key whose agents or hosts were not read in time, or a host whose settings cannot be read, shows **Not checked** or **Hosts not checked** instead of **Not loaded** or **Used by no host**.
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. (**Not in release 2026.12.16**)
 
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** installs a public key, as below. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 
@@ -368,7 +362,7 @@ Listing keys runs only programs on this computer, and nothing in the background.
 - `ssh-keygen -l` reads each `.pub` file.
 - `ssh-keygen -y` with an empty passphrase tells whether a private key has one. Seyal discards its output and never opens the private key file itself.
 - `ssh-add -l` asks your agent which keys it holds.
-- `ssh -G` prints what your SSH config gives each saved host, without connecting. Like any `ssh` run, it still runs a `Match exec` command in your config.
+- `ssh -G` prints what your SSH config gives each saved host, without connecting, though it runs a `Match exec` command. The window asks with `usage:false`, which skips this.
 
 The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 

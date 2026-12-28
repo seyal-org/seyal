@@ -544,9 +544,59 @@ impl App {
         } else {
             return false;
         }
+        self.keep_panel_selection_in_view();
         self.force_dirty = true;
         self.sync();
         true
+    }
+
+    /// After the wheel, the row Enter would act on in the panel with the keyboard is one that
+    /// shows.
+    fn keep_panel_selection_in_view(&mut self) {
+        let geometry = self.geometry();
+        let within = |at: usize, first: usize, shown: usize| {
+            at.clamp(first, first + shown.saturating_sub(1))
+        };
+        match (self.panels.focus, geometry.left_panel, geometry.right_panel) {
+            (Some(PanelFocus::Sidebar), Some(rect), _) => {
+                let shown = self.panels.sidebar_view(rect).visible;
+                let first = self.panels.sidebar_first;
+                self.panels.sidebar_sel = within(self.panels.sidebar_sel, first, shown);
+            }
+            (Some(PanelFocus::Right), _, Some(rect)) => {
+                let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+                match self.panels.mode {
+                    RightMode::Changes => {
+                        let lit =
+                            within(self.panels.selected, self.panels.first, layout.list_rows());
+                        if lit != self.panels.selected {
+                            (self.panels.selected, self.panels.diff_first) = (lit, 0);
+                        }
+                    }
+                    RightMode::Files => {
+                        let files = &mut self.panels.files;
+                        files.selected = within(files.selected, files.first, layout.list_rows());
+                    }
+                    RightMode::Activity => {
+                        let items = self.panels.act_items();
+                        let first = self.panels.act_first;
+                        let height = layout.list[3];
+                        let shows =
+                            |at: usize| act_keep_visible(&items, first, at, height) == first;
+                        let above = items.iter().take(first).filter_map(|item| match item {
+                            ActItem::Row(at) => Some(*at),
+                            _ => None,
+                        });
+                        let mut lit = self.panels.act_sel.max(above.max().map_or(0, |at| at + 1));
+                        while lit > 0 && !shows(lit) {
+                            lit -= 1;
+                        }
+                        self.panels.act_sel = lit;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     // ---------------------------------------------------------- keyboard
@@ -721,7 +771,7 @@ impl App {
                 }
             }
         }
-        if focus == PanelFocus::Sidebar
+        if (focus == PanelFocus::Sidebar || self.panels.focus == Some(PanelFocus::Sidebar))
             && let Some(rect) = self.geometry().left_panel
         {
             let visible = self.panels.sidebar_view(rect).visible;

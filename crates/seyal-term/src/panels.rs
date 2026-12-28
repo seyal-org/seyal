@@ -20,7 +20,7 @@ mod navigator;
 mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
-    ACT_ROW, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
+    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
     right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]

@@ -7,12 +7,13 @@ use serde_json::{Value, json};
 
 use super::*;
 
-/// The keys are read only when something is to show them: reading them runs `ssh -G` (and so
-/// the config's `Match exec` lines), `ssh-keygen` and `ssh-add`.
+/// The keys are read only when something is to show them: reading them runs `ssh-keygen` and
+/// `ssh-add`. `usage: false` leaves out which hosts use each, which would run `ssh -G` (and so
+/// the config's `Match exec` lines).
 pub(in crate::app::cx) fn need_keys(app: &mut App) {
     if app.cx.view.data.keys.is_none() && !app.cx.view.awaiting_keys {
         app.cx.view.awaiting_keys = true;
-        launch(app, "sshkey.list", json!({}));
+        launch(app, "sshkey.list", json!({"usage": false}));
     }
 }
 

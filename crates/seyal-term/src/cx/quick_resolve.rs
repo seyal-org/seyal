@@ -4,6 +4,7 @@
 
 use super::super::super::hosts::{self, Host};
 use super::{Address, ConfigHost, Data, KubeRecent, Only, Read, Target, Typed, config_address};
+use crate::app::cx::scopes::is_command_line;
 
 /// What Return does.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,7 +100,8 @@ enum Rank {
     Case,
 }
 
-/// `[user@]host[:port]` as a text gives it; more than one colon is an IPv6 address.
+/// `[user@]host[:port]` as a text gives it; more than one colon is an IPv6 address, which
+/// takes a port only inside brackets.
 struct Parts<'a> {
     user: Option<&'a str>,
     host: &'a str,
@@ -111,12 +113,20 @@ fn parts(text: &str) -> Parts<'_> {
         Some((user, rest)) => (Some(user), rest),
         None => (None, text),
     };
-    let (host, port) = match rest.split_once(':') {
-        Some((host, port)) if !port.contains(':') => match port.parse() {
-            Ok(port) => (host, Some(port)),
-            Err(_) => (rest, None),
+    let bracketed = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+    let (host, port) = match bracketed {
+        Some((host, "")) => (host, None),
+        Some((host, after)) => match after.strip_prefix(':').map(str::parse) {
+            Some(Ok(port)) => (host, Some(port)),
+            _ => (rest, None),
         },
-        _ => (rest, None),
+        None => match rest.split_once(':') {
+            Some((host, port)) if !port.contains(':') => match port.parse() {
+                Ok(port) => (host, Some(port)),
+                Err(_) => (rest, None),
+            },
+            _ => (rest, None),
+        },
     };
     Parts { user, host, port }
 }
@@ -137,6 +147,26 @@ fn address_rank(want: &Parts, host: &str, user: Option<&str>, port: u16) -> Opti
             Rank::Case
         }
     })
+}
+
+/// A text with a user or a port is an address: it says which machine, and no nickname, alias or
+/// context of the same spelling says otherwise.
+fn names_machine(query: &str, want: &Parts) -> bool {
+    (want.user.is_some() || want.port.is_some()) && !query.contains(char::is_whitespace)
+}
+
+/// Whether a route is that machine: the host, the user where one is typed, and the port, which
+/// is 22 when none is typed.
+fn goes_there(want: &Parts, host: &str, user: Option<&str>, port: u16) -> bool {
+    port == want.port.unwrap_or(22) && address_rank(want, host, user, port).is_some()
+}
+
+/// Whether `text` may stand for the saved `host` by its name alone.
+pub(in crate::app) fn nickname_stands_for(text: &str, host: &Host) -> bool {
+    let want = parts(text);
+    let port = host.port.unwrap_or(22);
+    !names_machine(text, &want)
+        || !host.readdressed && goes_there(&want, &host.host, host.user.as_deref(), port)
 }
 
 /// Whether the text names one machine in full, rather than being some letters of a name.
@@ -177,7 +207,7 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
         _ => None,
     };
     // Core says which text is a command; until it has, the first word does. It runs as written.
-    if address.map_or_else(|| query.starts_with("ssh "), |a| a.command) {
+    if address.map_or_else(|| is_command_line(query), |a| a.command) {
         return Decision::AsTyped(None);
     }
     let plain = address.filter(|a| a.plain);
@@ -335,17 +365,29 @@ fn candidates<'a>(
         };
         (!hosts::another_user(query, user)).then_some(rank)
     };
+    let address = names_machine(query, want);
     let mut found = Vec::new();
     for h in held.hosts {
+        let port = h.port.unwrap_or(22);
+        let user = h.user.as_deref();
+        // For an address, a label counts only where the host goes there, and Core's reading
+        // only where its address or alias is the one typed.
+        let called = !address || !h.readdressed && goes_there(want, &h.host, user, port);
+        let there = !address
+            || [Some(h.host.as_str()), h.alias()]
+                .into_iter()
+                .flatten()
+                .any(|at| address_rank(want, at, user, port).is_some());
         let read_as = core
-            .filter(|(id, _)| *id == h.id && want.user.is_none_or(|u| h.user.as_deref() == Some(u)))
+            .filter(|(id, _)| there && *id == h.id)
+            .filter(|_| want.user.is_none_or(|u| user == Some(u)))
             .map(|(_, exact)| match exact {
                 true => Rank::Core,
                 false if want.host.contains(['.', ':']) => Rank::Dns,
                 false => Rank::Case,
             });
         let own = [
-            named(&h.label, h.user.as_deref()).filter(|_| !h.renamed),
+            named(&h.label, user).filter(|_| !h.renamed && called),
             address_rank(want, &h.host, h.user.as_deref(), h.port.unwrap_or(22))
                 .filter(|_| !h.readdressed),
         ]
@@ -410,7 +452,8 @@ fn candidates<'a>(
             });
         }
     }
-    for k in held.kube {
+    // A context goes to no host.
+    for k in held.kube.iter().filter(|_| !address) {
         if let Some(rank) = named(&k.context, None) {
             found.push(Candidate {
                 rank,
@@ -431,15 +474,10 @@ fn candidates<'a>(
         if !held.picks_config || !c.new && !held.hosts.is_empty() {
             continue;
         }
-        let at = parts(config_address(c));
-        let rank = [
-            named(&c.alias, at.user),
-            address_rank(want, at.host, at.user, at.port.unwrap_or(22))
-                .filter(|_| query.contains(['@', ':'])),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        // By its name alone: what the file shows for it decides nothing, and a text with a
+        // user or a port is an address, which `ssh` reads with the file itself.
+        let user = parts(config_address(c)).user;
+        let rank = named(&c.alias, user).filter(|_| !address);
         if let Some(rank) = rank {
             found.push(Candidate {
                 rank,

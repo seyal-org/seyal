@@ -700,7 +700,7 @@ impl App {
                 Some(file) => self.copy_public_key(file),
                 None => {
                     self.cx.recovery.picking = Some((pane.to_owned(), button));
-                    self.hook_launch("sshkey.list", json!({}));
+                    self.hook_launch("sshkey.list", json!({"usage": false}));
                 }
             },
             Act::Test => {

@@ -561,6 +561,38 @@ pub(super) fn scroll(app: &mut App, by: isize) {
     app.cx.view.first = kit::wheel_window(app.cx.view.first, heights.len(), capacity, by);
 }
 
+/// The wheel over the list: what Return acts on stays among the rows that show. While the panel
+/// has the keyboard the list scrolls alone, and Tab back to it brings the selection into sight.
+pub(super) fn wheel(app: &mut App, by: isize) {
+    scroll(app, by);
+    if app.cx.view.focus == super::Column::Panel {
+        return;
+    }
+    let layout = layout(app, &super::frame(app));
+    let Some(lit) = cursor_in(app, &layout.lines) else {
+        return;
+    };
+    let mut near: Vec<(usize, UiRect, Cursor)> = layout
+        .placed
+        .iter()
+        .filter_map(|&(i, rect)| Some((i, rect, cursor_of(&layout.lines[i])?)))
+        .collect();
+    if near.iter().any(|(.., c)| *c == lit) {
+        return;
+    }
+    let at = layout
+        .lines
+        .iter()
+        .position(|line| cursor_of(line).as_ref() == Some(&lit))
+        .unwrap_or(0);
+    let pointer = app.logical_pointer();
+    near.sort_by_key(|&(i, rect, _)| (!super::contains(rect, pointer), i.abs_diff(at)));
+    if let Some((.., cursor)) = near.into_iter().next() {
+        app.cx.view.cursor = Some(cursor);
+        app.cx.view.held = None;
+    }
+}
+
 /// The buttons of a typed row that is selected, right to left.
 fn typed_buttons([x, y, w, h]: UiRect) -> [UiRect; 2] {
     let width = |label| kit::button_width(label, None, true);

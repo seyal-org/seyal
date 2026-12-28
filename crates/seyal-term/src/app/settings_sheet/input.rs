@@ -254,8 +254,35 @@ impl App {
             sheet.hover = None;
             sheet.note_anim("scroll", "thumb", 0.0);
         }
+        self.settings_keep_focus_in_view(if dy > 0.0 { 1 } else { -1 });
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// The wheel table's Settings row: a control has the keyboard, the sheet is scrolled to
+    /// the end, and whether the control Return presses is still on screen.
+    #[cfg(test)]
+    pub(in crate::app) fn wheel_probe(&mut self) -> (String, bool) {
+        for _ in 0..60 {
+            if self
+                .settings_sheet
+                .as_ref()
+                .is_some_and(|s| s.focus.in_rows())
+            {
+                break;
+            }
+            self.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+        }
+        assert!(
+            self.settings_sheet
+                .as_ref()
+                .is_some_and(|s| s.focus.in_rows())
+        );
+        self.settings_wheel(1e6);
+        let built = self.settings_built().expect("open");
+        let focus = self.settings_sheet.as_ref().expect("open").focus.clone();
+        let shows = built.hits.iter().any(|h| h.target == focus) || !focus.in_rows();
+        (format!("{focus:?}"), shows)
     }
 
     /// Asks for a frame only when the hovered control changed.

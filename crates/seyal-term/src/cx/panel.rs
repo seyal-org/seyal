@@ -61,6 +61,8 @@ pub(super) enum Stop {
     Content,
     CardOpen,
     CardEdit,
+    /// `Read Settings`, for a host of the SSH config whose settings `ssh` was not asked for.
+    CardRead,
     Field(Field),
     MoreOptions,
     Test,
@@ -87,7 +89,7 @@ pub(in crate::app) struct State {
     /// `None` for a host whose settings could not be read.
     effective: HashMap<String, Option<Effective>>,
     /// The host, alias and request number of the dry run the panel waits for.
-    awaiting: Option<(String, String, u64)>,
+    awaiting: Option<(String, String, u64, bool)>,
     keys: Vec<KeyRow>,
     /// Keys `sshkey.list` found and the pickers do not offer.
     keys_left: usize,
@@ -132,6 +134,9 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
             out.push(Stop::CardOpen);
             if locked {
                 out.push(Stop::CardEdit);
+            }
+            if unasked(app, &record) {
+                out.push(Stop::CardRead);
             }
         }
         if !locked {
@@ -240,14 +245,34 @@ pub(super) fn sync(app: &mut App) {
     }
 }
 
-/// Asks what `ssh` makes of an imported host's alias, unless that is known or a read is out.
+/// Reads what an imported host's own block says, unless that is known or a read is out. `ssh`
+/// is not run for it.
 fn ask_settings(app: &mut App, record: &Record) {
     if let (Some(alias), Some(source)) = (&record.ssh_alias, &record.source)
         && !app.cx.panel.effective.contains_key(&record.id)
         && app.cx.panel.awaiting.is_none()
     {
         let n = super::requests::next();
-        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone(), n));
+        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone(), n, false));
+        super::config_pages::start(app, "panel", n, Some(source), Some(alias), true);
+    }
+}
+
+/// Whether `ssh` has not been asked what it makes of an imported host's alias.
+pub(super) fn unasked(app: &App, record: &Record) -> bool {
+    let known = app.cx.panel.effective.get(&record.id);
+    record.ssh_alias.is_some() && !known.is_some_and(|r| r.as_ref().is_some_and(|e| e.read))
+}
+
+/// What `ssh` makes of the alias, asked because the person pressed for it: it runs `ssh -G`,
+/// and with it any `Match exec` line of the file.
+fn read_settings(app: &mut App, record: &Record) {
+    if !unasked(app, record) {
+        return;
+    }
+    if let (Some(alias), Some(source)) = (&record.ssh_alias, &record.source) {
+        let n = super::requests::next();
+        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone(), n, true));
         // The one alias, which Core answers whole, its key files included.
         let params = json!({"path": source, "select": [alias]});
         let asked = super::requests::tag("panel", n);
@@ -597,19 +622,20 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
         IMPORT_DRY_RUN => {
             // The view's own dry run (its menu) asks for no path.
-            let Some((host, alias, n)) = app.cx.panel.awaiting.clone() else {
+            let Some((host, alias, n, full)) = app.cx.panel.awaiting.clone() else {
                 return false;
             };
             if !super::requests::answers(value, "panel", n) {
                 return false;
             }
             // A service that answers the whole file for it, too large to send, is read in pages.
-            if value["error"]["code"] == "too_large"
+            if full
+                && value["error"]["code"] == "too_large"
                 && !super::config_pages::reading(app, "panel", n)
                 && let Some(record) = view::record(app, &host)
                 && let Some(source) = record.source.clone()
             {
-                super::config_pages::start(app, "panel", n, Some(&source), Some(&alias));
+                super::config_pages::start(app, "panel", n, Some(&source), Some(&alias), false);
                 return true;
             }
             // The next page, when the alias is not on this one.
@@ -617,8 +643,10 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 return true;
             };
             app.cx.panel.awaiting = None;
-            // `None`: the settings could not be read, and the panel says so.
-            let found = fields::effective(&value, &alias);
+            // `None`: the settings could not be read, and the panel says so. Names that could
+            // not be read say nothing: the file is still what decides.
+            let found =
+                fields::effective(&value, &alias).or_else(|| (!full).then(Default::default));
             app.cx.panel.effective.insert(host, found);
             // Another host chosen meanwhile is asked for now.
             if let Some((_, record)) = shown(app) {
@@ -638,7 +666,10 @@ fn activate(app: &mut App, stop: Stop) {
     };
     match stop {
         Stop::Star => view::toggle_favorite(app, &host.id),
-        Stop::Primary => connect(app, &host.id, How::Return),
+        Stop::Primary => {
+            read_settings(app, &record);
+            connect(app, &host.id, How::Return);
+        }
         Stop::Chevron => menu::open_split(app, &host),
         Stop::Upload => upload(app, &host),
         Stop::Download => download(app, &host),
@@ -649,12 +680,17 @@ fn activate(app: &mut App, stop: Stop) {
                 open_file(app, source);
             }
         }
+        Stop::CardRead => read_settings(app, &record),
         Stop::CardEdit => {
+            read_settings(app, &record);
             app.cx.panel.unlocked.insert(record.id);
             app.cx.panel.stop = Stop::Field(Field::User);
         }
         Stop::MoreOptions => app.cx.panel.more = !app.cx.panel.more,
-        Stop::Test => test(app, &host.id),
+        Stop::Test => {
+            read_settings(app, &record);
+            test(app, &host.id);
+        }
         Stop::Remove => remove(app, &host),
         Stop::Field(field) => match field {
             Field::ForwardAgent => forward_agent(app, &host, &record),
@@ -1032,6 +1068,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
     };
     if tab_of(app) == 0 {
         draw::scroll_by(app, by);
+        draw::keep_stop_in_view(app);
     } else {
         pages::host_tab_wheel(app, delta);
     }

@@ -30,7 +30,8 @@ mod paint;
 mod rows;
 pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
 pub(super) use rows::{
-    Decision, Held, Route, Typed, Unread, address_from, decide, left_out, typed_from,
+    Decision, Held, Route, Typed, Unread, address_from, decide, left_out, nickname_stands_for,
+    typed_from,
 };
 
 pub(super) const OTHER_OPTIONS_LOST: &str =
@@ -170,8 +171,6 @@ pub(in crate::app) struct State {
     config_at: Option<Instant>,
     /// The pages of the config read so far, while more are to come.
     config_pages: Option<pages::Pages>,
-    /// This service refused the compact read: the config is asked whole.
-    config_whole: bool,
     /// The card is being set up: what is in the field was not typed here.
     opening: bool,
     /// The row the person chose; the first one when they have not.
@@ -378,7 +377,6 @@ pub(super) fn config_moved(app: &mut App) {
     state.config_asked = None;
     state.config_at = None;
     state.config_pages = None;
-    state.config_whole = false;
     state.data.reading_config = false;
     state.data.config_read = false;
     state.data.config.clear();
@@ -415,15 +413,11 @@ fn read_config(app: &mut App) {
 fn ask_config(app: &mut App, after: Option<u64>) {
     let n = super::requests::next();
     app.cx.quick.config_asked = Some(n);
-    let params = if app.cx.quick.config_whole {
-        json!({})
-    } else {
-        let mut params = json!({"compact": true, "limit": CONFIG_PAGE});
-        if let Some(after) = after {
-            params["after"] = json!(after);
-        }
-        params
-    };
+    // Names only: Core starts no process for them, so no `Match exec` line of the file runs.
+    let mut params = json!({"names_only": true, "limit": CONFIG_PAGE});
+    if let Some(after) = after {
+        params["after"] = json!(after);
+    }
     let asked = super::requests::tag("quick", n);
     launch_asked(app, IMPORT_DRY_RUN, params, asked);
 }
@@ -438,7 +432,6 @@ pub(super) fn opened(app: &mut App) {
         config_asked: before.config_asked,
         config_at: before.config_at,
         config_pages: before.config_pages,
-        config_whole: before.config_whole,
         opening: true,
         #[cfg(test)]
         stub: before.stub,
@@ -482,7 +475,6 @@ pub(super) fn opened(app: &mut App) {
         read_config(app);
     }
     check_connected(app);
-    flow::typed(app);
     app.cx.quick.opening = false;
     if !app.scopes.pilled() && !app.cx.quick.field.is_empty() {
         read_address(app);
@@ -643,12 +635,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 .is_some_and(|n| super::requests::answers(value, "quick", n)) =>
         {
             state.config_asked = None;
-            let read = match pages::took(&mut state.config_pages, value, !state.config_whole) {
-                pages::Step::Whole => {
-                    state.config_whole = true;
-                    ask_config(app, None);
-                    return true;
-                }
+            let read = match pages::took(&mut state.config_pages, value) {
                 pages::Step::More(after) => {
                     ask_config(app, Some(after));
                     return true;
@@ -1091,7 +1078,6 @@ pub(super) fn text(app: &mut App, line: &str) {
     }
     app.cx.quick.field.push_str(line);
     changed(app);
-    flow::typed(app);
 }
 
 pub(super) fn click(app: &mut App) {
@@ -1137,4 +1123,38 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     app.cx.quick.wheel = travel - whole;
     let items = items(app);
     draw::scroll(app, &items, whole as isize);
+    keep_lit_in_view(app, &items);
+}
+
+/// Return never acts on a row the wheel has taken out of sight: the row under the pointer, else
+/// the nearest one that shows, is selected instead.
+fn keep_lit_in_view(app: &mut App, list: &[Item]) {
+    let Some((lit, _)) = selected(app, list) else {
+        return;
+    };
+    let layout = draw::layout(app, list);
+    let shows = |i: usize| layout.lines.iter().any(|(at, _)| *at == i);
+    if shows(lit) {
+        return;
+    }
+    app.cx.quick.return_for = None;
+    app.cx.quick.focus = None;
+    app.cx.quick.held = None;
+    let under = layout.hit(app.logical_pointer()).and_then(|at| match at {
+        Hit::Row(target) | Hit::Button(target, _) => Some(target),
+        _ => None,
+    });
+    let mut near: Vec<(usize, Target)> = rows::rows(list)
+        .filter(|(i, _)| shows(*i))
+        .map(|(i, row)| (i, row.target.clone()))
+        .collect();
+    near.sort_by_key(|(i, target)| (under.as_ref() != Some(target), i.abs_diff(lit)));
+    for (_, target) in near {
+        app.cx.quick.picked = Some(target.clone());
+        // Selecting a row can make it taller: it must still show.
+        let layout = draw::layout(app, list);
+        if layout.hit_rows().any(|row| *row == target) {
+            return;
+        }
+    }
 }

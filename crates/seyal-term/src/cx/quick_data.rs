@@ -352,6 +352,14 @@ pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
 /// The most config hosts listed: as many aliases as Core lists of one file.
 pub(in crate::app) const CONFIG_MOST: usize = 1024;
 
+/// What to show of a candidate: what its own `Host` block says, which decides nothing.
+fn shown(candidate: &Value) -> &Value {
+    match candidate.get("written") {
+        Some(written) => written,
+        None => &candidate["effective"],
+    }
+}
+
 /// The hosts a dry run of `host.import_ssh_config` lists; entries ssh could not read are not.
 pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
     // As Core does for a saved host: the default file needs no `-F`, which would also skip the
@@ -369,11 +377,11 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
         .filter(|c| c["status"] != "skipped")
         .filter(|c| {
             crate::app::panels::intact(c, &["alias"])
-                && crate::app::panels::intact(&c["effective"], &["hostname", "user", "proxy_jump"])
+                && crate::app::panels::intact(shown(c), &["hostname", "user", "proxy_jump"])
         })
         .filter_map(|c| {
             let alias = text(&c["alias"])?;
-            let e = &c["effective"];
+            let e = shown(c);
             let mut address = text(&e["hostname"]).unwrap_or_else(|| alias.clone());
             if let Some(user) = text(&e["user"]) {
                 address = format!("{user}@{address}");

@@ -28,7 +28,7 @@ fn on(surface: &str, stub: Stub, text: &str, reply: Value) -> App {
         }
         "pill" => {
             let mut app = opened_with(ssh_pill(stub));
-            type_in(&mut app, "ssh ");
+            pill_in(&mut app, "ssh");
             type_in(&mut app, text);
             app
         }
@@ -285,7 +285,7 @@ fn the_forward_pill_knows_the_aliases_and_lists_what_it_picks() {
         let mut stub = forward(hosts(fleet));
         stub.replies.insert("host.read_address".into(), Ok(reply));
         let mut app = opened_with(stub);
-        type_in(&mut app, "forward ");
+        pill_in(&mut app, "forward");
         assert!(app.scopes.pilled());
         type_in(&mut app, text);
         app

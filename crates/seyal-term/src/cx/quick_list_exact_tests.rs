@@ -29,7 +29,15 @@ fn palette_on(app: &mut App, text: &str) {
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
     app.settle_palette();
-    app.push_palette_query(text);
+    // A scope word with a space after it was typed: the Space makes the pill.
+    match text.strip_suffix(' ') {
+        Some(word) => {
+            app.push_palette_query(word);
+            let space = winit::keyboard::Key::Named(NamedKey::Space);
+            assert!(app.scopes_palette_key(&space, false), "{word}");
+        }
+        None => app.push_palette_query(text),
+    }
     app.refilter();
     app.settle_palette();
 }
@@ -64,7 +72,7 @@ fn every_surface_waits_for_a_config_that_was_never_read() {
     let read_asked = |app: &App| {
         launched(app)
             .iter()
-            .any(|(n, p)| n == IMPORT_DRY_RUN && *p == json!({"compact": true, "limit": 256}))
+            .any(|(n, p)| n == IMPORT_DRY_RUN && *p == json!({"names_only": true, "limit": 256}))
     };
     // Opened with the text already in it.
     let mut app = opened_with(hosts(&web()));
