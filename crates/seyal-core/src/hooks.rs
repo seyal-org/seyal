@@ -278,8 +278,8 @@ fn command(agent: &str, event: &str, what: &str) -> String {
 
 mod commit_settings;
 pub(crate) use commit_settings::{
-    SettingsIdentity, SettingsPrior, commit_locked_settings, commit_locked_settings_with,
-    verify_settings,
+    SettingsIdentity, SettingsPrior, SettingsSnapshot, commit_locked_settings,
+    commit_locked_settings_with, verify_settings,
 };
 
 /// Open without following a final symlink or blocking on a special file. Bound the read
@@ -289,14 +289,15 @@ pub(crate) fn read_settings_at(
     path: &Path,
     limit: u64,
 ) -> Result<Option<(String, u32)>, ErrorBody> {
-    Ok(read_settings_with_identity_at(dir, path, limit)?.map(|(snapshot, _)| snapshot))
+    Ok(read_settings_with_identity_at(dir, path, limit)?
+        .map(|snapshot| (snapshot.text, snapshot.mode)))
 }
 
 pub(crate) fn read_settings_with_identity_at(
     dir: impl std::os::fd::AsFd,
     path: &Path,
     limit: u64,
-) -> Result<Option<((String, u32), SettingsIdentity)>, ErrorBody> {
+) -> Result<Option<SettingsSnapshot>, ErrorBody> {
     use rustix::fs::{Mode, OFlags, openat};
     use rustix::io::Errno;
     use std::{io::Read, os::unix::fs::PermissionsExt};
@@ -333,10 +334,11 @@ pub(crate) fn read_settings_with_identity_at(
     }
     String::from_utf8(bytes)
         .map(|text| {
-            Some((
-                (text, metadata.permissions().mode() & 0o777),
-                SettingsIdentity::from_metadata(&metadata),
-            ))
+            Some(SettingsSnapshot {
+                text,
+                mode: metadata.permissions().mode() & 0o777,
+                identity: SettingsIdentity::from_metadata(&metadata),
+            })
         })
         .map_err(|_| err("refused", "the settings file is not UTF-8"))
 }
@@ -1362,16 +1364,15 @@ mod settings_transaction_tests {
         std::fs::write(&target, original).unwrap();
         let dir = open_settings_parent(&target, false).unwrap().unwrap();
         let _lock = lock_settings(&dir).unwrap();
-        let (snapshot, identity) =
-            read_settings_with_identity_at(&dir, Path::new("settings.toml"), MAX_FILE)
-                .unwrap()
-                .unwrap();
+        let snapshot = read_settings_with_identity_at(&dir, Path::new("settings.toml"), MAX_FILE)
+            .unwrap()
+            .unwrap();
         let error = commit_locked_settings_with(
             &dir,
             &target,
             SettingsPrior {
-                snapshot: Some(&snapshot),
-                identity: Some(identity),
+                snapshot: Some((snapshot.text.as_str(), snapshot.mode)),
+                identity: Some(snapshot.identity),
             },
             "value = 2",
             MAX_FILE,

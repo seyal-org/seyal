@@ -395,8 +395,10 @@ fn toml_install_with(
         )?,
         None => None,
     };
-    let text = snapshot.as_ref().map_or("", |((text, _), _)| text.as_str());
-    let prior_file = snapshot.as_ref().map(|(_, file)| *file);
+    let text = snapshot
+        .as_ref()
+        .map_or("", |snapshot| snapshot.text.as_str());
+    let prior_file = snapshot.as_ref().map(|snapshot| snapshot.identity);
     let parsed = toml_edit::Document::parse(text).map_err(|e| {
         err(
             "refused",
@@ -502,7 +504,9 @@ fn toml_install_with(
             &parent,
             pp,
             SettingsPrior {
-                snapshot: snapshot.as_ref().map(|(settings, _)| settings),
+                snapshot: snapshot
+                    .as_ref()
+                    .map(|snapshot| (snapshot.text.as_str(), snapshot.mode)),
                 identity: prior_file,
             },
             &new,

@@ -34,8 +34,14 @@ impl SettingsIdentity {
     }
 }
 
+pub(crate) struct SettingsSnapshot {
+    pub text: String,
+    pub mode: u32,
+    pub identity: SettingsIdentity,
+}
+
 pub(crate) struct SettingsPrior<'a> {
-    pub snapshot: Option<&'a (String, u32)>,
+    pub snapshot: Option<(&'a str, u32)>,
     pub identity: Option<SettingsIdentity>,
 }
 
@@ -58,8 +64,9 @@ pub(crate) fn verify_settings(
     }
     let current =
         read_settings_with_identity_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
-    if current.as_ref().map(|((text, _), _)| text.as_str()) != expected
-        || identity.is_some_and(|expected| current.is_none_or(|(_, actual)| actual != expected))
+    if current.as_ref().map(|snapshot| snapshot.text.as_str()) != expected
+        || identity
+            .is_some_and(|expected| current.is_none_or(|snapshot| snapshot.identity != expected))
     {
         return Err(conflict());
     }
@@ -76,7 +83,7 @@ pub(crate) fn commit_locked_settings(
     ownership: Option<(PathBuf, Vec<u8>)>,
 ) -> Result<bool, ErrorBody> {
     let prior = SettingsPrior {
-        snapshot,
+        snapshot: snapshot.map(|(text, mode)| (text.as_str(), *mode)),
         identity: None,
     };
     commit_locked_settings_with(dir, path, prior, proposed, limit, suffix, |_| Ok(ownership))
@@ -105,14 +112,8 @@ pub(crate) fn commit_locked_settings_with(
         )
     };
     let check = || {
-        verify_settings(
-            dir,
-            path,
-            snapshot.map(|(text, _)| text.as_str()),
-            identity,
-            limit,
-        )
-        .map_err(|e| if e.code == "conflict" { conflict() } else { e })
+        verify_settings(dir, path, snapshot.map(|(text, _)| text), identity, limit)
+            .map_err(|e| if e.code == "conflict" { conflict() } else { e })
     };
     check()?;
     let mut backup = name.to_owned();
@@ -138,7 +139,7 @@ pub(crate) fn commit_locked_settings_with(
             dir,
             name,
             proposed.as_bytes(),
-            snapshot.map_or(0o600, |(_, mode)| *mode),
+            snapshot.map_or(0o600, |(_, mode)| mode),
             snapshot.is_some(),
             |file| {
                 check()?;
