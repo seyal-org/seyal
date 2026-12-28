@@ -543,6 +543,9 @@ impl Runtime {
         if let Some(n) = name {
             let _ = self.finish_agent_inner(&n, session, "session_ended", false);
         }
+        // Pane-spawn ancestry also tracks headless ACP sessions, whose adapter process does not
+        // have a PTY/session close path to retire this record.
+        self.pane_tree.locked().end(session);
     }
 
     /// Panes that closing `pane`, `tab` or `workspace` would take along, and the agents on them.

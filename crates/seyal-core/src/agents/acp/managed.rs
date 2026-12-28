@@ -11,10 +11,12 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::takeover_support::{safe_provider_session, takeover_receipt, validate_resolved_argv};
+use super::takeover_support::{safe_provider_session, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
 #[path = "managed_reply.rs"]
 mod managed_reply;
+#[path = "managed_takeover.rs"]
+mod managed_takeover;
 use crate::{
     agent::{Agent, Lifetime, State, TurnRecord, next_submission_generation},
     agents::runs::Identity,
@@ -213,6 +215,9 @@ impl Runtime {
             Driver::spawn(&profile, &cwd.to_string_lossy(), &env, &self.redactions())
                 .map_err(driver_error)?,
         );
+        // A pane-spawn approval is spent once the adapter process exists, even if later
+        // initialization or publication fails and we must stop it.
+        self.mark_spawn_effect_started();
         let caps = match driver.initialize() {
             Ok(c) => c,
             Err(e) => {
@@ -311,6 +316,9 @@ impl Runtime {
         registry.by_run.insert(run.id.clone(), managed);
         drop(registry);
         drop(agents);
+        // ACP has no PTY, but its opaque Core session still counts as a child of the exact
+        // pane-spawn origin that authorized this call. This consumes that origin reservation.
+        self.record_headless_child(&session);
         self.x_per(&a.name, &session, |per| per.token = token);
         self.emit("agent.started",json!({"agent":a.name,"session":session,"run_id":run.id,"driver":"acp","pane":null,"protocol_version":1,"capabilities":{"resume":caps.resume,"load":caps.load_session,"close":caps.close}}));
         self.note_owned("agent", &a.name, Some(session.clone()));
@@ -1012,7 +1020,9 @@ impl Runtime {
         }
         if live_driver.is_none() {
             self.claim_takeover(run_id, &provider_session)?;
-            return self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity);
+            return managed_takeover::start_takeover_pty(
+                self, &name, &session, &kind, &cwd, argv, &identity,
+            );
         }
         let (driver, provider) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
@@ -1034,77 +1044,7 @@ impl Runtime {
         self.agents.locked().remove(&name);
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
-        self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity)
-    }
-
-    fn start_takeover_pty(
-        self: &Arc<Self>,
-        name: &str,
-        previous_session: &str,
-        kind: &str,
-        cwd: &str,
-        argv: Vec<String>,
-        identity: &Identity,
-    ) -> CallResult {
-        let run_id = identity.id.as_str();
-        let started = self.ext_start_made_with_run(
-            json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv,"placement":"tab"}),
-            Some(identity),
-        );
-        let started = match started {
-            Ok(started) => started,
-            Err(error) => {
-                return self.takeover_start_failed(name, run_id, previous_session, error);
-            }
-        };
-        let Some(session) = started["session"].as_str() else {
-            return self.takeover_start_failed(
-                name,
-                run_id,
-                previous_session,
-                err(
-                    "invalid_state",
-                    "PTY continuation returned no session identity",
-                ),
-            );
-        };
-        let Some(pane) = started["pane"].as_str() else {
-            return self.takeover_start_failed(
-                name,
-                run_id,
-                previous_session,
-                err(
-                    "invalid_state",
-                    "visible PTY continuation returned no pane identity",
-                ),
-            );
-        };
-        Ok(takeover_receipt(name, run_id, session, Some(pane), true))
-    }
-
-    fn takeover_start_failed(
-        &self,
-        name: &str,
-        run_id: &str,
-        previous_session: &str,
-        error: crate::proto::ErrorBody,
-    ) -> CallResult {
-        let attached = self.agents.locked().get(name).and_then(|agent| {
-            (agent.run.id == run_id && agent.session != previous_session)
-                .then(|| (agent.session.clone(), agent.pane.clone()))
-        });
-        if let Some((session, pane)) = attached {
-            let durable = self.acp_takeover_receipt_persisted(run_id, &session);
-            return Ok(takeover_receipt(
-                name,
-                run_id,
-                &session,
-                pane.as_deref(),
-                durable,
-            ));
-        }
-        self.finish_failed_acp_takeover(run_id)?;
-        Err(error)
+        managed_takeover::start_takeover_pty(self, &name, &session, &kind, &cwd, argv, &identity)
     }
 
     /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
