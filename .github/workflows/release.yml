@@ -126,6 +126,18 @@ jobs:
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
           python3 -I scripts/release-evidence.py build dist
 
+      - name: Generate desktop dependency inventory
+        if: steps.unsigned.outputs.reuse == 'false' && inputs.channel != 'alpha'
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          CARGO_BUILD_TARGET: aarch64-apple-darwin
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          inventory=$(mktemp -d)
+          trap 'rm -rf "$inventory"' EXIT
+          python3 -I crates/seyal-core/scripts/supply-chain.py --desktop --release-version "$RELEASE_VERSION" --out "$inventory"
+          cp "$inventory/SBOM.cdx.json" "$inventory/THIRD_PARTY_NOTICES.txt" dist/
+
       - name: Package and verify the app
         if: steps.unsigned.outputs.reuse == 'false'
         env:
@@ -173,6 +185,7 @@ jobs:
           archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
           (cd dist && shasum -a 256 "$archive" | cmp - SHA256SUMS)
           if [ "$RELEASE_CHANNEL" != alpha ]; then
+            python3 -I scripts/release-evidence.py inventory dist
             python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
           fi
           # Keep provenance in the unsigned artifact only, not in public release assets.
@@ -210,14 +223,70 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  # The attestation identity is isolated from Apple secrets and the release write token.
+  # A failed attestation is retryable using the same verified signed artifact.
+  attest:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.channel != 'alpha'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{inputs.tag}}
+      RELEASE_CHANNEL: ${{inputs.channel}}
+      RELEASE_VERSION: ${{needs.build.outputs.version}}
+      GH_TOKEN: ${{github.token}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-release
+          path: dist
+      - name: Check signed artifact and inventory
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          python3 -I scripts/release-evidence.py verify dist
+      - name: Attest exact release files
+        id: provenance
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: |
+            dist/Seyal-${{needs.build.outputs.version}}-darwin-arm64.app.zip
+            dist/SBOM.cdx.json
+            dist/THIRD_PARTY_NOTICES.txt
+            dist/RELEASE-VERIFICATION.json
+      - name: Verify and retain provenance
+        env:
+          BUNDLE_PATH: ${{steps.provenance.outputs.bundle-path}}
+        run: |
+          cp "$BUNDLE_PATH" dist/PROVENANCE.sigstore.json
+          bash scripts/verify-release-attestation.sh dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-attested-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   # Holds the write token and the tap token. The `release` environment is where an owner adds required approval.
   publish:
-    needs: build
+    needs: [build, attest]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((inputs.channel == 'alpha' && needs.attest.result == 'skipped') ||
+      (inputs.channel != 'alpha' && needs.attest.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
     permissions:
       contents: write
+      attestations: read
     env:
       RELEASE_TAG: ${{inputs.tag}}
       RELEASE_CHANNEL: ${{inputs.channel}}
@@ -230,12 +299,18 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: seyal-release
+          name: ${{inputs.channel == 'alpha' && 'seyal-release' || 'seyal-attested-release'}}
           path: dist
       - name: Check the files arrived intact
+        env:
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
+          GH_TOKEN: ${{github.token}}
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS)
           python3 -I scripts/release-evidence.py verify dist
+          if [ "$RELEASE_CHANNEL" != alpha ]; then
+            bash scripts/verify-release-attestation.sh dist
+          fi
 
       # The cask goes to the tap with its write token, so render it here instead of trusting the build job's copy.
       - name: Check the cask matches the archive
@@ -341,12 +416,13 @@ jobs:
             trap 'rm -rf "$release_dir"' EXIT
             patterns=(--pattern "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" --pattern SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
-              patterns+=(--pattern seyal.rb --pattern RELEASE-VERIFICATION.json)
+              patterns+=(--pattern seyal.rb --pattern RELEASE-VERIFICATION.json --pattern SBOM.cdx.json --pattern THIRD_PARTY_NOTICES.txt --pattern PROVENANCE.sigstore.json)
             fi
             gh release download "$RELEASE_TAG" --dir "$release_dir" "${patterns[@]}"
             (cd "$release_dir" && shasum -a 256 -c SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
               python3 -I scripts/release-evidence.py verify "$release_dir" --existing
+              bash scripts/verify-release-attestation.sh "$release_dir"
               python3 -I scripts/homebrew-cask.py \
                 "$release_dir/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
                 --channel "$RELEASE_CHANNEL" > "$release_dir/expected-seyal.rb"
@@ -364,17 +440,23 @@ jobs:
           **Early beta for feedback. Apple Silicon only.**
 
           This build is signed with Apple Developer ID and notarized by Apple.
+          The release includes authenticated build provenance, a dependency inventory and a verification receipt.
 
           Feedback and bugs: https://github.com/seyal-org/seyal/issues
           NOTES
+              printf '\nVerification: https://github.com/%s/blob/%s/docs/homebrew.md#verify-public-release-evidence\n' "$GH_REPO" "$RELEASE_COMMIT" >> "$RUNNER_TEMP/beta-notes.md"
               release_args+=(--notes-file "$RUNNER_TEMP/beta-notes.md")
+            fi
+            if [ "$RELEASE_CHANNEL" = "stable" ]; then
+              release_args+=(--notes "Verify the signed ZIP and build provenance: https://github.com/$GH_REPO/blob/$RELEASE_COMMIT/docs/homebrew.md#verify-public-release-evidence")
             fi
             if [ "$RELEASE_CHANNEL" = "alpha" ]; then
               release_args+=(--draft)
             fi
             release_assets=("dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" dist/SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
-              release_assets+=(dist/seyal.rb dist/RELEASE-VERIFICATION.json)
+              release_assets+=(dist/seyal.rb dist/RELEASE-VERIFICATION.json dist/SBOM.cdx.json
+                dist/THIRD_PARTY_NOTICES.txt dist/PROVENANCE.sigstore.json)
             fi
             gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
             echo "reused=false" >> "$GITHUB_OUTPUT"
