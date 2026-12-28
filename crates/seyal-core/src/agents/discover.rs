@@ -420,7 +420,6 @@ impl Runtime {
             argv.extend(pm.args.clone());
             applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
         }
-        argv[0] = self.resolve_program(&km.command[0], super::launch::Origin::Kind)?;
         Ok((argv, applied))
     }
 
@@ -453,8 +452,10 @@ impl Runtime {
                 sp[k] = p[k].clone();
             }
         }
+        let mut launch_argv = argv.clone();
+        launch_argv[0] = self.resolve_program(&launch_argv[0], super::launch::Origin::Kind)?;
         let resolved = super::launch::Resolved {
-            argv: argv.clone(),
+            argv: launch_argv,
             origin: super::launch::Origin::Kind,
         };
         let profile_sha256 = active_profile.sha256.clone();

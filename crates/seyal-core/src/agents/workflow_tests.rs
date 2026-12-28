@@ -12,7 +12,7 @@ fn fan(created_ms: u64, status: &str, agent: &str) -> Fan {
     Fan {
         created_ms,
         prompt: String::new(),
-        caller: crate::access::Caller::embedded(),
+        caller: crate::access::Caller::full(),
         max_parallel: 1,
         attempts: vec![Attempt {
             idx: 0,

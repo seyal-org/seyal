@@ -679,6 +679,22 @@ fn indirect_starts_are_tracked_too_fan_out_attempts() {
                 .success()
         );
     }
+    let denied = access::with_caller(Some(c.clone()), || {
+        rt.call(
+            "fan.start",
+            json!({"id": "denied", "repo": repo, "prompt": "go", "attempts": [{"kind": "standin", "argv": ["/bin/sh", "-c", "sleep 120"]}]}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(
+        denied.code, "denied",
+        "unapproved repo was accepted: {denied:?}"
+    );
+    assert!(
+        !repo.join(".git/worktrees").exists(),
+        "refused admission created a worktree"
+    );
+    ok(&rt, "files.roots", json!({"set": [repo]}));
     let r = access::with_caller(Some(c), || {
         rt.call(
             "fan.start",
