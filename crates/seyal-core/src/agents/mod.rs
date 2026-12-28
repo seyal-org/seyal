@@ -57,6 +57,7 @@ mod task_await;
 mod task_borrowed;
 mod task_budget;
 mod task_cancel;
+mod task_launch;
 mod task_limits;
 mod task_model;
 mod task_ready;
@@ -812,6 +813,24 @@ impl Runtime {
                         })
                         .collect::<Vec<_>>()
                 );
+                let current_sessions: std::collections::HashMap<String, String> = self
+                    .agents
+                    .locked()
+                    .iter()
+                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
+                    .collect();
+                if let Some(rows) = result.as_array_mut() {
+                    rows.retain(|view| {
+                        view["agent"]
+                            .as_str()
+                            .zip(view["session"].as_str())
+                            .is_some_and(|(name, session)| {
+                                current_sessions
+                                    .get(name)
+                                    .is_some_and(|current| current == session)
+                            })
+                    });
+                }
                 if !places_cache.validate_and_commit(self)
                     && let Some(rows) = result.as_array_mut()
                 {
@@ -837,7 +856,7 @@ impl Runtime {
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 if let Some(name) = p["agent"].as_str().filter(|a| self.is_acp(a)) {
-                    return self.structured_cancel(name, &p, None, None);
+                    return self.structured_cancel(name, &p, None, None, None);
                 }
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
                 return self.agent_call(m, p);
@@ -878,7 +897,7 @@ impl Runtime {
     }
 
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
-        let (driver, decision) = self.choose_driver(&p, &p["driver"])?;
+        let (driver, decision) = self.choose_driver(&p, &p["driver"], None)?;
         self.start_defaults(&mut p)?;
         launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
         if driver == drivers::Driver::Acp {
@@ -897,6 +916,20 @@ impl Runtime {
             let _ = self.call("worktree.remove", json!({"repo": repo, "name": name}));
         }
         started
+    }
+
+    pub(super) fn ext_start_pane_acp_task(
+        self: &Arc<Self>,
+        mut p: Value,
+        permit: acp::managed::PaneTaskGrant,
+    ) -> CallResult {
+        let (driver, _) = self.choose_driver(&p, &p["driver"], Some(&permit))?;
+        if driver != drivers::Driver::Acp {
+            return Err(err("unsupported_driver", "pane task grant requires ACP"));
+        }
+        self.start_defaults(&mut p)?;
+        launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
+        self.launch_structured_task(p, Some(permit))
     }
 
     fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
@@ -1205,7 +1238,7 @@ impl Runtime {
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
         if self.is_acp(&name) {
-            return self.structured_prompt(p, &sid, grant);
+            return self.structured_prompt(p, &sid, grant, managed_task_id);
         }
         let turn_before = self.x_inner(|inner| {
             inner

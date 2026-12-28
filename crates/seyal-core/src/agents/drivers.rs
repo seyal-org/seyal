@@ -46,6 +46,7 @@ impl Runtime {
         &self,
         params: &Value,
         requested: &Value,
+        pane_permit: Option<&acp::managed::PaneTaskGrant>,
     ) -> Result<(Driver, Option<String>), ErrorBody> {
         let requested = match requested {
             Value::Null => return Ok((Driver::Pty, None)),
@@ -93,7 +94,11 @@ impl Runtime {
         {
             return fallback("this structured profile does not accept launch overrides");
         }
-        if Self::grant_token().is_some() {
+        if Self::grant_token().is_some()
+            && !pane_permit.is_some_and(|permit| {
+                self.validate_pane_acp_task_permit(permit, params, permit.task_id.is_some())
+            })
+        {
             return fallback("this grant cannot launch a structured driver");
         }
         if !params["cwd"]
@@ -117,6 +122,14 @@ impl Runtime {
     }
 
     pub(super) fn launch_structured(self: &Arc<Self>, p: Value) -> CallResult {
+        self.launch_structured_task(p, None)
+    }
+
+    pub(super) fn launch_structured_task(
+        self: &Arc<Self>,
+        p: Value,
+        pane_task: Option<acp::managed::PaneTaskGrant>,
+    ) -> CallResult {
         let dir = p["cwd"]
             .as_str()
             .ok_or_else(|| err("invalid_params", "structured launches require cwd"))?;
@@ -127,7 +140,11 @@ impl Runtime {
             "parent":p["parent"], "role":p["role"],
             "lifetime":p["lifetime"].as_str().unwrap_or("persistent")
         });
-        let mut started = self.start_acp(start_params)?;
+        let mut started = if let Some(permit) = pane_task {
+            self.start_acp_with_pane_task(start_params, Some(permit))?
+        } else {
+            self.start_acp(start_params)?
+        };
         let name = started["agent"].as_str().unwrap_or_default().to_string();
         let session = started["session"].as_str().unwrap_or_default().to_string();
         let id = started["run_id"].as_str().unwrap_or_default().to_string();
@@ -249,6 +266,7 @@ impl Runtime {
         p: Value,
         sid: &str,
         grant: Option<&str>,
+        managed_task_id: Option<&str>,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or_default().to_owned();
         self.x_check_holder(&name, sid, p["holder"].as_str())?;
@@ -263,7 +281,7 @@ impl Runtime {
         }
         let wait = p["wait"] == true;
         let timeout = crate::pool::wait(p["timeout_ms"].as_u64(), 120_000);
-        let mut admission = self.prompt_acp(p, Some(sid), grant)?;
+        let mut admission = self.prompt_acp(p, Some(sid), grant, managed_task_id)?;
         if wait {
             let end = Instant::now() + timeout;
             loop {
@@ -302,6 +320,7 @@ impl Runtime {
         name: &str,
         p: &Value,
         expected: Option<&str>,
+        run_id: Option<&str>,
         generation: Option<u64>,
     ) -> CallResult {
         let sid = self.x_session(name)?;
@@ -320,7 +339,7 @@ impl Runtime {
         {
             return Err(err("blocked", "this approval requires a person"));
         }
-        let mut sent = self.cancel_acp_turn(name, Some(&sid), generation)?;
+        let mut sent = self.cancel_acp_turn(name, Some(&sid), run_id, generation)?;
         let end = Instant::now()
             + Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(1500).min(15000));
         let mut confirmed = false;

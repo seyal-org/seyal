@@ -185,11 +185,18 @@ impl Runtime {
                 Err(e) => e.code != "not_found" && e.code != "disabled",
             },
             "session" | "forward" | "host" => self.thing_alive(e),
-            _ => self
-                .agents
-                .locked()
-                .get(&e.1)
-                .is_some_and(|a| Some(&a.session) == e.2.as_ref()),
+            _ => {
+                let live_agent = self
+                    .agents
+                    .locked()
+                    .get(&e.1)
+                    .is_some_and(|a| Some(&a.session) == e.2.as_ref());
+                live_agent
+                    || e.0 == "agent"
+                        && e.2
+                            .as_deref()
+                            .is_some_and(|session| self.acp_session_tracked(&e.1, session))
+            }
         }
     }
 
@@ -327,6 +334,27 @@ impl Runtime {
         }
     }
 
+    /// Records work for a private capability whose exact stored token was carried through an
+    /// internal typed path. The ID comes from that permit, never from request JSON.
+    pub(crate) fn note_owned_for(
+        self: &Arc<Self>,
+        token: &str,
+        kind: &'static str,
+        id: &str,
+        session: Option<String>,
+    ) {
+        self.st
+            .tokens
+            .locked()
+            .owned
+            .entry(token.to_owned())
+            .or_default()
+            .push((kind, id.to_owned(), session));
+        if !self.grant_alive(token) {
+            self.stop_work_of(&[token.to_owned()]);
+        }
+    }
+
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
@@ -363,6 +391,7 @@ impl Runtime {
         };
         let mut work = work;
         work.sort_by_key(|(_, e)| rank(e.0));
+        let mut failed = Vec::new();
         for (grant, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
@@ -399,7 +428,16 @@ impl Runtime {
                             .call("host.disconnect", json!({"host_id": e.1}))
                             .is_ok()
                 }
-                _ => self.work_alive(&e) && self.call("agent.close", json!({"agent": e.1})).is_ok(),
+                _ => {
+                    if !self.work_alive(&e) {
+                        false
+                    } else if e.0 == "agent" {
+                        e.2.as_deref()
+                            .is_some_and(|session| self.close_owned_agent(&e.1, session).is_ok())
+                    } else {
+                        self.call("agent.close", json!({"agent": e.1})).is_ok()
+                    }
+                }
             });
             if stopped {
                 match e.0 {
@@ -410,6 +448,17 @@ impl Runtime {
                     _ => &mut agents,
                 }
                 .push(e.1);
+            } else {
+                failed.push((grant, e));
+            }
+        }
+        for (grant, entry) in failed {
+            if self.work_alive(&entry) {
+                let mut tokens = self.st.tokens.locked();
+                let owned = tokens.owned.entry(grant).or_default();
+                if !owned.contains(&entry) {
+                    owned.push(entry);
+                }
             }
         }
         // Only now: ending the grant's own connections would cut the notice short.

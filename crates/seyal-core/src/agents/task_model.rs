@@ -201,6 +201,9 @@ pub(crate) struct TaskExt {
     pub writer_held: Option<bool>,
     /// Admission is not replayable until the complete intent snapshot has been synced.
     pub admission_pending: bool,
+    /// The durable admission still reads `reserving`; this volatile claim serializes the
+    /// transition into the first launch effect without hiding the reservation from limits.
+    pub launch_claimed: bool,
     pub shared_writer: bool,
     pub mixed_changes: bool,
     pub writer_warning: bool,

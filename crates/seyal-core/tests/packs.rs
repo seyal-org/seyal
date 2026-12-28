@@ -313,18 +313,6 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "task, context?",
         "task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?",
     ),
-    // #147: recovery can bind the restore to the pane's expected missing session.
-    (
-        "pane.restore",
-        "scheme?:alternating|spiral|longest_side|aspect_sensitive}",
-        "scheme?:alternating|spiral|longest_side|aspect_sensitive, expected_missing_session?:string}",
-    ),
-    // The interruption notice acknowledges one service boot.
-    (
-        "notice.claim",
-        "{notice}",
-        "{notice, expected_boot?:string}",
-    ),
     // Jump can match pane objectives without sampling the terminal buffer.
     (
         "session.search",

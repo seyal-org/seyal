@@ -1,0 +1,82 @@
+//! ACP lifecycle projection used by managed runs and their permission bridge.
+
+use super::{Binding, Runtime};
+use crate::{agent::State, sync::LockExt};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Idle,
+    Working,
+    Blocked,
+    Settled,
+    CancelRequested,
+    TakingOver,
+    Cancelled,
+    Refused,
+    AdapterError,
+}
+
+impl Status {
+    pub(crate) fn terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Settled | Self::Cancelled | Self::Refused | Self::AdapterError
+        )
+    }
+
+    pub(crate) fn submission_settled(self) -> bool {
+        matches!(self, Self::Settled | Self::Cancelled | Self::Refused)
+    }
+
+    pub(crate) fn can_prompt(self) -> bool {
+        matches!(
+            self,
+            Self::Idle | Self::Settled | Self::Cancelled | Self::Refused
+        )
+    }
+
+    pub(crate) fn projected(self) -> &'static str {
+        match self {
+            Self::Working | Self::CancelRequested | Self::TakingOver => "working",
+            Self::Idle | Self::Settled | Self::Cancelled => "idle",
+            Self::Blocked => "blocked",
+            Self::Refused | Self::AdapterError => "failed",
+        }
+    }
+}
+
+impl Runtime {
+    pub(super) fn set_agent_state_if(
+        &self,
+        name: &str,
+        binding: &Binding,
+        expected: Status,
+        state: State,
+        wait: Option<crate::agent::WaitKind>,
+    ) -> bool {
+        let mut agents = self.agents.locked();
+        let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        if !registry.by_run.get(&binding.run_id).is_some_and(|managed| {
+            managed.connection_id == binding.connection_id
+                && managed.session == binding.session
+                && managed.generation == binding.generation
+                && managed.status == expected
+        }) {
+            return false;
+        }
+        let Some(agent) = agents.get_mut(name).filter(|agent| {
+            agent.run.id == binding.run_id
+                && agent.session == binding.session
+                && agent.submission_generation == binding.generation
+        }) else {
+            return false;
+        };
+        if agent.last_state != state || agent.last_wait != wait {
+            agent.state_since = std::time::Instant::now();
+        }
+        agent.last_state = state;
+        agent.last_display_state = state;
+        agent.last_wait = wait;
+        true
+    }
+}

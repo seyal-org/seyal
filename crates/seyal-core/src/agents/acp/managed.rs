@@ -13,8 +13,18 @@ use serde_json::{Value, json};
 
 use super::takeover_support::{safe_provider_session, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
+#[path = "managed_events.rs"]
+mod managed_events;
+#[path = "managed_permit.rs"]
+mod managed_permit;
 #[path = "managed_reply.rs"]
 mod managed_reply;
+#[path = "managed_revoke.rs"]
+mod managed_revoke;
+#[path = "managed_start.rs"]
+mod managed_start;
+#[path = "managed_status.rs"]
+mod managed_status;
 #[path = "managed_takeover.rs"]
 mod managed_takeover;
 use crate::{
@@ -23,56 +33,20 @@ use crate::{
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
+pub(crate) use managed_permit::PaneTaskGrant;
+pub(crate) use managed_permit::pane_token_matches;
 use managed_reply::append_reply_chunk;
+pub(crate) use managed_status::Status;
 
 const EVENT_LIMIT: usize = 128;
 const REPLY_LIMIT: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Idle,
-    Working,
-    Blocked,
-    Settled,
-    CancelRequested,
-    TakingOver,
-    Cancelled,
-    Refused,
-    AdapterError,
-}
-impl Status {
-    fn terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Settled | Self::Cancelled | Self::Refused | Self::AdapterError
-        )
-    }
-    fn submission_settled(self) -> bool {
-        matches!(self, Self::Settled | Self::Cancelled | Self::Refused)
-    }
-    fn can_prompt(self) -> bool {
-        matches!(
-            self,
-            Self::Idle | Self::Settled | Self::Cancelled | Self::Refused
-        )
-    }
-    fn projected(self) -> &'static str {
-        match self {
-            Self::Working | Self::CancelRequested | Self::TakingOver => "working",
-            Self::Idle => "idle",
-            Self::Blocked => "blocked",
-            Self::Settled => "idle",
-            Self::Cancelled => "idle",
-            Self::Refused | Self::AdapterError => "failed",
-        }
-    }
-}
 
 pub(crate) struct Managed {
     pub(crate) name: String,
     pub(crate) run: Identity,
     pub(crate) session: String,
     pub(crate) connection_id: String,
+    pane_task: Option<PaneTaskGrant>,
     provider_session: String,
     driver: Arc<Driver>,
     cancel: CancelHandle,
@@ -91,6 +65,7 @@ pub(crate) struct Managed {
 #[derive(Default)]
 pub(crate) struct Registry {
     pub(crate) by_run: HashMap<String, Managed>,
+    starting: HashMap<String, managed_start::Starting>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +99,14 @@ struct TakeoverAcp {
 
 impl Runtime {
     pub(crate) fn start_acp(self: &Arc<Self>, p: Value) -> CallResult {
+        self.start_acp_with_pane_task(p, None)
+    }
+
+    pub(crate) fn start_acp_with_pane_task(
+        self: &Arc<Self>,
+        p: Value,
+        pane_task: Option<PaneTaskGrant>,
+    ) -> CallResult {
         self.grant_work_admit()?;
         let a: StartAcp = params(p)?;
         if !crate::agent::valid_name(&a.name) {
@@ -146,6 +129,11 @@ impl Runtime {
             .map_err(|_| err("stale", "authorized ACP cwd changed before launch"))?;
         if authorized_cwd != cwd {
             return Err(err("stale", "authorized ACP cwd changed before launch"));
+        }
+        if let Some(permit) = pane_task.as_ref()
+            && !self.pane_task_grant_active(permit, &a, &cwd)
+        {
+            return Err(err("denied", "pane task grant expired before ACP launch"));
         }
         let parent_run = {
             let agents = self.agents.locked();
@@ -218,10 +206,37 @@ impl Runtime {
         // A pane-spawn approval is spent once the adapter process exists, even if later
         // initialization or publication fails and we must stop it.
         self.mark_spawn_effect_started();
+        {
+            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            if registry.starting.contains_key(&run.id) || registry.by_run.contains_key(&run.id) {
+                drop(registry);
+                let _ = driver.stop_and_confirm();
+                return Err(err("conflict", "ACP run id collision"));
+            }
+            registry.starting.insert(
+                run.id.clone(),
+                managed_start::Starting {
+                    name: a.name.clone(),
+                    session: session.clone(),
+                    connection_id: connection_id.clone(),
+                    driver: driver.clone(),
+                    control: Arc::new(std::sync::Mutex::new(())),
+                    revoked: false,
+                },
+            );
+        }
+        if let Some(permit) = pane_task.as_ref() {
+            self.note_owned_for(&permit.token_id, "agent", &a.name, Some(session.clone()));
+        } else {
+            self.note_owned("agent", &a.name, Some(session.clone()));
+        }
         let caps = match driver.initialize() {
             Ok(c) => c,
             Err(e) => {
-                let _ = driver.stop_and_confirm();
+                if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver)
+                {
+                    return Err(driver_error(stop));
+                }
                 return Err(driver_error(e));
             }
         };
@@ -230,13 +245,26 @@ impl Runtime {
         let provider_session = match driver.new_session(&cwd.to_string_lossy()) {
             Ok(s) => s,
             Err(e) => {
-                let _ = driver.stop_and_confirm();
+                if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver)
+                {
+                    return Err(driver_error(stop));
+                }
                 return Err(driver_error(e));
             }
         };
         if provider_session.len() > 1024 {
-            let _ = driver.stop_and_confirm();
+            if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver) {
+                return Err(driver_error(stop));
+            }
             return Err(err("adapter_error", "ACP session id exceeded its bound"));
+        }
+        if let Some(permit) = pane_task.as_ref()
+            && !self.pane_task_grant_active(permit, &a, &cwd)
+        {
+            if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver) {
+                return Err(driver_error(stop));
+            }
+            return Err(err("denied", "pane task grant expired during ACP startup"));
         }
         let now = Instant::now();
         let record = Agent {
@@ -275,6 +303,7 @@ impl Runtime {
             run: run.clone(),
             session: session.clone(),
             connection_id: connection_id.clone(),
+            pane_task: pane_task.clone(),
             provider_session,
             cancel: driver.cancel_handle(),
             control: Arc::new(std::sync::Mutex::new(())),
@@ -296,21 +325,31 @@ impl Runtime {
             || a.parent
                 .as_ref()
                 .is_some_and(|name| agents.get(name).map(|x| &x.run) != parent_run.as_ref())
+            || pane_task
+                .as_ref()
+                .is_some_and(|permit| !self.grant_alive(&permit.token_id))
         {
             drop(agents);
-            let _ = driver.stop_and_confirm();
+            if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver) {
+                return Err(driver_error(stop));
+            }
             return Err(err(
                 "agent_replaced",
-                "agent or parent changed during ACP startup",
+                "agent, parent or pane authority changed during ACP startup",
             ));
         }
         let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        if registry.by_run.contains_key(&run.id) {
+        if registry.by_run.contains_key(&run.id)
+            || !managed_start::starting_matches(&registry, &run.id, &session, &connection_id)
+        {
             drop(registry);
             drop(agents);
-            let _ = driver.stop_and_confirm();
+            if let Err(stop) = self.abort_acp_start(&run.id, &session, &connection_id, &driver) {
+                return Err(driver_error(stop));
+            }
             return Err(err("conflict", "ACP run id collision"));
         }
+        registry.starting.remove(&run.id);
         self.register_run(&record, "acp");
         agents.insert(a.name.clone(), record);
         registry.by_run.insert(run.id.clone(), managed);
@@ -321,7 +360,6 @@ impl Runtime {
         self.record_headless_child(&session);
         self.x_per(&a.name, &session, |per| per.token = token);
         self.emit("agent.started",json!({"agent":a.name,"session":session,"run_id":run.id,"driver":"acp","pane":null,"protocol_version":1,"capabilities":{"resume":caps.resume,"load":caps.load_session,"close":caps.close}}));
-        self.note_owned("agent", &a.name, Some(session.clone()));
         self.bind_acp_home(&run.id, &cwd);
         Ok(
             json!({"agent":a.name,"kind":a.kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"pane":null,"state":"idle"}),
@@ -351,7 +389,7 @@ impl Runtime {
             (
                 agent.run.clone(),
                 agent.session.clone(),
-                agent.parent.clone(),
+                agent.run.parent.clone(),
                 agent.run.root.clone(),
                 agent.kind.clone(),
             )
@@ -395,18 +433,13 @@ impl Runtime {
         p: Value,
         expected: Option<&str>,
         grant: Option<&str>,
+        task_id: Option<&str>,
     ) -> CallResult {
         let a: PromptAcp = params(p)?;
         if a.text.is_empty() || a.text.len() > 256 * 1024 {
             return Err(err("invalid_params", "text must be 1..=262144 bytes"));
         }
-        if grant.is_some() {
-            return Err(err(
-                "unsupported",
-                "ACP permission grants are not qualified; person decisions only",
-            ));
-        }
-        let (run, session) = {
+        let (run, session, kind, parent, pane) = {
             let agents = self.agents.locked();
             let agent = agents
                 .get(&a.agent)
@@ -414,8 +447,47 @@ impl Runtime {
             if expected.is_some_and(|s| s != agent.session) {
                 return Err(err("agent_replaced", "agent session changed"));
             }
-            (agent.run.clone(), agent.session.clone())
+            (
+                agent.run.clone(),
+                agent.session.clone(),
+                agent.kind.clone(),
+                agent.parent.clone(),
+                agent.pane.clone(),
+            )
         };
+        let pane_task = {
+            let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            registry
+                .by_run
+                .get(&run.id)
+                .filter(|m| m.session == session)
+                .and_then(|m| m.pane_task.clone())
+        };
+        if grant.is_some() {
+            let Some(permit) = pane_task.as_ref().filter(|permit| {
+                Some(permit.token_id.as_str()) == grant
+                    && permit.task_id.as_deref() == task_id
+                    && permit.parent.as_str() == parent.as_deref().unwrap_or("")
+            }) else {
+                return Err(err(
+                    "unsupported",
+                    "ACP permission grants are not qualified for this task",
+                ));
+            };
+            let launch = StartAcp {
+                name: a.agent.clone(),
+                kind,
+                cwd: permit.cwd.clone(),
+                parent: Some(permit.parent.clone()),
+                role: None,
+                lifetime: Lifetime::default(),
+            };
+            if pane.as_deref().is_some()
+                || !self.pane_task_grant_active(permit, &launch, Path::new(&permit.cwd))
+            {
+                return Err(err("denied", "pane task grant is no longer active"));
+            }
+        }
         let control = self
             .acp
             .lock()
@@ -482,18 +554,38 @@ impl Runtime {
         let run_id = run.id.clone();
         let event_binding = binding.clone();
         let worker_driver = driver.clone();
+        let event_pane_task = pane_task.clone();
         let (admitted_tx, admitted_rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name(format!("seyal-acp-{}", &run_id[..8]))
             .spawn(move || {
                 let mut admitted_tx = Some(admitted_tx);
-                let result = worker_driver.prompt_with_admission(
+                let result = worker_driver.prompt_with_admission_guarded(
                     &event_binding,
                     &a.text,
                     || {
                         if let Some(tx) = admitted_tx.take() {
                             let _ = tx.send(true);
                         }
+                    },
+                    |send| {
+                        if let Some(permit) = event_pane_task.as_ref() {
+                            if !runtime.grant_alive(&permit.token_id) {
+                                return Err(Error::Permission(PermissionError::RunEnded));
+                            }
+                            send()
+                        } else {
+                            send()
+                        }
+                    },
+                    |request, selected, write| {
+                        runtime.write_acp_permission(
+                            &event_binding,
+                            event_pane_task.as_ref(),
+                            request,
+                            selected,
+                            write,
+                        )
                     },
                     |event| runtime.acp_event(&worker_name, &event_binding, event),
                 );
@@ -610,155 +702,11 @@ impl Runtime {
         Ok(json!({"sent":true,"submission":{"session":session,"generation":generation}}))
     }
 
-    fn acp_event(
-        self: &Arc<Self>,
-        name: &str,
-        binding: &Binding,
-        event: Event,
-    ) -> Result<Option<PermissionDecision>, PermissionError> {
-        match event {
-            Event::PermissionRequest(request) => {
-                {
-                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                    let m = registry
-                        .by_run
-                        .get_mut(&binding.run_id)
-                        .filter(|m| {
-                            m.connection_id == binding.connection_id
-                                && m.generation == binding.generation
-                        })
-                        .ok_or(PermissionError::RunEnded)?;
-                    if m.status == Status::CancelRequested {
-                        return Ok(None);
-                    }
-                    m.status = Status::Blocked;
-                    m.updated_ms = crate::agents::now_ms();
-                }
-                self.set_agent_state(
-                    name,
-                    binding,
-                    State::Blocked,
-                    Some(crate::agent::WaitKind::Approval),
-                );
-                self.record_acp_update(
-                    &binding.run_id,
-                    binding.generation,
-                    &json!({"type":"permission_requested"}),
-                );
-                let answer = self.request_acp_permission(&request);
-                let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(m) = registry.by_run.get_mut(&binding.run_id).filter(|m| {
-                    m.connection_id == binding.connection_id && m.generation == binding.generation
-                }) {
-                    if m.status == Status::Blocked {
-                        m.status = Status::Working;
-                    }
-                    m.updated_ms = crate::agents::now_ms();
-                }
-                self.set_agent_state(name, binding, State::Working, None);
-                self.record_acp_update(
-                    &binding.run_id,
-                    binding.generation,
-                    &json!({"type":"permission_resolved"}),
-                );
-                answer
-            }
-            Event::Update {
-                binding: got,
-                update,
-            } => {
-                if got != *binding {
-                    return Err(PermissionError::RunEnded);
-                }
-                let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
-                let safe = if kind == "agent_message_chunk" {
-                    let chunk = update["content"]["text"].as_str().unwrap_or("");
-                    Some(managed_reply::safe_chunk(chunk))
-                } else {
-                    None
-                };
-                let mut safe_update = safe_value(&update, 0);
-                if kind == "agent_message_chunk" {
-                    let content = safe_update["content"].as_object_mut();
-                    if let Some(content) = content {
-                        // Chunks can split a secret across event boundaries. Keep the event
-                        // shape but expose text only through the assembled, scrubbed reply.
-                        content.insert("text".into(), json!(""));
-                    }
-                }
-                let label =
-                    bounded_event(json!({"type":kind,"payload":safe_update,"source":"acp"}));
-                let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                let m = registry
-                    .by_run
-                    .get_mut(&binding.run_id)
-                    .filter(|m| {
-                        m.connection_id == binding.connection_id
-                            && m.generation == binding.generation
-                            && m.session == binding.session
-                    })
-                    .ok_or(PermissionError::RunEnded)?;
-                if let Some((text, overflow)) = safe {
-                    if append_reply_chunk(
-                        &mut m.reply,
-                        &mut m.reply_message_id,
-                        &mut m.seen_reply_message_ids,
-                        &mut m.reply_truncated,
-                        update["messageId"].as_str(),
-                        &text,
-                    )
-                    .is_err()
-                    {
-                        return Err(PermissionError::RunEnded);
-                    }
-                    let (redacted, _) = crate::agents::manifest::redact(&m.reply);
-                    if overflow || redacted.len() > REPLY_LIMIT {
-                        m.reply_truncated = true;
-                    }
-                    m.reply = crate::agents::sanitize(&redacted, REPLY_LIMIT, true);
-                }
-                if m.events.len() == EVENT_LIMIT {
-                    m.events.pop_front();
-                }
-                m.events.push_back(label.clone());
-                m.updated_ms = crate::agents::now_ms();
-                drop(registry);
-                let recorded = if kind == "plan_update" {
-                    json!({"type":"plan","payload":label["payload"]})
-                } else {
-                    label.clone()
-                };
-                self.record_acp_update(&binding.run_id, binding.generation, &recorded);
-                self.emit("agent.acp_event",json!({"agent":name,"run_id":binding.run_id,"connection_id":binding.connection_id,"session":binding.session,"generation":binding.generation,"event":label}));
-                Ok(None)
-            }
-            Event::UnknownUpdate { binding: got, kind } => {
-                if got != *binding {
-                    return Err(PermissionError::RunEnded);
-                }
-                let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                let m = registry
-                    .by_run
-                    .get_mut(&binding.run_id)
-                    .filter(|m| {
-                        m.connection_id == binding.connection_id
-                            && m.generation == binding.generation
-                    })
-                    .ok_or(PermissionError::RunEnded)?;
-                if m.events.len() == EVENT_LIMIT {
-                    m.events.pop_front();
-                }
-                m.events.push_back(json!({"type":"unknown_update","kind":crate::agents::sanitize(&kind,128,false),"source":"acp"}));
-                m.updated_ms = crate::agents::now_ms();
-                Ok(None)
-            }
-        }
-    }
-
     pub(crate) fn cancel_acp_turn(
         &self,
         name: &str,
         expected: Option<&str>,
+        expected_run: Option<&str>,
         generation: Option<u64>,
     ) -> CallResult {
         let (run, session) = {
@@ -768,6 +716,9 @@ impl Runtime {
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             if expected.is_some_and(|s| s != a.session) {
                 return Err(err("agent_replaced", "agent session changed"));
+            }
+            if expected_run.is_some_and(|run| run != a.run.id) {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
             }
             (a.run.id.clone(), a.session.clone())
         };
@@ -997,24 +948,13 @@ impl Runtime {
         let _control = control
             .as_ref()
             .map(|c| c.lock().unwrap_or_else(|p| p.into_inner()));
-        let live_driver = {
-            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(m) = registry.by_run.get_mut(run_id) {
-                if m.session != session
-                    || m.provider_session != provider_session
-                    || m.generation != saved_generation
-                {
-                    return Err(err("agent_replaced", "ACP source binding changed"));
-                }
-                if !m.status.can_prompt() {
-                    return Err(err("busy", "takeover requires a settled turn"));
-                }
-                m.status = Status::TakingOver;
-                Some((m.driver.clone(), m.provider_session.clone()))
-            } else {
-                None
-            }
-        };
+        let live_driver = managed_takeover::claim_live_source(
+            self,
+            run_id,
+            &session,
+            &provider_session,
+            saved_generation,
+        )?;
         if live.is_some() != live_driver.is_some() {
             return Err(err("conflict", "ACP source occupancy changed"));
         }
@@ -1024,7 +964,7 @@ impl Runtime {
                 self, &name, &session, &kind, &cwd, argv, &identity,
             );
         }
-        let (driver, provider) =
+        let (driver, provider, connection_id) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
         // A rejected, timed out or unsupported close is not a stop proof. Still kill and confirm
         // the whole process group, then use that stronger proof to decide whether takeover may run.
@@ -1033,12 +973,21 @@ impl Runtime {
             self.mark_error(run_id, saved_generation);
             return Err(driver_error(stopped));
         }
+        let retired = managed_takeover::retire_stopped_source(
+            self,
+            &name,
+            &session,
+            run_id,
+            &connection_id,
+            saved_generation,
+        );
+        if !retired {
+            return Err(err(
+                "agent_replaced",
+                "ACP takeover was revoked or its exact source changed while stopping; use cold recovery",
+            ));
+        }
         self.confirm_stopped(run_id);
-        self.acp
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .by_run
-            .remove(run_id);
         // Remove only the temporary ACP occupancy. `agent_session_ended` would finalize run/git
         // evidence before the same run is attached to its PTY continuation.
         self.agents.locked().remove(&name);
@@ -1266,6 +1215,7 @@ impl Runtime {
             run: run.clone(),
             session: session.clone(),
             connection_id: connection_id.clone(),
+            pane_task: None,
             provider_session: provider_session.into(),
             cancel: driver.cancel_handle(),
             control: Arc::new(std::sync::Mutex::new(())),
@@ -1348,9 +1298,9 @@ impl Runtime {
         }
     }
     pub(crate) fn shutdown_acp(&self) {
-        let drivers = {
+        let (drivers, starting) = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-            registry
+            let drivers = registry
                 .by_run
                 .values_mut()
                 .map(|m| {
@@ -1358,11 +1308,33 @@ impl Runtime {
                         m.status = Status::CancelRequested;
                     }
                     m.updated_ms = crate::agents::now_ms();
-                    (m.run.id.clone(), m.session.clone(), m.driver.clone())
+                    (
+                        m.run.id.clone(),
+                        m.session.clone(),
+                        m.driver.clone(),
+                        m.control.clone(),
+                    )
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            let starting = registry
+                .starting
+                .iter_mut()
+                .map(|(run_id, pending)| {
+                    pending.revoked = true;
+                    (
+                        run_id.clone(),
+                        pending.name.clone(),
+                        pending.session.clone(),
+                        pending.connection_id.clone(),
+                        pending.driver.clone(),
+                        pending.control.clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (drivers, starting)
         };
-        for (run, session, driver) in drivers {
+        for (run, session, driver, control) in drivers {
+            let _control = control.lock().unwrap_or_else(|p| p.into_inner());
             if driver.stop_and_confirm().is_ok() {
                 self.confirm_stopped(&run);
                 self.acp
@@ -1373,10 +1345,31 @@ impl Runtime {
                 self.agent_session_ended(&session);
             }
         }
+        for (run, name, session, connection, driver, control) in starting {
+            let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+            if driver.stop_and_confirm().is_ok() {
+                let removed = {
+                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+                    if registry.starting.get(&run).is_some_and(|pending| {
+                        pending.name == name
+                            && pending.session == session
+                            && pending.connection_id == connection
+                    }) {
+                        registry.starting.remove(&run);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if removed {
+                    self.agent_session_ended(&session);
+                }
+            }
+        }
     }
     pub(crate) fn has_live_acp(&self) -> bool {
         let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        !registry.by_run.is_empty()
+        !registry.by_run.is_empty() || !registry.starting.is_empty()
     }
 
     fn confirm_stopped(&self, run_id: &str) {

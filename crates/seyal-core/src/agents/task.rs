@@ -146,7 +146,9 @@ impl Runtime {
         } else {
             &p["driver"]
         };
-        let (driver, driver_note) = self.choose_driver(&p["new"], requested)?;
+        let pane_permit = crate::pane_spawn::current_acp_task_permit();
+        let (driver, driver_note) =
+            self.choose_driver(&p["new"], requested, pane_permit.as_ref())?;
         let verify = match &p["verify"] {
             Value::Null => None,
             v => {
@@ -316,30 +318,7 @@ impl Runtime {
             }
         }
         let mut scope = self.task_scope(&from, &from_session, p)?;
-        let expected_target_identity = if p["expected_target_identity"].is_null() {
-            None
-        } else {
-            let Some(identity) = p["expected_target_identity"].as_array() else {
-                return Err(err(
-                    "invalid_params",
-                    "expected_target_identity must be [device, inode]",
-                ));
-            };
-            if identity.len() != 2 {
-                return Err(err(
-                    "invalid_params",
-                    "expected_target_identity must be [device, inode]",
-                ));
-            }
-            Some((
-                identity[0]
-                    .as_u64()
-                    .ok_or_else(|| err("invalid_params", "invalid target device identity"))?,
-                identity[1]
-                    .as_u64()
-                    .ok_or_else(|| err("invalid_params", "invalid target inode identity"))?,
-            ))
-        };
+        let expected_target_identity = super::task_scope::expected_target_identity(p)?;
         if expected_target_identity.is_some_and(|expected| scope.target_identity != Some(expected))
         {
             return Err(err(
@@ -463,7 +442,19 @@ impl Runtime {
                 "warning": "the lead is still working in this folder; changes may be mixed"}),
             );
         }
+        if !self.claim_task_launch(&id) {
+            self.settle_cancelled_launch(&id);
+            if let Some(yes) = &budget.spent {
+                self.pane_spawn_refund(yes);
+            }
+            return Err(err(
+                "cancelled",
+                format!("task {id} was cancelled before launch"),
+            ));
+        }
         let started = std::cell::Cell::new(false);
+        let cancel_cleanup_confirmed = std::cell::Cell::new(false);
+        let stale_target_cleanup_confirmed = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             if let Some(path) = scope.target_path.as_deref()
@@ -527,6 +518,12 @@ impl Runtime {
                     (to.to_string(), s, false)
                 }
                 (None, None, true) => {
+                    if !self.task_launch_active(&id) {
+                        return Err(err(
+                            "cancelled",
+                            format!("task {id} was cancelled before launch"),
+                        ));
+                    }
                     let mut sp = p["new"].clone();
                     sp["driver"] = json!(driver.label());
                     if let Some(canonical) = &canonical_target {
@@ -551,7 +548,27 @@ impl Runtime {
                     if shape == Shape::Task && sp["focus"].is_null() {
                         sp["focus"] = json!(false);
                     }
-                    let start = || self.ext_call("agent.start", sp);
+                    let start = || {
+                        if driver == super::drivers::Driver::Acp && Self::grant_token().is_some() {
+                            if !crate::pane_spawn::bind_acp_task_id(&id) {
+                                return Err(err(
+                                    "denied",
+                                    "pane ACP task identity could not be bound",
+                                ));
+                            }
+                            let permit = crate::pane_spawn::current_acp_task_permit()
+                                .ok_or_else(|| err("denied", "pane ACP task grant expired"))?;
+                            if !self.validate_pane_acp_task_permit(&permit, &sp, true) {
+                                return Err(err(
+                                    "denied",
+                                    "pane ACP task grant no longer matches this launch",
+                                ));
+                            }
+                            self.ext_start_pane_acp_task(sp, permit)
+                        } else {
+                            self.ext_call("agent.start", sp)
+                        }
+                    };
                     let r = if (cross_confirmed || expected_target_identity.is_some())
                         && let Some(target) = canonical_target.as_deref()
                     {
@@ -589,17 +606,38 @@ impl Runtime {
                     ));
                 }
             };
+            if !self.task_launch_active(&id) {
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
+                ));
+            }
             if cwd.is_none() {
                 cwd = super::task_scope::target_cwd(self, &to, &to_session);
             }
             let directory_identity = cwd
                 .as_deref()
                 .and_then(super::task_scope::physical_identity);
-            if expected_target_identity.is_some_and(|expected| directory_identity != Some(expected))
-            {
+            if !super::task_scope::launch_directory_matches(
+                &scope,
+                expected_target_identity,
+                created,
+                cwd.as_deref(),
+                directory_identity,
+            ) {
+                stale_target_cleanup_confirmed.set(
+                    self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                        .is_ok(),
+                );
                 return Err(err(
                     "target_changed",
-                    "the started agent directory differs from the confirmed task directory",
+                    "the approved source or generated worktree changed during task launch",
                 ));
             }
             if !scope.separate_worktree
@@ -648,7 +686,9 @@ impl Runtime {
                 ));
             }
             self.x_team(|i| {
-                if let Some(t) = i.tasks.get_mut(&id) {
+                if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
+                    t.status == "reserving" && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
                     if let Some(e) = t.ext.as_mut() {
@@ -670,6 +710,18 @@ impl Runtime {
                     format!(
                         "task {id} was not delivered because its run correlation could not be synced: {why}"
                     ),
+                ));
+            }
+            if !self.task_launch_active(&id) {
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
                 ));
             }
             if let Some(c) = &unrecorded {
@@ -719,7 +771,9 @@ impl Runtime {
                 {
                     return Some(c);
                 }
-                if let Some(t) = i.tasks.get_mut(&id) {
+                if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
+                    t.status == "reserving" && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
                     t.kind = shape.label();
@@ -767,6 +821,9 @@ impl Runtime {
                     e.created = creates || thread_created;
                     e.results = results.clone();
                     e.correlate_reply = shape != Shape::Delegate;
+                    // From this atomic transition onward the persisted task status itself owns
+                    // the reservation; the volatile launch fence covered only the pre-status gap.
+                    e.launch_claimed = false;
                 }
                 None
             });
@@ -777,6 +834,18 @@ impl Runtime {
                 return Err(err(
                     "would_deadlock",
                     format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
+                ));
+            }
+            if !self.task_active_after_launch(&id) {
+                cancel_cleanup_confirmed.set(
+                    !created
+                        || self
+                            .x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                            .is_ok(),
+                );
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
                 ));
             }
             // The receiver may mail its result back even when it is not the sender's child.
@@ -883,7 +952,12 @@ impl Runtime {
         if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_team(|i| {
-                i.tasks.remove(&id);
+                if i.tasks.get(&id).is_some_and(|task| {
+                    task.status == "reserving"
+                        && task.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
+                    i.tasks.remove(&id);
+                }
             });
             if let Some(yes) = &budget.spent
                 && !started.get()
@@ -900,85 +974,35 @@ impl Runtime {
             }
         } else if res.is_err() {
             self.x_team(|i| {
-                if let Some(t) = i.tasks.get_mut(&id) {
-                    t.status = "uncertain".into();
-                    t.delivery = "uncertain".into();
-                }
+                if let Some(t) = i
+                    .tasks
+                    .get_mut(&id)
+                    .filter(|task| !is_terminal(&task.status))
+                    && let Some(ext) = t.ext.as_mut() {
+                        ext.launch_claimed = false;
+                        if stale_target_cleanup_confirmed.get() {
+                            t.status = "undelivered".into();
+                            t.delivery = "not_sent".into();
+                            ext.writer_held = Some(false);
+                            ext.delivery_note = Some("target_changed".into());
+                            ext.close_note = Some(json!({"why":"the exact launched child was closed after its approved source or generated worktree changed; the checkout was preserved"}));
+                        } else {
+                            t.status = "uncertain".into();
+                            t.delivery = "uncertain".into();
+                        }
+                    }
             });
             self.persist_task(&id);
+        }
+        if res.is_err()
+            && ((!started.get() && !crate::pane_spawn::started()) || cancel_cleanup_confirmed.get())
+        {
+            self.settle_cancelled_launch(&id);
         }
         res
     }
 
     // ------------------------------------------------------------------ driving one task
-
-    fn spawn_task_driver(self: &Arc<Self>, id: String, results: Vec<String>) {
-        let weak = Arc::downgrade(self);
-        self.life.spawn("seyal-task", move |life| {
-            loop {
-                let Some(rt) = weak.upgrade() else { return };
-                if let Ok(admission) = life.admit() {
-                    let _scope = admission.enter();
-                    if rt.tick_task(&id, &results) {
-                        return;
-                    }
-                }
-                drop(rt);
-                if !life.sleep(Duration::from_millis(250)) {
-                    return;
-                }
-            }
-        });
-    }
-
-    pub(super) fn suspend_task(&self, id: &str) {
-        self.discard_task_screen_reply(id);
-        let changed = self.x_team(|i| {
-            let Some(t) = i.tasks.get_mut(id) else { return false };
-            if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
-            if matches!(t.delivery.as_str(), "queued" | "waiting" | "none" | "reserving") {
-                t.delivery = "not_sent".into();
-                if let Some(e) = t.ext.as_mut() {
-                    e.writer_held = Some(false);
-                }
-            }
-            t.status = "suspended".into();
-            if let Some(e) = t.ext.as_mut() {
-                e.finished = false;
-                e.close_note = Some(json!({"why": "Teamwork was switched off. Existing worker effects were left alone; delivery will not resume automatically. Re-enable Teamwork and submit an explicit follow-up with thread, or reconcile the worker manually."}));
-            }
-            true
-        });
-        if changed {
-            self.persist_task(id);
-            self.emit(
-                "agent.task_suspended",
-                json!({"task": id, "reason": "teamwork_off"}),
-            );
-        }
-    }
-
-    /// The handover worker calls this only at its guarded pre-send boundary.
-    pub(super) fn suspend_task_not_sent(&self, id: &str) {
-        self.discard_task_screen_reply(id);
-        let changed = self.x_team(|i| {
-            let Some(t) = i.tasks.get_mut(id) else { return false };
-            if t.status != "running" || t.delivery != "delivering" {
-                return false;
-            }
-            t.status = "suspended".into();
-            t.delivery = "not_sent".into();
-            if let Some(e) = t.ext.as_mut() {
-                e.writer_held = Some(false);
-                e.finished = false;
-                e.close_note = Some(json!({"why":"Teamwork was switched off before delivery. No prompt was sent; submit an explicit follow-up after re-enabling."}));
-            }
-            true
-        });
-        if changed {
-            self.persist_task(id);
-        }
-    }
 
     pub(crate) fn suspend_teamwork_tasks(&self) {
         let ids = self.x_team(|i| {
@@ -997,7 +1021,7 @@ impl Runtime {
     }
 
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
-    fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
+    pub(super) fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
         if self.pack_state("teamwork") == crate::packs::PackState::Off {
             self.suspend_task(id);
             return true;
@@ -1136,7 +1160,9 @@ impl Runtime {
                             .get(r)
                             .and_then(|t| t.result.as_ref().map(|x| x.0.clone()))
                     });
-                    let body = body.unwrap_or_else(|| "(no result text)".into());
+                    let body = body
+                        .map(|text| self.scrub_text(&text))
+                        .unwrap_or_else(|| "(no result text)".into());
                     super::task_shape::attach_result(&mut text, r, &body);
                 }
             }
@@ -1304,7 +1330,7 @@ impl Runtime {
         self.complete_task(id, status, source);
     }
 
-    fn discard_task_screen_reply(&self, id: &str) {
+    pub(super) fn discard_task_screen_reply(&self, id: &str) {
         let pending = self.x_team(|i| {
             i.tasks.get(id).and_then(|t| {
                 t.ext

@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_TOKENS: usize = 256;
 pub const MAX_TTL_SECS: u64 = 30 * 24 * 3600;
+pub(crate) const PANE_SUBJECT_PREFIX: &str = "pane-session:";
 const EXPIRY_GRACE_SECS: u64 = 86_400;
 const MAX_INACTIVE_HISTORY: usize = 256;
 const GRANTABLE: &[&str] = &["read", "input", "task", "control", "spawn"];

@@ -15,6 +15,31 @@ Start agents in tabs or splits using [agent automation](/agents/automation/). Gi
 
 Press **Cmd+J** to jump to a blocked agent. The development branch also visits panes with pending requests (**Not in release 2026.12.16**). Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. **Not in release 2026.12.16:** each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
 
+### Delegate to a headless worker
+
+**Unreleased.** A lead in a local Seyal pane can use `agent.task` to start an [ACP worker](/agents/integrations/#use-an-acp-adapter-from-a-profile). The pane must still belong to the same lead run and have permission to start workers. A shared MCP connection alone cannot do this. Prepare a separate checkout for the worker and select a profile with a configured adapter.
+
+For example, send these arguments from the lead. Replace the lead name, worker kind and directory with values from your workspace.
+
+```json
+{
+  "from": "lead",
+  "new": {
+    "name": "check-imports",
+    "kind": "your-profile",
+    "driver": "acp",
+    "cwd": "/absolute/path/to/worker-checkout"
+  },
+  "task": "Check for unused imports and report the file names.",
+  "request_id": "check-imports-1",
+  "reply": "turn"
+}
+```
+
+Keep the returned task ID. Use `agent.await` for settlement and [read the exact result](#read-an-agents-reply) with `agent.reply`. If the response is lost, repeat the same arguments and request ID from the same lead. An explicit ACP request never falls back to typing into a terminal.
+
+During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
+
 ## Send a handover
 
 With registered agents named `implement` and `review`, send the reviewer a concrete task and the notes it needs.
@@ -192,7 +217,9 @@ seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
 
 A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
 
-The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree and format selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
+The timeline keeps up to 256 events and 128 KiB per run. Pass `next` as `after` for the next timeline page. A `gap` means older events have been discarded.
+
+Choose `format:"json"` for a structured export. Set `limit` to request pages, or let Seyal paginate a large export automatically. Each page contains one run, a bounded set of events, `partial`, `snapshot` and `next`. Pass `next` as `cursor` with the same tree and format selection. If the run or redaction settings change, `stale` means you must restart without a cursor. Check `run.get` for live elapsed time and stall status. Paged exports omit those changing values.
 
 In `run.get`, `tasks` holds up to 64 recent task receipts. `task_count` counts retained entries. When `tasks_truncated` is true, earlier receipts have dropped out of this view. Unfinished tasks take priority over settled tasks. The timeline and Teamwork task store have separate limits.
 
@@ -202,7 +229,9 @@ Checkpoint and ship actions can include `run_id` to add their resulting IDs and 
 
 With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
 
-Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. `what:[]`, `confirm:"delete"`, and `agent_tasks:true` removes settled Teamwork task bodies while retaining opaque request receipts so old keyed calls cannot run again. Teamwork task erasure refuses while any task is active or has an unresolved writer hold. Approval records remain separate.
+Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. To erase settled Teamwork task bodies, use `what:[]`, `confirm:"delete"` and `agent_tasks:true`. Erasure is refused while a task is active or has an unresolved writer hold. Approval records remain separate.
+
+Seyal retains the highest assigned task number and opaque request receipts. After erasure, a matching retry with the same `request_id` returns the original ID with `replayed:true` and `status:"archived"`. The deleted result stays unavailable and the worker receives no new prompt. New tasks get fresh IDs across restarts. If Seyal cannot establish the next ID safely, admission fails with `persistence_unavailable`.
 
 Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seyal --ctl run.prune` to preview what falls outside the age, count or byte limits. The defaults are 30 days, 256 records and 32 MiB. Live and pinned runs count toward those limits but remain protected. The preview shows their count and size and whether the archive would still exceed a limit after cleanup. Use `{"run_id":"<run-id>"}` to preview a single run, or `{"all":true}` for all eligible history. To apply, repeat the same request with the returned `digest`. Review a new preview if the plan changes. Live and pinned runs, working directories and branches stay in place. For the privacy action, use `privacy.delete` with `what:[]`, `confirm:"delete"` and the all-runs preview’s `run_digest` set to its digest. Run history deletion cannot be combined with other data kinds.
 

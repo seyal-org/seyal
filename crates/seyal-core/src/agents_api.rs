@@ -752,9 +752,7 @@ impl Runtime {
             ..
         } = self.sample_agent_state(name, expected)?;
         // Whether a person has an unsent draft: automated text waits while one is there.
-        let person_draft = with_text
-            .then(|| self.draft_present(name, &sid, false).ok())
-            .flatten();
+        let person_draft = self.draft_present(name, &sid, false).ok();
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -1128,17 +1126,37 @@ impl Runtime {
                 let mut places_cache = crate::agents::places::PlacesRequestCache::new();
                 let mut rows = names
                     .iter()
-                    .filter_map(|name| self.agent_json_for_list(name, None).ok())
-                    .map(|mut view| {
-                        let places = self.scoped_agent_list_places(
-                            view["agent"].as_str(),
-                            view["session"].as_str(),
-                            &mut places_cache,
-                        );
-                        Self::set_scoped_agent_list_places(&mut view, places);
-                        view
+                    .filter_map(|name| {
+                        self.agent_json_for_list_with_current_dir(name, None)
+                            .ok()
+                            .map(|(mut view, current_dir)| {
+                                let places = self.scoped_agent_places_cached_at(
+                                    view["agent"].as_str().unwrap_or(name),
+                                    view["session"].as_str().unwrap_or(""),
+                                    &mut places_cache,
+                                    current_dir.as_deref(),
+                                );
+                                Self::set_scoped_agent_list_places(&mut view, places);
+                                view
+                            })
                     })
                     .collect::<Vec<_>>();
+                let current_sessions: std::collections::HashMap<String, String> = self
+                    .agents
+                    .locked()
+                    .iter()
+                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
+                    .collect();
+                rows.retain(|view| {
+                    view["agent"]
+                        .as_str()
+                        .zip(view["session"].as_str())
+                        .is_some_and(|(name, session)| {
+                            current_sessions
+                                .get(name)
+                                .is_some_and(|current| current == session)
+                        })
+                });
                 if !places_cache.validate_and_commit(self) {
                     for view in &mut rows {
                         Self::set_scoped_agent_list_places(

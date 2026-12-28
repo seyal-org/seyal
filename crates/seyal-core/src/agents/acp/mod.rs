@@ -419,38 +419,7 @@ impl Driver {
     /// Kills and waits for this owned process group. An already-reaped leader makes its numeric
     /// process-group id unsafe to signal because the id may have been reused.
     pub(crate) fn stop_and_confirm(&self) -> Result<(), Error> {
-        let mut child = self
-            .transport
-            .child
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let pgid = i32::try_from(child.id())
-            .map_err(|_| Error::Protocol("ACP process id is out of range".into()))?;
-        if child
-            .try_wait()
-            .map_err(|e| Error::Io(e.to_string()))?
-            .is_some()
-        {
-            if crate::platform::sys::group_exists(pgid) {
-                return Err(Error::Exited);
-            } else {
-                self.transport.stderr_stop.store(true, Ordering::Release);
-                return Ok(());
-            }
-        }
-        if let Err(error) = crate::platform::sys::signal_group(pgid, rustix::process::Signal::KILL)
-            && crate::platform::sys::group_exists(pgid)
-        {
-            return Err(Error::Io(error.to_string()));
-        }
-        child.wait().map_err(|e| Error::Io(e.to_string()))?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while crate::platform::sys::group_exists(pgid) {
-            if std::time::Instant::now() >= deadline {
-                return Err(Error::TimedOut);
-            }
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
+        terminate_child_group(&self.transport.child)?;
         self.transport.stderr_stop.store(true, Ordering::Release);
         Ok(())
     }
@@ -508,16 +477,46 @@ impl Driver {
         self.prompt_with_admission(binding, text, || {}, on_event)
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt_with_admission<F, A>(
         &self,
         binding: &Binding,
         text: &str,
         on_admitted: A,
+        on_event: F,
+    ) -> Result<TurnResult, Error>
+    where
+        F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
+        A: FnOnce(),
+    {
+        self.prompt_with_admission_guarded(
+            binding,
+            text,
+            on_admitted,
+            |send| send(),
+            |_, selected, write| write(selected),
+            on_event,
+        )
+    }
+
+    pub(crate) fn prompt_with_admission_guarded<F, A, G, H>(
+        &self,
+        binding: &Binding,
+        text: &str,
+        on_admitted: A,
+        with_send_authority: G,
+        mut with_permission_authority: H,
         mut on_event: F,
     ) -> Result<TurnResult, Error>
     where
         F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
         A: FnOnce(),
+        G: FnOnce(&mut dyn FnMut() -> Result<u64, Error>) -> Result<u64, Error>,
+        H: FnMut(
+            &PermissionRequest,
+            &mut Option<PermissionDecision>,
+            &mut dyn FnMut(&Option<PermissionDecision>) -> Result<(), Error>,
+        ) -> Result<(), Error>,
     {
         let _operation = self
             .transport
@@ -528,10 +527,9 @@ impl Driver {
         if session.is_empty() || session.len() > 1024 || text.len() > 256 * 1024 {
             return Err(Error::Protocol("invalid session or prompt size".into()));
         }
-        let id = self.request(
-            "session/prompt",
-            json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
-        )?;
+        let request_params = json!({"sessionId":session,"prompt":[{"type":"text","text":text}]});
+        let mut send = || self.request("session/prompt", request_params.clone());
+        let id = with_send_authority(&mut send)?;
         on_admitted();
         let mut turn_messages = 0usize;
         let mut turn_bytes = 0usize;
@@ -604,7 +602,12 @@ impl Driver {
             } else if message.get("method").and_then(Value::as_str)
                 == Some("session/request_permission")
             {
-                self.answer_permission(&message, binding, &mut on_event)?;
+                self.answer_permission(
+                    &message,
+                    binding,
+                    &mut on_event,
+                    &mut with_permission_authority,
+                )?;
             } else if message.get("id").is_some() && message.get("method").is_some() {
                 self.write(&json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Method not found"}}))?;
             } else if message.get("id").is_some() {
@@ -617,14 +620,21 @@ impl Driver {
         }
     }
 
-    fn answer_permission<F>(
+    fn answer_permission<F, H>(
         &self,
         m: &Value,
         binding: &Binding,
         callback: &mut F,
+        with_authority: &mut H,
     ) -> Result<(), Error>
     where
         F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError> + ?Sized,
+        H: FnMut(
+                &PermissionRequest,
+                &mut Option<PermissionDecision>,
+                &mut dyn FnMut(&Option<PermissionDecision>) -> Result<(), Error>,
+            ) -> Result<(), Error>
+            + ?Sized,
     {
         let sid = m["params"]["sessionId"].as_str().unwrap_or("");
         let req_id = m
@@ -689,12 +699,17 @@ impl Driver {
                 return Err(Error::Permission(why));
             }
         };
-        let selected =
-            selected.and_then(|decision| request.accepted_option(&decision).map(str::to_owned));
-        let outcome = selected
-            .map(|option_id| json!({"outcome":"selected","optionId":option_id}))
-            .unwrap_or_else(|| json!({"outcome":"cancelled"}));
-        self.write(&json!({"jsonrpc":"2.0","id":req_id,"result":{"outcome":outcome}}))
+        let mut selected = selected.filter(|decision| request.accepted_option(decision).is_some());
+        let mut write_response = |decision: &Option<PermissionDecision>| {
+            let option = decision
+                .as_ref()
+                .and_then(|decision| request.accepted_option(decision));
+            let outcome = option
+                .map(|option_id| json!({"outcome":"selected","optionId":option_id}))
+                .unwrap_or_else(|| json!({"outcome":"cancelled"}));
+            self.write(&json!({"jsonrpc":"2.0","id":req_id,"result":{"outcome":outcome}}))
+        };
+        with_authority(&request, &mut selected, &mut write_response)
     }
 
     pub(crate) fn resume(&self, session: &str, cwd: &str) -> Result<(), Error> {
@@ -904,14 +919,36 @@ fn write_message(
 }
 
 fn terminate_child(child: &Arc<Mutex<Child>>) -> Result<(), Error> {
+    terminate_child_group(child)
+}
+
+fn terminate_child_group(child: &Arc<Mutex<Child>>) -> Result<(), Error> {
     let mut child = child.lock().unwrap_or_else(|p| p.into_inner());
+    let pgid = i32::try_from(child.id())
+        .map_err(|_| Error::Protocol("ACP process id is out of range".into()))?;
     if child
         .try_wait()
         .map_err(|e| Error::Io(e.to_string()))?
-        .is_none()
+        .is_some()
     {
-        child.kill().map_err(|e| Error::Io(e.to_string()))?;
-        child.wait().map_err(|e| Error::Io(e.to_string()))?;
+        return if crate::platform::sys::group_exists(pgid) {
+            Err(Error::Exited)
+        } else {
+            Ok(())
+        };
+    }
+    if let Err(error) = crate::platform::sys::signal_group(pgid, rustix::process::Signal::KILL)
+        && crate::platform::sys::group_exists(pgid)
+    {
+        return Err(Error::Io(error.to_string()));
+    }
+    child.wait().map_err(|e| Error::Io(e.to_string()))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::platform::sys::group_exists(pgid) {
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::TimedOut);
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
     }
     Ok(())
 }
@@ -1026,13 +1063,7 @@ fn known_update(kind: &str) -> bool {
 
 impl Drop for Driver {
     fn drop(&mut self) {
-        let mut child = self
-            .transport
-            .child
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let _ = child.kill();
-        let _ = child.wait();
+        let _ = terminate_child_group(&self.transport.child);
     }
 }
 
@@ -1199,6 +1230,26 @@ mod tests {
             Err(Error::TimedOut)
         ));
         assert!(!d.process_is_running().unwrap());
+    }
+    #[test]
+    fn bounded_write_failure_kills_and_confirms_the_owned_process_group() {
+        let d = fixture(&format!("{INIT} sleep 60 & wait"));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let pgid = i32::try_from(d.process_id()).unwrap();
+        let binding = Binding {
+            run_id: "run-stalled-group".into(),
+            connection_id: "conn-stalled-group".into(),
+            session: sid.clone(),
+            provider_session: sid,
+            generation: 1,
+        };
+        let prompt = "x".repeat(256 * 1024);
+        assert!(matches!(
+            d.prompt(&binding, &prompt, |_| Ok(None)),
+            Err(Error::TimedOut)
+        ));
+        assert!(!crate::platform::sys::group_exists(pgid));
     }
     #[test]
     fn an_already_exited_group_is_confirmed_without_signalling_its_numeric_id() {

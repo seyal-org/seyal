@@ -385,6 +385,17 @@ impl Runtime {
         session: &str,
         request_cache: &mut PlacesRequestCache,
     ) -> Value {
+        let current_dir = self.current_verified_dir(name, session);
+        self.scoped_agent_places_cached_at(name, session, request_cache, current_dir.as_deref())
+    }
+
+    pub(crate) fn scoped_agent_places_cached_at(
+        &self,
+        name: &str,
+        session: &str,
+        request_cache: &mut PlacesRequestCache,
+        current_dir: Option<&str>,
+    ) -> Value {
         let Some((mut home, known, observed, cache, stored_more)) = self.x_inner(|inner| {
             inner
                 .per
@@ -438,11 +449,15 @@ impl Runtime {
         }
         // A current OS-qualified directory can be shown to this caller after exact session
         // occupancy and repository authorization checks. It is never read from screen text.
-        let current_cwd = self.current_verified_dir(name, session);
-        if let Some(dir) = current_cwd {
+        if let Some(dir) = current_dir {
+            let dir = dir.to_string();
             let root = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache);
-            let still_current = self.current_verified_dir(name, session).as_deref() == Some(&dir);
-            if still_current && let Some(root) = root {
+            let still_bound = self
+                .agents
+                .locked()
+                .get(name)
+                .is_some_and(|agent| agent.session == session);
+            if still_bound && let Some(root) = root {
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
@@ -540,7 +555,7 @@ impl Runtime {
 
     /// Looks at where the agent's process is now, for a caller with no panel to ask (the CLI,
     /// a tool): the same verified folder `panel.state` reads. A remote session has none.
-    pub(crate) fn observe_agent_dir(&self, name: &str, session: &str) {
+    pub(crate) fn observe_agent_dir(&self, name: &str, session: &str) -> Option<String> {
         let remote = self
             .st
             .meta
@@ -548,14 +563,13 @@ impl Runtime {
             .get(session)
             .is_some_and(|m| m.host.is_some());
         if remote {
-            return;
+            return None;
         }
-        if let Some(dir) = self
-            .session(session)
-            .and_then(|s| crate::runtime::state::verified_cwd(&s))
-        {
+        let dir = self.current_verified_dir(name, session)?;
+        if !dir.is_empty() {
             self.note_agent_dir(name, session, &dir);
         }
+        Some(dir)
     }
 
     /// Only a Git evidence scan takes the bounded process snapshots. Ordinary
