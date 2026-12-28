@@ -173,6 +173,7 @@ pub struct Runtime {
     /// Constructor-time intent: claimed runtimes promise durable task admission even if they
     /// later lose their claim. Explicitly unclaimed embedders remain in-memory task runtimes.
     pub(crate) task_store_required: bool,
+    pub(crate) teamwork_epoch: std::sync::atomic::AtomicU64,
     pub(crate) history: crate::persistence::restore::History,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
@@ -596,6 +597,7 @@ impl Runtime {
             ids_blocked,
             state_lock: Mutex::new(claim),
             task_store_required,
+            teamwork_epoch: std::sync::atomic::AtomicU64::new(0),
             history: Default::default(),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),
