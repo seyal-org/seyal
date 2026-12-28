@@ -141,3 +141,124 @@ fn takeover_start_failed(
     runtime.finish_failed_acp_takeover(run_id)?;
     Err(error)
 }
+
+#[cfg(test)]
+mod retirement_tests {
+    use super::super::{Binding, Driver, Managed, Runtime, Status};
+    use super::*;
+    use crate::agents::acp::Profile;
+    use crate::sync::LockExt;
+    use std::{
+        collections::{HashMap, HashSet, VecDeque},
+        sync::Arc,
+    };
+
+    fn agent(name: &str, run_id: &str, session: &str) -> crate::agent::Agent {
+        let now = std::time::Instant::now();
+        crate::agent::Agent {
+            run: Identity::new(run_id.into(), None),
+            name: name.into(),
+            kind: "fixture".into(),
+            pane: None,
+            session: session.into(),
+            discovered_pgid: None,
+            parent: None,
+            role: None,
+            lifetime: Default::default(),
+            report: None,
+            approval_guard: None,
+            submission_generation: 0,
+            report_generation: 0,
+            submission_report: None,
+            submission_seq: 0,
+            awaiting_reported_idle: false,
+            reported_work: None,
+            completion_emitted: false,
+            turn_record: Default::default(),
+            conversation: Default::default(),
+            provider_session: Some("provider-old".into()),
+            transcript: None,
+            created: now,
+            state_since: now,
+            observed_work_ended: None,
+            last_state: crate::agent::State::Idle,
+            last_display_state: crate::agent::State::Idle,
+            last_wait: None,
+            wait_since: now,
+        }
+    }
+
+    #[test]
+    fn flushing_retired_source_cannot_remove_a_reused_name() {
+        let runtime = Runtime::new();
+        let name = "retired";
+        let run_id = "a4b7c8d9e0f112233445566778899abc";
+        let old_session = "acp-old";
+        let binding = Binding {
+            run_id: run_id.into(),
+            connection_id: "connection-old".into(),
+            session: old_session.into(),
+            provider_session: "provider-old".into(),
+            generation: 4,
+        };
+        let driver = Arc::new(
+            Driver::spawn(
+                &Profile {
+                    command: vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+                    ..Default::default()
+                },
+                "/",
+                &HashMap::new(),
+                &[],
+            )
+            .unwrap(),
+        );
+        runtime
+            .agents
+            .locked()
+            .insert(name.into(), agent(name, run_id, old_session));
+        runtime.acp.lock().unwrap().by_run.insert(
+            run_id.into(),
+            Managed {
+                name: name.into(),
+                run: Identity::new(run_id.into(), None),
+                session: old_session.into(),
+                connection_id: binding.connection_id.clone(),
+                pane_task: None,
+                provider_session: binding.provider_session.clone(),
+                cancel: driver.cancel_handle(),
+                control: Arc::new(std::sync::Mutex::new(())),
+                driver: driver.clone(),
+                generation: binding.generation,
+                status: Status::TakingOver,
+                stop_reason: None,
+                reply: String::new(),
+                reply_truncated: false,
+                reply_message_id: None,
+                seen_reply_message_ids: HashSet::new(),
+                events: VecDeque::new(),
+                updated_ms: 0,
+            },
+        );
+        driver.stop_and_confirm().unwrap();
+        assert!(retire_stopped_source(
+            &runtime,
+            name,
+            old_session,
+            run_id,
+            &binding.connection_id,
+            4
+        ));
+        runtime.confirm_stopped(run_id);
+        let replacement_run = "b4b7c8d9e0f112233445566778899abc";
+        let replacement_session = "acp-replacement";
+        runtime.agents.locked().insert(
+            name.into(),
+            agent(name, replacement_run, replacement_session),
+        );
+        runtime.x_forget(name, old_session);
+        let current = runtime.agents.locked();
+        assert_eq!(current[name].run.id, replacement_run);
+        assert_eq!(current[name].session, replacement_session);
+    }
+}

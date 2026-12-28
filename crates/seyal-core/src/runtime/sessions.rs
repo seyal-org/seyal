@@ -769,7 +769,6 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(ended));
             }
-            retired_credentials += tokens.remove_pane_sessions_in_memory(&[old.to_string()]);
             retired_session = Some((old.to_string(), ended));
         }
         // The metadata table is unranked and never takes the session lock. Publish metadata in
@@ -785,6 +784,9 @@ impl Runtime {
         drop(model);
         drop(tokens);
         drop(m);
+        if let Some((old, _)) = retired_session.as_ref() {
+            retired_credentials += self.retire_pane_tokens(std::slice::from_ref(old));
+        }
         if let Some(old) = replaced {
             #[cfg(test)]
             self.checkpoint_session_end(id);
@@ -888,7 +890,7 @@ impl Runtime {
 
     pub(crate) fn end_session(&self, id: &str) {
         self.packs.on_session_end(self, id);
-        let (ended, retired_credentials) = {
+        let ended = {
             let mut sessions = self.sessions.locked();
             let ended = sessions.remove(id);
             if let Some(session) = &ended {
@@ -900,12 +902,9 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(session));
             }
-            let retired = self
-                .tokens()
-                .remove_pane_sessions_in_memory(&[id.to_string()]);
-            (ended, retired)
+            ended
         };
-        if retired_credentials > 0 {
+        if self.retire_pane_tokens(&[id.to_string()]) > 0 {
             self.tokens().save_current();
         }
         self.finish_ended_session(id, ended);

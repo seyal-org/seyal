@@ -580,6 +580,12 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
     assert_eq!(awaited["done"][0]["status"], "done", "{awaited}");
     assert_eq!(awaited["done"][0]["result"]["source"], "acp", "{awaited}");
     assert_eq!(count(&dir, "prompt"), 1);
+    assert!(
+        rt.call("run.takeover", json!({"run_id":child["run_id"]}))
+            .is_err()
+    );
+    assert_eq!(count(&dir, "close"), 0);
+    assert_eq!(count(&dir, "takeover"), 0);
     let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
     assert!(
         revoked["stopped"].to_string().contains("pane_acp_child"),
@@ -1200,7 +1206,7 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
 }
 
 #[test]
-fn revoked_takeover_does_not_remove_a_same_name_replacement() {
+fn grant_owned_live_takeover_is_refused_then_revocation_allows_replacement() {
     let (rt, dir) = fixture();
     let adapter = dir.join("adapter.sh");
     let script = ADAPTER.replace(
@@ -1264,25 +1270,15 @@ fn revoked_takeover_does_not_remove_a_same_name_replacement() {
     let run_id = child["run_id"].as_str().unwrap().to_owned();
     wait_saved(&rt, &child["run_id"]);
 
-    let takeover_rt = rt.clone();
-    let takeover_run = run_id.clone();
-    let takeover = std::thread::spawn(move || {
-        takeover_rt.call(
+    let refusal = rt
+        .call(
             "run.takeover",
-            json!({
-                "run_id":takeover_run, "agent":"revoked-takeover-child"
-            }),
+            json!({"run_id":run_id,"agent":"revoked-takeover-child"}),
         )
-    });
-    let close_started = dir.join("close-started");
-    let stop_end = Instant::now() + Duration::from_secs(5);
-    while !close_started.exists() {
-        assert!(
-            Instant::now() < stop_end,
-            "takeover did not reach the stop barrier"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        .unwrap_err();
+    assert_eq!(refusal.code, "unsupported_capability", "{refusal}");
+    assert_eq!(count(&dir, "close"), 0);
+    assert_eq!(count(&dir, "takeover"), 0);
     let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
     assert!(
         revoked["stopped"]
@@ -1299,15 +1295,10 @@ fn revoked_takeover_does_not_remove_a_same_name_replacement() {
         }),
     );
     let replacement_run = replacement["run_id"].as_str().unwrap().to_owned();
-    assert_ne!(replacement_run, run_id);
-    fs::write(dir.join("release-close"), "go").unwrap();
-    let outcome = takeover.join().unwrap().unwrap_err();
-    assert!(
-        matches!(outcome.code.as_str(), "agent_replaced" | "conflict"),
-        "{outcome}"
-    );
+    assert_ne!(replacement_run, child["run_id"]);
     let current = call(&rt, "agent.get", json!({"agent":"revoked-takeover-child"}));
     assert_eq!(current["run_id"], replacement_run, "{current}");
+    fs::write(dir.join("release-close"), "go").unwrap();
     close_named(&rt, "revoked-takeover-child");
     rt.shutdown(Duration::from_secs(2));
 }

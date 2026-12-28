@@ -89,7 +89,10 @@ impl Runtime {
                                 && m.generation == binding.generation
                         })
                         .ok_or(PermissionError::RunEnded)?;
-                    if m.status == Status::CancelRequested {
+                    if matches!(
+                        m.status,
+                        Status::CancelRequested | Status::Revoking | Status::TakingOver
+                    ) {
                         return Ok(None);
                     }
                     m.status = Status::Blocked;
@@ -309,7 +312,12 @@ impl Runtime {
             .get_mut(run_id)
             .filter(|m| m.generation == generation)
         {
-            if m.status.terminal() || m.status == Status::CancelRequested {
+            if m.status.terminal()
+                || matches!(
+                    m.status,
+                    Status::CancelRequested | Status::Revoking | Status::TakingOver
+                )
+            {
                 return false;
             }
             m.status = Status::AdapterError;
@@ -347,7 +355,10 @@ impl Runtime {
                 && managed.session == binding.session
                 && managed.provider_session == binding.provider_session
                 && managed.generation == binding.generation
-                && managed.status != Status::CancelRequested
+                && !matches!(
+                    managed.status,
+                    Status::CancelRequested | Status::Revoking | Status::TakingOver
+                )
                 && !managed.status.terminal()
         }) else {
             return false;

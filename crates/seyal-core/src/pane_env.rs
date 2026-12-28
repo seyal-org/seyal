@@ -437,7 +437,58 @@ impl Runtime {
             self.pane_tree.locked().end(session);
             self.model.locked().release_pane(session);
         }
-        self.tokens().remove_pane_sessions(sessions);
+        if self.retire_pane_tokens(sessions) > 0 {
+            self.tokens().save_current();
+        }
+    }
+
+    pub(crate) fn retire_pane_tokens(&self, sessions: &[String]) -> usize {
+        self.with_pane_token_effect_gates(sessions, |tokens| {
+            tokens.remove_pane_sessions_in_memory(sessions)
+        })
+    }
+
+    fn with_pane_token_effect_gates<T>(
+        &self,
+        sessions: &[String],
+        mut update: impl FnMut(&mut crate::security::token::Tokens) -> T,
+    ) -> T {
+        loop {
+            let mut ids = self
+                .tokens()
+                .items
+                .iter()
+                .filter(|grant| {
+                    grant.sessions.as_ref().is_some_and(|targets| {
+                        targets.iter().any(|session| sessions.contains(session))
+                    })
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<Vec<_>>();
+            ids.sort();
+            let gates = ids
+                .iter()
+                .map(|id| self.tokens().effect_gate(id))
+                .collect::<Vec<_>>();
+            let guards = gates
+                .iter()
+                .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                .collect::<Vec<_>>();
+            let mut tokens = self.tokens();
+            let gated = ids.iter().collect::<std::collections::HashSet<_>>();
+            let changed = tokens.items.iter().any(|grant| {
+                grant.sessions.as_ref().is_some_and(|targets| {
+                    targets.iter().any(|session| sessions.contains(session))
+                        && !gated.contains(&grant.id)
+                })
+            });
+            if changed {
+                drop(tokens);
+                drop(guards);
+                continue;
+            }
+            return update(&mut tokens);
+        }
     }
 
     /// Cleans up setup for a session that failed before publication, preserving any earlier
@@ -448,7 +499,9 @@ impl Runtime {
             self.pane_tree.locked().end(session);
         }
         if let Some(secret) = pane_token {
-            self.tokens().remove_pane_credential(session, secret);
+            self.with_pane_token_effect_gates(&[session.to_owned()], |tokens| {
+                tokens.remove_pane_credential(session, secret)
+            });
         }
         if !incumbent {
             self.model.locked().release_pane(session);
@@ -459,7 +512,19 @@ impl Runtime {
     pub(crate) fn drop_stale_pane_tokens(&self) {
         let live: std::collections::HashSet<String> =
             self.sessions.locked().keys().cloned().collect();
-        self.tokens().remove_stale_pane_sessions(&live);
+        let stale = self
+            .tokens()
+            .items
+            .iter()
+            .flat_map(|grant| grant.sessions.iter().flatten())
+            .filter(|session| !live.contains(*session))
+            .cloned()
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.with_pane_token_effect_gates(&stale, |tokens| {
+            tokens.remove_stale_pane_sessions(&live)
+        });
     }
 
     /// Finish after the successor has accepted the incumbent's exact pane and agent receipts.
@@ -760,5 +825,55 @@ mod report_race_tests {
         let view = rt.call("agent.get", json!({"agent":current})).unwrap();
         assert_eq!(view["lifecycle_state"], "blocked");
         assert_eq!(view["approval_pending"], true);
+    }
+}
+
+#[cfg(test)]
+mod pane_retirement_gate_tests {
+    use super::*;
+
+    #[test]
+    fn pane_retirement_waits_for_the_exact_grant_effect() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let runtime = Arc::new(Runtime::new());
+        let (token_id, _) = runtime
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:retirement",
+                vec!["read".into(), "input".into()],
+                (Some(vec!["retirement-session".into()]), None, None),
+                600,
+                "retirement-session",
+            )
+            .unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let effect_runtime = runtime.clone();
+        let effect_token = token_id.clone();
+        let effect = std::thread::spawn(move || {
+            effect_runtime.with_grant_effect(&effect_token, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
+        let retired = Arc::new(AtomicBool::new(false));
+        let retirement_runtime = runtime.clone();
+        let retired_flag = retired.clone();
+        let retirement = std::thread::spawn(move || {
+            assert_eq!(
+                retirement_runtime.retire_pane_tokens(&["retirement-session".into()]),
+                1
+            );
+            retired_flag.store(true, Ordering::Release);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!retired.load(Ordering::Acquire));
+        release_tx.send(()).unwrap();
+        assert_eq!(effect.join().unwrap(), Some(()));
+        retirement.join().unwrap();
+        assert!(!runtime.grant_alive(&token_id));
     }
 }

@@ -272,4 +272,24 @@ fn cancel_requested_cannot_be_reopened_by_a_late_provider_result() {
     assert_eq!(managed.status, Status::Cancelled);
     assert_eq!(managed.stop_reason.as_deref(), Some("cancelled"));
     assert!(managed.reply.is_empty());
+    drop(registry);
+    runtime
+        .acp
+        .lock()
+        .unwrap()
+        .by_run
+        .get_mut(&binding.run_id)
+        .unwrap()
+        .status = Status::Revoking;
+    assert!(!runtime.finish_cancelled_acp_prompt("cancelled-test", &binding, &driver, None, true,));
+    assert!(!runtime.settle_prompt_failed(&binding));
+    assert!(!runtime.mark_cancel_write_error(
+        &binding.run_id,
+        &binding.session,
+        binding.generation
+    ));
+    assert_eq!(
+        runtime.acp.lock().unwrap().by_run[&binding.run_id].status,
+        Status::Revoking
+    );
 }

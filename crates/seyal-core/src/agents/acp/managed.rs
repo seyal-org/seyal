@@ -595,7 +595,7 @@ impl Runtime {
                 }
                 match result {
                     Ok(turn) => {
-                        let (cancel_requested, reason, reply) = {
+                        let (cancel_requested, ignore_outcome, reason, reply) = {
                             let mut registry =
                                 runtime.acp.lock().unwrap_or_else(|p| p.into_inner());
                             let Some(m) = registry.by_run.get_mut(&run_id).filter(|m| {
@@ -606,8 +606,10 @@ impl Runtime {
                             }) else {
                                 return;
                             };
-                            if m.status == Status::CancelRequested {
-                                (true, turn.stop_reason, String::new())
+                            if matches!(m.status, Status::Revoking | Status::TakingOver) {
+                                (false, true, turn.stop_reason, String::new())
+                            } else if m.status == Status::CancelRequested {
+                                (true, false, turn.stop_reason, String::new())
                             } else {
                                 m.stop_reason = Some(turn.stop_reason.clone());
                                 m.status = match turn.stop_reason.as_str() {
@@ -616,9 +618,12 @@ impl Runtime {
                                     _ => Status::Settled,
                                 };
                                 m.updated_ms = crate::agents::now_ms();
-                                (false, turn.stop_reason, m.reply.clone())
+                                (false, false, turn.stop_reason, m.reply.clone())
                             }
                         };
+                        if ignore_outcome {
+                            return;
+                        }
                         if cancel_requested {
                             runtime.finish_cancelled_acp_prompt(
                                 &worker_name,
@@ -985,6 +990,21 @@ impl Runtime {
         validate_resolved_argv(&argv)?;
         argv[0] = self.resolve_program(&argv[0], super::super::launch::Origin::Resume)?;
         self.preflight_takeover(run_id, &provider_session)?;
+        if live.is_some()
+            && self
+                .acp
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .by_run
+                .get(run_id)
+                .filter(|managed| managed.session == session)
+                .is_some_and(|managed| managed.pane_task.is_some())
+        {
+            return Err(err(
+                "unsupported_capability",
+                "grant-managed live ACP takeover is unavailable; stop it first, then use owner recovery",
+            ));
+        }
         {
             let agents = self.agents.locked();
             if agents.get(&name).is_some_and(|a| a.run.id != run_id) {
