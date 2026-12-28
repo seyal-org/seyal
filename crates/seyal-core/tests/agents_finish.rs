@@ -1693,7 +1693,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
         "tb",
         "x",
         &format!(
-            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> \n'; sleep 60",
+            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> '; sleep 60",
             d.display(),
             go.display()
         ),

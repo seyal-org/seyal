@@ -256,7 +256,7 @@ fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
 /// An agent that shows work until `go` exists, then waits for input and echoes it.
 fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
     let script = format!(
-        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l"; printf '> \n'; done"#,
+        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l"; printf '> '; done"#,
         go.display()
     );
     ok(
@@ -482,7 +482,7 @@ fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() 
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );
@@ -542,7 +542,7 @@ fn work_begun_through_an_approval_ends_with_the_grant_that_asked() {
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );
