@@ -945,6 +945,11 @@ impl App {
         true
     }
 
+    /// A new menu or overlay supersedes the pending picker, even if it closes before the reply.
+    pub(in crate::app) fn cancel_recovery_key_picker(&mut self) {
+        self.cx.recovery.picking = None;
+    }
+
     pub(in crate::app) fn recovery_answered(&mut self, name: &str, value: &Value) -> bool {
         if self.card_answered(name, value) {
             return true;

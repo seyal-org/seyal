@@ -501,24 +501,56 @@ fn without_a_set_key_copy_public_key_picks_one_first() {
     assert_eq!(RealClipboard::peek().as_deref(), Some("ssh-rsa BBBB"));
 }
 
+fn requested_key_list(app: &mut App, file: &str) -> Value {
+    press(app, Act::CopyPublicKey);
+    let n = app.cx.recovery.picking.as_ref().unwrap().0;
+    let mut reply = json!({"keys": [{"file": file}]});
+    super::super::requests::attach(&mut reply, &super::super::requests::tag(KEYS_OWNER, n));
+    reply
+}
+
 #[test]
 fn a_recovery_key_picker_uses_only_its_latest_reply() {
     let (mut app, host) = window();
     ended(&mut app, &host, "sign_in_refused");
     app.recovery_refresh();
-    let mut read = |file: &str| -> Value {
-        press(&mut app, Act::CopyPublicKey);
-        let n = app.cx.recovery.picking.as_ref().unwrap().0;
-        let mut reply = json!({"keys": [{"file": file}]});
-        super::super::requests::attach(&mut reply, &super::super::requests::tag(KEYS_OWNER, n));
-        reply
-    };
-    let old = read("/keys/stale");
-    let fresh = read("/keys/current");
+    let old = requested_key_list(&mut app, "/keys/stale");
+    let fresh = requested_key_list(&mut app, "/keys/current");
     assert!(app.cx_answered("sshkey.list", &old));
     assert!(!app.chip_menu_open());
     assert!(app.cx_answered("sshkey.list", &fresh));
     assert!(app.chip_menu_open());
+}
+
+#[test]
+fn a_recovery_key_picker_cannot_replace_or_reopen_a_host_chip_menu() {
+    for dismiss in [false, true] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, "sign_in_refused");
+        app.recovery_refresh();
+        let reply = requested_key_list(&mut app, "/keys/stale");
+        let rows = app.recovery_accessible().expect("cards").rows;
+        assert!(app.recovery_accessible_click(node_of(&rows, "gpu-box, host menu", 0)));
+        assert!(app.chip_menu_open());
+        if dismiss {
+            app.chip_menu_close();
+        }
+        let current = app.chip_menu_accessible().map(|menu| menu.label);
+        assert!(app.cx_answered("sshkey.list", &reply));
+        assert_eq!(app.chip_menu_accessible().map(|menu| menu.label), current);
+    }
+}
+
+#[test]
+fn a_recovery_key_picker_stays_closed_after_an_overlay_is_dismissed() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "sign_in_refused");
+    app.recovery_refresh();
+    let reply = requested_key_list(&mut app, "/keys/stale");
+    app.set_overlay(Overlay::Keymap);
+    app.set_overlay(Overlay::None);
+    assert!(app.cx_answered("sshkey.list", &reply));
+    assert!(!app.chip_menu_open());
 }
 
 #[test]

@@ -10,6 +10,7 @@ impl App {
         }
         // Whatever opens over a chip's menu closes it for good, by whichever route.
         if next != Overlay::None {
+            self.cancel_recovery_key_picker();
             self.chip_menu_close();
         }
         if self.overlay == Overlay::Palette {

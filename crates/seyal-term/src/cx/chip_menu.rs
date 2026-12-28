@@ -411,6 +411,7 @@ impl App {
     }
 
     fn cx_show_menu(&mut self, menu: Menu) {
+        self.cancel_recovery_key_picker();
         self.preedit.clear();
         self.clear_hover_link();
         self.cx.chip.open = Some(menu);
