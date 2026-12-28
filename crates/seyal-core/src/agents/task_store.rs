@@ -939,7 +939,19 @@ mod tests {
         let file = dir.join("runs").join("tasks.jsonl");
         put_task(&rt, "t1", "running");
         rt.persist_task("t1");
-        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
+        let first = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(first.lines().count(), 2);
+        let rows = first
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(rows.iter().filter(|row| row["id"] == "t1").count(), 1);
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["kind"] == "task_sequence")
+                .unwrap()["high_water"],
+            1
+        );
         // A handoff starts, a successor takes the directory and writes its own record.
         rt.release_state_lock();
         let claim = crate::statelock::acquire(&dir).unwrap();
