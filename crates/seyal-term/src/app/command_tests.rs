@@ -36,16 +36,18 @@ fn toast_text(app: &App) -> String {
 #[test]
 fn a_queued_initial_task_prompt_is_shown_as_waiting_not_delivered() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.note_action_result(
-        "agent.start_preset",
-        &json!({"prompt":"queued", "initial_prompt":{"status":"waiting","reason":"awaiting_readiness"}}),
-    );
+    let ctx = app.form_context();
+    app.agent_task_started.push_back(agent_form::start_agent(
+        vec![json!({"kind":"standin","installed":true,"permissions":[],"default_permission":null})],
+        &ctx,
+        None,
+        "run the requested task",
+    ));
+    let reply = json!({"prompt":"queued", "initial_prompt":{"status":"waiting","reason":"awaiting_readiness"}});
+    assert!(!app.task_answered("agent.start_preset", &reply));
+    app.note_action_result("agent.start_preset", &reply);
     let message = toast_text(&app);
-    assert!(
-        message.contains("waiting (awaiting_readiness)"),
-        "{message}"
-    );
-    assert!(message.contains("not been confirmed sent"), "{message}");
+    assert_eq!(message, "Task is waiting for the agent to be ready.");
 }
 
 #[test]
