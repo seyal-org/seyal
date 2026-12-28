@@ -522,15 +522,12 @@ impl Runtime {
         self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
         drop(agents);
-        let mut persistence_debt = ended
+        let persistence_debt = ended
             .persist_tasks
             .iter()
             .filter(|task_id| !self.finalize_agent_closed_task(task_id, expected))
             .cloned()
             .collect::<Vec<_>>();
-        if matches!(reason, "process_ended" | "session_ended") {
-            persistence_debt.extend(self.confirm_closed_agent_tasks_stopped(expected));
-        }
         let report = json!({"agent": name, "session":expected, "run_id":ag.run.id, "reason": reason, "detached_children": detached,
             "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent},
             "persistence_debt": persistence_debt});
@@ -550,7 +547,6 @@ impl Runtime {
         if let Some(n) = name {
             let _ = self.finish_agent_inner(&n, session, "session_ended", false);
         }
-        let _ = self.confirm_closed_agent_tasks_stopped(session);
         // Pane-spawn ancestry also tracks headless ACP sessions, whose adapter process does not
         // have a PTY/session close path to retire this record.
         self.pane_tree.locked().end(session);
@@ -683,7 +679,7 @@ impl Runtime {
         self.discard_screen_reply(&sid, None);
         let (ag, report) =
             self.finish_agent(&name, &sid, if detach { "detached" } else { "closed" })?;
-        let mut persistence_debt = report["persistence_debt"]
+        let persistence_debt = report["persistence_debt"]
             .as_array()
             .into_iter()
             .flatten()
@@ -697,7 +693,6 @@ impl Runtime {
                 }
                 None => self.end_session(&ag.session),
             }
-            persistence_debt.extend(self.confirm_closed_agent_tasks_stopped(&ag.session));
         }
         self.finish_run_git(&ag.run.id);
         if !persistence_debt.is_empty() {

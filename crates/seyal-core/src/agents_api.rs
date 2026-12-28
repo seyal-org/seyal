@@ -1181,7 +1181,7 @@ impl Runtime {
                 let a: One = params(p)?;
                 let sid = self.x_session(&a.agent)?;
                 let (ag, report) = self.finish_agent(&a.agent, &sid, "closed")?;
-                let mut persistence_debt = report["persistence_debt"]
+                let persistence_debt = report["persistence_debt"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1194,7 +1194,6 @@ impl Runtime {
                     }
                     None => self.end_session(&ag.session),
                 }
-                persistence_debt.extend(self.confirm_closed_agent_tasks_stopped(&ag.session));
                 if !persistence_debt.is_empty() {
                     return Err(err(
                         "persistence_unavailable",

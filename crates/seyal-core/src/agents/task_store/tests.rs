@@ -696,6 +696,46 @@ fn concurrent_close_finalizers_are_idempotent_and_release_only_confirmed_child_s
 }
 
 #[test]
+fn overlapping_parent_and_child_closes_keep_both_intents_and_generic_close_keeps_writer_held() {
+    let rt = Arc::new(Runtime::new());
+    put_task(&rt, "t1", "running");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.parent = "lead".into();
+        task.parent_session = "lead-session".into();
+        task.child = "worker".into();
+        task.child_session = "worker-session".into();
+        task.delivery = "delivered".into();
+        task.ext.as_mut().unwrap().writer_held = Some(true);
+        team.agent_closed("worker", "worker-session");
+        team.agent_closed("lead", "lead-session");
+        let intents = super::close_items(
+            team.tasks["t1"]
+                .ext
+                .as_ref()
+                .unwrap()
+                .close_pending
+                .as_ref()
+                .unwrap(),
+        );
+        assert_eq!(intents.len(), 2);
+    });
+
+    assert!(rt.finalize_agent_closed_task("t1", "worker-session"));
+    assert!(rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
+    assert!(rt.finalize_agent_closed_task("t1", "lead-session"));
+    rt.x_team(|team| {
+        let task = &team.tasks["t1"];
+        assert!(task.ext.as_ref().unwrap().close_pending.is_none());
+        assert!(super::super::task_table::writer_held("t1", task));
+        assert_eq!(
+            super::close_items(task.ext.as_ref().unwrap().close_receipt.as_ref().unwrap()).len(),
+            2
+        );
+    });
+}
+
+#[test]
 fn pending_close_fences_terminal_completion_and_await_publication() {
     let rt = Runtime::new();
     put_task(&rt, "t1", "running");
