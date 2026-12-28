@@ -5,7 +5,6 @@
 mod common;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -56,8 +55,7 @@ struct Env {
 }
 
 fn write_exec(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_program(path, body);
 }
 
 fn env(name: &str) -> Env {
@@ -642,4 +640,31 @@ fn a_disposable_local_cluster_runs_the_shell_logs_and_forward_panes() {
         std::net::TcpStream::connect(("127.0.0.1", local)).is_err()
     });
     let _ = common::remove_own(&dir);
+}
+
+#[test]
+fn only_the_person_opening_a_context_makes_it_recent() {
+    let e = env("recent-person");
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _t) = issue(&mut admin, &sock, false);
+    let listed = || ok(&e.rt, "kube.contexts", json!({}))["recent"].clone();
+    ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    agent
+        .call("kube.logs_pane", json!({"context": "dev", "pod": "web-0"}))
+        .unwrap();
+    let opened = agent.call("kube.open_pane", json!({"context": "dev", "tab": true}));
+    assert!(opened.is_ok(), "{opened:?}");
+    assert_eq!(listed(), json!([]));
+    ok(
+        &e.rt,
+        "kube.open_pane",
+        json!({"context": "dev", "tab": true}),
+    );
+    assert_eq!(listed()[0]["context"], "dev");
+    let _ = common::remove_own(&e.dir);
 }

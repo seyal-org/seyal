@@ -41,6 +41,8 @@ mod confirm;
 mod confirm_flow;
 #[path = "confirm_generic.rs"]
 mod confirm_generic;
+#[path = "cx/mod.rs"]
+mod cx;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -107,8 +109,6 @@ mod connections_forwards;
 mod connections_keys;
 #[path = "connections_kube.rs"]
 mod connections_kube;
-#[path = "connections_list.rs"]
-mod connections_list;
 #[path = "connections_pods.rs"]
 mod connections_pods;
 #[cfg(test)]
@@ -119,6 +119,9 @@ mod environment_tag;
 #[cfg(test)]
 #[path = "app/handoff_ui_tests.rs"]
 mod handoff_ui_tests;
+#[cfg(test)]
+#[path = "app/field_text_tests.rs"]
+mod field_text_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -237,6 +240,8 @@ mod row_actions_flow;
 #[cfg(test)]
 #[path = "app/row_actions_tests.rs"]
 mod row_actions_tests;
+#[path = "app/rules.rs"]
+mod rules;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -277,6 +282,9 @@ mod ui_tests;
 mod update;
 #[path = "wake.rs"]
 mod wake;
+#[cfg(all(test, feature = "embedded"))]
+#[path = "app/window_slow_tests.rs"]
+mod window_slow_tests;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;
@@ -421,8 +429,10 @@ enum Overlay {
     Settings,
     /// The title-bar workspace dropdown (`workspaces`).
     Workspaces,
-    /// The Connections popover from the sidebar footer (`connections`).
-    Connections,
+    /// Quick Connect (`cx`).
+    QuickConnect,
+    /// The Connections view, over the pane area (`cx`).
+    ConnectionsView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -506,6 +516,8 @@ struct App {
     input_dispatch: Option<Dispatch>,
     tab_dispatch: Option<Dispatch>,
     action_dispatch: Option<Dispatch>,
+    /// The window's own reads, apart from the actions a person starts.
+    read_dispatch: Option<Dispatch>,
     resize_dispatch: Option<Dispatch>,
     resizes_pending: HashSet<String>,
     input_epoch: Arc<std::sync::atomic::AtomicU64>,
@@ -553,6 +565,12 @@ struct App {
     notices: notices::Notices,
     /// The last key that went to a terminal: a card never takes keyboard focus while typing.
     last_typed_at: Option<Instant>,
+    /// `last_typed_at` as it was before the key now being handled.
+    typed_before: Option<Instant>,
+    /// When the question now up appeared, if it did so by itself.
+    confirm_arrived: Option<Instant>,
+    /// The lit row of Sessions or the inbox (`rules`).
+    lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
     paste_focus: request_layout::Target,
@@ -642,6 +660,10 @@ struct App {
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
     conn: connections::State,
+    /// Quick Connect, the Connections view and the pane hooks.
+    cx: cx::State,
+    /// The scope pills of the palette and Quick Connect.
+    scopes: cx::scopes::Active,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
@@ -889,6 +911,7 @@ impl Drop for App {
             &mut self.input_dispatch,
             &mut self.tab_dispatch,
             &mut self.action_dispatch,
+            &mut self.read_dispatch,
             &mut self.resize_dispatch,
             &mut self.palette_dispatch,
             &mut self.pane_search_dispatch,

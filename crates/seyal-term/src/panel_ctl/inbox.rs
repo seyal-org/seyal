@@ -370,21 +370,6 @@ impl App {
         self.sync();
     }
 
-    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
-    pub(in crate::app) fn bell_wheel(&mut self, rows: isize) -> bool {
-        let [_, _, width, height] = self.geometry().viewport;
-        let entries = self.inbox_entries();
-        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
-        if !contains(layout.frame, self.logical_pointer()) {
-            return false;
-        }
-        self.inbox_first =
-            crate::app::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
-        self.force_dirty = true;
-        self.sync();
-        true
-    }
-
     /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the
     /// entry's main action, and the row says what that is) and one row per extra button.
     pub(in crate::app) fn accessible_inbox(&self) -> crate::app::panels::AccessiblePanel {

@@ -41,13 +41,9 @@ impl App {
     }
     /// Whether a frame has shown approval `id` in full for at least the half second.
     pub(super) fn drawn_long_enough(&self, id: &str, now: Instant) -> bool {
-        self.drawn_approval
-            .borrow()
-            .as_ref()
-            .is_some_and(|(d, at)| {
-                d == id
-                    && now.saturating_duration_since(*at) >= std::time::Duration::from_millis(500)
-            })
+        let drawn = self.drawn_approval.borrow();
+        let since = drawn.as_ref().filter(|(d, _)| d == id).map(|(_, at)| *at);
+        rules::seen_long_enough(since, None, now)
     }
     /// Removes an answered request from the list.
     pub(super) fn drop_request(&mut self, id: &str) {

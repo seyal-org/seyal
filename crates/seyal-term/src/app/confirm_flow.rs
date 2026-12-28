@@ -18,12 +18,13 @@ impl App {
     }
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
-    pub(super) fn call_in_place(&mut self, name: &str, params: Value) {
-        let reply = self
+    pub(super) fn call_in_place(&mut self, name: &str, params: Value, asked: &Value) {
+        let mut reply = self
             .rt
             .call(name, params)
             .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
-        if self.worktree_form_complete(name, &reply) {
+        cx::requests::attach(&mut reply, asked);
+        if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
         if name == "worktree.remove" {
@@ -33,13 +34,6 @@ impl App {
         self.task_answered(name, &reply);
         if matches!(name, "agent.start" | "agent.start_preset") && reply.get("error").is_none() {
             self.after_action(name, &reply);
-        }
-        // Without an event loop the answer arrives here, not as `ActionComplete`.
-        if name == "remote.session" && reply.get("error").is_none() {
-            self.ssh_session_opened(&reply);
-        }
-        if name == "sshkey.list" {
-            self.keys_listed(&reply);
         }
     }
 
@@ -313,8 +307,10 @@ impl App {
         if let Ok(text) = crate::clipboard::RealClipboard.get_text()
             && let Some(card) = self.confirm.as_mut()
         {
-            // One bounded line: the first, cut before any control or bidi character reaches it.
-            card.type_text(text.lines().next().unwrap_or(""));
+            // One bounded line, taken as it is or not at all.
+            if let Err(why) = card.type_text(&text) {
+                self.failed("Not pasted", why);
+            }
             self.force_dirty = true;
         }
     }

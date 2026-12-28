@@ -278,7 +278,10 @@ impl Backend {
     }
 
     /// Arbitrary palette commands keep the window connection, including commands that share
-    /// transfers, buffers or other connection-scoped state. These independent actions can be slow.
+    /// transfers, buffers or other connection-scoped state. These independent actions can be slow
+    /// (they run `ssh`, `kubectl` or a key tool), so they must not hold the lock the window's own
+    /// calls need. Core keeps nothing of them on the connection that asked: what they open or
+    /// start belongs to the daemon, or to the grant that asked.
     pub(crate) fn independent_action(method: &str) -> bool {
         matches!(
             method,
@@ -292,6 +295,48 @@ impl Backend {
                 | "kube.contexts"
                 | "kube.pane_context"
                 | "activity.remote_list"
+                | "sshkey.list"
+                | "host.read_address"
+                | "host.import_ssh_config"
+                | "host.export_ssh_config"
+                | "host.check"
+                | "host.connect"
+                | "host.status"
+                | "host.known_hosts_path"
+                | "host.install_key"
+                | "forward.open"
+                | "forward.close"
+                | "kube.pods"
+                | "kube.open_pane"
+                | "kube.exec_pane"
+                | "kube.logs_pane"
+                | "kube.port_forward"
+                // Read by the window's own surfaces, and a pane's reopen.
+                | "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "remote.reopen_session"
+        )
+    }
+
+    /// The reads of the window's surfaces and a pane's reopen wait in a queue of their own, so
+    /// that none waits behind a slow action. A names-only config page reads local files, while an
+    /// effective or confirmed import stays ordered with other actions.
+    pub(crate) fn read_queue_action(method: &str, params: &Value) -> bool {
+        if method == "host.import_ssh_config" {
+            return params["names_only"] == true && params["confirm"] != true;
+        }
+        matches!(
+            method,
+            "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "activity.remote_list"
+                | "remote.reopen_session"
         )
     }
 
@@ -521,7 +566,7 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
             // A replayed clipboard event must never put old text back on the clipboard.
             if matches!(
                 event["kind"].as_str(),
-                Some("alert.new" | "clipboard.written" | "clipboard.denied")
+                Some("alert.new" | "clipboard.written" | "clipboard.denied" | "connections.show")
             ) && seq <= *live_after
             {
                 event["replayed"] = Value::Bool(true);

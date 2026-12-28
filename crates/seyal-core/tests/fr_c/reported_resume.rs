@@ -12,7 +12,7 @@ fn reported_and_detected_resume_run_only_in_restored_panes_with_identity_and_exp
     std::fs::write(
         &prog,
         format!(
-            "#!/bin/sh\necho \"ARGS:$* CWD:$(pwd -P) PID:$$\" >> {}\nsleep 6031\n",
+            "#!/bin/sh\necho \"ARGS:$* CWD:$(pwd -P) PID:$$\" >> {}\nexec sleep 6031\n",
             record.display()
         ),
     )
@@ -161,5 +161,4 @@ fn reported_and_detected_resume_run_only_in_restored_panes_with_identity_and_exp
     wait_for("session.close to end the resumed program", 20, || !alive());
     let _ = c.call("core.stop", json!({"restore": false}));
     let _ = d.wait();
-    let _ = Command::new("pkill").args(["-f", "sleep 6031"]).status();
 }

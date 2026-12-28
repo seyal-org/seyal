@@ -9,3 +9,5 @@ aa1cc3ce12617852673d0b024a469693b3f47b17:scripts/check-pass7-validation-matrix.p
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:gitlab-pat:1424
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:jwt:1310
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:stripe-access-token:1425
+# A made-up value in the test that no address or option value is repeated (commit fba403c4, crates/seyal-core/tests/no_password.rs).
+fba403c4ae30e5aa8524f7682edfbfea7e85c395:crates/seyal-core/tests/no_password.rs:curl-auth-user:274

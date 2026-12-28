@@ -62,8 +62,14 @@ const READ_CHUNK: usize = 64 * 1024;
 /// ends one (or sends garbage) is shown anyway after this.
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
 
+/// What a terminal shows, as one reply of its engine.
+pub(crate) struct Shown {
+    pub text: String,
+    pub owned: Option<Vec<Vec<crate::engine::vt::history::Span>>>,
+}
+
 enum Msg {
-    Output(Vec<u8>, std::time::Instant),
+    Output(Vec<u8>, std::time::Instant, bool),
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -113,6 +119,9 @@ enum Msg {
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
     /// Writer queue barrier used to transfer PTY ownership without a late old write.
     HandoffBarrier(mpsc::Sender<Result<(), String>>),
+    /// The whole text and which screen it is, of one moment.
+    Shown(mpsc::Sender<Option<Shown>>),
+    HistoryReplay(mpsc::Sender<Result<crate::engine::vt::history::Replay, EngineTimeout>>),
     Stop,
 }
 
@@ -156,6 +165,9 @@ pub struct Start {
     pub scrollback: usize,
     /// The cursor shape and blink until the program asks for another (DECSCUSR).
     pub cursor: Option<(CursorStyle, bool)>,
+    /// The program's output is not read until [`Session::release`], so that what is put on the
+    /// screen there is above all of it.
+    pub hold: bool,
 }
 
 impl Default for Start {
@@ -164,6 +176,7 @@ impl Default for Start {
             theme: None,
             scrollback: MAX_SCROLLBACK,
             cursor: None,
+            hold: false,
         }
     }
 }
@@ -257,7 +270,11 @@ impl Shared {
 pub type Tap = Box<dyn FnMut(&[u8]) -> bool + Send>;
 
 pub struct Session {
+    /// Keeps the reader of a held start waiting; see [`Session::release`].
+    held: Mutex<Option<mpsc::Sender<()>>>,
     tx: SyncSender<Msg>,
+    /// Only sessions with restored output need to consult the engine for handoff provenance.
+    has_history: std::sync::atomic::AtomicBool,
     tap: Arc<Mutex<Option<Tap>>>,
     screen_reply_tap: Arc<Mutex<Option<Tap>>>,
     /// Any accepted input or view operation revokes a cooperative reply observation.
@@ -478,6 +495,7 @@ impl Session {
             theme,
             scrollback,
             cursor,
+            hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
         defer_io: bool,
@@ -494,10 +512,14 @@ impl Session {
 
         let reader = spawned.reader;
         let out = tx.clone();
+        let has_history = !replay.is_empty() && crate::engine::vt::history::is_owned_replay(replay);
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
-            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
+            let _ = tx.send(Msg::Output(replay.to_vec(), received_at, has_history));
         }
+        // Dropping the sender (released, or the session discarded) lets the reader start.
+        let (held, go) = mpsc::channel::<()>();
+        let held = hold.then_some(held);
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
         let screen_reply_tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
@@ -532,6 +554,7 @@ impl Session {
             reader_state,
             child.clone(),
             closing.clone(),
+            go,
         )?;
 
         let state = shared.clone();
@@ -591,7 +614,9 @@ impl Session {
             .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
 
         Ok(Session {
+            has_history: std::sync::atomic::AtomicBool::new(has_history),
             tx,
+            held: Mutex::new(held),
             tap,
             screen_reply_tap,
             screen_reply_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -720,11 +745,30 @@ impl Session {
         self.screen_reply_epoch.clone()
     }
 
+    /// Puts `above` on the screen of a session started with [`Start::hold`], then reads its
+    /// program's output.
+    pub(crate) fn release(&self, above: Vec<u8>) {
+        if !above.is_empty() {
+            self.inject_output(above);
+        }
+        drop(self.held.locked().take());
+    }
+
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
     /// itself is not touched; used to clear or reset the emulator without killing the child.
     pub fn inject_output(&self, bytes: Vec<u8>) {
+        self.inject(bytes, false);
+    }
+
+    pub(crate) fn inject_history(&self, bytes: Vec<u8>) {
+        self.has_history
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.inject(bytes, true);
+    }
+
+    fn inject(&self, bytes: Vec<u8>, owned: bool) {
         let received_at = self.shared.0.locked().register_output();
-        let _ = self.tx.send(Msg::Output(bytes, received_at));
+        let _ = self.tx.send(Msg::Output(bytes, received_at, owned));
     }
 
     pub fn key(&self, press: KeyPress) {
@@ -1107,6 +1151,22 @@ impl Session {
             .flatten())
     }
 
+    /// All of history and screen as plain unwrapped text, and which screen that is.
+    pub(crate) fn shown(&self) -> Result<Option<Shown>, EngineTimeout> {
+        Ok(self.ask(ENGINE_REPLY_TIMEOUT, Msg::Shown)?.flatten())
+    }
+
+    pub(crate) fn history_replay(
+        &self,
+    ) -> Result<Option<crate::engine::vt::history::Replay>, EngineTimeout> {
+        if !self.has_history.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.ask(ENGINE_REPLY_TIMEOUT, Msg::HistoryReplay)?
+            .ok_or(EngineTimeout)?
+            .map(Some)
+    }
+
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.
     pub fn search(
         &self,
@@ -1436,8 +1496,12 @@ impl Session {
     /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
     /// floods output the queue is full and a `Stop` message does not fit, but then the engine is
     /// busy draining and sees the flag; with room in the queue the message wakes an idle engine.
+    ///
+    /// It also lets go of a held start: every end of a session (rejected, terminated, dropped)
+    /// passes here, so a reader never waits for a `release` that cannot come.
     fn stop_engine(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(self.held.locked().take());
         let _ = self.tx.try_send(Msg::Stop);
     }
 

@@ -78,33 +78,55 @@ fn is_root(dir: &Path) -> bool {
     dir.is_absolute() && plain(dir, true) && plain(&dir.join(MARKER), false)
 }
 
+/// Writes an executable for a test to start. A child process writes it: a descriptor open for
+/// writing in this process could be taken along by another test's fork, and starting the file
+/// would then fail ("Text file busy").
+pub fn write_program(path: &std::path::Path, body: impl AsRef<[u8]>) {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt;
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "exec /bin/cat > \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = writer.stdin.take().unwrap();
+    input.write_all(body.as_ref()).unwrap();
+    drop(input);
+    assert!(writer.wait().unwrap().success(), "{}", path.display());
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// Puts a stub `ssh` first on PATH and in `SEYAL_SSH` once for the calling test binary (the
 /// tests are hermetic: nothing real is contacted). The stub records that it started, per host, in
 /// [`ssh_started`]`(host)` (a host of the form `stubhost-<letters, digits, dashes>`), then sleeps
 /// far longer than any test. One marker per host, so two tests in one binary never see each
 /// other's. Returns its directory.
 pub fn stub_ssh() -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     static ONCE: std::sync::Once = std::sync::Once::new();
     let dir = root().join("stubbin");
     ONCE.call_once(|| {
         std::fs::create_dir_all(&dir).unwrap();
         let sh = dir.join("ssh");
-        std::fs::write(
+        write_program(
             &sh,
             format!(
                 "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in stubhost-*) touch '{}'/started-\"$a\";; esac; done\nexec sleep 60\n",
                 dir.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         first_on_path(&dir);
         // `ssh_program` prefers SEYAL_SSH over PATH, so a parallel test that starts a process
         // cannot race a PATH rewrite and pick up the system ssh.
         set_test_env("SEYAL_SSH", &sh);
     });
     dir
+}
+
+/// Makes `program` the ssh of this test binary (`SEYAL_SSH`), for a stand-in of its own. Call it
+/// once per binary, before any of its tests starts a program.
+pub fn use_ssh(program: &Path) {
+    set_test_env("SEYAL_SSH", program);
 }
 
 /// Sets one process environment variable for this test binary. Call it from the pre-main

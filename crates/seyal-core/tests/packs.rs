@@ -331,6 +331,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "{query, limit?}",
         "{query, limit?, metadata_only?}",
     ),
+    // A host action needs a host to be available (#555).
+    ("actions.search", "task?}", "task?, host_id?}"),
+    // An explicit test asks afresh, and the rules of every host are read at once (#555).
+    ("host.check", "timeout_ms?}", "timeout_ms?, force?:bool}"),
+    ("forward.rule_list", "{host_id}", "{host_id?}"),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",
@@ -342,6 +347,13 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "visibility?:[string], limit?, offset?, brief?}",
         "visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
     ),
+    // A cold restore names the session it found missing (#684).
+    (
+        "pane.restore",
+        "aspect_sensitive}",
+        "aspect_sensitive, expected_missing_session?:string}",
+    ),
+    ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
     ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
     (

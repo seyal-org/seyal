@@ -157,13 +157,14 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
         Tool::NewTab => ("New tab", chord(Command::NewTab)),
         Tool::Sessions => ("All tabs", None),
         Tool::RailEmpty => ("No agents to show", None),
-        Tool::RailHost => ("Host and connections", None),
+        Tool::HostChip => ("Connections", chord(Command::OpenConnections)),
         _ => return None,
     })
 }
 
 impl App {
-    /// Where a tooltip's control is: in the title bar, or one of the rail's two tiles.
+    /// Where a tooltip's control is: in the title bar, the sidebar's host chip, or one of the
+    /// rail's two tiles.
     fn tip_rect(
         &self,
         toolbar: &Toolbar,
@@ -171,9 +172,9 @@ impl App {
         tool: &Tool,
     ) -> Option<[f32; 4]> {
         match tool {
-            Tool::RailEmpty | Tool::RailHost => {
+            Tool::RailEmpty | Tool::HostChip => {
                 let layout = self.panels.sidebar_view(geometry.left_panel?);
-                if matches!(tool, Tool::RailHost) {
+                if matches!(tool, Tool::HostChip) {
                     Some(layout.host)
                 } else {
                     layout.agents.empty
@@ -228,6 +229,7 @@ impl App {
     /// What the pointer rests on, for the tooltip and the card.
     fn dwell_targets(&self) -> (Option<Tool>, Option<String>) {
         if self.overlay != Overlay::None
+            || self.cx_open()
             || self.pane_drag.is_some()
             || self.resize_drag.is_some()
             || self.float_drag.is_some()
@@ -246,17 +248,16 @@ impl App {
                 _ => (None, None),
             };
         }
-        if self.panels.rail_shown()
-            && let Some(rect) = geometry.left_panel.filter(|rect| contains(*rect, point))
-        {
+        if let Some(rect) = geometry.left_panel.filter(|rect| contains(*rect, point)) {
             let layout = self.panels.sidebar_view(rect);
             if layout.host[2] > 0.0 && contains(layout.host, point) {
-                return (Some(Tool::RailHost), None);
+                return (Some(Tool::HostChip), None);
             }
-            if layout
-                .agents
-                .empty
-                .is_some_and(|tile| contains(tile, point))
+            if self.panels.rail_shown()
+                && layout
+                    .agents
+                    .empty
+                    .is_some_and(|tile| contains(tile, point))
             {
                 return (Some(Tool::RailEmpty), None);
             }
@@ -333,7 +334,7 @@ impl App {
         geometry: &scene::Geometry,
         colors: ChromeColors,
     ) {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return;
         }
         if self.hints.hold.shown().is_some() {
@@ -346,8 +347,11 @@ impl App {
             && let Some((text, chord)) = tool_tip(self, tool)
         {
             let start = scene.len();
-            // The rail's tiles sit at the window's edge: their tip opens beside them.
-            let at = if matches!(tool, Tool::RailEmpty | Tool::RailHost) {
+            // The rail's tiles sit at the window's edge: their tip opens beside them. The
+            // sidebar's chip is at its foot: the tip opens above it.
+            let at = if matches!(tool, Tool::HostChip) && !self.panels.rail_shown() {
+                [rect[0], rect[1] - 25.5 - 6.0]
+            } else if matches!(tool, Tool::RailEmpty | Tool::HostChip) {
                 [rect[0] + rect[2] + 8.0, rect[1] + (rect[3] - 25.5) * 0.5]
             } else {
                 [rect[0], rect[1] + rect[3] + 6.0]

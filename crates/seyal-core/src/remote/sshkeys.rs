@@ -29,8 +29,11 @@ const MAX_AGENT_KEYS: usize = 64;
 const MAX_AGENTS: usize = 8;
 /// The most identity files kept per host.
 const MAX_HOST_IDENTITIES: usize = 8;
-/// The most characters kept of a key comment or a path.
+/// The most characters kept of a key comment, fingerprint or type: shown, never passed on.
 const MAX_TEXT: usize = 512;
+/// The longest path taken as a parameter (`identity_file`, `file`). A path is returned whole up
+/// to this and left out past it, never cut.
+const MAX_PATH: usize = 1024;
 /// One tool run.
 const RUN_TIMEOUT: Duration = Duration::from_secs(5);
 /// The whole listing: no new tool run starts after this, and what was not reached is reported
@@ -60,6 +63,11 @@ fn clip(s: &str) -> String {
         .filter(|c| !c.is_control())
         .take(MAX_TEXT)
         .collect()
+}
+
+/// `path` as it is, or nothing when no action would take it.
+fn whole(path: &str) -> Option<String> {
+    (path.len() <= MAX_PATH && !path.chars().any(char::is_control)).then(|| path.to_owned())
 }
 
 /// One `ssh-keygen -l` / `ssh-add -l` line: `<bits> <fingerprint> <comment...> (<TYPE>)`.
@@ -107,6 +115,10 @@ pub struct HostAuth {
     pub identities_only: bool,
     /// `IdentityAgent` as ssh resolved it (`none`, `SSH_AUTH_SOCK`, `$VAR` or a socket path).
     pub identity_agent: Option<String>,
+    /// Identity files not listed: past the count kept, or a path too long to pass on.
+    pub identity_files_omitted: usize,
+    /// ssh names an agent socket too long to pass on: no other agent stands in for it.
+    pub identity_agent_omitted: bool,
 }
 
 impl HostAuth {
@@ -117,12 +129,17 @@ impl HostAuth {
                 continue;
             };
             match k {
-                "identityfile" if a.identity_files.len() < MAX_HOST_IDENTITIES => {
-                    a.identity_files
-                        .push(clip(&expand(v.trim()).to_string_lossy()));
-                }
+                "identityfile" => match whole(&expand(v.trim()).to_string_lossy()) {
+                    Some(path) if a.identity_files.len() < MAX_HOST_IDENTITIES => {
+                        a.identity_files.push(path);
+                    }
+                    _ => a.identity_files_omitted += 1,
+                },
                 "identitiesonly" => a.identities_only = v.trim() == "yes",
-                "identityagent" => a.identity_agent = Some(clip(v.trim())),
+                "identityagent" => {
+                    a.identity_agent = whole(v.trim());
+                    a.identity_agent_omitted = a.identity_agent.is_none();
+                }
                 _ => {}
             }
         }
@@ -132,6 +149,9 @@ impl HostAuth {
     /// The agent socket this host uses: `None` when it uses none, `Some(None)` for the
     /// environment's `SSH_AUTH_SOCK`, `Some(Some(path))` for another socket.
     fn agent_socket(&self) -> Option<Option<String>> {
+        if self.identity_agent_omitted {
+            return None;
+        }
         match self.identity_agent.as_deref() {
             None | Some("SSH_AUTH_SOCK") => Some(None),
             Some("none") => None,
@@ -232,23 +252,75 @@ fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str, ask: b
     a
 }
 
+/// What the `userknownhostsfile` line of `ssh -G` says about the first file.
+#[derive(Debug, PartialEq, Eq)]
+enum KnownHosts {
+    Path(String),
+    None,
+    /// Several files or one path with spaces: ssh prints both the same way.
+    Unclear,
+}
+
+/// The first configured file, never cut at a space: the whole value when it names a file, else
+/// its first part when every part is an absolute path.
+fn known_hosts_of(settings: &str) -> KnownHosts {
+    let Some(value) = settings
+        .lines()
+        .find_map(|l| l.strip_prefix("userknownhostsfile "))
+    else {
+        return KnownHosts::None;
+    };
+    let value = value.trim();
+    if value.is_empty() || value == "none" {
+        return KnownHosts::None;
+    }
+    let text = |word: &str| expand(word).to_str().map(str::to_owned);
+    let usable =
+        |p: &String| p.starts_with('/') && p.len() <= 1024 && !p.chars().any(char::is_control);
+    if let Some(whole) = text(value).filter(|p| usable(p) && Path::new(p).is_file()) {
+        return KnownHosts::Path(whole);
+    }
+    let parts: Option<Vec<String>> = value
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(|w| text(w).filter(usable))
+        .collect();
+    match parts.and_then(|p| p.into_iter().next()) {
+        Some(first) => KnownHosts::Path(first),
+        None => KnownHosts::Unclear,
+    }
+}
+
 /// A private key next to each `*.pub` in `dir`, sorted, at most `MAX_KEYS` (and how many more).
 fn key_pairs(dir: &Path) -> (Vec<(PathBuf, PathBuf)>, usize) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return (Vec::new(), 0);
     };
-    let mut pairs: Vec<(PathBuf, PathBuf)> = rd
+    let found: std::collections::BTreeSet<PathBuf> = rd
         .take(MAX_DIR_ENTRIES)
         .filter_map(Result::ok)
         .map(|e| e.path())
+        .collect();
+    // A path the system refuses for its length (1023 bytes on macOS) names a key all the same.
+    let too_long = |path: &Path| {
+        path.metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidFilename)
+    };
+    let mut unreachable = 0;
+    let mut pairs: Vec<(PathBuf, PathBuf)> = found
+        .iter()
         .filter_map(|public| {
             let private = public.to_str()?.strip_suffix(".pub").map(PathBuf::from)?;
+            if found.contains(&private) && (too_long(public) || too_long(&private)) {
+                unreachable += 1;
+                return None;
+            }
             // The private file is only checked to exist; it is never opened by Seyal.
-            (public.is_file() && private.is_file()).then_some((private, public))
+            (public.is_file() && private.is_file()).then(|| (private, public.clone()))
         })
         .collect();
     pairs.sort();
-    let omitted = pairs.len().saturating_sub(MAX_KEYS);
+    let omitted = unreachable + pairs.len().saturating_sub(MAX_KEYS);
     pairs.truncate(MAX_KEYS);
     (pairs, omitted)
 }
@@ -259,6 +331,7 @@ impl Runtime {
             "sshkey.list" => self.sshkey_list(p),
             "sshkey.generate" => self.sshkey_generate(p),
             "sshkey.add_to_agent" => self.sshkey_add_to_agent(p),
+            "sshkey.public_key" => self.sshkey_public_key(p),
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
     }
@@ -292,8 +365,12 @@ impl Runtime {
     fn sshkey_list(self: &Arc<Self>, p: Value) -> CallResult {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct List {}
-        let _: List = crate::runtime::params(if p.is_null() { json!({}) } else { p })?;
+        struct List {
+            /// `false`: which saved hosts use a key is not asked, so no `ssh` is started.
+            usage: Option<bool>,
+        }
+        let asked: List = crate::runtime::params(if p.is_null() { json!({}) } else { p })?;
+        let usage = asked.usage.unwrap_or(true);
         let started = Instant::now();
         let skipped = Cell::new(false);
         let in_budget = || {
@@ -304,7 +381,11 @@ impl Runtime {
         let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
         let ssh_add = self.tool("remote.ssh_add_path", "ssh-add");
         let dir = self.key_dir()?;
-        let profiles: Vec<Profile> = self.rx().hosts.locked().profiles.clone();
+        let profiles: Vec<Profile> = if usage {
+            self.rx().hosts.locked().profiles.clone()
+        } else {
+            Vec::new()
+        };
 
         // Hosts: what the local ssh config makes of each profile (no connection is made).
         let mut hosts: Vec<(Profile, Option<HostAuth>)> = Vec::with_capacity(profiles.len());
@@ -349,11 +430,14 @@ impl Runtime {
         }
 
         // Keys: public metadata from the .pub file; the passphrase state from ssh-keygen.
-        let (pairs, omitted) = key_pairs(&dir);
+        let (pairs, mut omitted) = key_pairs(&dir);
         let mut keys = Vec::with_capacity(pairs.len());
         for (private, public) in pairs {
             let ask = in_budget();
-            let private_s = private.to_string_lossy().to_string();
+            let Some(private_s) = private.to_str().and_then(whole) else {
+                omitted += 1;
+                continue;
+            };
             let public_s = public.to_string_lossy().to_string();
             let line = ask
                 .then(|| run(&keygen, &["-l", "-f", &public_s], &[]))
@@ -400,8 +484,8 @@ impl Runtime {
                 || json!({"type": null, "bits": null, "fingerprint": null, "comment": null}),
                 KeyLine::view,
             );
-            v["file"] = json!(clip(&private_s));
-            v["public_file"] = json!(clip(&public_s));
+            v["file"] = json!(private_s);
+            v["public_file"] = json!(public_s);
             v["passphrase"] = json!(passphrase.label());
             v["in_agent"] = json!(!held.is_empty());
             v["agents"] = json!(held);
@@ -415,7 +499,9 @@ impl Runtime {
                 Some(a) => json!({"host_id": prof.id, "label": prof.label, "checked": true,
                     "identity_file": prof.identity_file,
                     "identities_only": a.identities_only, "identity_files": a.identity_files,
-                    "identity_agent": a.identity_agent}),
+                    "identity_files_omitted": a.identity_files_omitted,
+                    "identity_agent": a.identity_agent,
+                    "identity_agent_omitted": a.identity_agent_omitted}),
                 None => json!({"host_id": prof.id, "label": prof.label, "checked": false,
                     "identity_file": prof.identity_file,
                     "identities_only": prof.identities_only}),
@@ -430,7 +516,8 @@ impl Runtime {
             })
             .collect();
         Ok(json!({
-            "dir": clip(&dir.to_string_lossy()),
+            "dir": dir.to_string_lossy(),
+            "usage": usage,
             "keys": keys,
             "omitted": omitted,
             "incomplete": skipped.get(),
@@ -523,6 +610,78 @@ impl Runtime {
             "public_file": public.to_string_lossy(), "type": kind});
         self.emit("sshkey.generate_opened", out.clone());
         Ok(out)
+    }
+
+    /// The `.pub` beside a key `sshkey.list` lists. The private key is never opened.
+    fn sshkey_public_key(&self, p: Value) -> CallResult {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Public {
+            file: String,
+        }
+        let a: Public = crate::runtime::params(p)?;
+        let file = expand(&a.file);
+        let (_, public) = key_pairs(&self.key_dir()?)
+            .0
+            .into_iter()
+            .find(|(private, _)| *private == file)
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "file must be a private key that sshkey.list lists",
+                )
+            })?;
+        let public_key = super::install_key::read_public_key(&public)?;
+        let public_file = public.to_string_lossy().to_string();
+        let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
+        let fingerprint = run(&keygen, &["-l", "-f", &public_file], &[])
+            .filter(|o| o.status == Some(0))
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .and_then(KeyLine::parse)
+            })
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "ssh-keygen could not read the file as a public key",
+                )
+            })?
+            .fingerprint;
+        Ok(json!({"public_key": public_key, "fingerprint": fingerprint,
+            "public_file": public_file}))
+    }
+
+    /// Where ssh would look up a saved host's key: the first `userknownhostsfile` of `ssh -G`.
+    /// The file itself is not read.
+    pub(super) fn host_known_hosts_path(&self, p: Value) -> CallResult {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Known {
+            host_id: String,
+        }
+        let a: Known = crate::runtime::params(p)?;
+        let prof = self.host(&a.host_id)?;
+        prof.validate().map_err(|e| err("invalid_params", e))?;
+        let argv = crate::remote::ssh::config_argv(&prof);
+        // census: host.known_hosts_path
+        let program = crate::remote::ssh::program();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let printed = run(&program, &args, &[])
+            .filter(|o| o.status == Some(0))
+            .ok_or_else(|| err("io", "ssh -G did not print the settings for this host"))?;
+        match known_hosts_of(&String::from_utf8_lossy(&printed.stdout)) {
+            KnownHosts::Path(path) => Ok(json!({"path": path})),
+            KnownHosts::None => Err(err(
+                "not_found",
+                "ssh names no known_hosts file for this host",
+            )),
+            KnownHosts::Unclear => Err(err(
+                "unavailable",
+                "cannot tell the known_hosts path: ssh -G prints a path with spaces the same way as several paths",
+            )),
+        }
     }
 
     /// The first `id_<type>`, `id_<type>_2`, ... in the key folder with neither file present.
@@ -660,6 +819,27 @@ mod tests {
     }
 
     #[test]
+    fn known_hosts_is_the_first_file_as_an_absolute_path() {
+        let path = |p: &str| KnownHosts::Path(p.into());
+        assert_eq!(
+            known_hosts_of("user me\nuserknownhostsfile /k/a /k/b\n"),
+            path("/k/a")
+        );
+        assert_eq!(
+            known_hosts_of("userknownhostsfile none\n"),
+            KnownHosts::None
+        );
+        assert_eq!(
+            known_hosts_of("globalknownhostsfile /g\n"),
+            KnownHosts::None
+        );
+        for unclear in ["relative", "/a dir/kh", "/a/my keys /b"] {
+            let line = format!("userknownhostsfile {unclear}\n");
+            assert_eq!(known_hosts_of(&line), KnownHosts::Unclear, "{unclear}");
+        }
+    }
+
+    #[test]
     fn passphrase_verdicts() {
         assert_eq!(Passphrase::from_run(Some(0), ""), Passphrase::None);
         assert_eq!(
@@ -673,5 +853,92 @@ mod tests {
             Passphrase::from_run(Some(255), "Load key \"k\": bad permissions"),
             Passphrase::Unknown
         );
+    }
+
+    #[test]
+    fn a_path_from_ssh_is_whole_or_left_out() {
+        let kept = format!("/{}", "k".repeat(700));
+        let over = format!("/{}", "o".repeat(1100));
+        let a = HostAuth::parse(&format!(
+            "identityfile {kept}\nidentityfile {over}\nidentityagent {over}\n"
+        ));
+        assert_eq!(a.identity_files, [kept.as_str()]);
+        assert_eq!(a.identity_files_omitted, 1);
+        assert_eq!(a.identity_agent, None);
+        assert!(a.identity_agent_omitted);
+        // An agent that cannot be named is not replaced by the environment's.
+        assert_eq!(a.agent_socket(), None);
+        let long_agent = format!("identityagent {kept}\n");
+        assert_eq!(
+            HostAuth::parse(&long_agent).agent_socket(),
+            Some(Some(kept))
+        );
+    }
+
+    /// Writes a key pair by its bare names: its full path may be longer than the system takes.
+    fn write_key_in(dir: &std::path::Path, name: &str) {
+        let made = std::process::Command::new("/bin/sh")
+            .args(["-c", "cd \"$1\" && : > \"$2\" && : > \"$2.pub\"", "sh"])
+            .arg(dir)
+            .arg(name)
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+
+    #[test]
+    fn a_key_whose_path_the_system_refuses_is_counted() {
+        let system = if cfg!(target_os = "macos") {
+            1024
+        } else {
+            4096
+        };
+        let mut dir = crate::test_support::unique_dir("sshkeys-refused");
+        while dir.as_os_str().len() + 150 < system - 150 {
+            dir.push("d".repeat(149));
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "i".repeat(240);
+        write_key_in(&dir, &long);
+        assert!(std::fs::metadata(dir.join(&long)).is_err());
+        write_key_in(&dir, "ok");
+        let (pairs, omitted) = key_pairs(&dir);
+        let names: Vec<_> = pairs
+            .iter()
+            .filter_map(|(key, _)| key.file_name())
+            .collect();
+        assert_eq!((names, omitted), (vec!["ok".as_ref()], 1));
+    }
+
+    #[test]
+    fn a_listed_key_path_is_whole_or_left_out_and_counted() {
+        let d = crate::test_support::unique_dir("sshkeys-long");
+        let r = crate::runtime::Runtime::with_state(Some(d.join("layout.json")));
+        // Two key folders (the setting itself is at most 1024 bytes): one whose key paths pass
+        // 512 bytes, one whose pass 1024.
+        for (depth, name, listed) in [(3, 2, true), (4, 240, false)] {
+            let name = "i".repeat(name);
+            let mut dir = d.join(format!("keys{depth}"));
+            for _ in 0..depth {
+                dir.push("d".repeat(200));
+            }
+            std::fs::create_dir_all(&dir).unwrap();
+            write_key_in(&dir, &name);
+            r.call(
+                "settings.set",
+                json!({"key": "remote.ssh_key_dir", "value": dir.to_str().unwrap()}),
+            )
+            .unwrap();
+            let list = r.call("sshkey.list", json!({})).unwrap();
+            let file = dir.join(&name).to_str().unwrap().to_owned();
+            assert!(file.len() > 512 && (file.len() <= 1024) == listed);
+            if listed {
+                assert_eq!(list["keys"][0]["file"], file.as_str());
+                assert_eq!(list["omitted"], 0);
+            } else {
+                assert_eq!(list["keys"], json!([]));
+                assert_eq!(list["omitted"], 1);
+            }
+        }
     }
 }

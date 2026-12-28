@@ -1,0 +1,8 @@
+[environments.prod]
+contexts = ["prod"]
+
+[environments.staging]
+contexts = ["staging"]
+
+[environments.dev]
+contexts = ["dev"]

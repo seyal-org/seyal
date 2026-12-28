@@ -81,6 +81,20 @@ impl App {
         }
     }
 
+    /// Text for the answer box of an agent's question: added as it is, or refused whole.
+    pub(super) fn answer_text(&mut self, text: &str) {
+        match super::form::field_line(text) {
+            Ok(line) => {
+                self.attention_query.push_str(&line);
+                self.card_error = None;
+            }
+            Err(why) => {
+                self.card_error = Some(why.to_owned());
+                self.announce(why.to_owned());
+            }
+        }
+    }
+
     /// Announces something a person must hear (a request, an error, a paste prompt). It has its
     /// own slot: terminal output, which feeds the throttled one, cannot replace it.
     pub(super) fn announce(&mut self, text: String) {
@@ -320,8 +334,7 @@ impl App {
                 self.card_error = None;
             }
             WinitKey::Character(text) if typing && !leader => {
-                self.attention_query.push_str(text);
-                self.card_error = None;
+                self.answer_text(text);
             }
             WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
                 // Y and N answer only a card that was drawn whole for the half second.

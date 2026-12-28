@@ -36,6 +36,30 @@ pub const SPECS: &[ActionSpec] = &[
         "{host_id}",
     ),
     spec(
+        "host.rename_group",
+        "Give every saved host of a group a new group name. Refused when an environment label of the config file covers the old name and not the new one. Contacts nothing",
+        "control",
+        "{from, to}",
+    ),
+    spec(
+        "connections.show",
+        "Ask your own window to show Quick Connect or the Connections view, optionally on a saved host. A person only: a token, an approved call or a limited caller is denied. Stores nothing and contacts nothing",
+        "control",
+        "{view:'quick'|'manage', host_id?, page?:'hosts'|'favorites'|'recent'|'open'|'kubernetes'|'forwards'|'keys'|'activity'|'agents', tab?:'details'|'forwards'|'activity'|'agents', group?, new_host?:bool, text?}",
+    ),
+    spec(
+        "host.typed_list",
+        "The hosts you reached by typing ssh in a pane, kept on this computer only (no network access): user, host, port, jump host and the paths of a key or config file",
+        "read",
+        "{}",
+    ),
+    spec(
+        "host.typed_remove",
+        "Forget one remembered typed host, or all of them; give exactly one of id or all:true",
+        "control",
+        "{id?, all?:bool}",
+    ),
+    spec(
         "host.list",
         "Saved hosts with their last known connection state, group, tags, favorite and last opened time (no network access); every filter given must match",
         "read",
@@ -52,6 +76,30 @@ pub const SPECS: &[ActionSpec] = &[
         "Open a pane using a saved host profile and an explicit pane anchor",
         "control",
         "{host_id, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
+    spec(
+        "host.read_address",
+        "Read a typed address, ssh alias or ssh command line back as fields. Runs nothing, reads no file and contacts nothing. Only ssh asks you to sign in, in its pane: an address that carries its own sign-in is refused",
+        "read",
+        "{text}",
+    ),
+    spec(
+        "remote.open_typed",
+        "Open a pane running the ssh command line or address you typed (only a leading ~/ of a -F or -E file written out in full) (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. With reuse, panes whose ssh, still running, was given exactly the same user, host, port, HostName, jump, key and config file, and nothing else, are answered as {existing:[pane]} and nothing is opened. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh as written, and an ssh option can start a local program",
+        "control",
+        "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down', reuse?:bool}",
+    ),
+    spec(
+        "remote.reopen_session",
+        "Reconnect a pane whose ssh to a saved host has ended: opens the same host in the same pane, under the old output (plain text) and a line saying when. Nothing is typed and nothing is run again. A person only: a token, an approved call or a remote grant is denied",
+        "control",
+        "{pane}",
+    ),
+    spec(
+        "host.known_hosts_path",
+        "The known_hosts file ssh uses for a saved host, from the local ssh -G: connects to nothing, though a `Match exec` line in your ssh config still runs. The file is not read",
+        "read",
+        "{host_id}",
     ),
     spec(
         "host.connect",
@@ -75,7 +123,7 @@ pub const SPECS: &[ActionSpec] = &[
         "host.check",
         "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing. Logs in to the host with the person's ssh identity, so it needs control",
         "control",
-        "{host_id, timeout_ms?}",
+        "{host_id, timeout_ms?, force?:bool}",
     ),
     spec(
         "host.exec",
@@ -127,9 +175,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.rule_list",
-        "A host's saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access)",
+        "Saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access). One host's, or every host's without host_id",
         "read",
-        "{host_id}",
+        "{host_id?}",
     ),
     spec(
         "forward.socket",
@@ -189,9 +237,9 @@ pub const SPECS: &[ActionSpec] = &[
     // OpenSSH config import and export (#447).
     spec(
         "host.import_ssh_config",
-        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only. names_only:true (with path, after, stamp and limit only; after is the alias `next` gave, with that page's stamp, and changed:true says the files or their saved aliases changed) starts no process: it lists each alias with its file, new or saved, and what its own Host block says literally",
         "control",
-        "{path?, select?:[alias], confirm?:bool}",
+        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, stamp?, limit?, names_only?:bool}",
     ),
     spec(
         "host.export_ssh_config",
@@ -221,9 +269,15 @@ pub const SPECS: &[ActionSpec] = &[
     // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.
     spec(
         "sshkey.list",
-        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs",
+        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs. usage:false starts no ssh and lists no saved host",
         "read",
-        "{}",
+        "{usage?:bool}",
+    ),
+    spec(
+        "sshkey.public_key",
+        "The public key line and fingerprint of a key that sshkey.list lists, read from its .pub file; the private key is never opened",
+        "read",
+        "{file}",
     ),
     spec(
         "sshkey.generate",

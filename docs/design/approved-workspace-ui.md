@@ -14,6 +14,13 @@ The owner approved the [design system](design-system.md) as the target for deskt
 6. **Right panel** is one card (radius 14, card elevation, 10 pt from the panes) with a full-width Changes / Files / Activity segment, a close button and a hairline. Activity lists agents and background work and replaces the older activity column and its overlay (⌘⌥0 opens it). The panel is closed until opened (`ui.right_panel = hidden`; `auto` stays a choice) and its width is `ui.right_panel_width`, set by dragging its left edge. *Shipped (PR 7).*
 7. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
 
+Added by the owner on 25 December 2026 (**Not in release 2026.12.16**):
+
+8. **Connections** is a view over the panes (⌥⇧⌘K) and replaces the planned Targets sidebar view. New Host opens inside it. The sidebar's host chip opens it.
+9. **Quick Connect**, a centred card (⇧⌘K), replaces the Connections popover. The right panel stays as approved (Changes, Files, Activity).
+
+Measurements and states: [design system §9](design-system.md#9-connections-surfaces-owner-decision-2026-12-25-built-not-in-release-20261216).
+
 Porcelain and Graphite become the default light and dark finishes. The four palettes below remain selectable.
 
 ## Reference and scale

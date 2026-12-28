@@ -110,3 +110,33 @@ fn overrides_cannot_rename_approving_actions_typos_are_reported_and_a_maximal_fi
     );
     common::remove_own(&path).unwrap();
 }
+
+#[test]
+fn palette_scopes_returns_defaults_then_the_config_words_after_reload() {
+    let _turn = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let r = Runtime::new();
+    let default = |id: &str, title: &str, words: &[&str]| json!({"id": id, "title": title, "words": words, "custom": false});
+    let shipped = json!({"scopes": [
+        default("ssh", "SSH", &["ssh", "host"]),
+        default("kubernetes", "Kubernetes", &["k8s", "kube", "kubectl"]),
+        default("forward", "Forward", &["forward", "fwd"]),
+    ]});
+    assert_eq!(ok(&r, "palette.scopes", json!({})), shipped);
+    let path = seyal_core::userconfig::path().expect("config path under the private HOME");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "[palette.scopes.ssh]\nwords = [\"ssh\", \"host\", \"box\"]\n\
+         [palette.scopes.forward]\nwords = []\n",
+    )
+    .unwrap();
+    ok(&r, "config.reload", json!({}));
+    let now = ok(&r, "palette.scopes", json!({}));
+    assert_eq!(now["scopes"][0]["words"], json!(["ssh", "host", "box"]));
+    assert_eq!(now["scopes"][0]["custom"], true);
+    assert_eq!(now["scopes"][1], shipped["scopes"][1]);
+    assert_eq!(now["scopes"][2]["words"], json!([]));
+    common::remove_own(&path).unwrap();
+    ok(&r, "config.reload", json!({}));
+    assert_eq!(ok(&r, "palette.scopes", json!({})), shipped);
+}
