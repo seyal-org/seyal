@@ -53,11 +53,11 @@ pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
 pub(crate) mod task;
+mod task_await;
 mod task_borrowed;
 mod task_budget;
 mod task_cancel;
 mod task_limits;
-mod task_await;
 mod task_model;
 mod task_ready;
 mod task_receipt;
@@ -835,9 +835,17 @@ impl Runtime {
             "agent.screen_reply_challenge" => return self.x_screen_reply_challenge(p),
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
-                self.poll_reports();
                 let name = p["agent"].as_str().unwrap_or("");
+                let sid = self.x_session(name)?;
+                if let Err(error) = self.poll_report(name, Some(&sid))
+                    && !crate::agents::transient_state_error(&error)
+                {
+                    return Err(error);
+                }
                 let mut v = self.x_view(name)?;
+                if v["session"].as_str() != Some(sid.as_str()) {
+                    return Err(err("stale", "agent occupant changed while reading"));
+                }
                 if let Some(session) = v["session"].as_str() {
                     let places = self.scoped_agent_places(name, session);
                     v["home"] = places["home"].clone();
@@ -997,12 +1005,9 @@ impl Runtime {
         } else {
             None
         };
-        let launch = match launch_override
-            .map(Ok)
-            .unwrap_or_else(|| {
-                active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
-            })
-        {
+        let launch = match launch_override.map(Ok).unwrap_or_else(|| {
+            active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
+        }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
                 Some(launch)
