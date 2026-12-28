@@ -506,9 +506,11 @@ fn run_detail_uses_full_activity_geometry_and_keeps_git_changes_drilldown() {
     });
     assert_eq!(state.segment_mode(), RightMode::Activity);
     assert_eq!(state.content_mode(), RightMode::Activity);
-    let layout = right_layout(rect, state.content_mode(), state.list_len());
+    let layout = panel_layout(rect, &state);
     let old_changes = right_layout(rect, RightMode::Changes, state.list_len());
     assert!(layout.list[3] > old_changes.list[3]);
+    assert!(layout.title[1] + layout.title[3] <= layout.list[1]);
+    assert!(layout.list[1] > rect[1] + 44.0);
     assert_eq!(
         right_hit(
             &layout,

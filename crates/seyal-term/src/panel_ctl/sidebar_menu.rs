@@ -477,7 +477,7 @@ impl App {
         if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.content_mode(), self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
@@ -607,7 +607,7 @@ impl App {
         } else if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.content_mode(), self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
                 let lines = self.panels.selected_file().map_or(0, |f| {
                     super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
@@ -657,7 +657,7 @@ impl App {
                 self.panels.sidebar_sel = within(self.panels.sidebar_sel, first, shown);
             }
             (Some(PanelFocus::Right), _, Some(rect)) => {
-                let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+                let layout = panel_layout(rect, &self.panels);
                 match self.panels.mode {
                     RightMode::Changes => {
                         let lit =
@@ -956,13 +956,16 @@ impl App {
                     .saturating_add(delta)
                     .clamp(0, rows as i64 - 1) as usize
             };
-            match (focus, self.panels.mode) {
+            match (focus, self.panels.content_mode()) {
                 (PanelFocus::Sidebar, _) => {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
                     self.panels.selected = move_to(self.panels.selected);
                     self.panels.diff_first = 0;
+                }
+                (_, RightMode::Activity) if self.panels.run_evidence.is_some() => {
+                    self.panels.selected = move_to(self.panels.selected);
                 }
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)

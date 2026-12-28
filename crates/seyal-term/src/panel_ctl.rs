@@ -10,7 +10,7 @@ use super::{
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
         RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, panel_layout, parent_of,
         parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
@@ -990,7 +990,7 @@ impl App {
         let Some(rect) = rect else {
             return;
         };
-        let layout = right_layout(rect, self.panels.content_mode(), self.panels.list_len());
+        let layout = panel_layout(rect, &self.panels);
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));

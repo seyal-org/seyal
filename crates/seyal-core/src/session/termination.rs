@@ -1,5 +1,5 @@
 use super::reap::bounded_signal;
-use super::{Msg, Session};
+use super::{Msg, Session, TEARDOWN_JOIN};
 use crate::sync::LockExt;
 use std::thread::{self, JoinHandle};
 

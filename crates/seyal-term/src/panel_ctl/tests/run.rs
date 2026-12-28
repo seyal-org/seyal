@@ -12,6 +12,32 @@ fn run_prune_uses_the_exact_preview_digest_only_after_a_second_confirmation() {
 }
 
 #[test]
+fn run_detail_scroll_uses_activity_geometry_and_keeps_wheel_and_end_offsets() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.mode = crate::app::panels::RightMode::Changes;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-scroll".into(),
+        view: crate::app::panels::RunView::Timeline,
+        timeline: (0..40).map(|seq| format!("event {seq}")).collect(),
+        ..Default::default()
+    });
+    let rect = app.geometry().right_panel.unwrap();
+    let layout = crate::app::panels::panel_layout(rect, &app.panels);
+    assert!(layout.title[1] + layout.title[3] <= layout.list[1]);
+    app.pointer = (
+        f64::from(layout.list[0] + 8.0),
+        f64::from(layout.list[1] + 8.0),
+    );
+    assert!(app.panel_wheel(5));
+    assert!(app.panels.first > 0);
+    let first_after_wheel = app.panels.first;
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::End)));
+    assert!(app.panels.first > first_after_wheel);
+    assert_eq!(app.panels.selected, 39);
+}
+
+#[test]
 fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 8;

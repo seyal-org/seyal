@@ -21,7 +21,7 @@ mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
     ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
-    right_hit, right_layout,
+    panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
@@ -1417,6 +1417,9 @@ impl PanelsState {
 
     /// How many rows the right panel's list wants.
     pub(crate) fn list_len(&self) -> usize {
+        if self.run_evidence.is_some() {
+            return self.changes_rows();
+        }
         match self.content_mode() {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
