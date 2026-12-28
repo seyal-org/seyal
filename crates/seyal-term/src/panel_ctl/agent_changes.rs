@@ -354,9 +354,7 @@ impl App {
                 let visible = self
                     .geometry()
                     .right_panel
-                    .map(|rect| {
-                        right_layout(rect, self.panels.mode, self.panels.list_len()).list_rows()
-                    })
+                    .map(|rect| panel_layout(rect, &self.panels).list_rows())
                     .unwrap_or(8)
                     .max(1);
                 if reply.ticket.cursor == Some(after)

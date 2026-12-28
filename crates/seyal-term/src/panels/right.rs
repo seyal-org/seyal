@@ -149,6 +149,24 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
     }
 }
 
+/// The right panel layout after applying state-owned Run Detail geometry. Run Detail uses the
+/// Activity surface even when the user's underlying panel mode is Changes.
+pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayout {
+    let mut layout = right_layout(rect, state.content_mode(), state.list_len());
+    if state.run_evidence.is_some() && layout.mode == RightMode::Activity {
+        let reserve = kit::GROUP_HEIGHT - PAD;
+        layout.title = [
+            layout.list[0],
+            layout.list[1] - PAD,
+            layout.list[2],
+            kit::GROUP_HEIGHT,
+        ];
+        layout.list[1] += reserve;
+        layout.list[3] = (layout.list[3] - reserve).max(0.0);
+    }
+    layout
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RightHit {
     Tab(RightMode),
@@ -683,7 +701,7 @@ pub(in crate::app) fn draw_right(
         shadows: tokens::elevation(tokens::Elevation::Card, colors.dark),
         ..UiShape::default()
     });
-    let layout = right_layout(rect, state.content_mode(), state.list_len());
+    let layout = panel_layout(rect, state);
     let selected = SEGMENTS
         .iter()
         .position(|(_, mode)| *mode == state.segment_mode())
