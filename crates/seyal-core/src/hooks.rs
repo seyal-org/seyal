@@ -276,6 +276,11 @@ fn command(agent: &str, event: &str, what: &str) -> String {
     format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
 }
 
+mod commit_settings;
+pub(crate) use commit_settings::{
+    SettingsIdentity, commit_locked_settings, commit_locked_settings_with,
+};
+
 /// Open without following a final symlink or blocking on a special file. Bound the read
 /// itself in case the file grows after opening.
 pub(crate) fn read_settings_at(
@@ -283,6 +288,14 @@ pub(crate) fn read_settings_at(
     path: &Path,
     limit: u64,
 ) -> Result<Option<(String, u32)>, ErrorBody> {
+    Ok(read_settings_with_identity_at(dir, path, limit)?.map(|(snapshot, _)| snapshot))
+}
+
+pub(crate) fn read_settings_with_identity_at(
+    dir: impl std::os::fd::AsFd,
+    path: &Path,
+    limit: u64,
+) -> Result<Option<((String, u32), SettingsIdentity)>, ErrorBody> {
     use rustix::fs::{Mode, OFlags, openat};
     use rustix::io::Errno;
     use std::{io::Read, os::unix::fs::PermissionsExt};
@@ -318,7 +331,12 @@ pub(crate) fn read_settings_at(
         return Err(err("refused", "the settings file is too large"));
     }
     String::from_utf8(bytes)
-        .map(|text| Some((text, metadata.permissions().mode() & 0o777)))
+        .map(|text| {
+            Some((
+                (text, metadata.permissions().mode() & 0o777),
+                SettingsIdentity::from_metadata(&metadata),
+            ))
+        })
         .map_err(|_| err("refused", "the settings file is not UTF-8"))
 }
 
@@ -396,6 +414,15 @@ struct OwnedGroup {
     /// commands name no kind, and in records written before kinds were recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
+    /// A notify transaction awaiting finalization is tied to the entire settings snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notify_snapshot: Option<NotifySnapshot>,
+}
+
+#[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
+struct NotifySnapshot {
+    fingerprint: String,
+    file: SettingsIdentity,
 }
 
 /// Whose ownership records an edit of a JSON settings file acts on.
@@ -418,6 +445,11 @@ impl<'a> Owner<'a> {
 }
 
 impl OwnedGroup {
+    fn is_notify(&self) -> bool {
+        self.command == "notify"
+            && matches!(self.event.as_str(), "toml_notify" | "toml_notify_pending")
+    }
+
     /// Whether `owner` may act on this record. A record names its kind. An older one without a
     /// kind is a kind's only when that is established apart from command text other kinds share:
     /// its command names the kind (a mapped `hook` event), or no other kind's profile uses the
@@ -441,26 +473,70 @@ pub(crate) struct HookOwnership {
 }
 
 impl HookOwnership {
-    pub(crate) fn owns_notify(&self, block: &str) -> bool {
+    pub(crate) fn owns_notify(
+        &self,
+        block: &str,
+        settings: &str,
+        file: Option<SettingsIdentity>,
+    ) -> bool {
         let fingerprint = crate::work::sha256_hex(block.as_bytes());
-        self.groups
-            .iter()
-            .any(|record| record.event == "toml_notify" && record.fingerprint == fingerprint)
+        self.groups.iter().any(|record| {
+            record.is_notify()
+                && record.fingerprint == fingerprint
+                && if record.event == "toml_notify" {
+                    true
+                } else {
+                    record.notify_snapshot.as_ref().is_some_and(|snapshot| {
+                        Some(snapshot.file) == file
+                            && snapshot.fingerprint == crate::work::sha256_hex(settings.as_bytes())
+                    })
+                }
+        })
+    }
+
+    fn notify_record(block: &str, snapshot: Option<NotifySnapshot>) -> OwnedGroup {
+        OwnedGroup {
+            event: if snapshot.is_some() {
+                "toml_notify_pending"
+            } else {
+                "toml_notify"
+            }
+            .into(),
+            command: "notify".into(),
+            fingerprint: crate::work::sha256_hex(block.as_bytes()),
+            created_event: false,
+            created_hooks: false,
+            kind: None,
+            notify_snapshot: snapshot,
+        }
     }
 
     pub(crate) fn set_notify(&mut self, block: Option<&str>) {
-        self.retain(|record| record.event != "toml_notify");
-        if let Some(block) = block {
-            self.groups.push(OwnedGroup {
-                event: "toml_notify".into(),
-                command: "notify".into(),
-                fingerprint: crate::work::sha256_hex(block.as_bytes()),
-                created_event: false,
-                created_hooks: false,
-                kind: None,
-            });
+        let record = block.map(|block| Self::notify_record(block, None));
+        if self
+            .groups
+            .iter()
+            .filter(|record| record.is_notify())
+            .eq(record.iter())
+        {
+            return;
+        }
+        self.retain(|record| !record.is_notify());
+        if let Some(record) = record {
+            self.groups.push(record);
             self.changed = true;
         }
+    }
+
+    pub(crate) fn stage_notify(&mut self, block: &str, settings: &str, file: SettingsIdentity) {
+        self.groups.push(Self::notify_record(
+            block,
+            Some(NotifySnapshot {
+                fingerprint: crate::work::sha256_hex(settings.as_bytes()),
+                file,
+            }),
+        ));
+        self.changed = true;
     }
 
     /// The events this ledger records a handler of kind `agent` for that `known` says its profile
@@ -474,7 +550,7 @@ impl HookOwnership {
                 Some(kind) => kind == agent,
                 None => record.command == command(agent, &record.event, HOOK),
             };
-            if record.event != "toml_notify"
+            if !record.is_notify()
                 && named
                 && known(&record.event, &record.command)
                 && !events.contains(&record.event)
@@ -803,6 +879,7 @@ pub(crate) fn edit_json_hooks_for(
                                 .filter(matching)
                                 .any(|record| record.created_hooks),
                             kind: Some(kind.to_owned()),
+                            notify_snapshot: None,
                         });
                         changes.push(json!({"event": event, "command": cmd, "action": "shared"}));
                     }
@@ -847,6 +924,7 @@ pub(crate) fn edit_json_hooks_for(
                     created_hooks: owned_hooks,
                     fingerprint: group_fingerprint(&group),
                     kind: owner.kind().map(str::to_owned),
+                    notify_snapshot: None,
                 });
                 list.push(group);
                 changes.push(json!({"event": event, "command": wanted, "action": "added"}));
@@ -1175,163 +1253,6 @@ pub(crate) fn lock_settings(dir: &std::fs::File) -> Result<std::os::fd::OwnedFd,
             Err(e) => return Err(io(e)),
         }
     }
-}
-
-pub(crate) fn commit_locked_settings(
-    dir: &std::fs::File,
-    path: &Path,
-    snapshot: Option<&(String, u32)>,
-    proposed: &str,
-    limit: u64,
-    suffix: &str,
-    ownership: Option<(PathBuf, Vec<u8>)>,
-) -> Result<bool, ErrorBody> {
-    use std::os::unix::fs::MetadataExt;
-    let name = path
-        .file_name()
-        .ok_or_else(|| err("invalid_params", "missing settings filename"))?;
-    check_output_size(proposed, limit)?;
-    let hash = |snapshot: Option<&(String, u32)>| {
-        snapshot.map(|(text, _)| crate::work::sha256_hex(text.as_bytes()))
-    };
-    let expected = hash(snapshot);
-    let conflict = || {
-        err(
-            "conflict",
-            "settings changed during the edit; nothing was written",
-        )
-    };
-    let check = || {
-        let current_parent = open_settings_parent(path, false)?.ok_or_else(conflict)?;
-        let metadata = |file: &std::fs::File| file.metadata().map_err(|e| err("io", e.to_string()));
-        let original_dir = metadata(dir)?;
-        let current_dir = metadata(&current_parent)?;
-        if (original_dir.dev(), original_dir.ino()) != (current_dir.dev(), current_dir.ino()) {
-            return Err(conflict());
-        }
-        let current = read_settings_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
-        if hash(current.as_ref()) != expected {
-            return Err(conflict());
-        }
-        Ok(())
-    };
-    check()?;
-    let previous = ownership
-        .as_ref()
-        .map(
-            |(path, _)| match crate::private::read_bounded_following(path, MAX_FILE) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(err("io", format!("could not read hook ownership: {e}"))),
-            },
-        )
-        .transpose()?;
-    let mut backup = name.to_owned();
-    backup.push(suffix);
-    let backed_up = if let Some((original, _)) = snapshot {
-        let created =
-            write_settings_at(dir, &backup, original.as_bytes(), 0o600, false, || Ok(()))?;
-        if created {
-            if let Err(e) = dir.sync_all() {
-                let _ = rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty());
-                return Err(err("io", e.to_string()));
-            }
-        } else {
-            read_settings_at(dir, Path::new(&backup), limit)?.ok_or_else(conflict)?;
-        }
-        created
-    } else {
-        false
-    };
-    let result = (|| {
-        HookOwnership::save(ownership.clone())?;
-        if !write_settings_at(
-            dir,
-            name,
-            proposed.as_bytes(),
-            snapshot.map_or(0o600, |(_, mode)| *mode),
-            snapshot.is_some(),
-            check,
-        )? {
-            return Err(conflict());
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        let backup_rollback = if backed_up {
-            rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty())
-        } else {
-            Ok(())
-        };
-        if let (Some((path, bytes)), Some(previous)) = (ownership, previous)
-            && crate::private::read_bounded_following(&path, MAX_FILE)
-                .is_ok_and(|current| current == bytes)
-        {
-            let rollback = match previous {
-                Some(old) => crate::private::write_durable(&path, &old),
-                None => std::fs::remove_file(&path),
-            };
-            rollback.map_err(|e| {
-                err(
-                    "io",
-                    format!("{}; ownership rollback failed: {e}", error.message),
-                )
-            })?;
-        }
-        backup_rollback.map_err(|e| {
-            err(
-                "io",
-                format!("{}; backup rollback failed: {e}", error.message),
-            )
-        })?;
-        return Err(error);
-    }
-    dir.sync_all().map_err(|e| err("io", e.to_string()))?;
-    Ok(backed_up)
-}
-
-fn write_settings_at(
-    dir: &std::fs::File,
-    name: &std::ffi::OsStr,
-    bytes: &[u8],
-    mode: u32,
-    replace: bool,
-    check: impl FnOnce() -> Result<(), ErrorBody>,
-) -> Result<bool, ErrorBody> {
-    use rustix::fs::{AtFlags, Mode, OFlags, fchmod, linkat, openat, renameat, unlinkat};
-    use rustix::io::Errno;
-    use std::io::Write;
-    let io_error = |e: std::io::Error| err("io", e.to_string());
-    let temp = format!(
-        ".seyal-hooks-{}",
-        crate::private::random_hex(16).map_err(io_error)?
-    );
-    let fd = openat(
-        dir,
-        temp.as_str(),
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::from_raw_mode(0o600),
-    )
-    .map_err(|e| io_error(e.into()))?;
-    let mut file = std::fs::File::from(fd);
-    let result = (|| {
-        file.write_all(bytes).map_err(io_error)?;
-        fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(|e| io_error(e.into()))?;
-        file.sync_all().map_err(io_error)?;
-        check()?;
-        if replace {
-            renameat(dir, temp.as_str(), dir, name).map_err(|e| io_error(e.into()))?;
-        } else {
-            match linkat(dir, temp.as_str(), dir, name, AtFlags::empty()) {
-                Ok(()) => {}
-                Err(Errno::EXIST) => return Ok(false),
-                Err(e) => return Err(io_error(e.into())),
-            }
-        }
-        Ok(true)
-    })();
-    let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
-    result
 }
 
 impl Runtime {
