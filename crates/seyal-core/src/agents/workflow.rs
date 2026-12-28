@@ -815,11 +815,7 @@ impl Runtime {
             let kind = s["kind"]
                 .as_str()
                 .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
-            let mut argv: Option<Vec<String>> = s["argv"].as_array().map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect()
-            });
+            let mut argv = super::launch::explicit_argv(&s["argv"])?;
             // A model, effort or permission mode is validated against the manifest now, so a
             // bad option fails the whole fan before any worktree exists.
             let mut options = vec![];
@@ -838,18 +834,12 @@ impl Runtime {
                 options = o;
             }
             // Resolve now so a missing program or unknown kind fails before any worktree exists.
-            let resolved = self
+            let mut resolved = self
                 .launch_for(kind, argv.as_deref(), None)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
-            if !crate::platform::on_path(&resolved.argv[0]) {
-                return Err(err(
-                    "not_installed",
-                    format!(
-                        "attempt {i}: {} is not an executable file or on PATH; nothing was started",
-                        crate::agents::sanitize(&resolved.argv[0], 100, false)
-                    ),
-                ));
-            }
+            resolved.argv[0] = self
+                .resolve_program(&resolved.argv[0])
+                .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             argv = Some(resolved.argv);
             attempts.push((i, kind.to_string(), argv, options));
         }
@@ -1107,18 +1097,12 @@ impl Runtime {
                     .argv
             }
         };
-        // Each attempt runs inside its own worktree.
-        let mut wrapped: Vec<String> = vec![
-            "sh".into(),
-            "-c".into(),
-            "cd \"$0\" && exec \"$@\"".into(),
-            wt.display().to_string(),
-        ];
-        wrapped.extend(inner);
+        // The PTY opens in this exact worktree. No shell wrapper can change the arguments
+        // or make the agent appear to have started in the service's directory.
         let started = self
             .ext_call(
                 "agent.start",
-                json!({"name": name, "kind": kind, "argv": wrapped}),
+                json!({"name": name, "kind": kind, "argv": inner, "cwd":wt}),
             )
             .map_err(|e| {
                 let possibly_started = !matches!(

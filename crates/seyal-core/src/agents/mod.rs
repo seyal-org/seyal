@@ -870,11 +870,7 @@ impl Runtime {
             .to_string();
         // Validate the program before anything starts: it must exist and be runnable, and the
         // arguments must be sane. A kind's own command is checked the same way.
-        let explicit: Option<Vec<String>> = p["argv"].as_array().map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        });
+        let explicit = launch::explicit_argv(&p["argv"])?;
         // Resolved once, here, and handed on as the argv to run: what is checked is what starts.
         // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
         // reports it; a resume request that cannot be resolved fails here, before anything runs.
@@ -963,7 +959,7 @@ impl Runtime {
     /// The program to run for `cmd`, searched on the user's own path (`agent_path`). A name found
     /// on this process's own `PATH` stays as it was given; one found only on the login shell's or
     /// the setting's path is returned as an absolute path, so what starts is what was found.
-    fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
+    pub(crate) fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
         let setting = self.setting_str("agents.command_path");
         let refuse = |dirs: &[std::path::PathBuf]| {
             err(
