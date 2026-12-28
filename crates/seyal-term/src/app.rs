@@ -116,6 +116,9 @@ mod connections_pods;
 mod decision_keys_tests;
 #[path = "environment_tag.rs"]
 mod environment_tag;
+#[cfg(test)]
+#[path = "app/handoff_ui_tests.rs"]
+mod handoff_ui_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
