@@ -35,6 +35,15 @@ while IFS= read -r line; do
       *'"method":"session/prompt"'*)
         echo prompt >> requests
         case "$line" in
+          *provider-error-fixture*)
+            emit '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"provider diagnostic secret"}}'
+            continue ;;
+          *provider-wrong-error-id*)
+            emit '{"jsonrpc":"2.0","id":44,"error":{"code":-32603,"message":"private diagnostic"}}'
+            continue ;;
+          *provider-malformed-error*)
+            emit '{"jsonrpc":"2.0","id":3,"error":{"code":"-32603","message":"private diagnostic"}}'
+            continue ;;
           *cancel-write-failure*)
             echo 'api_key: diagnostic-secret' >&2
             exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
