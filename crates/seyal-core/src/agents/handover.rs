@@ -769,6 +769,16 @@ impl Runtime {
                 })
                 .collect()
         });
+        for (_, row) in &mut rows {
+            if let Some(summary) = row["summary"].as_str() {
+                row["summary"] = json!(self.scrub_text(summary));
+            }
+            for field in ["result", "inferred"] {
+                if let Some(text) = row[field]["text"].as_str() {
+                    row[field]["text"] = json!(super::task::bounded(&self.scrub_text(text)));
+                }
+            }
+        }
         rows.sort_by_key(|r| std::cmp::Reverse(r.0));
         if let Some(w) = want {
             return rows

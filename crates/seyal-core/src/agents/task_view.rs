@@ -28,10 +28,20 @@ impl Runtime {
         })?;
         let (parent, child, child_session, status, delivery, result, created, summary, depth, ext) =
             t;
+        let summary = self.scrub_text(&summary);
         let shown = self.shown_status(id).unwrap_or_else(|| status.clone());
         let live = !child_session.is_empty();
         let provisional = result.is_some() && shown != "done";
-        let result = result.filter(|_| !provisional);
+        let result = result
+            .filter(|_| !provisional)
+            .map(|(text, at)| (bounded(&self.scrub_text(&text)), at));
+        let inferred = ext.inferred.as_ref().map(|reply| {
+            (
+                bounded(&self.scrub_text(&reply.text)),
+                reply.source,
+                reply.at_ms,
+            )
+        });
         let now = if (is_terminal(&status) && status != "done") || !live {
             None
         } else {
@@ -72,14 +82,14 @@ impl Runtime {
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": task_receipt::delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
-            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result" | "acp"), "untrusted": true, "at_ms": at,
+            "result": result.map(|(text, at)| json!({"text": text, "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result" | "acp"), "untrusted": true, "at_ms": at,
                 "task": id, "submission": ext.submission.map(|g| json!({"run_id": ext.run_id, "session": child_session, "generation": g}))})),
             "result_pending_settlement": provisional,
             "ignored_reports": ext.ignored_reports,
             "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
                 "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),
-            "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
-                "note": if x.source == "unavailable" { "reply text was unavailable; unbound transcript and screen text were not used" } else { "built from a provider reply joined to this exact settled turn; the agent did not report it" }})),
+            "inferred": inferred.map(|(text, source, at_ms)| json!({"text": text, "inferred": true, "source": source, "untrusted": true, "at_ms": at_ms,
+                "note": if source == "unavailable" { "reply text was unavailable; unbound transcript and screen text were not used" } else { "built from a provider reply joined to this exact settled turn; the agent did not report it" }})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
             "now": now, "changes": changes, "blocked": blocked,
             "placement": ext.placement, "driver_note": ext.driver_note, "cancel": ext.cancel, "close": ext.close_note,

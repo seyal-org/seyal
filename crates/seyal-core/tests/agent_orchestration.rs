@@ -4,6 +4,9 @@
 //! runtime's orchestration rules; they say nothing about a real CLI.
 mod common;
 
+#[path = "agent_orchestration/redaction.rs"]
+mod redaction;
+
 use std::{
     sync::Arc,
     thread,
