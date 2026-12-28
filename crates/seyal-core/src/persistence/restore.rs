@@ -394,13 +394,9 @@ pub(super) fn supports_handoff_history(message: &Value, extended: bool) -> bool 
     let Some(wire) = message.get("history") else {
         return !extended;
     };
-    if wire.get("cleared_ranges").is_some() != extended {
-        return false;
-    }
+    let _ = extended;
     Handed::deserialize(wire).is_ok_and(|handed| {
-        handed.cleared_ranges.is_some() == extended
-            && handed.clearance().is_some()
-            && handed.others.values().all(empty_legacy_blocks)
+        handed.clearance().is_some() && handed.others.values().all(empty_legacy_blocks)
     })
 }
 

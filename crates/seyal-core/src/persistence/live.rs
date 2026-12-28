@@ -84,17 +84,6 @@ pub fn replay(s: &Screen) -> String {
     history::replay_screen(s, |_, _| None)
 }
 
-fn replay_with_modes(s: &Screen, bracketed_paste: bool) -> String {
-    let mut replay = replay(s);
-    if bracketed_paste {
-        // Reapply the one terminal mode needed by Core's multi-line input after the visible
-        // screen has been reconstructed. This is parsed by the successor's engine, not written
-        // to the child PTY, and the engine's initial mode is off for a fresh adopted session.
-        replay.push_str("\x1b[?2004h");
-    }
-    replay
-}
-
 fn send_with_fds(
     mut sock: &UnixStream,
     data: &[u8],
@@ -331,11 +320,24 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let replay_state = s
             .history_replay()
             .map_err(|_| bad("could not read the history of a live session"))?;
-        session["replay"] = json!(replay_with_modes(&snap.screen, snap.bracketed_paste));
-        if let Some(current) = replay_state {
-            if current.marked {
-                session["history_replay"] = json!(current.text);
-            }
+        let replay = replay_state
+            .as_ref()
+            .filter(|state| state.marked)
+            .map(|state| state.text.clone())
+            .unwrap_or_else(|| replay(&snap.screen));
+        let replay = if snap.bracketed_paste {
+            format!("{replay}\x1b[?2004h")
+        } else {
+            replay
+        };
+        session["replay"] = json!(replay);
+        if let Some(current) = replay_state.filter(|state| state.marked) {
+            let owned = if snap.bracketed_paste {
+                format!("{}\x1b[?2004h", current.text)
+            } else {
+                current.text
+            };
+            session["history_replay"] = json!(owned);
         }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
@@ -358,6 +360,14 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
+
+    let history = super::restore::history_to_wire(rt);
+    let body = serde_json::to_vec(
+        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
+        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
+        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
+    )
+    .map_err(|e| bad(e.to_string()))?;
 
     let hs = dir.join(format!("handoff-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&hs);
@@ -435,13 +445,6 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     rt.release_state_lock();
     let mut relock = Relock(rt, true);
-    let history = super::restore::history_to_wire(rt);
-    let body = serde_json::to_vec(
-        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
-        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
-        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
-    )
-    .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
         let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_ref().as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
@@ -767,8 +770,11 @@ mod endpoint_tests {
     #[test]
     fn only_v4_with_exact_history_clearance_is_accepted() {
         let valid = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},
-            "history":{"cleared":[],"cleared_through":0,"cleared_ranges":[],"others":{}}});
+            "history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&valid).is_ok());
+        let rt = Runtime::new();
+        let actual = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},"history":super::super::restore::history_to_wire(&rt)});
+        assert!(check_compat(&actual).is_ok());
         for schema in [
             "seyal.handoff.live/1",
             "seyal.handoff.live/2",

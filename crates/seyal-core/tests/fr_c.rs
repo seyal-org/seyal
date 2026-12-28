@@ -462,9 +462,9 @@ fn queued_startup_prompt_blocks_handoff_before_the_worker_changes_owners() {
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    let ok = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": 0}});
+    let old = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":0}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(
         check_compat(&old)
             .unwrap_err()
@@ -476,10 +476,10 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
         "seyal.handoff.live/3",
         "seyal.handoff.live/5",
     ] {
-        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"cleared_ranges":[],"others":{}}});
+        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&msg).unwrap_err().contains("schema"));
     }
-    let exact = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"cleared_ranges":[],"others":{}}});
+    let exact = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&exact).is_ok());
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }
@@ -487,33 +487,28 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
 #[test]
 fn handoff_refuses_legacy_position_based_history_before_adoption() {
     use seyal_core::persistence::live::check_compat;
-
-    for schema in ["seyal.handoff.live/1", "seyal.handoff.live/2"] {
-        let mut offer =
-            json!({"schema": schema, "daemon": {"protocol": seyal_core::proto::VERSION}});
-        assert!(check_compat(&offer).is_ok());
-        offer["history"] = json!({"cleared": [], "cleared_through": 0, "others": {}});
-        assert!(check_compat(&offer).is_ok());
-        offer["history"]["others"] = json!({"s2": []});
-        assert!(check_compat(&offer).is_ok());
-        // This format has no cell owner for a program's later repaint of a restored row.
-        offer["history"]["others"] = json!({"s2": [{
-            "from": ["s1"], "mark": {"Restored": "legacy"}, "count": 1, "lines": [],
-        }]});
-        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
-        offer["history"]["others"] = json!(7);
-        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
+    for schema in [
+        "seyal.handoff.live/1",
+        "seyal.handoff.live/2",
+        "seyal.handoff.live/3",
+    ] {
+        let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":{}}});
+        assert!(check_compat(&offer).unwrap_err().contains("schema"));
     }
+    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[2,2]],"others":{}}});
+    assert!(
+        check_compat(&malformed)
+            .unwrap_err()
+            .contains("history format")
+    );
 }
 
-// ---- STATE-014: descendants reparented to init are still found and ended ------------------
-
 fn ppid_of(pid: i64) -> Option<i64> {
-    let o = Command::new("ps")
+    let output = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[test]

@@ -94,7 +94,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let under_daemon = rt.sx.shutdown.locked().is_some();
             Ok(json!({
                 "live_handoff": {"supported": under_daemon, "action": "handoff.live",
-                    "reason": if under_daemon { "terminal masters pass to a successor over SCM_RIGHTS; pids continue. Not carried: scrollback, mouse/paste modes, exit codes of adopted children, running jobs (refused)" } else { "not running under seyald; there is no daemon to hand off" }},
+                    "reason": if under_daemon { "/4 transfers live PTYs, bounded history ownership, and bracketed paste. Older handoff envelopes are refused; running jobs are not transferred" } else { "not running under seyald; there is no daemon to hand off" }},
                 "cold_restart": {"supported": true, "ends_processes": s.iter().filter(|x| x["exited"] == false).map(|x| json!({"session": x["session"], "pid": x["pid"]})).collect::<Vec<_>>(),
                     "running_jobs": running, "restores": "layout and fresh shells; no process continues"},
                 "warnings": [format!("an upgrade by cold restart ends {} running session process(es) and {running} job(s)", s.iter().filter(|x| x["exited"] == false).count())],
