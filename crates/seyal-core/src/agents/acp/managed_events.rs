@@ -10,13 +10,20 @@ pub(super) enum TurnCompletion {
     Published,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrorCompletion {
+    Ignore,
+    CancelRequested,
+    Published,
+}
+
 impl Runtime {
     pub(super) fn publish_prompt_error(
         &self,
         name: &str,
         binding: &Binding,
         reason: &'static str,
-    ) -> bool {
+    ) -> ErrorCompletion {
         let control = self
             .acp
             .lock()
@@ -31,7 +38,7 @@ impl Runtime {
             })
             .map(|managed| managed.control.clone());
         let Some(control) = control else {
-            return false;
+            return ErrorCompletion::Ignore;
         };
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
         self.publish_prompt_error_locked(name, binding, reason)
@@ -42,32 +49,32 @@ impl Runtime {
         name: &str,
         binding: &Binding,
         reason: &'static str,
-    ) -> bool {
+    ) -> ErrorCompletion {
         let status = if reason == "prompt_error" {
             Status::PromptFailed
         } else {
             Status::AdapterError
         };
-        let published = {
+        let reply = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
             let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
                 managed.connection_id == binding.connection_id
                     && managed.session == binding.session
                     && managed.provider_session == binding.provider_session
                     && managed.generation == binding.generation
-                    && !matches!(
-                        managed.status,
-                        Status::CancelRequested
-                            | Status::Stopping
-                            | Status::Revoking
-                            | Status::TakingOver
-                            | Status::StopUnconfirmed
-                    )
-                    && (!managed.status.terminal()
-                        || (reason == "adapter_error" && managed.status == Status::AdapterError))
             }) else {
-                return false;
+                return ErrorCompletion::Ignore;
             };
+            if managed.status == Status::CancelRequested {
+                return ErrorCompletion::CancelRequested;
+            }
+            if matches!(
+                managed.status,
+                Status::Stopping | Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
+            ) || managed.status.terminal()
+            {
+                return ErrorCompletion::Ignore;
+            }
             managed.status = status;
             managed.stop_reason = Some(reason.into());
             managed.reply.clear();
@@ -75,12 +82,9 @@ impl Runtime {
             managed.reply_message_id = None;
             managed.seen_reply_message_ids.clear();
             managed.updated_ms = crate::agents::now_ms();
-            true
+            managed.reply.clone()
         };
-        if !published {
-            return false;
-        }
-        self.record_acp_stop(&binding.run_id, binding.generation, reason, "");
+        self.record_acp_stop(&binding.run_id, binding.generation, reason, &reply);
         self.set_agent_state_if(
             name,
             binding,
@@ -88,7 +92,7 @@ impl Runtime {
             State::Failed,
             Some(crate::agent::WaitKind::Error),
         );
-        true
+        ErrorCompletion::Published
     }
 
     /// Publish a terminal provider outcome before another prompt or close can claim the run.
@@ -543,6 +547,7 @@ impl Runtime {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn settle_prompt_failed(&self, binding: &Binding) -> bool {
         let name = self
             .acp
@@ -557,6 +562,11 @@ impl Runtime {
                     && managed.generation == binding.generation
             })
             .map(|managed| managed.name.clone());
-        name.is_some_and(|name| self.publish_prompt_error(&name, binding, "prompt_error"))
+        name.is_some_and(|name| {
+            matches!(
+                self.publish_prompt_error(&name, binding, "prompt_error"),
+                ErrorCompletion::Published
+            )
+        })
     }
 }

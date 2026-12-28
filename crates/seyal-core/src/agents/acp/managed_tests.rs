@@ -1,4 +1,6 @@
 #[cfg(test)]
+use super::managed_events::ErrorCompletion;
+#[cfg(test)]
 use super::*;
 
 #[test]
@@ -265,6 +267,10 @@ fn cancel_requested_cannot_be_reopened_by_a_late_provider_result() {
         },
     );
 
+    assert_eq!(
+        runtime.publish_prompt_error("cancelled-test", &binding, "adapter_error"),
+        ErrorCompletion::CancelRequested
+    );
     assert!(runtime.finish_cancelled_acp_prompt("cancelled-test", &binding, &driver, None, true,));
     assert!(!runtime.settle_prompt_failed(&binding));
     let registry = runtime.acp.lock().unwrap();
@@ -459,7 +465,14 @@ fn terminal_acp_receipt_serializes_next_prompt_admission() {
         ..binding.clone()
     };
     let held = control.lock().unwrap();
-    assert!(runtime.publish_prompt_error_locked("settlement-test", &next_binding, "adapter_error"));
+    assert_eq!(
+        runtime.publish_prompt_error_locked("settlement-test", &next_binding, "adapter_error"),
+        ErrorCompletion::Published
+    );
+    assert_eq!(
+        runtime.publish_prompt_error_locked("settlement-test", &next_binding, "adapter_error"),
+        ErrorCompletion::Ignore
+    );
     assert_eq!(
         runtime.acp.lock().unwrap().by_run[&binding.run_id].status,
         Status::AdapterError
@@ -475,4 +488,14 @@ fn terminal_acp_receipt_serializes_next_prompt_admission() {
             && event["data"]["generation"] == 2
             && event["data"]["stop_reason"] == "adapter_error"
     }));
+    assert_eq!(
+        timeline["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| { event["kind"] == "turn_ended" && event["data"]["generation"] == 2 })
+            .count(),
+        1,
+        "an admission error and its worker callback share one receipt"
+    );
 }
