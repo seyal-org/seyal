@@ -282,8 +282,15 @@ impl Walk {
                             continue;
                         }
                         let (paths, complete) = expand_include(&arg, home);
-                        if global && !complete {
-                            self.taken |= PREVIEW_FIELDS;
+                        self.listing.stamp = stamp_bytes(self.listing.stamp, [u8::from(complete)]);
+                        if !complete {
+                            self.listing.problems.push(format!(
+                                "{file}:{}: Include could not be fully listed",
+                                n + 1
+                            ));
+                            if global {
+                                self.taken |= PREVIEW_FIELDS;
+                            }
                         }
                         for inc in paths {
                             if self.listing.files.len() >= MAX_FILES {

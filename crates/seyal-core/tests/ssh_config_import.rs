@@ -1102,6 +1102,10 @@ fn an_uncertain_global_include_cannot_give_later_fields_precedence() {
                 "host.import_ssh_config",
                 json!({"names_only": true, "path": config}),
             );
+            assert_eq!(
+                got["problems"], 1,
+                "an unresolved include must mark the alias listing incomplete"
+            );
             let expected = if literal_first {
                 json!({"hostname": "from-file.invalid"})
             } else {
