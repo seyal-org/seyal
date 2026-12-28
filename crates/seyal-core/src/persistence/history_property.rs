@@ -577,10 +577,14 @@ fn reconnect_history_respects_distinct_cell_owners() {
     )
     .expect("own output");
 
-    let got = joined(&old_lines(&rt, id, &session).lines);
-    assert!(!got.contains("cleared-output"), "{got}");
+    let old = old_lines(&rt, id, &session).expect("reconnect history snapshot");
+    let got = joined(&old.prepare(&rt, &rt.history.gate.locked()));
+    assert!(
+        !got.contains("cleared-output"),
+        "cleared fixture output was kept"
+    );
     for text in ["older-output", "available-output", "own-output"] {
-        assert!(got.contains(text), "{got}");
+        assert!(got.contains(text), "unaffected fixture output was removed");
     }
     rt.shutdown(std::time::Duration::from_secs(5));
 }

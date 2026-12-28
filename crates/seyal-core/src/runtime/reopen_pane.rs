@@ -17,7 +17,7 @@ impl Runtime {
         meta: SessMeta,
     ) -> Result<(String, usize), crate::proto::ErrorBody> {
         let ended = self.get(old)?;
-        let old_text = old_lines(self, old, &ended);
+        let old_text = old_lines(self, old, &ended)?;
         let screen = ended.snapshot().screen;
         let rows = u16::try_from(screen.rows.len()).unwrap_or(0);
         let environment = meta.environment.clone();
@@ -92,6 +92,66 @@ mod tests {
         );
         assert_eq!(r.pane_session(pane).as_deref(), Some(old));
         assert!(r.session(old).is_some());
+    }
+
+    #[test]
+    fn a_history_read_timeout_preserves_the_ended_session_for_retry() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::time::Duration;
+
+        let d = crate::test_support::unique_dir("reopen-history-timeout");
+        let r = crate::runtime::Runtime::with_state(Some(d.join("layout.json")));
+        let gate = Arc::new(Mutex::new(()));
+        let armed = Arc::new(AtomicBool::new(false));
+        let (entered, wake) = mpsc::sync_channel(1);
+        r.set_session_wake({
+            let (gate, armed) = (gate.clone(), armed.clone());
+            move || {
+                if armed.load(Ordering::SeqCst) {
+                    let _ = entered.try_send(());
+                    drop(gate.lock().unwrap());
+                }
+            }
+        });
+        let pane_and_session = r
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "exit 0"]}))
+            .unwrap();
+        let pane = pane_and_session["pane"].as_str().unwrap();
+        let old = pane_and_session["session"].as_str().unwrap();
+        r.call(
+            "session.wait",
+            json!({"session": old, "until_exit": true, "timeout_ms": 20000}),
+        )
+        .unwrap();
+
+        let starts = counting_starts(&r);
+        let marker = "output retained for retry";
+        let argv = ["/bin/cat".to_owned()];
+        let held = gate.lock().unwrap();
+        armed.store(true, Ordering::SeqCst);
+        r.get(old)
+            .unwrap()
+            .inject_output(format!("{marker}\r\n").into_bytes());
+        wake.recv_timeout(Duration::from_secs(20)).unwrap();
+        let error = r
+            .reopen_in_pane(pane, old, &argv, SessMeta::default())
+            .err();
+        armed.store(false, Ordering::SeqCst);
+        drop(held);
+
+        assert_eq!(error.as_ref().map(|e| e.code.as_str()), Some("timeout"));
+        assert_eq!(starts.load(Ordering::SeqCst), 0);
+        assert_eq!(r.pane_session(pane).as_deref(), Some(old));
+        let (new, carried) = r
+            .reopen_in_pane(pane, old, &argv, SessMeta::default())
+            .unwrap();
+        assert!(carried > 0);
+        r.call(
+            "session.wait",
+            json!({"session": new, "contains": marker, "timeout_ms": 20000}),
+        )
+        .unwrap();
     }
 
     /// An ended pane to reconnect, and a flag file its next program would leave.
@@ -423,12 +483,21 @@ mod tests {
         }
 
         #[test]
-        fn are_not_shown_when_what_was_deleted_cannot_be_read() {
-            let mut e = ended("unreadable", PRINT);
+        fn reconnect_refuses_to_replace_the_pane_when_the_deletion_marker_cannot_be_read() {
+            let e = ended("unreadable", PRINT);
             let marker = e.d.join("more/history-deleted-through");
             std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
             std::fs::write(&marker, "not a number").unwrap();
-            e.shows_nothing_old();
+            let starts = super::counting_starts(&e.r);
+            let result = e.r.reopen_in_pane(
+                &e.pane,
+                &e.session,
+                &["/bin/cat".to_owned()],
+                SessMeta::default(),
+            );
+            assert_eq!(result.err().as_ref().map(|e| e.code.as_str()), Some("io"));
+            assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert_eq!(e.r.pane_session(&e.pane).as_ref(), Some(&e.session));
         }
 
         #[test]
@@ -480,7 +549,7 @@ mod tests {
         }
 
         #[test]
-        fn are_left_out_when_something_changes_while_the_program_starts() {
+        fn reconnect_applies_current_privacy_rules_when_they_change_during_start() {
             for (name, change) in [
                 ("pattern", "privacy.config"),
                 ("delete", "privacy.delete"),
@@ -492,14 +561,27 @@ mod tests {
                     "privacy.delete" => json!({"what": ["history"], "confirm": "delete"}),
                     _ => json!({"session": e.session, "confirm": "clear"}),
                 };
-                let rt = e.r.clone();
+                let rt = Arc::downgrade(&e.r);
                 *e.r.session_start_checkpoint.lock().unwrap() =
                     Some(Arc::new(move |_, point, _| {
                         if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
-                            ok(&rt, change, params.clone());
+                            ok(&rt.upgrade().unwrap(), change, params.clone());
                         }
                     }));
-                e.shows_nothing_old();
+                if change == "privacy.config" {
+                    let (shown, text) = e.reopen();
+                    assert!(
+                        shown >= 2,
+                        "reconnect lost output after the patterns changed"
+                    );
+                    assert!(
+                        !text.contains("old-marker"),
+                        "reconnect missed a new pattern"
+                    );
+                    assert!(text.contains("two"), "reconnect lost an unaffected row");
+                } else {
+                    e.shows_nothing_old();
+                }
             }
         }
 
@@ -829,6 +911,46 @@ mod tests {
             assert!(
                 !text.contains(SECRET),
                 "reconnect showed cleared fixture text"
+            );
+        }
+
+        #[test]
+        fn clearing_one_source_during_reconnect_preserves_the_other_sources() {
+            let mut e = ended("clear-during-reconnect", ":");
+            e.history_on();
+            let cleared = e.running("printf 'removed-source\\n'; cat");
+            let kept = e.running("printf 'kept-source\\n'; cat");
+            let target = e.running("stty -echo; printf 'own-before\\n'; cat");
+            screen_with(&e.r, &target, "own-before");
+            for (source, marker) in [(&cleared, "removed-source"), (&kept, "kept-source")] {
+                screen_with(&e.r, source, marker);
+                e.save(source);
+                let request = json!({"session": target, "from": source});
+                ok(&e.r, "history.restore", request);
+                screen_with(&e.r, &target, marker);
+            }
+            e.type_line(&target, "own-after");
+            screen_with(&e.r, &target, "own-after");
+            let rt = Arc::downgrade(&e.r);
+            *e.r.session_start_checkpoint.lock().unwrap() = Some(Arc::new(move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    ok(
+                        &rt.upgrade().unwrap(),
+                        "history.clear",
+                        json!({"session": cleared, "confirm": "clear"}),
+                    );
+                }
+            }));
+            let (_, text) = e.end_and_reopen(&target);
+            for marker in ["own-before", "own-after", "kept-source"] {
+                assert!(
+                    text.contains(marker),
+                    "reconnect lost unaffected fixture output"
+                );
+            }
+            assert!(
+                !text.contains("removed-source"),
+                "reconnect carried cleared output"
             );
         }
 

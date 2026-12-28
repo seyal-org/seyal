@@ -40,7 +40,7 @@ An `ssh` command you paste runs as written. An option in it, such as agent forwa
 
 ### Your SSH config hosts, before you save anything
 
-With no saved hosts, Quick Connect lists the hosts of your SSH config at once, under **From your SSH config** with the file's path, each with what its own `Host` block says. **Return** connects to one with `ssh <alias>`, in a new tab. It saves nothing. When `remote.ssh_config_path` names another file, the row opens with that file (`ssh -F <file> <alias>`), so the alias means what it means there. (**Not in release 2026.12.16**)
+With no saved hosts, Quick Connect lists the SSH config aliases under **From your SSH config** with the file's path and the first literal settings it can identify. Settings that require SSH to resolve are left blank. **Return** reuses an open pane or connects with `ssh <alias>` in a new tab. It saves nothing. When `remote.ssh_config_path` names another file, the row opens with that file (`ssh -F <file> <alias>`). (**Not in release 2026.12.16**)
 
 **Save These Hosts…** saves them so you can add groups, labels and forwards. **Save as Host…** on a host of another config file opens that import with the one host ticked, so what is saved still reads that file. With neither, the card offers **New Host…** and **Choose an SSH Config File…** (a file chooser on macOS, the setting on Linux); **Tab** moves between them. Once you have saved hosts, the config's other hosts are not listed until you type. Typing in the card, or under the **SSH** pill, lists the matching ones that no saved host stands for, under **From your SSH config** after your saved matches. Seyal reads the config for this at most once in five minutes, and not when the card opens. A file with many aliases is read in parts, and nothing from it is listed until all are in. If part of it cannot be read, **Return** runs an exact name as you typed it rather than picking a weaker match. **Save as Host…** of an `ssh` command without `-F` reads the default config, not the other file. (**Not in release 2026.12.16**)
 
@@ -145,7 +145,7 @@ The card says the host key likely changed only when `ssh` said so; a key `ssh` d
 | **ssh ended at HH:MM, likely a lost connection** | Reconnect, Close Pane | **Not in release 2026.12.16** |
 | **ssh ended with an error** | Test Connection, Retry, Close Pane | **Not in release 2026.12.16** |
 
-**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above a line **— reconnected HH:MM · code —** as plain text, with secrets masked as in saved history; Reconnect omits cleared or deleted history and keeps the other sources still on screen. Nothing runs again. In the focused pane, **Return** presses the first button and **Tab** moves between them, except while input goes to several panes. **Copy Known Hosts Path** copies the file your local SSH config names. (**Not in release 2026.12.16**)
+**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above **— reconnected HH:MM · code —** as plain text, with secrets masked and cleared or deleted lines left out. If Seyal cannot read the history, the ended pane stays open so you can retry. In the focused pane, **Return** presses the first button and **Tab** moves between them, except while input goes to several panes. **Copy Known Hosts Path** copies the path from your SSH config. (**Not in release 2026.12.16**)
 
 ### The host chip on a pane
 

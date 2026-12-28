@@ -92,6 +92,7 @@ const HOSTNAME: u8 = 1;
 const USER: u8 = 2;
 const PORT: u8 = 4;
 const PROXY_JUMP: u8 = 8;
+const PREVIEW_FIELDS: u8 = HOSTNAME | USER | PORT | PROXY_JUMP;
 
 /// Where the lines being read apply.
 enum Scope {
@@ -99,12 +100,12 @@ enum Scope {
     Global,
     /// A wildcard or `Match` block: to whatever it matches, which may be any alias.
     Broad,
-    /// A `Host` line that only names: its aliases, what it says below them, and the fields an
-    /// earlier block for every host may have set first.
+    /// An exact `Host` block, with separate masks for earlier settings and its own directives.
     Named {
         aliases: Vec<String>,
         says: Written,
         taken: u8,
+        specified: u8,
         /// An `Include` stands above what follows, and may have set anything.
         shut: bool,
     },
@@ -117,6 +118,8 @@ struct Walk {
     /// Every pattern already dealt with, and of those the listed aliases.
     seen: std::collections::HashSet<String>,
     listed: std::collections::HashSet<String>,
+    /// Fields an earlier exact block may already have set for each listed alias.
+    named_taken: std::collections::HashMap<String, u8>,
     /// Fields set for every host, or for hosts a wildcard or `Match` picks, so far.
     taken: u8,
 }
@@ -128,27 +131,34 @@ impl Walk {
             aliases,
             says,
             taken,
-            ..
+            specified,
+            shut,
         } = scope
         else {
             return;
         };
-        let free = |field: u8| taken & field == 0;
-        let says = Written {
-            hostname: says.hostname.filter(|_| free(HOSTNAME)),
-            user: says.user.filter(|_| free(USER)),
-            port: says.port.filter(|_| free(PORT)),
-            proxy_jump: says.proxy_jump.filter(|_| free(PROXY_JUMP)),
-        };
-        if says == Written::default() {
+        if specified == 0 && !shut {
             return;
         }
         for alias in aliases {
+            let prior = self.named_taken.entry(alias.clone()).or_default();
+            let blocked = taken | *prior;
+            // Even an undisplayable directive can win. A conditional Include may also
+            // have set any field that a later block for this alias mentions.
+            *prior |= if shut { PREVIEW_FIELDS } else { specified };
             let w = self.listing.written.entry(alias).or_default();
-            w.hostname = w.hostname.take().or_else(|| says.hostname.clone());
-            w.user = w.user.take().or_else(|| says.user.clone());
-            w.port = w.port.or(says.port);
-            w.proxy_jump = w.proxy_jump.take().or_else(|| says.proxy_jump.clone());
+            if blocked & HOSTNAME == 0 {
+                w.hostname.clone_from(&says.hostname);
+            }
+            if blocked & USER == 0 {
+                w.user.clone_from(&says.user);
+            }
+            if blocked & PORT == 0 {
+                w.port = says.port;
+            }
+            if blocked & PROXY_JUMP == 0 {
+                w.proxy_jump.clone_from(&says.proxy_jump);
+            }
         }
     }
 
@@ -157,17 +167,30 @@ impl Walk {
             "hostname" => HOSTNAME,
             "user" => USER,
             "port" => PORT,
-            "proxyjump" => PROXY_JUMP,
+            "proxyjump" | "proxycommand" => PROXY_JUMP,
             _ => return,
         };
-        let says = match scope {
+        let (says, specified) = match scope {
             Scope::Global | Scope::Broad => {
                 self.taken |= field;
                 return;
             }
-            Scope::Named { says, shut, .. } if !*shut => says,
+            Scope::Named {
+                says,
+                specified,
+                shut,
+                ..
+            } if !*shut => (says, specified),
             _ => return,
         };
+        if *specified & field != 0 {
+            return;
+        }
+        *specified |= field;
+        // OpenSSH takes whichever of ProxyCommand and ProxyJump it sees first.
+        if key == "proxycommand" {
+            return;
+        }
         let [value] = args else { return };
         if value.len() > MAX_WRITTEN
             || value.contains(['%', '$'])
@@ -177,24 +200,14 @@ impl Walk {
         }
         let kept = |ok: bool| ok.then(|| value.clone());
         match field {
-            HOSTNAME => {
-                let host = || kept(crate::remote::typed_hosts::valid_host(value));
-                says.hostname = says.hostname.take().or_else(host);
-            }
-            USER => {
-                let user = || kept(crate::remote::profile::valid_user(value));
-                says.user = says.user.take().or_else(user);
-            }
-            PORT => {
-                let port = || value.parse().ok().filter(|p| *p != 0);
-                says.port = says.port.or_else(port);
-            }
+            HOSTNAME => says.hostname = kept(crate::remote::typed_hosts::valid_host(value)),
+            USER => says.user = kept(crate::remote::profile::valid_user(value)),
+            PORT => says.port = value.parse().ok().filter(|p| *p != 0),
             _ => {
-                let jump = || {
-                    let jumps = crate::remote::profile::valid_jump(value);
-                    kept(jumps && !value.eq_ignore_ascii_case("none"))
-                };
-                says.proxy_jump = says.proxy_jump.take().or_else(jump);
+                says.proxy_jump = kept(
+                    crate::remote::profile::valid_jump(value)
+                        && !value.eq_ignore_ascii_case("none"),
+                );
             }
         }
     }
@@ -236,6 +249,7 @@ impl Walk {
                             aliases,
                             says: Written::default(),
                             taken: self.taken,
+                            specified: 0,
                             shut: false,
                         },
                     };
@@ -250,8 +264,10 @@ impl Walk {
                     self.give(std::mem::replace(&mut scope, next));
                 }
                 "include" => {
-                    if let Scope::Named { shut, .. } = &mut scope {
-                        *shut = true;
+                    match &mut scope {
+                        Scope::Named { shut, .. } => *shut = true,
+                        Scope::Broad => self.taken |= PREVIEW_FIELDS,
+                        _ => {}
                     }
                     for arg in args {
                         if depth + 1 > MAX_DEPTH {
@@ -304,6 +320,7 @@ pub fn list_aliases(path: &Path, home: &Path) -> Result<Listing, ReadError> {
         },
         seen: Default::default(),
         listed: Default::default(),
+        named_taken: Default::default(),
         taken: 0,
     };
     let text = read_capped(path)?;

@@ -984,3 +984,85 @@ fn names_only_shows_only_what_nothing_earlier_could_set_and_is_quick() {
     assert_eq!(got["total"], 1024);
     assert_eq!(got["candidates"][0]["written"], json!({"port": 1}));
 }
+
+#[test]
+fn names_only_keeps_first_routes_even_when_the_first_value_is_omitted() {
+    let Some(wrapper) =
+        under_wrapper("names_only_keeps_first_routes_even_when_the_first_value_is_omitted")
+    else {
+        return;
+    };
+    let (r, d) = rt("names-first-route");
+    let included = d.join("first-route-include");
+    std::fs::write(&included, "HostName included.invalid\n").unwrap();
+    let config = d.join("first-route-config");
+    std::fs::write(
+        &config,
+        format!(
+            "Host literal repeated\n  HostName %h.example.invalid\n  ProxyJump none\n  \
+             Port 2222\n  HostName fallback.invalid\n  ProxyJump fallback.invalid\n\
+             Host repeated\n  HostName later.invalid\n  ProxyJump later.invalid\n  Port 2223\n  User ops\n\
+             Host via-command\n  ProxyCommand none\n  ProxyJump unused.invalid\n\
+             Host via-jump\n  ProxyJump first.invalid\n  ProxyCommand none\n\
+             Host with-include\n  Port 2200\n  Include {}\n\
+             Host with-include\n  HostName later.invalid\n\
+             Host independent\n  HostName independent.invalid\n",
+            included.display(),
+        ),
+    )
+    .unwrap();
+    let got = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": config}),
+    );
+    let written = |alias: &str| by_alias(&got, alias)["written"].clone();
+    assert_eq!(written("literal"), json!({"port": 2222}));
+    assert_eq!(written("repeated"), json!({"port": 2222, "user": "ops"}));
+    assert_eq!(written("via-command"), json!({}));
+    assert_eq!(written("via-jump"), json!({"proxy_jump": "first.invalid"}));
+    assert_eq!(written("with-include"), json!({"port": 2200}));
+    assert_eq!(
+        written("independent"),
+        json!({"hostname": "independent.invalid"})
+    );
+
+    for (name, scope) in [
+        ("global", ""),
+        ("broad", "Host *\n"),
+        ("match", "Match host sample\n"),
+    ] {
+        let config = d.join(name);
+        let earlier = if name == "global" {
+            "  ProxyCommand none\n".to_owned()
+        } else {
+            format!("  Include {}\n", included.display())
+        };
+        std::fs::write(
+            &config,
+            format!(
+                "{scope}{earlier}Host sample\n  HostName later.invalid\n  ProxyJump via.invalid\n"
+            ),
+        )
+        .unwrap();
+        let got = ok(
+            &r,
+            "host.import_ssh_config",
+            json!({"names_only": true, "path": config}),
+        );
+        let expected = if name == "global" {
+            json!({"hostname": "later.invalid"})
+        } else {
+            json!({})
+        };
+        assert_eq!(by_alias(&got, "sample")["written"], expected, "{name}");
+    }
+
+    assert!(
+        std::fs::read_to_string(wrapper.join("log"))
+            .unwrap_or_default()
+            .lines()
+            .all(|line| !line.contains(&d.display().to_string())),
+        "names-only listing started SSH on this fixture",
+    );
+}

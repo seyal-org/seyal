@@ -167,8 +167,9 @@ impl Runtime {
                             ),
                         ));
                     }
+                    // Keep concurrent updates in the same order on disk and in the live policy.
+                    let mut status = self.st.redact_store.locked();
                     if let Some(d) = &self.st.dir {
-                        let mut status = self.st.redact_store.locked();
                         // A file this build must not replace (newer, or unreadable): refuse
                         // rather than apply patterns that would not survive a restart.
                         if status.frozen.is_some() {
@@ -197,7 +198,9 @@ impl Runtime {
                         .redact_unloaded
                         .store(false, std::sync::atomic::Ordering::SeqCst);
                     crate::redact::set_panic_literals(list.clone());
-                    *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;
+                    self.history.update_redactions(|| {
+                        *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;
+                    });
                 }
                 Ok(json!({"telemetry": false, "redact": self.redactions(),
                     "applies_to": ["privacy.export", "work receipts and exports through redact_text", "logs"],

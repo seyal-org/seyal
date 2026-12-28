@@ -278,6 +278,14 @@ impl History {
             guard.epoch = guard.epoch.wrapping_add(1);
         }
     }
+
+    /// Serialize the installed redaction patterns with history publication. Any save that
+    /// already captured text under older patterns must take a fresh snapshot.
+    pub(crate) fn update_redactions(&self, update: impl FnOnce()) {
+        let mut history = self.gate.locked();
+        update();
+        history.epoch = history.epoch.wrapping_add(1);
+    }
 }
 
 impl Runtime {
@@ -448,13 +456,26 @@ fn masked_all(lines: Vec<String>, literals: &[String]) -> Vec<String> {
     lines
 }
 
-/// The lines of an ended session that a reconnect may show again, as they were read, with what
-/// they were read under.
+/// The ended screen's eligible lines and the policy in force when it was captured.
 pub(crate) struct OldLines {
     current: u64,
-    epoch: u64,
+    through: u64,
+    max: usize,
     literals: Vec<String>,
     lines: Lines,
+}
+
+impl OldLines {
+    fn prepare(self, rt: &Runtime, history: &HistoryWrites) -> Lines {
+        let mut literals = self.literals;
+        for literal in rt.redactions() {
+            if !literals.contains(&literal) {
+                literals.push(literal);
+            }
+        }
+        let lines = owned_to_carry(history, self.current, self.through, self.lines);
+        history_owned::prepare(lines, self.current, &literals, self.max)
+    }
 }
 
 fn owned_to_carry(history: &HistoryWrites, current: u64, through: u64, lines: Lines) -> Lines {
@@ -465,9 +486,13 @@ fn owned_to_carry(history: &HistoryWrites, current: u64, through: u64, lines: Li
     }
 }
 
-/// Reads them, under the same rules as saved history (`history.policy` `max_lines`, masking,
-/// deletions). Kept nowhere. That saved history is off deletes nothing.
-pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Session) -> OldLines {
+/// Reads the ended screen before replacing its session. If the screen or deletion state cannot
+/// be read, leave the ended pane available for retry.
+pub(crate) fn old_lines(
+    rt: &Runtime,
+    id: &str,
+    session: &crate::session::Session,
+) -> Result<OldLines, crate::proto::ErrorBody> {
     let max = rt
         .more
         .core
@@ -478,30 +503,42 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         .max_lines
         .clamp(1, 20_000);
     let literals = rt.redactions();
-    let all = raw_lines(session).ok().flatten().unwrap_or_default();
+    let all = raw_lines(session)?.ok_or_else(|| {
+        err(
+            "unavailable",
+            "could not read the ended pane's terminal history",
+        )
+    })?;
     let current = session_number(id).unwrap_or_default();
-    let (epoch, lines) = {
+    let (through, lines) = {
         let history = rt.history.gate.locked();
-        // What cannot be established counts as deleted.
-        let through = deleted_through(rt).unwrap_or(u64::MAX);
+        let through = deleted_through(rt).map_err(|_| {
+            err(
+                "io",
+                "could not read the history deletion state; the ended pane was kept",
+            )
+        })?;
         let owned = all.owned.unwrap_or_else(|| {
             all.lines
                 .into_iter()
                 .map(|text| vec![Span { source: None, text }])
                 .collect()
         });
-        let kept = owned_to_carry(&history, current, through, owned);
-        (
-            history.epoch,
-            history_owned::prepare(kept, current, &literals, max),
-        )
+        (through, owned_to_carry(&history, current, through, owned))
     };
-    OldLines {
+    if !lines.is_empty() && !cell_history::ready() {
+        return Err(err(
+            "unavailable",
+            "could not preserve terminal history; the ended pane was kept",
+        ));
+    }
+    Ok(OldLines {
         current,
-        epoch,
+        through,
+        max,
         literals,
         lines,
-    }
+    })
 }
 
 /// The line a Reconnect draws under the old lines, with a value of its own.
@@ -536,24 +573,24 @@ fn reconnect_owned(lines: &Lines, line: &str, current: u64) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Puts `old` above everything the new session `id`, held at its start, will print, then
-/// `line`, and lets it go. The lines are left out if history or a pattern changed since they
-/// were read. Returns how many are shown.
+/// Puts prior output above the held program's first output. Apply clears and any new patterns
+/// from startup without discarding output from unaffected sources.
 pub(crate) fn show_old_lines(
     rt: &Runtime,
     session: &crate::session::Session,
     old: OldLines,
     line: &str,
 ) -> usize {
-    // Under the gate: no deletion comes between the look and the lines entering the terminal.
+    // The durable deletion boundary was checked before replacement. This runtime's later
+    // deletions advance `cleared_through` under the same gate, even if the disk write fails.
     let history = rt.history.gate.locked();
-    let unchanged = history.epoch == old.epoch && rt.redactions() == old.literals;
     if !cell_history::ready() {
         session.release(reconnect_text(&[], line));
         return 0;
     }
-    let lines = if unchanged { old.lines } else { Lines::new() };
-    session.inject_history(reconnect_owned(&lines, line, old.current));
+    let current = old.current;
+    let lines = old.prepare(rt, &history);
+    session.inject_history(reconnect_owned(&lines, line, current));
     session.release(Vec::new());
     lines.len()
 }
