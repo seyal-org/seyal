@@ -363,7 +363,7 @@ impl TeamState {
                         out.persist_tasks.push(id.clone());
                     }
                 } else {
-                    t.status = "parent_closed".into();
+                    t.status = "orphaned".into();
                     if matches!(t.delivery.as_str(), "queued" | "waiting") {
                         t.delivery = "refused".into();
                     }

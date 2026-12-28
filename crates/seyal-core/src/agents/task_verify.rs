@@ -596,10 +596,13 @@ impl Runtime {
     pub(super) fn complete_task(self: &Arc<Self>, id: &str, status: &str, source: &str) {
         let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self
             .x_team(|i| {
-                i.tasks.get_mut(id).map(|t| {
+                i.tasks.get_mut(id).and_then(|t| {
                     let e = t.ext.get_or_insert_with(Default::default);
+                    if e.close_pending.is_some() {
+                        return None;
+                    }
                     e.source = source.into();
-                    (
+                    Some((
                         e.verify.clone(),
                         e.cwd.clone(),
                         e.verify_grant.clone(),
@@ -608,7 +611,7 @@ impl Runtime {
                         e.submission,
                         t.child.clone(),
                         t.child_session.clone(),
-                    )
+                    ))
                 })
             })
         else {
@@ -648,7 +651,12 @@ impl Runtime {
             result
         });
         self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id) {
+            if let Some(t) = i.tasks.get_mut(id)
+                && !t
+                    .ext
+                    .as_ref()
+                    .is_some_and(|ext| ext.close_pending.is_some())
+            {
                 let _ = settle_completion(t, status, verified, now_ms());
                 if let Some(ext) = t.ext.as_mut() {
                     ext.inference_claimed = false;

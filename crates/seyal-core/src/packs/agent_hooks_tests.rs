@@ -237,6 +237,59 @@ fn a_close_reaches_a_pack_that_is_off_and_marks_the_work_at_both_ends() {
     assert_eq!(status("other"), "suspended");
 }
 
+#[test]
+fn failed_close_receipt_writes_do_not_skip_other_tasks_or_agent_close_events() {
+    let dir = crate::test_support::unique_dir("agent-close-receipt-failure");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let session = start(&rt, "a");
+    rt.x_team(|team| {
+        for id in ["task-a", "task-b"] {
+            team.tasks.insert(
+                id.into(),
+                Task {
+                    parent: "boss".into(),
+                    child: "a".into(),
+                    parent_session: "boss-session".into(),
+                    child_session: session.clone(),
+                    depth: 1,
+                    status: "running".into(),
+                    result: None,
+                    created_ms: 1,
+                    summary: id.into(),
+                    delivery: "delivered".into(),
+                    kind: "task",
+                    ext: Some(Box::default()),
+                },
+            );
+        }
+    });
+    let file = dir.join("runs").join("tasks.jsonl");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let target = dir.join("other.jsonl");
+    std::fs::write(&target, "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &file).unwrap();
+
+    let (_, report) = rt.finish_agent("a", &session, "closed").unwrap();
+    let debt = report["persistence_debt"].as_array().unwrap();
+    assert_eq!(debt.len(), 2);
+    rt.x_team(|team| {
+        for id in ["task-a", "task-b"] {
+            let task = &team.tasks[id];
+            assert!(task.ext.as_ref().unwrap().close_pending.is_some());
+            assert_eq!(task.status, "running");
+        }
+    });
+    assert!(
+        rt.events_after(0, Duration::ZERO)
+            .iter()
+            .any(|event| event.kind == "agent.closed" && event.data["session"] == session)
+    );
+    rt.end_session(&session);
+    drop(rt);
+    let _ = crate::test_support::remove_own(&dir);
+}
+
 /// What an agent opted into goes on with Review off, as it did when core held the directory.
 #[test]
 fn the_checkpoint_directory_is_asked_of_an_off_pack_and_ends_with_its_agent() {

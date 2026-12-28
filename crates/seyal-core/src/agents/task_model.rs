@@ -201,6 +201,8 @@ pub(crate) struct TaskExt {
     pub writer_held: Option<bool>,
     /// Durable exact provider-stop evidence that releases a writer without rewriting task status.
     pub writer_release: Option<Value>,
+    /// Exact provider-stop evidence observed before delivery registered its submission generation.
+    pub writer_stop_pending: Option<Value>,
     /// Exact-session close intent staged until its canonical terminal receipt is durable.
     pub close_pending: Option<Value>,
     /// Durable exact-session close receipt; preserves a failed or uncertain task status.

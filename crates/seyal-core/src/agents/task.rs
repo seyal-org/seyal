@@ -10,9 +10,11 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
+#[path = "task_state.rs"]
+mod task_state;
+pub(crate) use self::task_state::{bounded, is_terminal};
 pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
 use super::{
-    manifest::redact,
     now_ms, req_str, sanitize,
     task_scope::{
         task_legacy_request_key, task_request_fingerprint, task_request_key, task_request_scope,
@@ -21,21 +23,8 @@ use super::{
 };
 use crate::runtime::{CallResult, Runtime, err};
 
-/// Statuses after which a task never changes again.
-pub(crate) const TERMINAL: &[&str] = &[
-    "done",
-    "failed",
-    "undelivered",
-    "orphaned",
-    "cancelled",
-    "deadline",
-    "dependency_failed",
-    "suspended",
-];
 pub(super) const MAX_AWAIT_TASKS: usize = 16;
 pub(super) const AWAIT_DEFAULT_MS: u64 = 60_000;
-/// Longest result text kept on a task and returned by an await.
-const RESULT_MAX: usize = 16 * 1024;
 /// The setting's default: how long a task waits to be delivered, and the longest one await.
 pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
@@ -49,14 +38,6 @@ pub(crate) struct OrchState {
     /// (await id, who awaits, which tasks).
     pub awaiting: Vec<(u64, String, Vec<String>)>,
     pub next_await: u64,
-}
-
-pub(crate) fn is_terminal(status: &str) -> bool {
-    TERMINAL.contains(&status)
-}
-
-pub(super) fn bounded(text: &str) -> String {
-    sanitize(&redact(text).0, RESULT_MAX, true)
 }
 
 impl Runtime {
@@ -1030,6 +1011,7 @@ impl Runtime {
         }) {
             return self.finalize_pending_task_close(id);
         }
+        let _ = self.reconcile_pending_provider_stop(id);
         if self.pack_state("teamwork") == crate::packs::PackState::Off {
             self.suspend_task(id);
             return true;
@@ -1302,6 +1284,10 @@ impl Runtime {
         self.x_team(|i| {
             if let Some(t) = i.tasks.get_mut(id)
                 && !is_terminal(&t.status)
+                && !t
+                    .ext
+                    .as_ref()
+                    .is_some_and(|ext| ext.close_pending.is_some())
             {
                 t.status = status.into();
                 if let Some(w) = why
@@ -1320,6 +1306,10 @@ impl Runtime {
         self.x_team(|i| {
             if let Some(t) = i.tasks.get_mut(id)
                 && t.status == "cancel_requested"
+                && !t
+                    .ext
+                    .as_ref()
+                    .is_some_and(|ext| ext.close_pending.is_some())
             {
                 t.status = "cancelled".into();
                 if let Some(e) = t.ext.as_mut() {
@@ -1356,6 +1346,9 @@ impl Runtime {
         self.x_team(|i| {
             i.tasks.get(id).is_none_or(|t| {
                 is_terminal(&t.status)
+                    || t.ext
+                        .as_ref()
+                        .is_some_and(|ext| ext.close_pending.is_some())
                     || t.status == "cancel_requested"
                     || t.ext
                         .as_ref()
@@ -1372,7 +1365,7 @@ impl Runtime {
         let Some(snapshot) = self.x_team(|i| {
             i.tasks.get_mut(id).map(|t| {
                 let e = t.ext.get_or_insert_with(Default::default);
-                if e.finished {
+                if e.finished || e.close_pending.is_some() {
                     return None;
                 }
                 e.finished = true;

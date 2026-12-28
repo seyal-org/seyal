@@ -80,15 +80,29 @@ impl Runtime {
         }
         let _guard = Guard(self, aid);
         let end = std::time::Instant::now() + Duration::from_millis(timeout);
+        for id in &ids {
+            let _ = self.reconcile_pending_provider_stop(id);
+        }
         loop {
             let observed_team = self.team_wait_generation();
             let (mut done, mut pending) = (vec![], vec![]);
             let mut early = false;
             for t in &ids {
+                if self.x_team(|team| {
+                    team.tasks
+                        .get(t)
+                        .and_then(|task| task.ext.as_ref())
+                        .is_some_and(|ext| ext.close_pending.is_some())
+                }) {
+                    pending.push(t.clone());
+                    continue;
+                }
                 let Some(s) = self.shown_status(t) else {
                     continue;
                 };
-                if is_terminal(&s) {
+                if s == "closing" {
+                    pending.push(t.clone());
+                } else if is_terminal(&s) {
                     done.push(t.clone());
                 } else if s == "blocked" || s == "needs_attention" || self.has_inferred(t) {
                     early = true;

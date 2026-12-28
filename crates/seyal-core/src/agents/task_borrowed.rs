@@ -34,7 +34,7 @@ impl Runtime {
             })
         })?;
         if close_pending {
-            return Some(status);
+            return Some("closing".into());
         }
         if super::task::is_terminal(&status) {
             return Some(status);

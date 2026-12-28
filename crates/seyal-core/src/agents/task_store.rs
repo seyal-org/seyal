@@ -14,7 +14,7 @@ use super::{
 use crate::{runs_io, runtime::Runtime};
 
 fn record_holds_writer(record: &Value) -> bool {
-    if record["close_pending"].is_object() {
+    if record["close_pending"].is_object() || record["writer_stop_pending"].is_object() {
         return true;
     }
     let release_matches = record["writer_release"]["confirmed"] == true
@@ -73,23 +73,65 @@ fn apply_writer_release(record: &mut Value, release: &WriterRelease) -> bool {
         } => {
             if record["child_session"] != *session
                 || record["run_id"] != *run_id
-                || record["submission"] != *submission
                 || record["admission_pending"] == true
                 || record["launch_claimed"] == true
             {
+                return false;
+            }
+            if record["submission"].is_null() {
+                let pending = json!({
+                    "confirmed":true,"session":session,"run_id":run_id,"submission":submission
+                });
+                if record["writer_stop_pending"].is_object()
+                    && record["writer_stop_pending"] != pending
+                {
+                    return false;
+                }
+                record["writer_stop_pending"] = pending;
+                return true;
+            }
+            if record["submission"] != *submission {
                 return false;
             }
             let receipt =
                 json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
             record["writer_held"] = json!(false);
             record["writer_release"] = receipt;
+            record["writer_stop_pending"] = Value::Null;
+            if record["close_receipt"]["role"] == "child"
+                && record["close_receipt"]["session"] == *session
+                && record["close_receipt"]["run_id"] == *run_id
+                && record["close_receipt"]["submission"] == *submission
+            {
+                record["close_receipt"]["confirmed_stop"] = json!(true);
+            }
+            true
+        }
+        WriterRelease::ObservedProviderStop {
+            session,
+            run_id,
+            submission,
+        } => {
+            if record["child_session"] != *session
+                || record["run_id"] != *run_id
+                || (!record["submission"].is_null() && record["submission"] != *submission)
+                || record["admission_pending"] == true
+                || record["launch_claimed"] == true
+            {
+                return false;
+            }
+            let pending = json!({
+                "confirmed":true,"session":session,"run_id":run_id,"submission":submission
+            });
+            if record["writer_stop_pending"].is_object() && record["writer_stop_pending"] != pending
+            {
+                return false;
+            }
+            record["writer_stop_pending"] = pending;
             true
         }
         WriterRelease::AgentClosed { role, session } => {
-            if record["close_pending"]["session"] != *session
-                || record["close_pending"]["role"] != *role
-                || !matches!(role.as_str(), "child" | "parent")
-            {
+            if !matches!(role.as_str(), "child" | "parent") {
                 return false;
             }
             let child = role == "child";
@@ -101,18 +143,33 @@ fn apply_writer_release(record: &mut Value, release: &WriterRelease) -> bool {
             if closed_session != session {
                 return false;
             }
+            if record["close_pending"]["session"] != *session
+                || record["close_pending"]["role"] != *role
+            {
+                return record["close_receipt"]["session"] == *session
+                    && record["close_receipt"]["role"] == *role
+                    && record["close_receipt"]["run_id"] == record["run_id"]
+                    && record["close_receipt"]["submission"] == record["submission"];
+            }
             if record["status"] == "suspended" {
                 record["status"] = json!("orphaned");
             } else if !is_terminal(record["status"].as_str().unwrap_or("")) {
-                record["status"] = json!(if child { "orphaned" } else { "parent_closed" });
+                record["status"] = json!("orphaned");
             }
             let no_effect = matches!(record["delivery"].as_str(), Some("queued" | "waiting"));
+            let confirmed_stop = child
+                && record["writer_release"]["confirmed"] == true
+                && record["writer_release"]["session"] == *session
+                && record["writer_release"]["run_id"] == record["run_id"]
+                && record["writer_release"]["submission"] == record["submission"];
             if no_effect {
                 record["delivery"] = json!(if child { "agent_gone" } else { "refused" });
+            }
+            if no_effect || confirmed_stop {
                 record["writer_held"] = json!(false);
             }
             record["close_pending"] = Value::Null;
-            record["close_receipt"] = json!({"role":role,"session":session,"run_id":record["run_id"],"submission":record["submission"],"no_effect":no_effect});
+            record["close_receipt"] = json!({"role":role,"session":session,"run_id":record["run_id"],"submission":record["submission"],"no_effect":no_effect,"confirmed_stop":confirmed_stop});
             true
         }
     }
@@ -139,6 +196,11 @@ pub(crate) enum TaskStoreOperation {
 enum WriterRelease {
     CancelledLaunch,
     ConfirmedProviderStop {
+        session: String,
+        run_id: String,
+        submission: u64,
+    },
+    ObservedProviderStop {
         session: String,
         run_id: String,
         submission: u64,
@@ -291,6 +353,22 @@ impl Runtime {
         let Some(file) = self.tasks_file() else {
             return Ok(());
         };
+        if self.pack_state("teamwork") == crate::packs::PackState::On {
+            let pending = self.x_team(|team| {
+                team.tasks
+                    .iter()
+                    .filter(|(_, task)| {
+                        task.ext
+                            .as_ref()
+                            .is_some_and(|ext| ext.writer_stop_pending.is_some())
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>()
+            });
+            for id in pending {
+                let _ = self.reconcile_pending_provider_stop(&id);
+            }
+        }
         runs_io::exclusive(|| {
             if !self.owns_state_dir() {
                 return Err(TaskStoreError::new(
@@ -609,7 +687,7 @@ impl Runtime {
         self.x_team(|i| {
             let t = i.tasks.get(id)?;
             let e = t.ext.as_ref()?;
-            Some(json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
+            let mut record = json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
                 "child": t.child, "child_session": t.child_session, "status": t.status,
                 "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
                 "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
@@ -632,7 +710,9 @@ impl Runtime {
                 "request_scope": e.request_scope, "requested_target": e.requested_target,
                 "submission": e.submission,
                 "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
-                "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))}))
+                "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))});
+            record["writer_stop_pending"] = e.writer_stop_pending.clone().unwrap_or(Value::Null);
+            Some(record)
         })
     }
 
@@ -668,28 +748,108 @@ impl Runtime {
         run_id: &str,
         submission: u64,
     ) -> bool {
-        self.pack_state("teamwork") == crate::packs::PackState::On
-            && self
-                .persist_task_projection_checked(
-                    id,
-                    Some(WriterRelease::ConfirmedProviderStop {
-                        session: session.into(),
-                        run_id: run_id.into(),
-                        submission,
-                    }),
-                )
-                .is_ok()
+        let evidence = if self.pack_state("teamwork") == crate::packs::PackState::On {
+            WriterRelease::ConfirmedProviderStop {
+                session: session.into(),
+                run_id: run_id.into(),
+                submission,
+            }
+        } else {
+            WriterRelease::ObservedProviderStop {
+                session: session.into(),
+                run_id: run_id.into(),
+                submission,
+            }
+        };
+        self.persist_task_projection_checked(id, Some(evidence))
+            .is_ok()
+    }
+
+    pub(crate) fn reconcile_pending_provider_stop(&self, id: &str) -> bool {
+        if self.pack_state("teamwork") != crate::packs::PackState::On {
+            return false;
+        }
+        let evidence = self.x_team(|team| {
+            let task = team.tasks.get(id)?;
+            let ext = task.ext.as_ref()?;
+            let evidence = ext.writer_stop_pending.as_ref()?;
+            let session = evidence["session"].as_str()?;
+            let run_id = evidence["run_id"].as_str()?;
+            let submission = evidence["submission"].as_u64()?;
+            (task.child_session == session
+                && ext.run_id.as_deref() == Some(run_id)
+                && ext.submission == Some(submission))
+            .then(|| (session.to_owned(), run_id.to_owned(), submission))
+        });
+        evidence.is_some_and(|(session, run_id, submission)| {
+            self.release_task_writer_after_provider_stop(id, &session, &run_id, submission)
+        })
+    }
+
+    pub(crate) fn confirm_closed_agent_tasks_stopped(&self, session: &str) -> Vec<String> {
+        let tasks = self.x_team(|team| {
+            team.tasks
+                .iter()
+                .filter_map(|(id, task)| {
+                    let ext = task.ext.as_ref()?;
+                    let closed_as_child = task.child_session == session
+                        && (ext.close_pending.as_ref().is_some_and(|pending| {
+                            pending["role"] == "child" && pending["session"] == session
+                        }) || ext.close_receipt.as_ref().is_some_and(|receipt| {
+                            receipt["role"] == "child" && receipt["session"] == session
+                        }));
+                    if !closed_as_child {
+                        return None;
+                    }
+                    let run_id = ext.run_id.clone()?;
+                    let submission = ext.submission.or_else(|| {
+                        ext.writer_stop_pending
+                            .as_ref()
+                            .filter(|evidence| {
+                                evidence["session"] == session && evidence["run_id"] == run_id
+                            })
+                            .and_then(|evidence| evidence["submission"].as_u64())
+                    })?;
+                    Some((id.clone(), run_id, submission))
+                })
+                .collect::<Vec<_>>()
+        });
+        tasks
+            .into_iter()
+            .filter_map(|(id, run_id, submission)| {
+                (!self.release_task_writer_after_provider_stop(&id, session, &run_id, submission))
+                    .then_some(id)
+            })
+            .collect()
     }
 
     pub(crate) fn finalize_agent_closed_task(&self, id: &str, session: &str) -> bool {
-        let role = self.x_team(|team| {
-            let pending = team.tasks.get(id)?.ext.as_ref()?.close_pending.as_ref()?;
-            if pending["session"] != session {
-                return None;
+        let outcome = self.x_team(|team| {
+            let task = team.tasks.get(id)?;
+            let ext = task.ext.as_ref()?;
+            let matches_role = |role: &str| {
+                (role == "child" && task.child_session == session)
+                    || (role == "parent" && task.parent_session == session)
+            };
+            if let Some(pending) = ext.close_pending.as_ref()
+                && pending["session"] == session
+                && let Some(role) = pending["role"].as_str().filter(|role| matches_role(role))
+            {
+                return Some((role.to_owned(), false));
             }
-            pending["role"].as_str().map(str::to_owned)
+            let receipt = ext.close_receipt.as_ref()?;
+            let role = receipt["role"].as_str().filter(|role| matches_role(role))?;
+            (receipt["session"] == session
+                && receipt["run_id"].as_str() == ext.run_id.as_deref()
+                && receipt["submission"].as_u64() == ext.submission)
+                .then(|| (role.to_owned(), true))
         });
-        let Some(role) = role else { return false };
+        let Some((role, already_durable)) = outcome else {
+            return false;
+        };
+        if already_durable {
+            return true;
+        }
         self.persist_task_projection_checked(
             id,
             Some(WriterRelease::AgentClosed {
@@ -702,8 +862,15 @@ impl Runtime {
 
     pub(crate) fn finalize_pending_task_close(&self, id: &str) -> bool {
         let session = self.x_team(|team| {
-            team.tasks.get(id)?.ext.as_ref()?.close_pending.as_ref()?["session"]
-                .as_str()
+            let ext = team.tasks.get(id)?.ext.as_ref()?;
+            ext.close_pending
+                .as_ref()
+                .and_then(|receipt| receipt["session"].as_str())
+                .or_else(|| {
+                    ext.close_receipt
+                        .as_ref()
+                        .and_then(|receipt| receipt["session"].as_str())
+                })
                 .map(str::to_owned)
         });
         session.is_some_and(|session| self.finalize_agent_closed_task(id, &session))
@@ -779,13 +946,13 @@ impl Runtime {
             let Some(mut record) = self.task_record(id) else {
                 return Ok(());
             };
-            if let Some(release) = writer_release.as_ref() {
-                if !apply_writer_release(&mut record, release) {
-                    return Err(TaskStoreError::new(
-                        TaskStoreOperation::Inspect,
-                        Some("writer release identity changed".into()),
-                    ));
-                }
+            if let Some(release) = writer_release.as_ref()
+                && !apply_writer_release(&mut record, release)
+            {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Inspect,
+                    Some("writer release identity changed".into()),
+                ));
             }
             if let Some(object) = record.as_object_mut() {
                 object.remove("launch_claimed");
@@ -881,10 +1048,37 @@ impl Runtime {
                     }
                     WriterRelease::ConfirmedProviderStop { session, run_id, submission }
                         if task.child_session == *session && ext.run_id.as_deref() == Some(run_id.as_str())
-                            && ext.submission == Some(*submission) =>
+                            && (ext.submission.is_none() || ext.submission == Some(*submission)) =>
                     {
-                        ext.writer_held = Some(false);
-                        ext.writer_release = Some(json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission}));
+                        let receipt = json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
+                        if ext.submission == Some(*submission) {
+                            ext.writer_held = Some(false);
+                            ext.writer_release = Some(receipt);
+                            ext.writer_stop_pending = None;
+                            if let Some(close) = ext.close_receipt.as_mut()
+                                && close["role"] == "child"
+                                && close["session"] == *session
+                                && close["run_id"] == *run_id
+                                && close["submission"] == *submission
+                            {
+                                close["confirmed_stop"] = json!(true);
+                            }
+                        } else if ext
+                            .writer_stop_pending
+                            .as_ref()
+                            .is_none_or(|pending| pending == &receipt)
+                        {
+                            ext.writer_stop_pending = Some(receipt);
+                        }
+                    }
+                    WriterRelease::ObservedProviderStop { session, run_id, submission }
+                        if task.child_session == *session && ext.run_id.as_deref() == Some(run_id.as_str())
+                            && (ext.submission.is_none() || ext.submission == Some(*submission)) =>
+                    {
+                        let receipt = json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
+                        if ext.writer_stop_pending.as_ref().is_none_or(|pending| pending == &receipt) {
+                            ext.writer_stop_pending = Some(receipt);
+                        }
                     }
                     WriterRelease::AgentClosed { role, session }
                         if ext.close_pending.as_ref().is_some_and(|pending| pending["role"] == *role && pending["session"] == *session) =>
@@ -893,16 +1087,26 @@ impl Runtime {
                         if task.status == "suspended" {
                             task.status = "orphaned".into();
                         } else if !is_terminal(&task.status) {
-                            task.status = if child { "orphaned" } else { "parent_closed" }.into();
+                            task.status = "orphaned".into();
                         }
                         let no_effect = matches!(task.delivery.as_str(), "queued" | "waiting");
+                        let exact_stop = |receipt: &Value| {
+                            receipt["confirmed"] == true
+                                && receipt["session"] == *session
+                                && receipt["run_id"].as_str() == ext.run_id.as_deref()
+                                && receipt["submission"].as_u64() == ext.submission
+                        };
+                        let confirmed_stop =
+                            child && ext.writer_release.as_ref().is_some_and(exact_stop);
                         if no_effect {
                             task.delivery = if child { "agent_gone" } else { "refused" }.into();
+                        }
+                        if no_effect || confirmed_stop {
                             ext.writer_held = Some(false);
                         }
                         ext.finished = true;
                         ext.close_pending = None;
-                        ext.close_receipt = Some(json!({"role":role,"session":session,"run_id":ext.run_id,"submission":ext.submission,"no_effect":no_effect}));
+                        ext.close_receipt = Some(json!({"role":role,"session":session,"run_id":ext.run_id,"submission":ext.submission,"no_effect":no_effect,"confirmed_stop":confirmed_stop}));
                     }
                     _ => {}
                 }
@@ -1048,6 +1252,7 @@ impl Runtime {
                     access_read: r["access_read"] == true,
                     writer_held: Some(record_holds_writer(r)),
                     writer_release: r["writer_release"].as_object().map(|_| r["writer_release"].clone()),
+                    writer_stop_pending: r["writer_stop_pending"].as_object().map(|_| r["writer_stop_pending"].clone()),
                     close_pending: close_pending.then(|| r["close_pending"].clone()),
                     close_receipt: r["close_receipt"].as_object().map(|_| r["close_receipt"].clone()),
                     admission_pending: r["admission_pending"] == true,
@@ -1108,6 +1313,20 @@ impl Runtime {
         });
         for id in pending_closes {
             let _ = self.finalize_pending_task_close(&id);
+        }
+        let pending_provider_stops = self.x_team(|team| {
+            team.tasks
+                .iter()
+                .filter(|(_, task)| {
+                    task.ext
+                        .as_ref()
+                        .is_some_and(|ext| ext.writer_stop_pending.is_some())
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        });
+        for id in pending_provider_stops {
+            let _ = self.reconcile_pending_provider_stop(&id);
         }
         for id in revived {
             self.persist_task(&id);

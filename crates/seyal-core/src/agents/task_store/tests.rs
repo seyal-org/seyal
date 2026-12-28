@@ -327,15 +327,21 @@ fn exact_provider_stop_releases_failed_writer_without_rewriting_its_status() {
         ext.writer_held = Some(true);
     });
     rt.persist_task("t1");
+    let teamwork_on = rt.pack_state("teamwork") == crate::packs::PackState::On;
     assert!(!rt.release_task_writer_after_provider_stop("t1", "session-old", "run-1", 9));
     assert!(rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
     rt.x_team(|team| {
         let task = &team.tasks["t1"];
         let ext = task.ext.as_ref().unwrap();
         assert_eq!(task.status, "failed");
-        assert_eq!(ext.writer_held, Some(false));
-        assert_eq!(ext.writer_release.as_ref().unwrap()["session"], "session-1");
-        assert!(!super::super::task_table::writer_held("t1", task));
+        if teamwork_on {
+            assert_eq!(ext.writer_held, Some(false));
+            assert_eq!(ext.writer_release.as_ref().unwrap()["session"], "session-1");
+            assert!(!super::super::task_table::writer_held("t1", task));
+        } else {
+            assert!(ext.writer_stop_pending.is_some());
+            assert!(super::super::task_table::writer_held("t1", task));
+        }
     });
     drop(rt);
     let restored = Runtime::try_with_state(Some(state)).unwrap();
@@ -343,8 +349,120 @@ fn exact_provider_stop_releases_failed_writer_without_rewriting_its_status() {
     restored.x_team(|team| {
         let task = &team.tasks["t1"];
         assert_eq!(task.status, "failed");
-        assert!(!super::super::task_table::writer_held("t1", task));
+        assert_eq!(
+            super::super::task_table::writer_held("t1", task),
+            !teamwork_on
+        );
     });
+    drop(restored);
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn provider_stop_before_submission_registration_is_durable_and_reconciled_exactly() {
+    let dir = crate::test_support::unique_dir("provider-stop-before-generation");
+    let state = dir.join("state.json");
+    let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let teamwork_on = rt.pack_state("teamwork") == crate::packs::PackState::On;
+    for (id, child, run) in [("t1", "session-1", "run-1"), ("t2", "session-2", "run-2")] {
+        put_task(&rt, id, "running");
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut(id).unwrap();
+            task.child_session = child.into();
+            task.delivery = "delivered".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.run_id = Some(run.into());
+            ext.writer_held = Some(true);
+        });
+        rt.persist_task(id);
+    }
+
+    assert!(rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
+    rt.x_team(|team| {
+        let task = &team.tasks["t1"];
+        assert!(super::super::task_table::writer_held("t1", task));
+        assert_eq!(
+            task.ext
+                .as_ref()
+                .unwrap()
+                .writer_stop_pending
+                .as_ref()
+                .unwrap()["submission"],
+            9
+        );
+    });
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.ext.as_mut().unwrap().submission = Some(9);
+    });
+    rt.persist_task_checked("t1").unwrap();
+    assert_eq!(rt.reconcile_pending_provider_stop("t1"), teamwork_on);
+    rt.x_team(|team| {
+        let task = &team.tasks["t1"];
+        assert_eq!(task.status, "running");
+        assert_eq!(
+            super::super::task_table::writer_held("t1", task),
+            !teamwork_on
+        );
+        if teamwork_on {
+            assert!(task.ext.as_ref().unwrap().writer_stop_pending.is_none());
+            assert_eq!(
+                task.ext.as_ref().unwrap().writer_release.as_ref().unwrap()["submission"],
+                9
+            );
+        } else {
+            assert_eq!(
+                task.ext
+                    .as_ref()
+                    .unwrap()
+                    .writer_stop_pending
+                    .as_ref()
+                    .unwrap()["submission"],
+                9
+            );
+        }
+    });
+
+    assert!(rt.release_task_writer_after_provider_stop("t2", "session-2", "run-2", 9));
+    rt.x_team(|team| {
+        team.tasks
+            .get_mut("t2")
+            .unwrap()
+            .ext
+            .as_mut()
+            .unwrap()
+            .submission = Some(10)
+    });
+    rt.persist_task_checked("t2").unwrap();
+    assert!(!rt.reconcile_pending_provider_stop("t2"));
+    rt.x_team(|team| {
+        let task = &team.tasks["t2"];
+        assert!(super::super::task_table::writer_held("t2", task));
+        assert_eq!(
+            task.ext
+                .as_ref()
+                .unwrap()
+                .writer_stop_pending
+                .as_ref()
+                .unwrap()["submission"],
+            9
+        );
+    });
+
+    drop(rt);
+    let restored = Runtime::try_with_state(Some(state)).unwrap();
+    restored.restore_tasks();
+    restored.x_team(|team| {
+        assert_eq!(
+            super::super::task_table::writer_held("t1", &team.tasks["t1"]),
+            !teamwork_on
+        );
+        assert!(super::super::task_table::writer_held(
+            "t2",
+            &team.tasks["t2"]
+        ));
+    });
+    let _ = restored.shutdown(std::time::Duration::from_secs(2));
     drop(restored);
     let _ = crate::test_support::remove_own(&dir);
 }
@@ -439,7 +557,7 @@ fn queued_close_is_not_terminal_or_released_until_its_receipt_is_durable() {
     let closed = rt.x_team(|team| team.agent_closed("worker", "session-1"));
     assert_eq!(rt.x_team(|team| team.tasks["t1"].status.clone()), "running");
     assert!(rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
-    assert_eq!(rt.task_view("t1").unwrap()["status"], "running");
+    assert_eq!(rt.task_view("t1").unwrap()["status"], "closing");
     assert!(closed.persist_tasks.contains(&"t1".into()));
     assert!(rt.finalize_agent_closed_task("t1", "session-1"));
     rt.x_team(|team| {
@@ -528,7 +646,7 @@ fn parent_close_refuses_queued_prompt_but_uncertain_suspended_writer_stays_held(
     }
     rt.x_team(|team| {
         let queued = &team.tasks["t1"];
-        assert_eq!(queued.status, "parent_closed");
+        assert_eq!(queued.status, "orphaned");
         assert_eq!(queued.delivery, "refused");
         assert!(!super::super::task_table::writer_held("t1", queued));
 
@@ -537,6 +655,70 @@ fn parent_close_refuses_queued_prompt_but_uncertain_suspended_writer_stays_held(
         assert_eq!(suspended.delivery, "delivered");
         assert!(super::super::task_table::writer_held("t2", suspended));
     });
+}
+
+#[test]
+fn concurrent_close_finalizers_are_idempotent_and_release_only_confirmed_child_stop() {
+    let rt = Runtime::new();
+    put_task(&rt, "t1", "running");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.child = "worker".into();
+        task.child_session = "child-1".into();
+        task.delivery = "delivered".into();
+        let ext = task.ext.as_mut().unwrap();
+        ext.run_id = Some("run-1".into());
+        ext.submission = Some(9);
+        ext.writer_held = Some(true);
+    });
+    let teamwork_on = rt.pack_state("teamwork") == crate::packs::PackState::On;
+    let ended = rt.x_team(|team| team.agent_closed("worker", "child-1"));
+    assert!(ended.persist_tasks.contains(&"t1".into()));
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| rt.finalize_agent_closed_task("t1", "child-1"));
+        let second = scope.spawn(|| rt.finalize_agent_closed_task("t1", "child-1"));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert!(first && second, "same exact close receipt is idempotent");
+    assert!(rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
+    assert!(rt.confirm_closed_agent_tasks_stopped("child-1").is_empty());
+    rt.x_team(|team| {
+        let task = &team.tasks["t1"];
+        assert_eq!(task.status, "orphaned");
+        assert!(
+            super::super::task_table::writer_held("t1", task) == !teamwork_on,
+            "only an enabled Teamwork release can publish confirmed stop"
+        );
+        let receipt = task.ext.as_ref().unwrap().close_receipt.as_ref().unwrap();
+        assert_eq!(receipt["role"], "child");
+        assert_eq!(receipt["confirmed_stop"], teamwork_on);
+    });
+}
+
+#[test]
+fn pending_close_fences_terminal_completion_and_await_publication() {
+    let rt = Runtime::new();
+    put_task(&rt, "t1", "running");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.child_session = "child-1".into();
+        task.ext.as_mut().unwrap().close_pending =
+            Some(json!({"role":"child","session":"child-1"}));
+    });
+    rt.complete("t1", "done", "result");
+    rt.set_status("t1", "failed", Some("raced completion"));
+    assert_eq!(rt.x_team(|team| team.tasks["t1"].status.clone()), "running");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.status = "done".into();
+        task.result = Some(("unsettled result".into(), 1));
+    });
+
+    let request = json!({"tasks":["t1"],"timeout_ms":0,"mode":"all"});
+    let response = rt.x_await(&request).unwrap();
+    assert!(response["done"].as_array().unwrap().is_empty());
+    assert_eq!(response["pending"][0]["status"], "closing");
+    assert_eq!(response["pending"][0]["result"], Value::Null);
 }
 
 #[test]
@@ -564,7 +746,7 @@ fn failed_close_receipt_persistence_keeps_status_nonterminal_and_writer_held() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &file).unwrap();
     assert!(!rt.finalize_agent_closed_task("t1", "session-1"));
-    assert_eq!(rt.task_view("t1").unwrap()["status"], "running");
+    assert_eq!(rt.task_view("t1").unwrap()["status"], "closing");
     rt.x_team(|team| {
         let task = &team.tasks["t1"];
         assert!(task.ext.as_ref().unwrap().close_pending.is_some());
