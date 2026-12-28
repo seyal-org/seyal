@@ -109,6 +109,33 @@ fn payload_census_stays_within_budgets() {
         sample(&rt, "plugin.list", json!({}), 5),
     );
 
+    // `agent.handover.preview` returns a scrubbed reply clipped to 4096 bytes plus bounded
+    // identity metadata. The later review request carries the brief and selected notes, each
+    // independently limited to 4096 UTF-8 bytes. Measure both encoded shapes at their declared
+    // maxima; the focused handover preview tests exercise those limits at the action boundary.
+    let preview_reply = json!({
+        "preview_id":"a".repeat(32), "agent":"a".repeat(64),
+        "pane":"p".repeat(32), "session":"s".repeat(32), "run_id":"r".repeat(64),
+        "submission_generation":u64::MAX, "reply":"x".repeat(4096),
+        "reply_source":"transcript", "reply_task":"t".repeat(32),
+        "availability":"qualified", "expires_in_ms":120_000
+    });
+    record(
+        "agent.handover.preview max reply shape",
+        "agent.handover.preview",
+        vec![size(&preview_reply)],
+    );
+    let reviewed_request = json!({
+        "preview_id":"a".repeat(32), "from":"a".repeat(64),
+        "new":{"cwd":"/".to_owned()+&"d".repeat(510)},
+        "task":"b".repeat(4096), "context":{"notes":"n".repeat(4096)}
+    });
+    assert!(
+        size(&reviewed_request) <= FrameClass::Control.limit(),
+        "max reviewed brief and selected notes exceed a control frame: {} bytes",
+        size(&reviewed_request)
+    );
+
     // UI state: layout and session list with 1, 12 and 50 panes.
     let ws = rt
         .call("workspace.create", json!({"name": "census"}))
@@ -797,10 +824,10 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
-    (
-        "agents_api.rs",
-        &["agent.prompt", "agent.wait", "agent.cancel"],
-    ),
+    ("agents_api.rs", &["agent.prompt", "agent.cancel"]),
+    // A bounded target-indexed subscription holds the Core wait action.
+    ("agent_wait.rs", &["agent.wait"]),
+    ("agents_api/wait.rs", &["agent.wait"]),
     // The prompt path split out of agents_api.rs: waits for the answer to settle (`pool::wait`).
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
@@ -832,8 +859,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         ],
     ),
     ("agents/drivers.rs", &["agent.prompt", "agent.cancel"]),
-    // Only the cfg(test) fan race gate waits here. Its channels never hold an action caller.
-    ("agents/team.rs", &[]),
+    // The Teamwork-owned condition variable wakes agent.await after task publications.
+    ("agents/team.rs", &["agent.await"]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
