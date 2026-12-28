@@ -142,6 +142,7 @@ impl Runtime {
                     return Err(err("invalid_params", "query must be 1..128 characters"));
                 }
                 let limit = a.limit.unwrap_or(25).clamp(1, MAX_RESULTS);
+                let personal = crate::access::acts_for_person(&crate::access::current());
                 let hit = |s: &str| s.to_lowercase().contains(&q);
                 let sessions = self.sessions.locked();
                 let live_sessions = sessions.clone();
@@ -216,11 +217,17 @@ impl Runtime {
                                     (None, false) => "local".to_owned(),
                                 },
                             );
+                            // Gate before matching, so the response count cannot disclose a private note.
+                            let objective = pane
+                                .objective
+                                .as_deref()
+                                .filter(|_| personal)
+                                .map(|t| self.scrub_text(t));
                             let fields = [
                                 pane.id.as_str(),
                                 pane.session.as_str(),
                                 title,
-                                pane.objective.as_deref().unwrap_or(""),
+                                objective.as_deref().unwrap_or(""),
                                 name.map_or("", |s| s.as_str()),
                                 w.name.as_str(),
                                 t.name.as_str(),
@@ -233,7 +240,7 @@ impl Runtime {
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
-                                    "objective_match": pane.objective.as_deref().filter(|text| hit(text)).map(objective_snippet),
+                                    "objective_match": objective.as_deref().filter(|text| hit(text)).map(objective_snippet),
                                     "objective_historical": !live.contains(&pane.session)
                                         || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored")),
                                     "host": host}));
@@ -333,26 +340,51 @@ mod tests {
         use super::*;
         let rt = Runtime::new();
         let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"]
-            .as_str().unwrap().to_owned();
+            .as_str()
+            .unwrap()
+            .to_owned();
 
         let text = "Review the parser contract before editing the wire format.";
-        rt.call("pane.objective.set", json!({"pane":pane,"objective":text})).unwrap();
+        rt.call("pane.objective.set", json!({"pane":pane,"objective":text}))
+            .unwrap();
         assert_eq!(
             rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"],
             text
         );
         let public_layout = rt.call("layout.get", json!({})).unwrap();
-        assert!(public_layout["model"]["panes"][0].get("objective").is_none());
+        assert!(
+            public_layout["model"]["panes"][0]
+                .get("objective")
+                .is_none()
+        );
 
-        let results = rt.call("session.search", json!({"query":"wire format"})).unwrap();
-        let result = results["results"].as_array().unwrap().iter()
-            .find(|row| row["pane"] == pane).unwrap();
+        let results = rt
+            .call("session.search", json!({"query":"wire format"}))
+            .unwrap();
+        let result = results["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane)
+            .unwrap();
         assert_eq!(result["objective_match"], text);
 
-        rt.call("pane.objective.clear", json!({"pane":pane})).unwrap();
-        assert_eq!(rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"], Value::Null);
-        let results = rt.call("session.search", json!({"query":"wire format"})).unwrap();
-        assert!(!results["results"].as_array().unwrap().iter().any(|row| row["pane"] == pane));
+        rt.call("pane.objective.clear", json!({"pane":pane}))
+            .unwrap();
+        assert_eq!(
+            rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"],
+            Value::Null
+        );
+        let results = rt
+            .call("session.search", json!({"query":"wire format"}))
+            .unwrap();
+        assert!(
+            !results["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["pane"] == pane)
+        );
     }
 
     #[test]
@@ -361,8 +393,21 @@ mod tests {
         let rt = Runtime::new();
         let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"].clone();
         let long = "x".repeat(crate::layout::MAX_OBJECTIVE + 1);
-        assert_eq!(rt.call("pane.objective.set", json!({"pane":pane,"objective":long})).unwrap_err().code, "invalid_params");
-        assert_eq!(rt.call("pane.objective.set", json!({"pane":pane,"objective":"safe\u{001b}[31mred"})).unwrap_err().code, "invalid_params");
+        assert_eq!(
+            rt.call("pane.objective.set", json!({"pane":pane,"objective":long}))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+        assert_eq!(
+            rt.call(
+                "pane.objective.set",
+                json!({"pane":pane,"objective":"safe\u{001b}[31mred"})
+            )
+            .unwrap_err()
+            .code,
+            "invalid_params"
+        );
     }
 
     #[test]
@@ -371,8 +416,15 @@ mod tests {
         let path = crate::test_support::unique_dir("pane-objective").join("layout.json");
         let pane = {
             let rt = Runtime::with_state(Some(path.clone()));
-            let pane = rt.call("pane.new", json!({})).unwrap()["pane"].as_str().unwrap().to_owned();
-            rt.call("pane.objective.set", json!({"pane":pane,"objective":"Check the migration path."})).unwrap();
+            let pane = rt.call("pane.new", json!({})).unwrap()["pane"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            rt.call(
+                "pane.objective.set",
+                json!({"pane":pane,"objective":"Check the migration path."}),
+            )
+            .unwrap();
             rt.shutdown(std::time::Duration::from_secs(5));
             pane
         };

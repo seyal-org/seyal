@@ -519,9 +519,9 @@ impl Model {
 
     pub fn set_objective(&mut self, pane: &str, objective: Option<String>) -> R<()> {
         if objective.as_deref().is_some_and(|text| {
-            text.is_empty()
+            text.trim().is_empty()
                 || text.len() > MAX_OBJECTIVE
-                || text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+                || text.chars().any(unsafe_objective_char)
         }) {
             return Err(LayoutError::Invalid(format!(
                 "objective is 1..={MAX_OBJECTIVE} bytes without control characters (newlines and tabs are allowed)"

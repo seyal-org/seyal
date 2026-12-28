@@ -706,6 +706,8 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
             "pane.capture",
             "pane.snapshot_at",
             "pane.multi_search",
+            "pane.objective.get",
+            "pane.objective.set",
             "pane.titles",
             "receipt.get",
             "remote.read_file",

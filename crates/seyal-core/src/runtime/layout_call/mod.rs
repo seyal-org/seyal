@@ -100,16 +100,7 @@ impl Runtime {
             .flat_map(|w| w.tabs.iter())
             .map(|t| (t.id.clone(), m.tab_rects(&t.id).unwrap_or_default()))
             .collect();
-        let mut model = serde_json::to_value(m).unwrap_or(Value::Null);
-        // Objectives are private per-pane text. Callers must name one pane through the targeted
-        // pane.objective.get action; broad topology reads never carry the retained text.
-        if let Some(panes) = model["panes"].as_array_mut() {
-            for pane in panes {
-                if let Some(object) = pane.as_object_mut() {
-                    object.remove("objective");
-                }
-            }
-        }
+        let model = m.public_layout();
         json!({"model": model, "rects": tabs.into_iter().map(|(t, r)| (t, r.into_iter().map(|(p, r)| json!({"pane": p, "rect": r})).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_, _>>()})
     }
 

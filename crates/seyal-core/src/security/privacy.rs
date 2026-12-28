@@ -211,7 +211,7 @@ impl Runtime {
                     .unwrap_or_else(|| json!([]));
                 let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
                 let out = json!({"schema": 1, "telemetry": false,
-                    "settings": settings, "layout": *self.model.locked(),
+                    "settings": settings, "layout": self.model.locked().public_layout(),
                     "jobs": jobs, "tokens": tokens, "work": self.work().locked().export(),
                     "keybindings": self.st.keys.lock().unwrap_or_else(|e| e.into_inner()).export(&self.key_prefixes())});
                 Ok(self.redact_value(&out))
