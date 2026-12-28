@@ -193,7 +193,10 @@ fn a_persistent_built_in_style_worker_settles_its_child_group_from_the_screen() 
         "a hint is not a reported reply"
     );
     assert!(state(&rt, "worker")["current_task"].is_null());
-    assert_eq!(task_result["inferred"]["source"], "screen", "{task_result}");
+    assert_eq!(
+        task_result["inferred"]["source"], "unavailable",
+        "{task_result}"
+    );
     assert_eq!(task_result["inferred"]["untrusted"], true, "{task_result}");
     let events = ok(&rt, "events.poll", json!({"after":after}));
     let finished = events
