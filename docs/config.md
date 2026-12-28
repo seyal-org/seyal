@@ -320,6 +320,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
 | `agents.max_parallel_turns` | `4` | app data | Most tasks one orchestrating agent tree may have running at once; more needs a person's approval |
 | `agents.approval_rules` | `""` | app data | JSON list of rules that answer a child agent's approval prompt without asking: {"rule": the screen rule that recognised the prompt, "digest": that rule's digest, "kind"?, "root"?, "decision": "approve"|"deny"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change |
+| `agents.cross_workspace` | `true` | app data | Allow handoffs outside the sender’s run folders. An agent needs approval for the exact destination, profile, task and selected context. |
 | `agents.command_path` | `""` | app data | Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports |
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
@@ -472,6 +473,13 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | --- | --- | --- | --- |
 | `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
+| `runs.enabled` | `true` | app data | Save bounded run metadata in the private service state directory. Turn off to keep new run history in memory. Changing this setting requires approval. |
+| `runs.save_text` | `false` | app data | Save up to 500 characters of a prompt or reported reply after redaction. Does not retain terminal screen or transcript text. Changing this setting requires approval. |
+| `runs.git_evidence` | `false` | app data | Keep private Git refs and snapshots for verified checkouts. This may retain uncommitted files until pruning. Changing this setting requires approval. |
+| `runs.max_age_days` | `30` | app data | Offer unpinned ended runs older than this many days for pruning. Accepts 1 to 3,650. Changing this setting requires approval. |
+| `runs.max_records` | `256` | app data | Target number of recent run records after pruning. Live and pinned runs count and stay protected. Accepts 1 to 2,048. Changing this setting requires approval. |
+| `runs.max_bytes` | `33554432` | app data | Run metadata byte limit used by pruning, excluding Git objects. Live and pinned runs stay protected. Accepts 65,536 to 1,073,741,824. Changing this setting requires approval. |
+| `runs.quiet_secs` | `900` | app data | Flag a working run after this many seconds without activity. The run keeps going. Accepts 30 to 86,400. |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
 | `agent.settle_ms` | `1500` | app data | How long a recognised idle prompt must remain still before the agent reads as idle (**Not in release 2026.12.16**) |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered. (**Not in release 2026.12.16**) |
