@@ -363,6 +363,9 @@ impl Runtime {
                 if i.request_store_untrusted {
                     return Err("persistence_unavailable: task request receipts need repair".into());
                 }
+                if i.task_sequence_untrusted {
+                    return Err("persistence_unavailable: durable task identity sequence needs repair".into());
+                }
                 let mut current_live: Vec<(String, String, String, u64)> = agents
                     .values()
                     .filter(|agent| {
@@ -503,7 +506,9 @@ impl Runtime {
                         ).into());
                     }
                 }
-                i.next_task += 1;
+                i.next_task = i.next_task.checked_add(1).ok_or_else(|| {
+                    PlacementError::Message("persistence_unavailable: durable task identity sequence is exhausted".into())
+                })?;
                 let id = format!("t{}", i.next_task);
                 if let Some((request_id, scope, fingerprint)) = request {
                     i.request_receipts.insert(
