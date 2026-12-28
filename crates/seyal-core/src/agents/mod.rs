@@ -817,7 +817,7 @@ impl Runtime {
         started
     }
 
-    fn ext_start_made(self: &Arc<Self>, mut p: Value) -> CallResult {
+    fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
             .as_str()
@@ -840,18 +840,13 @@ impl Runtime {
             return Err(err("invalid_params", "resume must be a string"));
         }
         let launch = match self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()) {
-            Ok(r) => Some(r.argv),
+            Ok(mut launch) => {
+                launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                Some(launch)
+            }
             Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
             Err(e) => return Err(e),
         };
-        if let Some(argv) = &launch {
-            let mut argv = argv.clone();
-            argv[0] = self.resolve_program(&argv[0])?;
-            p["argv"] = json!(argv);
-            if let Some(o) = p.as_object_mut() {
-                o.remove("resume");
-            }
-        }
         let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
         let ready_ms = p["ready_timeout_ms"]
             .as_u64()
@@ -885,7 +880,7 @@ impl Runtime {
         }
         let r = {
             let _g = EnvGuard::set(env);
-            self.agent_call("agent.start", p.clone())
+            self.start_agent(p.clone(), launch)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();
@@ -914,10 +909,13 @@ impl Runtime {
         Ok(r)
     }
 
-    /// The program to run for `cmd`, searched on the user's own path (`agent_path`). A name found
-    /// on this process's own `PATH` stays as it was given; one found only on the login shell's or
-    /// the setting's path is returned as an absolute path, so what starts is what was found.
-    fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
+    /// Resolve a manifest program to the exact path checked, independently of the PTY's cwd and
+    /// PATH. Explicit argv keeps its existing lookup behavior.
+    pub(crate) fn resolve_program(
+        &self,
+        cmd: &str,
+        origin: launch::Origin,
+    ) -> Result<String, ErrorBody> {
         let setting = self.setting_str("agents.command_path");
         let refuse = |dirs: &[std::path::PathBuf]| {
             err(
@@ -929,23 +927,43 @@ impl Runtime {
                 ),
             )
         };
+        let resolved = |path: std::path::PathBuf| {
+            if origin == launch::Origin::Explicit {
+                return Ok(path.display().to_string());
+            }
+            std::path::absolute(path)
+                .map_err(|e| {
+                    err(
+                        "not_installed",
+                        format!("cannot resolve the agent program path: {e}"),
+                    )
+                })?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| {
+                    err(
+                        "not_installed",
+                        "the resolved agent program path is not UTF-8",
+                    )
+                })
+        };
         if cmd.contains('/') {
             return crate::agent_path::find_in(cmd, &[])
-                .map(|_| cmd.to_string())
-                .ok_or_else(|| refuse(&[]));
+                .ok_or_else(|| refuse(&[]))
+                .and_then(resolved);
         }
         let own = crate::agent_path::search_dirs(&setting, false);
         if let Some(path) = crate::agent_path::find_in(cmd, &own) {
-            return Ok(if setting.trim().is_empty() {
-                cmd.to_string()
+            return if origin == launch::Origin::Explicit && setting.trim().is_empty() {
+                Ok(cmd.to_string())
             } else {
-                path.display().to_string()
-            });
+                resolved(path)
+            };
         }
         let all = crate::agent_path::search_dirs(&setting, true);
         crate::agent_path::find_in(cmd, &all)
-            .map(|path| path.display().to_string())
             .ok_or_else(|| refuse(&all))
+            .and_then(resolved)
     }
 
     /// Waits for a quiet prompt or dialog, process exit, or timeout.

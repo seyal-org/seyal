@@ -418,6 +418,22 @@ impl Caller {
             })
     }
 
+    fn require_action(&self, method: &str) -> Result<(), ErrorBody> {
+        if self.allows_action(method) || implied(method) {
+            return Ok(());
+        }
+        let mut message = format!("{method} is not among the actions this grant allows");
+        if matches!(
+            method,
+            "agent.start" | "pane.new" | "pane.split" | "pane.split_auto" | "tab.create"
+        ) {
+            message.push_str(
+                ". Ask the operator to use token.issue without a profile, with scope control and the required action, then reconnect with the issued token.",
+            );
+        }
+        Err(err("denied", message))
+    }
+
     /// Narrows one target list: the result is the intersection, never wider.
     pub fn narrow(slot: &mut Option<Vec<String>>, list: Vec<String>) {
         *slot = Some(match slot.take() {
@@ -486,12 +502,7 @@ impl Caller {
 
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
-        if !self.allows_action(method) && !implied(method) {
-            return Err(err(
-                "denied",
-                format!("{method} is not among the actions this grant allows"),
-            ));
-        }
+        self.require_action(method)?;
         if !self.has(scope) {
             return Err(err("denied", format!("{method} needs scope {scope}")));
         }
@@ -697,12 +708,7 @@ impl Runtime {
             ));
         }
         // A grant's allowlist comes first: the spawn gates below can only allow what it names.
-        if !caller.allows_action(method) && !implied(method) {
-            return Err(err(
-                "denied",
-                format!("{method} is not among the actions this grant allows"),
-            ));
-        }
+        caller.require_action(method)?;
         if crate::profiles::programs_withheld(caller, method, params) {
             return Err(err(
                 "denied",
