@@ -1,0 +1,74 @@
+name: Release attestation test
+# No production keys, release tags, Homebrew update, or macOS runner.
+on:
+  workflow_dispatch:
+
+jobs:
+  attest-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: v0.0.0-beta.0
+      RELEASE_CHANNEL: beta
+      RELEASE_VERSION: 0.0.0-beta.0
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate and check real desktop dependency inventory
+        run: |
+          python3 -I crates/seyal-core/scripts/supply-chain.py --desktop --release-version "$RELEASE_VERSION" --out inventory
+          python3 -I scripts/release-evidence.py inventory inventory
+      - name: Create clearly labeled non-release signing fixtures
+        run: |
+          mkdir -p fixture
+          for name in "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" SBOM.cdx.json THIRD_PARTY_NOTICES.txt RELEASE-VERIFICATION.json; do
+            printf 'TEST FIXTURE (NOT A RELEASE): %s %s\n' "$name" "$GITHUB_RUN_ID" > "fixture/$name"
+          done
+      - name: Attest synthetic files only
+        id: provenance
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: fixture/*
+      - name: Verify fixture and reject wrong or missing evidence
+        env:
+          BUNDLE_PATH: ${{steps.provenance.outputs.bundle-path}}
+        run: |
+          cp "$BUNDLE_PATH" fixture/PROVENANCE.sigstore.json
+          bash scripts/verify-release-attestation.sh fixture fixture
+          reject() {
+            if "$@"; then
+              echo "::error::Invalid attestation unexpectedly accepted."
+              exit 1
+            fi
+          }
+          # The test signer must not be accepted as the production release workflow.
+          reject bash scripts/verify-release-attestation.sh fixture
+          archive="fixture/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
+          # Wrong source digest against the actual test workflow (not a test-mode guard failure).
+          reject gh attestation verify "$archive" --bundle fixture/PROVENANCE.sigstore.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-attestation-test.yml" \
+            --source-digest 0000000000000000000000000000000000000000 --source-ref "$GITHUB_REF"
+          cp "$archive" "$RUNNER_TEMP/original-fixture"
+          printf 'tampered\n' >> "$archive"
+          reject bash scripts/verify-release-attestation.sh fixture fixture
+          cp "$RUNNER_TEMP/original-fixture" "$archive"
+          mv fixture/PROVENANCE.sigstore.json "$RUNNER_TEMP/fixture-bundle"
+          reject bash scripts/verify-release-attestation.sh fixture fixture
+          mv "$RUNNER_TEMP/fixture-bundle" fixture/PROVENANCE.sigstore.json
+          bash scripts/verify-release-attestation.sh fixture fixture
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-attestation-diagnostics
+          path: |
+            inventory/
+            fixture/PROVENANCE.sigstore.json
+          if-no-files-found: error
+          retention-days: 7

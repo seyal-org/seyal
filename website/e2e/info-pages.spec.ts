@@ -10,7 +10,7 @@ const ROUTES = ['/download/', '/changelog/', '/security/', '/faq/', '/about/'] a
 const THEMES = ['dark', 'light'] as const;
 const WIDTHS = [390, 1440] as const;
 
-// Today's release data: tags exist but none is public. Rows are asserted only when the build has them.
+// Rows are asserted for the public release state pinned by this build.
 const releasesFile = join(process.cwd(), 'site', 'generated', 'releases.json');
 const releases = existsSync(releasesFile)
   ? (JSON.parse(readFileSync(releasesFile, 'utf8')) as { releases: { tag: string; state: string }[] })
@@ -38,16 +38,24 @@ test.describe('information pages without JavaScript', () => {
     await expect(page.getByText(/brew install|SHA256SUMS|shasum/)).toHaveCount(0);
   });
 
+  test('public beta warns about first launch before the install command', async ({ page }) => {
+    test.skip(!isPublic, 'no public release exists in this build');
+    await page.goto('/download/');
+    const beta = page.locator('section').filter({ has: page.getByRole('heading', { name: /Beta v/ }) }).first();
+    await expect(beta.getByText(/macOS blocks it on first launch/)).toBeVisible();
+    await expect(beta.getByText(/brew install --cask/)).toBeVisible();
+  });
+
   test('changelog lists every tag of this build with its state', async ({ page }) => {
     await page.goto('/changelog/');
     for (const r of releases.releases) await expect(page.getByRole('heading', { name: new RegExp(r.tag) })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /First public beta/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Release assurance/ })).toBeVisible();
   });
 
   test('faq shows every question and answer', async ({ page }) => {
     await page.goto('/faq/');
     for (const f of FAQ) await expect(page.getByRole('heading', { name: f.question, exact: true })).toBeVisible();
-    await expect(page.getByText('Not yet. The December 16 download was withdrawn.')).toBeVisible();
+    await expect(page.getByText('Yes. The Download page lists the current release and how to verify it.')).toBeVisible();
   });
 
   test('security shows all twelve points and the report link', async ({ page }) => {

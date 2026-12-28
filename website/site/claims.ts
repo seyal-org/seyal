@@ -42,8 +42,7 @@ export type Surface = 'home' | 'features' | 'download' | 'security' | 'release-s
 /**
  * Claims the site uses. Add one before writing the sentence it supports; the build fails when a rule in
  * claims-check.ts is broken. Cmd+J is in the released app for blocked agents; the development branch also
- * visits panes with pending requests ("Not in release 2026.12.16" in the docs), and no public release is
- * current, so the chip says Development build.
+ * visits panes with pending requests ("Not in release 2026.12.16" in the docs), so the chip says Development build.
  */
 export const CLAIMS = claimsSchema.parse([
   {
@@ -62,8 +61,8 @@ export const CLAIMS = claimsSchema.parse([
   ).map(([id, source, text]) => ({ id: `security-${id}`, text, status: 'development' as const, source })),
   // Changelog: open work. Planned claims may appear only on Release status and Changelog.
   {
-    id: 'planned-first-public-beta',
-    text: 'The first public beta waits on developer signing, notarization and build provenance.',
+    id: 'planned-release-assurance',
+    text: 'Developer signing, notarization and build provenance remain open for the public beta.',
     status: 'planned',
     source: 'help/release-status.md#not-in-this-release',
   },

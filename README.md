@@ -39,6 +39,6 @@ The current public beta is for **Apple Silicon macOS**. Install it with Homebrew
 brew install --cask seyal-org/tap/seyal@beta
 ```
 
-You can also download the app ZIP and checksum from [GitHub Releases](https://github.com/seyal-org/seyal/releases). The beta is ad-hoc signed and **not notarized**, so macOS may block its first launch. Read the release notes and [installation instructions](docs/homebrew.md) before installing. There is no stable release yet.
+You can also download the app ZIP and checksum from [GitHub Releases](https://github.com/seyal-org/seyal/releases). Earlier betas were ad-hoc signed and not notarized. Check the [release notes](https://github.com/seyal-org/seyal/releases) and [installation instructions](docs/homebrew.md) for each download. There is no stable release yet.
 
 Seyal is licensed under the [Apache License, Version 2.0](LICENSE). Report vulnerabilities through [the security policy](SECURITY.md).

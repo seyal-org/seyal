@@ -41,24 +41,17 @@ CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(build|check|clippy|test|run|install
 
 GOOD_PAGES_WF = """name: pages
 on:
-  workflow_dispatch:
+  workflow_call:
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Upload to Cloudflare Pages
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
-          persist-credentials: false
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 """
 
 
@@ -85,22 +78,63 @@ def check_workflow(name, text):
     publish_lines = range(0)
     deploy_lines = range(0)
     report_lines = range(0)
+    sign_lines = range(0)
+    test_sign_lines = range(0)
+    attest_lines = range(0)
+    trigger_keys = []
+    if "on:" in code:
+        for line in code[code.index("on:") + 1:]:
+            if line.strip() and indent(line) == 0:
+                break
+            if line.strip() and indent(line) == 2:
+                trigger_keys.append(line)
+    manual_only = trigger_keys == ["  workflow_dispatch:"]
+    # This test shares protected signing credentials, but only on a manual
+    # default-branch run. Never extend the allowance to PR or schedule triggers.
+    test_manual = False
+    if name == "macos-signing-test.yml" and "on:" in code:
+        trigger_lines = []
+        for line in code[code.index("on:") + 1:]:
+            if line.strip() and indent(line) == 0:
+                break
+            if line.strip():
+                trigger_lines.append(line)
+        test_manual = trigger_lines == ["  workflow_dispatch:"]
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
+        if name == "release.yml" and job == "build":
+            sign_lines = range(start, end)
         if name == "release.yml" and job == "publish":
             publish_lines = range(start, end)
+        if test_manual and job == "sign-test" and (
+            "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in block
+            and "    environment: macos-signing" in block
+            and "    runs-on: macos-15" in block
+        ):
+            test_sign_lines = range(start, end)
+        if test_manual and test_sign_lines and job == "publish-test" and (
+            "    needs: sign-test" in block and "    environment: release" in block
+            and "    runs-on: ubuntu-latest" in block
+            and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'" in block
+        ):
+            publish_lines = range(start, end)
+        # Artifact attestations use short-lived GitHub OIDC only in a dedicated
+        # manual default-branch Ubuntu job, with no Apple or publish credentials.
+        release_attest = (name == "release.yml" and job == "attest"
+                          and "    needs: build" in block
+                          and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.channel != 'alpha'" in block)
+        fixture_attest = (name == "release-attestation-test.yml" and job == "attest-test"
+                          and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in block)
+        if (manual_only and (release_attest or fixture_attest)
+            and "    runs-on: ubuntu-latest" in block
+            and "      contents: read" in block):
+            attest_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
             deploy_lines = range(start, end)
         if name == "ci-macos.yml" and job == "report":
             report_lines = range(start, end)
-    if deploy_lines:
-        block = [code[k].strip() for k in deploy_lines if code[k].strip()]
-        steps = [b for b in block if b.startswith("- ")]
-        uses = [b for b in block if b.startswith("uses:") or b.startswith("- uses:")]
-        if len(steps) != 1 or len(uses) != 1 or "actions/deploy-pages@" not in uses[0] or any(b.startswith(("run:", "- run:")) for b in block):
-            bad.append(f"{name}: the deploy job holds pages: write and may only run actions/deploy-pages")
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -113,8 +147,9 @@ def check_workflow(name, text):
                     break
                 if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
                     continue
-                # GitHub Pages deployment needs exactly these two scopes, only in pages.yml's deploy job.
-                if k in deploy_lines and len(pm.group(1)) == 4 and code[k] in ("      pages: write", "      id-token: write"):
+                if k in attest_lines and len(pm.group(1)) == 4 and code[k] in (
+                    "      attestations: write", "      id-token: write"
+                ):
                     continue
                 # The issue about failing macOS tests on main needs this one scope, only in ci-macos.yml's report job.
                 if k in report_lines and len(pm.group(1)) == 4 and code[k] == "      issues: write":
@@ -122,12 +157,31 @@ def check_workflow(name, text):
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
         # Issue #182's release-only tap update has one narrowly scoped cross-repository token.
-        # Keep every other custom secret rejected; this exact binding is stable-release-only.
+        # Keep every other custom secret rejected besides the Cloudflare Pages upload binding below.
         tap_secret = (
             name == "release.yml"
             and l.strip() == "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"
         )
-        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not tap_secret:
+        pages_secret = (
+            i in deploy_lines and i - 2 in deploy_lines
+            and l == "          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}"
+            and code[i - 1] == "        with:"
+            and re.fullmatch(r"        uses: cloudflare/wrangler-action@[0-9a-f]{40}", code[i - 2])
+        )
+        # Only the protected macOS signing step may receive Apple credentials.
+        apple_secret = (
+            ((name == "release.yml" and i in sign_lines) or i in test_sign_lines)
+            and l in (
+                "          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}",
+                "          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}",
+                "          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}",
+            )
+            and any(code[k] == ("      - name: Test signing, notarization, stapling and Gatekeeper"
+                                if i in test_sign_lines else "      - name: Sign, notarize and verify Seyal")
+                    for k in range(i - 1, max((test_sign_lines if i in test_sign_lines else sign_lines).start - 1,
+                                              i - 12), -1))
+        )
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (tap_secret or pages_secret or apple_secret):
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):
@@ -497,15 +551,14 @@ def self_test():
         ("cargo without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo test"), "--locked"),
     ]:
         expect(label, check_workflow("bad.yml", mutate(GOOD_WF)), needle, results)
-    # the Pages deploy job may hold pages: write and id-token: write, and nothing else, nowhere else
-    results.append(("pages deploy job with its two scopes passes", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
+    results.append(("Cloudflare token only on the Pages upload action", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
     for label, name, mutate, needle in [
-        ("pages: write outside pages.yml rejected", "other.yml", lambda t: t, "only read or none"),
-        ("pages: write in the build job rejected", "pages.yml", lambda t: t.replace("      contents: read\n", "      contents: read\n      pages: write\n", 1), "only read or none"),
-        ("contents: write in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      contents: write\n"), "only read or none"),
-        ("another write scope in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      issues: write\n"), "only read or none"),
-        ("extra step in the deploy job rejected", "pages.yml", lambda t: t + "      - run: echo hi\n", "may only run actions/deploy-pages"),
-        ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
+        ("Cloudflare token in another workflow rejected", "other.yml", lambda t: t, "secrets other than"),
+        ("Cloudflare token in another job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  build:"), "secrets other than"),
+        ("Cloudflare token on another action rejected", "pages.yml", lambda t: t.replace("cloudflare/wrangler-action", "another/action"), "secrets other than"),
+        ("Cloudflare token in a run step rejected", "pages.yml", lambda t: t + "      - run: echo ${{ secrets.CLOUDFLARE_API_TOKEN }}\n", "secrets other than"),
+        ("GitHub Pages write scope rejected", "pages.yml", lambda t: t.replace("contents: read", "pages: write"), "only read or none"),
+        ("OIDC write scope rejected", "pages.yml", lambda t: t.replace("contents: read", "id-token: write"), "only read or none"),
     ]:
         expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
     # the macOS report job may hold issues: write, and nothing else, nowhere else
@@ -517,6 +570,86 @@ def self_test():
         ("another write scope in the report job rejected", "ci-macos.yml", report_wf.replace("contents: read", "contents: write")),
     ]:
         expect(label, check_workflow(name, text), "only read or none", results)
+    # Signing diagnostics may use exactly the protected Apple bindings in a manual
+    # default-branch macOS job, and contents: write only in the dependent draft job.
+    signing_test_wf = """name: macOS signing test
+on:
+  workflow_dispatch:
+jobs:
+  sign-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-15
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Test signing, notarization, stapling and Gatekeeper
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash scripts/sign-notarize-macos.sh
+  publish-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'
+    needs: sign-test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - run: echo draft
+"""
+    results.append(("protected manual signing test passes",
+                    check_workflow("macos-signing-test.yml", signing_test_wf) == [], ""))
+    for label, name, mutate, needle in [
+        ("test Apple secret in another workflow rejected", "other.yml", lambda t: t, "secrets other than"),
+        ("test with PR trigger rejected", "macos-signing-test.yml",
+         lambda t: t.replace("  workflow_dispatch:", "  workflow_dispatch:\n  pull_request:"), "secrets other than"),
+        ("test without default-branch guard rejected", "macos-signing-test.yml",
+         lambda t: t.replace("    if: github.ref", "    # if: github.ref"), "secrets other than"),
+        ("test without signing environment rejected", "macos-signing-test.yml",
+         lambda t: t.replace("environment: macos-signing", "environment: other"), "secrets other than"),
+        ("test with extra secret rejected", "macos-signing-test.yml",
+         lambda t: t.replace("APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}",
+                             "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"), "secrets other than"),
+        ("test publish without release environment rejected", "macos-signing-test.yml",
+         lambda t: t.replace("environment: release", "environment: other"), "only read or none"),
+        ("test publish without signing dependency rejected", "macos-signing-test.yml",
+         lambda t: t.replace("needs: sign-test", "needs: other"), "only read or none"),
+        ("test publish without success guard rejected", "macos-signing-test.yml",
+         lambda t: t.replace(" && needs.sign-test.result == 'success'", ""), "only read or none"),
+        ("test signing write scope rejected", "macos-signing-test.yml",
+         lambda t: t.replace("contents: read", "contents: write"), "only read or none"),
+    ]:
+        expect(label, check_workflow(name, mutate(signing_test_wf)), needle, results)
+    attest_fixture = """name: release proof
+on:
+  workflow_dispatch:
+jobs:
+  attest-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - run: echo fixture
+"""
+    results.append(("isolated manual attestation fixture passes",
+                    check_workflow("release-attestation-test.yml", attest_fixture) == [], ""))
+    for label, name, candidate in [
+        ("attestation outside approved workflow rejected", "ci.yml", attest_fixture),
+        ("attestation with push trigger rejected", "release-attestation-test.yml",
+         attest_fixture.replace("  workflow_dispatch:", "  workflow_dispatch:\n  push:")),
+        ("attestation without default branch guard rejected", "release-attestation-test.yml",
+         attest_fixture.replace("    if: github.ref", "    # if: github.ref")),
+        ("attestation with macOS runner rejected", "release-attestation-test.yml",
+         attest_fixture.replace("ubuntu-latest", "macos-15")),
+        ("attestation cannot access publication scope", "release-attestation-test.yml",
+         attest_fixture.replace("contents: read", "contents: write")),
+    ]:
+        expect(label, check_workflow(name, candidate), "only read or none", results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)

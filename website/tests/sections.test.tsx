@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Home from '@/app/page';
+import { Follow } from '@/components/scenes/follow/Follow';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 import { deniedHashes, loadDenylist } from '@site/denylist.ts';
 import { ClaimChip } from '@/components/ClaimChip';
@@ -113,14 +114,22 @@ describe('closing view, actions and follow sections', () => {
     expect(a.textContent).toMatch(/sandbox programs/i);
   });
 
-  it('follow: no public release, so follow and read, with no install command', () => {
+  it('follow: public beta leads to download and docs, with no inline install command', () => {
     renderHome();
     const f = document.getElementById('follow')!;
-    expect(f.textContent).toMatch(/There is no public release yet/);
-    expect(within(f).getByRole('link', { name: 'Watch releases on GitHub' })).toHaveAttribute('href', expect.stringMatching(/\/releases$/));
+    expect(f.textContent).toMatch(/The public beta is available/);
+    expect(within(f).getByRole('link', { name: 'Download the beta' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(within(f).getByRole('link', { name: 'Read the docs' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(within(f).getByRole('link', { name: 'Download' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(f.textContent).not.toMatch(/brew|install\b.*seyal|\.zip|\.dmg/i);
+  });
+
+  it('follow: a stable release uses stable wording and the general download link', () => {
+    const html = renderToStaticMarkup(<Follow releaseState="stable" />);
+    expect(html).toContain('Seyal is available.');
+    expect(html).toContain('The stable release is available');
+    expect(html).toContain('Download Seyal');
+    expect(html).not.toContain('Download the beta');
   });
 });
 
