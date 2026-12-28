@@ -181,13 +181,21 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_launch_command_is_its_own_name() {
+    fn built_in_launches_use_the_profiled_interactive_command() {
         let l = loaded();
         for k in [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob",
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
         ] {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }
+        assert_eq!(
+            l.launch_command("bob").unwrap(),
+            s(&["bob", "chat"]).as_slice()
+        );
+        assert_eq!(
+            l.resume_argv("bob", "session-id").unwrap(),
+            s(&["bob", "chat", "--resume", "session-id"])
+        );
         assert!(l.launch_command("generic").is_none());
         assert!(l.launch_command("nope").is_none());
     }
