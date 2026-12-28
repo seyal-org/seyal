@@ -70,13 +70,27 @@ impl Drop for FanAdvanceGuard {
 struct FanStartGuard {
     rt: Arc<Runtime>,
     id: String,
+    active: bool,
 }
 
 impl Drop for FanStartGuard {
     fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
         self.rt.x_team(|i| {
             i.fan_starts.remove(&self.id);
         });
+    }
+}
+
+impl FanStartGuard {
+    fn publish(&mut self, fan: Fan) {
+        self.rt.x_team(|i| {
+            i.fan_starts.remove(&self.id);
+            i.fans.insert(self.id.clone(), fan);
+        });
+        self.active = false;
     }
 }
 
@@ -788,9 +802,10 @@ impl Runtime {
         if !admitted {
             return Err(err("conflict", "fan id exists or too many fans"));
         }
-        let _start_guard = FanStartGuard {
+        let mut start_guard = FanStartGuard {
             rt: self.clone(),
             id: id.into(),
+            active: true,
         };
         let mut attempts = vec![];
         for (i, s) in specs.iter().enumerate() {
@@ -869,24 +884,18 @@ impl Runtime {
                     .insert(c.display().to_string(), a.agent.clone());
             }
         }
-        self.x_team(|i| {
-            i.fans.insert(
-                id.to_string(),
-                Fan {
-                    created_ms: now_ms(),
-                    prompt,
-                    max_parallel,
-                    attempts: made,
-                    selected: None,
-                    advancing: false,
-                    #[cfg(test)]
-                    advance_gate: None,
-                    #[cfg(test)]
-                    prompt_gate: None,
-                },
-            );
+        start_guard.publish(Fan {
+            created_ms: now_ms(),
+            prompt,
+            max_parallel,
+            attempts: made,
+            selected: None,
+            advancing: false,
+            #[cfg(test)]
+            advance_gate: None,
+            #[cfg(test)]
+            prompt_gate: None,
         });
-        drop(_start_guard);
         self.x_fan_status(&json!({"id": id}), false)
     }
 
@@ -1323,6 +1332,21 @@ mod tests {
         mixed.fan_starts.insert("in-flight-id".into());
         assert!(claim_fan_start(&mut mixed, "another-id"));
         assert!(mixed.fans.len() + mixed.fan_starts.len() < MAX_FANS);
+    }
+
+    #[test]
+    fn fan_start_publication_consumes_its_id_claim_atomically() {
+        let rt = Runtime::new();
+        rt.x_team(|i| assert!(claim_fan_start(i, "publish")));
+        let mut guard = FanStartGuard {
+            rt: rt.clone(),
+            id: "publish".into(),
+            active: true,
+        };
+        guard.publish(fan(1, "pending", "publish-0"));
+        assert!(rt.x_team(|i| !i.fan_starts.contains("publish") && i.fans.contains_key("publish")));
+        drop(guard);
+        assert!(rt.x_team(|i| i.fans.contains_key("publish")));
     }
 
     /// The agent is closed and its name taken between an acknowledgement's check and its mark.
