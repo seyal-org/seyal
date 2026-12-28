@@ -129,7 +129,12 @@ fn main() -> anyhow::Result<()> {
     let state = path.with_file_name("layout.json");
     // One writer per state directory: another live process on it (a service, a window's own
     // runtime) refuses this start with a clear message instead of racing it for the files.
-    let rt = match Runtime::try_with_state(Some(state)) {
+    let runtime = if adopt.is_some() {
+        Runtime::try_with_state_for_adoption(Some(state))
+    } else {
+        Runtime::try_with_state(Some(state))
+    };
+    let rt = match runtime {
         Ok(rt) => rt,
         Err(e) => {
             // `seyald` takes its state directory from the socket's directory (SEYAL_STATE_DIR

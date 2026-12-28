@@ -89,6 +89,7 @@ pub fn run(
                 crate::persistence::live::serving(&mut conn)
             },
             |rt| {
+                rt.finish_adoption_startup();
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
                 crate::runtime::state::contain(rt, "cold restore", || {
