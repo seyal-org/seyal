@@ -757,6 +757,8 @@ fn agent_prompt_is_not_a_generic_approval_and_only_shows_safe_navigation_or_deny
             .all(|c| c.target != Target::Allow && c.target != Target::Deny)
     );
     assert!(joined(&no_keys).contains("Grant permission there"));
+    assert!(joined(&no_keys).contains("Agent worker"));
+    assert!(joined(&no_keys).contains("Open pane changes focus"));
 
     let (_, stable_deny) = laid_for(
         &agent_prompt(false, true, vec!["Continue?".into()]),

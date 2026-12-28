@@ -235,9 +235,21 @@ impl Runtime {
                 let policy = self.setting_str("mux.zoom_focus");
                 let zoomed = {
                     let mut model = self.model.locked();
-                    if crate::pane_spawn::origin().is_none()
-                        && let Some(pane) = model.panes.iter().find(|p| p.id == a.pane)
+                    let pane = model
+                        .panes
+                        .iter()
+                        .find(|pane| pane.id == a.pane)
+                        .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                    if a.expected_session
+                        .as_deref()
+                        .is_some_and(|expected| expected != pane.session)
                     {
+                        return Err(err(
+                            "conflict",
+                            "the pane session changed; reopen the request",
+                        ));
+                    }
+                    if crate::pane_spawn::origin().is_none() {
                         self.check_owned_pane(pane)?;
                     }
                     model.focus_with_zoom_policy(&a.pane, &policy).map_err(le)?

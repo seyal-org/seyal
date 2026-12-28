@@ -98,7 +98,44 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
     );
     assert_eq!(moved.unwrap_err().code, "conflict");
 
+    let old_pane_session = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session
+        .clone();
+    rt.model
+        .locked()
+        .panes
+        .iter_mut()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session = "replacement-pane-session".into();
+    let replaced_pane = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+    );
+    assert_eq!(replaced_pane.unwrap_err().code, "conflict");
+    rt.model
+        .locked()
+        .panes
+        .iter_mut()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session = old_pane_session;
+
     rt.agents.locked().get_mut("prompt-pane").unwrap().session = "replacement-session".into();
+    let replaced_focus = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+    );
+    assert!(matches!(
+        replaced_focus.unwrap_err().code.as_str(),
+        "conflict" | "not_found"
+    ));
     rt.open_request(
         "prompt-pane",
         &session,

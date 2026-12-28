@@ -328,8 +328,8 @@ fn agent_prompt_has_no_allow_or_denial_bypass_and_enter_only_sets_it_aside() {
         "title":"worker is asking", "return_pane":"unrelated-focused-pane",
         "review": {
             "kind":"agent_prompt", "version":1, "agent":"worker", "session":"s1",
-            "pane":null, "digest":"a".repeat(64), "churning":false,
-            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+            "pane":null, "digest":"a".repeat(16), "churning":false,
+            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
             "effect":"input",
             "can_approve":false, "can_deny":false, "prompt":["Continue?"]
         }
@@ -366,8 +366,8 @@ fn stale_and_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
             "title":"worker is asking", "return_pane":"unrelated-focused-pane",
             "review": {
                 "kind":"agent_prompt", "version":version, "agent":"worker", "session":"s1",
-                "pane":null, "digest":"a".repeat(64), "churning":churning,
-                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+                "pane":null, "digest":"a".repeat(16), "churning":churning,
+                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
                 "effect":"input", "can_approve":true, "can_deny":false, "prompt":["Old prompt"]
             }
         });
@@ -399,8 +399,8 @@ fn agent_prompt_inbox_rows_have_no_answer_or_unbound_show_action() {
             "title":"worker is asking", "return_pane":"unrelated-focused-pane",
             "review": {
                 "kind":"agent_prompt", "version":1, "agent":"worker", "session":"s1",
-                "pane":"p7", "digest":"a".repeat(64), "churning":false,
-                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+                "pane":"p7", "digest":"a".repeat(16), "churning":false,
+                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
                 "effect":"input", "can_approve":true, "can_deny":can_deny, "prompt":["Continue?"]
             }
         })];
@@ -422,8 +422,8 @@ fn a_failed_agent_prompt_pane_jump_keeps_the_request_pending() {
         "title":"worker is asking", "return_pane":"unrelated-focused-pane",
         "review": {
             "kind":"agent_prompt", "version":1, "agent":"missing-worker", "session":"s1",
-            "pane":"p7", "digest":"a".repeat(64), "churning":false,
-            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+            "pane":"p7", "digest":"a".repeat(16), "churning":false,
+            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
             "effect":"input", "can_approve":true, "can_deny":false, "prompt":["Continue?"]
         }
     });
