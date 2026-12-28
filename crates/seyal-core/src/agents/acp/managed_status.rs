@@ -1,5 +1,8 @@
 //! ACP lifecycle projection used by managed runs and their permission bridge.
 
+use super::{Binding, Runtime};
+use crate::{agent::State, sync::LockExt};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     Idle,
@@ -39,5 +42,41 @@ impl Status {
             Self::Blocked => "blocked",
             Self::Refused | Self::AdapterError => "failed",
         }
+    }
+}
+
+impl Runtime {
+    pub(super) fn set_agent_state_if(
+        &self,
+        name: &str,
+        binding: &Binding,
+        expected: Status,
+        state: State,
+        wait: Option<crate::agent::WaitKind>,
+    ) -> bool {
+        let mut agents = self.agents.locked();
+        let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        if !registry.by_run.get(&binding.run_id).is_some_and(|managed| {
+            managed.connection_id == binding.connection_id
+                && managed.session == binding.session
+                && managed.generation == binding.generation
+                && managed.status == expected
+        }) {
+            return false;
+        }
+        let Some(agent) = agents.get_mut(name).filter(|agent| {
+            agent.run.id == binding.run_id
+                && agent.session == binding.session
+                && agent.submission_generation == binding.generation
+        }) else {
+            return false;
+        };
+        if agent.last_state != state || agent.last_wait != wait {
+            agent.state_since = std::time::Instant::now();
+        }
+        agent.last_state = state;
+        agent.last_display_state = state;
+        agent.last_wait = wait;
+        true
     }
 }
