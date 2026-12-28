@@ -177,6 +177,7 @@ struct Plan {
     /// The permission bits of the existing file, kept when it is rewritten.
     mode: Option<u32>,
     diff: String,
+    diff_truncated: bool,
 }
 
 /// The most of an existing instructions file this reads; a larger one is refused untouched.
@@ -236,16 +237,25 @@ fn digest(text: Option<&str>) -> String {
     )
 }
 
-fn binding_digest(plan: &Plan, kind: &str, mcp: bool, mcp_state: &Value, consent: bool) -> String {
+fn binding_digest(
+    plan: &Plan,
+    kind: &str,
+    effective_kind: &Value,
+    mcp: bool,
+    mcp_state: &Value,
+    consent: bool,
+) -> String {
     let binding = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "kind": kind,
         "target": plan.file,
         "profile": plan.profile,
+        "effective_kind": effective_kind,
         "change": plan.change,
         "mode": plan.mode,
         "desired_content": plan.text,
         "preimage": plan.before,
+        "diff_truncated": plan.diff_truncated,
         "mcp_requested": mcp,
         "mcp_state": mcp_state,
         "mcp_consent": consent,
@@ -254,9 +264,9 @@ fn binding_digest(plan: &Plan, kind: &str, mcp: bool, mcp_state: &Value, consent
 }
 
 /// A short line diff: the lines that differ with two lines of context, bounded.
-fn line_diff(old: &str, new: &str) -> String {
+fn line_diff(old: &str, new: &str) -> (String, bool) {
     if old == new {
-        return String::new();
+        return (String::new(), false);
     }
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -279,11 +289,16 @@ fn line_diff(old: &str, new: &str) -> String {
     for l in &b[b.len() - post..(b.len() - post + 2.min(post))] {
         out.push_str(&format!("  {l}\n"));
     }
-    if out.len() > 16 * 1024 {
-        out.truncate(16 * 1024);
+    let truncated = out.len() > 16 * 1024;
+    if truncated {
+        let mut end = 16 * 1024;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
         out.push_str("... (diff cut)\n");
     }
-    out
+    (out, truncated)
 }
 
 impl Runtime {
@@ -304,11 +319,13 @@ impl Runtime {
         let existing = read_existing(&file)?;
         let (text, change) = placed(&profile, existing.as_ref().map(|e| e.0.as_str()))
             .map_err(|m| err("refused", m.message()))?;
-        let diff = line_diff(existing.as_ref().map_or("", |e| e.0.as_str()), &text);
+        let (diff, diff_truncated) =
+            line_diff(existing.as_ref().map_or("", |e| e.0.as_str()), &text);
         Ok(Plan {
             before: digest(existing.as_ref().map(|e| e.0.as_str())),
             mode: existing.as_ref().map(|e| e.1),
             diff,
+            diff_truncated,
             file,
             text,
             change,
@@ -319,6 +336,10 @@ impl Runtime {
     /// How `kind` would be registered as an MCP client of Seyal, from its manifest entry alone.
     fn mcp_preview(self: &Arc<Self>, kind: &str) -> Value {
         let manifest = self.x_inner(|i| i.manifest.active.manifest.clone());
+        Self::mcp_preview_for(&manifest, kind)
+    }
+
+    fn mcp_preview_for(manifest: &crate::agents::manifest::Manifest, kind: &str) -> Value {
         let declared = manifest
             .kinds
             .get(kind)
@@ -332,7 +353,7 @@ impl Runtime {
         let found = mcp_launch();
         let launcher_found = found.is_some() || crate::integrations::mcp_program().is_some();
         let launch = found.or_else(|| (!launcher_found).then(|| vec!["seyal-mcp".to_string()]));
-        match crate::integrations::register_in(&manifest, kind, true, launch) {
+        match crate::integrations::register_in(manifest, kind, true, launch) {
             (crate::integrations::Outcome::Registered, cmd) => {
                 json!({"declared": true, "command": cmd, "launcher_found": launcher_found})
             }
@@ -340,12 +361,15 @@ impl Runtime {
         }
     }
 
-    fn mcp_binding_state(self: &Arc<Self>, kind: &str) -> Value {
-        let manifest = self.x_inner(|inner| inner.manifest.active.manifest.clone());
+    fn mcp_binding_state(
+        &self,
+        kind: &str,
+        manifest: &crate::agents::manifest::Manifest,
+    ) -> Value {
         let command_path = self.setting_str("agents.command_path");
         let launch = mcp_launch();
         let (outcome, command) = crate::integrations::register_in_on_path(
-            &manifest,
+            manifest,
             kind,
             true,
             launch.clone(),
@@ -356,7 +380,7 @@ impl Runtime {
             .and_then(|program| crate::agent_path::find(program, &command_path))
             .map(|path| path.to_string_lossy().into_owned());
         json!({
-            "preview": self.mcp_preview(kind),
+            "preview": Self::mcp_preview_for(manifest, kind),
             "outcome": format!("{outcome:?}"),
             "command": command,
             "launch": launch,
@@ -508,15 +532,21 @@ impl Runtime {
         let plan = self.guide_plan(kind)?;
         let mcp = p["mcp"] == true;
         let consent = mcp && self.mcp_grant_enabled();
+        let manifest = self.x_inner(|inner| inner.manifest.active.manifest.clone());
+        let effective_kind = json!({
+            "manifest_version": manifest.version,
+            "kind": manifest.kinds.get(kind),
+        });
         let mcp_state = if mcp {
-            self.mcp_binding_state(kind)
+            self.mcp_binding_state(kind, &manifest)
         } else {
             Value::Null
         };
-        let digest = binding_digest(&plan, kind, mcp, &mcp_state, consent);
+        let digest = binding_digest(&plan, kind, &effective_kind, mcp, &mcp_state, consent);
         if p["confirm"] != true {
             let mut out = json!({"written": false, "path": plan.file, "change": plan.change,
                 "mode": plan.profile.mode, "verified": plan.profile.verified, "diff": plan.diff,
+                "diff_truncated": plan.diff_truncated,
                 "digest": digest, "preimage_digest": plan.before,
                 "needs": "repeat with confirm:true and this digest to write exactly this placement and requested registration"});
             if mcp {
@@ -619,25 +649,38 @@ mod placement_tests {
             before: "absent".into(),
             mode: None,
             diff: String::new(),
+            diff_truncated: false,
         };
         let state = json!({"command":["agent","--mcp"],"resolved_program":"/bin/agent"});
-        let base = binding_digest(&plan, "codex", true, &state, true);
-        assert_ne!(base, binding_digest(&plan, "codex", false, &Value::Null, false));
-        assert_ne!(base, binding_digest(&plan, "other", true, &state, true));
-        assert_ne!(base, binding_digest(&plan, "codex", true, &state, false));
-        assert_ne!(base, binding_digest(&plan, "codex", true, &json!({"command":["changed"]}), true));
+        let effective_kind = json!({"manifest_version":1,"kind":{"command":["example-tool"]}});
+        let base = binding_digest(&plan, "example-kind", &effective_kind, true, &state, true);
+        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, false, &Value::Null, false));
+        assert_ne!(base, binding_digest(&plan, "other-kind", &effective_kind, true, &state, true));
+        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, true, &state, false));
+        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, true, &json!({"command":["changed"]}), true));
+        let changed_effective_kind = json!({"manifest_version":1,"kind":{"command":["changed"]}});
+        assert_ne!(base, binding_digest(&plan, "example-kind", &changed_effective_kind, true, &state, true));
         let mut changed_profile = plan.clone();
         changed_profile.profile.path.push("different".into());
-        assert_ne!(base, binding_digest(&changed_profile, "codex", true, &state, true));
+        assert_ne!(base, binding_digest(&changed_profile, "example-kind", &effective_kind, true, &state, true));
         let mut changed_content = plan.clone();
         changed_content.text.push_str(" with new bytes");
-        assert_ne!(base, binding_digest(&changed_content, "codex", true, &state, true));
+        assert_ne!(base, binding_digest(&changed_content, "example-kind", &effective_kind, true, &state, true));
         let mut changed_preimage = plan.clone();
         changed_preimage.before = "changed file".into();
-        assert_ne!(base, binding_digest(&changed_preimage, "codex", true, &state, true));
+        assert_ne!(base, binding_digest(&changed_preimage, "example-kind", &effective_kind, true, &state, true));
         let mut changed = plan;
         changed.file = PathBuf::from("/home/person/other/AGENTS.md");
-        assert_ne!(base, binding_digest(&changed, "codex", true, &state, true));
+        assert_ne!(base, binding_digest(&changed, "example-kind", &effective_kind, true, &state, true));
+    }
+
+    #[test]
+    fn large_utf8_diff_is_cut_on_a_character_boundary_and_labelled() {
+        let new = format!("# {}\n", "界".repeat(12_000));
+        let (diff, truncated) = line_diff("", &new);
+        assert!(truncated);
+        assert!(diff.ends_with("... (diff cut)\n"));
+        assert!(diff.is_char_boundary(diff.len()));
     }
 }
 
