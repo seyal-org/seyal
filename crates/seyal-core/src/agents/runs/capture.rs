@@ -18,13 +18,6 @@ fn task_number(id: &str) -> Option<u64> {
     id.strip_prefix('t')?.parse().ok()
 }
 
-fn task_is_terminal(data: &Value) -> bool {
-    matches!(
-        data["status"].as_str(),
-        Some("done" | "failed" | "refused" | "cancelled" | "deadline" | "orphaned")
-    )
-}
-
 fn retain_task(tasks: &mut BTreeMap<String, Value>, truncated: &mut bool, id: &str, data: Value) {
     if tasks.contains_key(id) {
         tasks.insert(id.to_owned(), data);
@@ -46,7 +39,11 @@ fn retain_task(tasks: &mut BTreeMap<String, Value>, truncated: &mut bool, id: &s
     if tasks.len() > MAX_TASK_RECEIPTS {
         let terminal = tasks
             .iter()
-            .filter(|(_, data)| task_is_terminal(data))
+            .filter(|(_, data)| {
+                data["status"]
+                    .as_str()
+                    .is_some_and(crate::agents::task::is_terminal)
+            })
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         let candidates = if terminal.is_empty() {
@@ -56,9 +53,9 @@ fn retain_task(tasks: &mut BTreeMap<String, Value>, truncated: &mut bool, id: &s
         };
         let victim = candidates
             .iter()
-            .filter_map(|id| task_number(id).map(|n| (0u8, n, id.clone())))
+            .filter_map(|id| task_number(id).map(|n| (n, id.clone())))
             .min()
-            .map(|(_, _, id)| id)
+            .map(|(_, id)| id)
             .or_else(|| candidates.into_iter().min());
         if let Some(victim) = victim {
             tasks.remove(&victim);
@@ -494,5 +491,22 @@ mod tests {
         assert!(tasks.contains_key("t1"));
         assert!(!tasks.contains_key("t2"));
         assert!(tasks.contains_key("t65"));
+    }
+
+    #[test]
+    fn unresolved_terminal_receipt_states_are_evicted_before_live_work() {
+        for status in ["undelivered", "dependency_failed", "suspended"] {
+            assert!(crate::agents::task::is_terminal(status));
+            let mut tasks = BTreeMap::new();
+            let mut truncated = false;
+            for n in 1..=64 {
+                let state = if n == 2 { status } else { "running" };
+                retain_task(&mut tasks, &mut truncated, &format!("t{n}"), json!({"status":state}));
+            }
+            retain_task(&mut tasks, &mut truncated, "t65", json!({"status":"running"}));
+            assert!(tasks.contains_key("t1"), "{status}");
+            assert!(!tasks.contains_key("t2"), "{status}");
+            assert!(tasks.contains_key("t65"), "{status}");
+        }
     }
 }
