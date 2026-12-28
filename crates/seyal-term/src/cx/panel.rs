@@ -619,6 +619,10 @@ pub(super) fn keys(app: &App) -> &[KeyRow] {
     &app.cx.panel.keys
 }
 
+pub(super) fn replace_keys(app: &mut App, value: &Value) {
+    (app.cx.panel.keys, app.cx.panel.keys_left) = fields::keys(value);
+}
+
 /// The keyboard goes to the Key field (`Use Another Key…`).
 pub(super) fn focus_key(app: &mut App) {
     switch_tab(app, 0);
@@ -630,10 +634,6 @@ pub(super) fn focus_key(app: &mut App) {
 /// A slow read answered. True when it was the panel's alone.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     match name {
-        "sshkey.list" => {
-            (app.cx.panel.keys, app.cx.panel.keys_left) = fields::keys(value);
-            false
-        }
         IMPORT_DRY_RUN => {
             // The view's own dry run (its menu) asks for no path.
             let Some((host, alias, n, full)) = app.cx.panel.awaiting.clone() else {

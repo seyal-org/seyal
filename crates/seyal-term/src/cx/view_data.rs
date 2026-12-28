@@ -11,10 +11,17 @@ use super::*;
 /// `ssh-add`. `usage: false` leaves out which hosts use each, which would run `ssh -G` (and so
 /// the config's `Match exec` lines).
 pub(in crate::app::cx) fn need_keys(app: &mut App) {
-    if app.cx.view.data.keys.is_none() && !app.cx.view.awaiting_keys {
-        app.cx.view.awaiting_keys = true;
-        launch(app, "sshkey.list", json!({"usage": false}));
+    if app.cx.view.data.keys.is_none() && app.cx.view.awaiting_keys.is_none() {
+        let asked = keys_request(app);
+        launch_asked(app, "sshkey.list", json!({"usage": false}), asked);
     }
+}
+
+/// Both the key list and its usage are reads of this view's keys. The latest one owns the reply.
+pub(in crate::app::cx) fn keys_request(app: &mut App) -> Value {
+    let n = super::super::requests::next();
+    app.cx.view.awaiting_keys = Some(n);
+    super::super::requests::tag(KEYS_OWNER, n)
 }
 
 pub(super) fn read_hosts(app: &mut App) {

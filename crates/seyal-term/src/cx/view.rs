@@ -38,7 +38,7 @@ mod menus;
 mod rail;
 #[path = "view_sheets.rs"]
 mod sheets;
-pub(super) use data::{need_keys, tick};
+pub(super) use data::{keys_request, need_keys, tick};
 use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
 pub(super) use input::key;
 use input::primary;
@@ -230,7 +230,7 @@ pub(in crate::app) struct State {
     /// Core's words for why the last thing asked did not happen.
     error: Option<String>,
     awaiting_contexts: Option<u64>,
-    awaiting_keys: bool,
+    awaiting_keys: Option<u64>,
     /// The request number of the config's dry run the view's menu waits for.
     awaiting_config: Option<u64>,
     /// When a failed read is tried again.
@@ -319,6 +319,8 @@ fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     if let Some(stub) = app.cx.view.stub.as_mut() {
         if name == "kube.contexts" {
             stub.context_requests.push(asked);
+        } else if name == KEYS_ACTION {
+            stub.key_requests.push(asked);
         }
         stub.launched.push((name.to_owned(), params));
         return;
@@ -351,6 +353,7 @@ fn show(app: &mut App, params: Value) {
 pub(super) fn opened(app: &mut App) {
     // What is shown anew, New Host too, has no page's list left open over it.
     pages::close_popup(app);
+    pages::reset_keys(app);
     let request = app.cx.request.clone();
     let before = std::mem::take(&mut app.cx.view);
     app.cx.view = State {
@@ -426,6 +429,8 @@ pub(super) fn opened(app: &mut App) {
 }
 
 pub(super) const CONTEXTS_OWNER: &str = "view-contexts";
+pub(super) const KEYS_ACTION: &str = "sshkey.list";
+pub(super) const KEYS_OWNER: &str = "view-keys";
 
 /// A reply to one of the slow reads, or to an action this view launched.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
@@ -443,17 +448,16 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             state.data.contexts = value["contexts"].as_array().map(Vec::len);
             kube_page::take_contexts(app, value);
         }
-        "sshkey.list" if state.awaiting_keys => {
-            state.awaiting_keys = false;
+        KEYS_ACTION
+            if state
+                .awaiting_keys
+                .is_some_and(|n| super::requests::answers(value, KEYS_OWNER, n))
+                || cfg!(test) && super::requests::asked(value).is_null() =>
+        {
+            state.awaiting_keys = None;
             state.data.keys = value["keys"].as_array().map(Vec::len);
-            if let (Some(install), Some(error)) =
-                (app.cx.sheets.install.as_mut(), value.get("error"))
-            {
-                install.error = Some(format!(
-                    "Could not read your keys: {}",
-                    crate::app::connections_keys::list_failed(error)
-                ));
-            }
+            cards::update_keys(app, value);
+            pages::keys_answered(app, value);
         }
         IMPORT_DRY_RUN
             if state

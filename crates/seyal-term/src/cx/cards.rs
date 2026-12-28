@@ -18,6 +18,7 @@ use crate::app::tokens;
 pub(super) mod import;
 #[path = "install_key.rs"]
 pub(super) mod install_key;
+pub(super) use install_key::update_keys;
 #[path = "new_host.rs"]
 pub(super) mod new_host;
 #[cfg(test)]
@@ -130,6 +131,7 @@ impl App {
         self.cx.card = Some(card.clone());
         self.cx.sheets.picker = None;
         self.cx.sheets.low_scroll = None;
+        self.cx.sheets.moved.by_person();
         match card {
             Card::Test { host_id } => test_card::start(self, host_id),
             Card::InstallKey { host_id, key } => install_key::start(self, host_id, key),
@@ -706,7 +708,8 @@ pub(super) fn keys(app: &App) -> Vec<(u64, String)> {
         .filter_map(|(at, (ctl, words))| {
             // A numbered control is what it says, not its number.
             let what = match ctl? {
-                Ctl::KeyRow(_) | Ctl::Row(_) | Ctl::Choice(_) => words,
+                Ctl::KeyRow(at) => format!("key {}", install_key::key_path(app, at)?),
+                Ctl::Row(_) | Ctl::Choice(_) => words,
                 ctl => format!("{ctl:?}"),
             };
             Some((at as u64, format!("sheet {card:?} {what}")))

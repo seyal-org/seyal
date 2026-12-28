@@ -859,6 +859,21 @@ impl App {
                 _ => {}
             }
         }
+        if name == view::KEYS_ACTION {
+            match requests::asked(value)["owner"].as_str() {
+                Some(view::KEYS_OWNER) => {
+                    view::answered(self, name, value);
+                    return true;
+                }
+                Some(recovery::KEYS_OWNER) => {
+                    self.recovery_answered(name, value);
+                    return true;
+                }
+                #[cfg(test)]
+                None if view::answered(self, name, value) => return true,
+                _ => {}
+            }
+        }
         // A connect the person cancelled is not a failure: nothing is shown for it. What went
         // with its launch says which one it was.
         if name == "host.connect" && value["error"]["code"] == "cancelled" {

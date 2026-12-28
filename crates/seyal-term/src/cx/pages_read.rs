@@ -408,16 +408,14 @@ fn finish(app: &mut App, mut round: Round) {
 }
 
 /// The keys as `sshkey.list` answered, with or without the hosts that use them.
-pub(super) fn keys_answered(app: &mut App, value: &Value) {
+pub(in crate::app::cx) fn keys_answered(app: &mut App, value: &Value) {
     let before = lit_key_command(app);
     let reply = match value.get("error") {
         Some(error) => Err(keys::list_failed(error)),
         None => Ok(keys::parse_list(value)),
     };
     let mut state = app.cx.pages.0.borrow_mut();
-    if value["usage"] != false {
-        state.keys_asking = false;
-    }
+    state.keys_asking = false;
     state.keys = Some(reply);
     drop(state);
     let after = lit_key_command(app);
@@ -425,8 +423,16 @@ pub(super) fn keys_answered(app: &mut App, value: &Value) {
     app.force_dirty = true;
 }
 
+pub(in crate::app::cx) fn reset_keys(app: &mut App) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    state.keys = None;
+    state.keys_asking = false;
+    state.keys_moved.by_person();
+}
+
 /// A person asked which hosts use each key: the whole list, which runs `ssh -G` per saved host.
 pub(super) fn ask_usage(app: &mut App) {
     app.cx.pages.0.borrow_mut().keys_asking = true;
-    launch_asked(app, "sshkey.list", json!({}), Value::Null);
+    let asked = super::super::view::keys_request(app);
+    launch_asked(app, "sshkey.list", json!({}), asked);
 }

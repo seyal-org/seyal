@@ -14,6 +14,8 @@ use crate::app::ui_tests::app_with_real_tabs;
 
 #[path = "view_context_tests.rs"]
 mod context_requests;
+#[path = "view_key_tests.rs"]
+mod key_requests;
 
 /// Stands in for Core: canned answers, and the list of what was asked.
 #[derive(Default)]
@@ -24,6 +26,7 @@ pub(in crate::app::cx) struct Stub {
     /// Slow reads asked of the window's worker; their replies are injected by a test.
     pub(in crate::app::cx) launched: Vec<(String, Value)>,
     pub(in crate::app::cx) context_requests: Vec<Value>,
+    pub(in crate::app::cx) key_requests: Vec<Value>,
 }
 
 impl Stub {

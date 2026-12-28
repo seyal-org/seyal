@@ -502,6 +502,26 @@ fn without_a_set_key_copy_public_key_picks_one_first() {
 }
 
 #[test]
+fn a_recovery_key_picker_uses_only_its_latest_reply() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "sign_in_refused");
+    app.recovery_refresh();
+    let mut read = |file: &str| -> Value {
+        press(&mut app, Act::CopyPublicKey);
+        let n = app.cx.recovery.picking.as_ref().unwrap().0;
+        let mut reply = json!({"keys": [{"file": file}]});
+        super::super::requests::attach(&mut reply, &super::super::requests::tag(KEYS_OWNER, n));
+        reply
+    };
+    let old = read("/keys/stale");
+    let fresh = read("/keys/current");
+    assert!(app.cx_answered("sshkey.list", &old));
+    assert!(!app.chip_menu_open());
+    assert!(app.cx_answered("sshkey.list", &fresh));
+    assert!(app.chip_menu_open());
+}
+
+#[test]
 fn the_card_goes_when_the_pane_reconnects() {
     let (mut app, host) = window();
     ended(&mut app, &host, "dropped");

@@ -44,21 +44,21 @@ fn the_keys_page_asks_which_hosts_use_them_only_on_a_press() {
                 "hosts": hosts, "fingerprint": "SHA256:x"}]})
     };
     let mut app = app_with(stub().with("sshkey.list", listed(true)));
-    answered(&mut app, "sshkey.list", &listed(false));
+    reads::keys_answered(&mut app, &listed(false));
     let said = words(&page(&mut app, Page::Keys)).join("\n");
     assert!(!said.contains("Used by"), "{said}");
     assert!(said.contains("Match exec"), "{said}");
     let lines = page(&mut app, Page::Keys);
     press(&mut app, &lines, "Show Hosts Using These Keys");
     assert_eq!(launched(&app), [("sshkey.list".to_owned(), json!({}))]);
-    answered(&mut app, "sshkey.list", &listed(true));
+    reads::keys_answered(&mut app, &listed(true));
     let said = words(&page(&mut app, Page::Keys)).join("\n");
     assert!(said.contains("Used by 1 host"), "{said}");
     assert!(!said.contains("Show Hosts Using"), "{said}");
     // A service from before `usage: false` says so in words, not in its parameter error.
     let refused = json!({"error": {"code": "invalid_params",
         "message": "sshkey.list has no parameter \"usage\"; it takes none"}});
-    answered(&mut app, "sshkey.list", &refused);
+    reads::keys_answered(&mut app, &refused);
     let said = words(&page(&mut app, Page::Keys)).join("\n");
     assert!(said.contains("older than this window"), "{said}");
     assert!(!said.contains("no parameter"), "{said}");
@@ -181,9 +181,8 @@ pub(in crate::app::cx) fn keys_probe() -> (String, bool) {
         json!({"file": format!("/home/x/.ssh/{name}"), "in_agent": false, "passphrase": "set",
             "hosts": [], "fingerprint": "SHA256:x"})
     });
-    answered(
+    reads::keys_answered(
         &mut app,
-        "sshkey.list",
         &json!({"dir": "/home/x/.ssh", "usage": false, "agents": [], "keys": keys}),
     );
     let scope = Scope::Page(Page::Keys);
@@ -239,7 +238,7 @@ fn refreshing_keys_keeps_the_selected_file_and_never_activates_a_replacement() {
         json!({"dir": "/keys", "usage": false, "keys": keys})
     };
     let on_page = |app: &mut App, names: &[&str]| {
-        answered(app, "sshkey.list", &key_list(names));
+        reads::keys_answered(app, &key_list(names));
         page(app, Page::Keys);
     };
     let mut app = app_with(stub());
@@ -269,11 +268,11 @@ fn a_keys_button_that_changes_by_itself_waits_before_return_or_space() {
     };
     for button in [NamedKey::Enter, NamedKey::Space] {
         let mut app = app_with(stub());
-        answered(&mut app, "sshkey.list", &listed(false));
+        reads::keys_answered(&mut app, &listed(false));
         page(&mut app, Page::Keys);
         let mut scene = UiScene::default();
         draw(&app, &mut scene, Page::Keys, AREA);
-        answered(&mut app, "sshkey.list", &listed(true));
+        reads::keys_answered(&mut app, &listed(true));
         key(&mut app, Page::Keys, button);
         assert!(app.cx.pages.0.borrow().popup.is_none(), "{button:?}");
         app.cx.pages.0.borrow().keys_moved.age();

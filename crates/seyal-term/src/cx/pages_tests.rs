@@ -552,7 +552,7 @@ fn keys_show_loaded_not_loaded_and_no_passphrase() {
     let mut app = app();
     let reading = words(&page(&mut app, Page::Keys));
     assert_eq!(reading[1], READING_KEYS);
-    answered(&mut app, "sshkey.list", &key_list());
+    reads::keys_answered(&mut app, &key_list());
     let all = words(&page(&mut app, Page::Keys));
     assert!(all[0].starts_with("SSH Keys in "), "{all:?}");
     assert!(all[1].starts_with("id_ed25519, Loaded, "), "{all:?}");
@@ -572,7 +572,7 @@ fn keys_show_loaded_not_loaded_and_no_passphrase() {
 #[test]
 fn used_by_counts_are_worded() {
     let mut app = app();
-    answered(&mut app, "sshkey.list", &key_list());
+    reads::keys_answered(&mut app, &key_list());
     let all = words(&page(&mut app, Page::Keys));
     assert!(all[1].ends_with("Used by 8 hosts \u{b7} has a passphrase"));
     assert!(all[2].ends_with("Used by 1 host \u{b7} has a passphrase"));
@@ -582,7 +582,7 @@ fn used_by_counts_are_worded() {
 #[test]
 fn the_keys_page_never_reads_a_key_file() {
     let mut app = app();
-    answered(&mut app, "sshkey.list", &key_list());
+    reads::keys_answered(&mut app, &key_list());
     let lines = page(&mut app, Page::Keys);
     press(&mut app, &lines, "Load Key\u{2026}: deploy_ed25519");
     press(&mut app, &lines, CREATE_KEY);
@@ -598,7 +598,7 @@ fn install_on_host_picks_the_host_and_asks_for_the_card() {
     let mut app = app();
     // The page is only ever shown by the view, which the card sits over.
     app.overlay = crate::app::Overlay::ConnectionsView;
-    answered(&mut app, "sshkey.list", &key_list());
+    reads::keys_answered(&mut app, &key_list());
     let lines = page(&mut app, Page::Keys);
     press(&mut app, &lines, "Install on Host\u{2026}: id_ed25519");
     key(&mut app, Page::Keys, NamedKey::ArrowDown);
@@ -1084,7 +1084,7 @@ fn keys_left_out_for_their_path_are_said_to_be_missing() {
     reply["omitted"] = json!(1);
     reply["hosts"] = json!([{"host_id": "h1", "label": "db", "checked": true,
         "identity_files_omitted": 1, "identity_agent_omitted": false}]);
-    answered(&mut app, "sshkey.list", &reply);
+    reads::keys_answered(&mut app, &reply);
     let shown = page(&mut app, Page::Keys);
     assert!(says(
         &shown,
@@ -1097,7 +1097,7 @@ fn keys_left_out_for_their_path_are_said_to_be_missing() {
     let mut app = self::app();
     let mut reply = key_list();
     reply["hosts"] = json!([{"host_id": "h1", "identity_agent_omitted": true}]);
-    answered(&mut app, "sshkey.list", &reply);
+    reads::keys_answered(&mut app, &reply);
     assert!(says(
         &page(&mut app, Page::Keys),
         "Some keys are not listed"
@@ -1178,7 +1178,7 @@ fn a_key_whose_path_cannot_be_shown_is_left_out_and_said() {
     let mut app = app();
     let mut reply = key_list();
     reply["keys"][0]["file"] = json!("/nowhere/.ssh/id\u{200b}x");
-    answered(&mut app, "sshkey.list", &reply);
+    reads::keys_answered(&mut app, &reply);
     let shown = page(&mut app, Page::Keys);
     assert!(says(
         &shown,
@@ -1291,7 +1291,7 @@ fn incomplete_keys() -> Value {
 #[test]
 fn a_key_that_was_not_checked_is_never_said_to_be_unloaded_or_unused() {
     let mut app = app();
-    answered(&mut app, "sshkey.list", &incomplete_keys());
+    reads::keys_answered(&mut app, &incomplete_keys());
     let shown = words(&page(&mut app, Page::Keys));
     assert_eq!(shown[1], "late, Not checked, Hosts not checked");
 }

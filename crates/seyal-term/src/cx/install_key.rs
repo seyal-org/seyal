@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::super::panel::fields::leaf;
-use super::super::view;
+use super::super::{panel, view};
 use super::{App, Ctl, Pen, UiRect, UiScene, card_layout, words};
 use crate::app::gpu::UiText;
 use crate::app::kit::{self, ButtonKind, Weight};
@@ -39,7 +39,7 @@ pub(in crate::app) struct Install {
     /// Which preview this card waits for.
     n: u64,
     /// Why the run did not start.
-    pub(in crate::app) error: Option<String>,
+    error: Option<String>,
     /// The command's first shown line and the first key listed.
     scroll: f32,
 }
@@ -131,10 +131,43 @@ fn ready(install: &Install) -> Option<&Preview> {
 }
 
 fn keys(app: &App) -> Vec<String> {
-    super::super::panel::keys(app)
-        .iter()
-        .map(|k| k.path.clone())
-        .collect()
+    panel::keys(app).iter().map(|k| k.path.clone()).collect()
+}
+
+pub(super) fn key_path(app: &App, at: usize) -> Option<&str> {
+    panel::keys(app).get(at).map(|key| key.path.as_str())
+}
+
+/// Preserve the chooser's focus by path when the refreshed list adds, removes, or moves a row.
+pub(in crate::app::cx) fn update_keys(app: &mut App, value: &Value) {
+    let focused_key = match app.cx.sheets.focus {
+        Some(Ctl::KeyRow(at)) => key_path(app, at).map(str::to_owned),
+        _ => None,
+    };
+    panel::replace_keys(app, value);
+    let count = panel::keys(app).len();
+    let Some(install) = app.cx.sheets.install.as_mut().filter(|i| i.file.is_none()) else {
+        return;
+    };
+    install.error = value.get("error").map(|error| {
+        format!(
+            "Could not read your keys: {}",
+            crate::app::connections_keys::list_failed(error)
+        )
+    });
+    install.scroll = install
+        .scroll
+        .min(count.saturating_sub(KEYS_SHOWN) as f32 * 40.0);
+    if let Some(path) = focused_key {
+        if let Some(at) = panel::keys(app).iter().position(|key| key.path == path) {
+            let ctl = Ctl::KeyRow(at);
+            app.cx.sheets.focus = Some(ctl);
+            reveal(app, ctl);
+        } else {
+            app.cx.sheets.focus = None;
+            app.cx.sheets.moved.by_itself(Some(path), None);
+        }
+    }
 }
 
 pub(super) fn stops(app: &App) -> Vec<Ctl> {
@@ -204,7 +237,7 @@ pub(super) fn activate(app: &mut App, ctl: Ctl) {
         Ctl::Cancel => close(app),
         Ctl::Run => run(app),
         Ctl::KeyRow(at) => {
-            if let Some(key) = keys(app).get(at).cloned() {
+            if let Some(key) = key_path(app, at).map(str::to_owned) {
                 choose_key(app, &key);
             }
         }
@@ -299,7 +332,7 @@ pub(super) fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     at += 8.0;
     if install.file.is_none() {
         let all = keys(app);
-        if all.is_empty() {
+        if all.is_empty() && install.error.is_none() {
             at += pen.para([x + SIDE, at, inner], no_keys(app), 13.0, second);
         }
         let first = (install.scroll / 40.0) as usize;
@@ -458,7 +491,7 @@ pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     let mut out = vec![(None, format!("{}, heading", title_of(app)))];
     if install.file.is_none() {
         let all = keys(app);
-        if all.is_empty() {
+        if all.is_empty() && install.error.is_none() {
             out.push((None, no_keys(app).to_owned()));
         }
         for (i, key) in all.iter().enumerate() {

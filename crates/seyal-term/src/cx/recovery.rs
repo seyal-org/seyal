@@ -20,6 +20,8 @@ use crate::app::kit::{self, ButtonKind, ButtonState};
 use crate::app::rules;
 use crate::app::{chrome, tokens};
 
+pub(super) const KEYS_OWNER: &str = "recovery-keys";
+
 #[cfg(test)]
 #[path = "recovery_tests.rs"]
 mod tests;
@@ -195,8 +197,8 @@ pub(in crate::app) struct State {
     pub(in crate::app) drawn: rules::Drawn<(String, u64)>,
     /// The card a key has already been taken by: it waits no more.
     armed: Option<(String, u64)>,
-    /// The key list was asked for, to copy a public key from: the pane and its button.
-    picking: Option<(String, UiRect)>,
+    /// The key list was asked for, to copy a public key from: the request, pane and its button.
+    picking: Option<(u64, String, UiRect)>,
     /// The known-hosts path was asked for.
     finding_path: Option<u64>,
     /// The Retry or Reconnect each pane waits for: its request number and the end it is for.
@@ -235,10 +237,6 @@ impl App {
     }
 
     /// A read that may be slow: it runs on the window's worker.
-    pub(super) fn hook_launch(&mut self, name: &str, params: Value) {
-        self.hook_launch_asked(name, params, Value::Null);
-    }
-
     pub(super) fn hook_launch_asked(&mut self, name: &str, params: Value, asked: Value) {
         #[cfg(test)]
         if self.stubbed(name, &params).is_some() {
@@ -705,8 +703,10 @@ impl App {
             Act::CopyPublicKey => match &card.identity_file {
                 Some(file) => self.copy_public_key(file),
                 None => {
-                    self.cx.recovery.picking = Some((pane.to_owned(), button));
-                    self.hook_launch("sshkey.list", json!({"usage": false}));
+                    let n = super::requests::next();
+                    self.cx.recovery.picking = Some((n, pane.to_owned(), button));
+                    let asked = super::requests::tag(KEYS_OWNER, n);
+                    self.hook_launch_asked("sshkey.list", json!({"usage": false}), asked);
                 }
             },
             Act::Test => {
@@ -953,9 +953,17 @@ impl App {
             "remote.reopen_session" => self.reopened(value),
             "host.list" => self.host_key_read(value),
             "sshkey.list" => {
-                let Some((pane, button)) = self.cx.recovery.picking.take() else {
+                let Some((_, pane, button)) = self
+                    .cx
+                    .recovery
+                    .picking
+                    .take_if(|(n, ..)| super::requests::answers(value, KEYS_OWNER, *n))
+                else {
                     return false;
                 };
+                if self.overlay != Overlay::None || self.recovery_card(&pane).is_none() {
+                    return true;
+                }
                 if let Some(error) = value.get("error") {
                     let message = error["message"].as_str().unwrap_or("");
                     self.failed(

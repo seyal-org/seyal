@@ -43,6 +43,7 @@ mod wait;
 pub(super) use popup::{close_popup, popup_wheel};
 use popup::{open_popup, popup_key};
 use reads::{Activity, Round, current};
+pub(super) use reads::{keys_answered, reset_keys};
 use wait::{Wait, read_again};
 
 #[cfg(test)]
@@ -489,9 +490,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if reads::answered(app, name, value) {
         return true;
     }
-    if name == "sshkey.list" {
-        reads::keys_answered(app, value);
-    } else if name == "host.connect" {
+    if name == "host.connect" {
         connected(app, value);
     } else if name == "host.status" {
         read_again(app, value);
