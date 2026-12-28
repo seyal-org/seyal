@@ -260,7 +260,7 @@ impl Runtime {
         if self.hook_join_wait(child, session, generation) {
             return None;
         }
-        let (text, source) = self.settled_evidence(child, session, generation, view);
+        let (text, source) = self.settled_evidence(id, child, session, generation);
         let found = Inferred {
             text: super::task::bounded(&text),
             source,
@@ -279,10 +279,10 @@ impl Runtime {
     /// Transcript tails and screen tails do not establish turn boundaries.
     fn settled_evidence(
         &self,
+        task_id: &str,
         child: &str,
         session: &str,
         generation: u64,
-        view: &Value,
     ) -> (String, &'static str) {
         let kind = {
             let agents = self.agents.locked();
@@ -309,7 +309,46 @@ impl Runtime {
         {
             return (r, "hook");
         }
-        let _ = view;
+        if let Some((provider_session, provider_turn)) =
+            self.hook_join_provider_identity(child, session, task_id, generation)
+        {
+            let named = self
+                .agents
+                .locked()
+                .get(child)
+                .filter(|a| a.session == session && a.submission_generation == generation)
+                .and_then(|a| a.transcript.clone());
+            if let Some(named) = named {
+                let profile = self.x_inner(|i| {
+                    i.manifest
+                        .active
+                        .kind(&kind)
+                        .and_then(|k| k.transcript.clone())
+                });
+                if let Some(profile) = profile {
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    if let Ok(Some(text)) = super::transcript::read_bound_reply(
+                        &named.path,
+                        &profile,
+                        home.as_deref(),
+                        &provider_session,
+                        &provider_turn,
+                        &self.redactions(),
+                    ) {
+                        let still_named = self.agents.locked().get(child).is_some_and(|a| {
+                            a.session == session
+                                && a.submission_generation == generation
+                                && a.transcript.as_ref().is_some_and(|current| {
+                                    current.path == named.path && current.kind == named.kind
+                                })
+                        });
+                        if still_named {
+                            return (text, "transcript");
+                        }
+                    }
+                }
+            }
+        }
         (String::new(), "unavailable")
     }
 }

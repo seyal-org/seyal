@@ -305,6 +305,32 @@ impl crate::runtime::Runtime {
         Some(reply)
     }
 
+    /// Exact provider turn identity accepted for the current task submission. This remains
+    /// process-local and is available only to internal evidence extraction.
+    pub(crate) fn hook_join_provider_identity(
+        &self,
+        name: &str,
+        session: &str,
+        task_id: &str,
+        generation: u64,
+    ) -> Option<(String, String)> {
+        let run_id = {
+            let agents = self.agents.locked();
+            let agent = agents
+                .get(name)
+                .filter(|a| a.session == session && a.submission_generation == generation)?;
+            agent.run.id.clone()
+        };
+        let joins = self.hook_joins.locked();
+        let binding = joins.runs.get(&run_id)?.active.as_ref().filter(|b| {
+            b.task_id == task_id && b.generation == generation && b.session == session
+        })?;
+        Some((
+            binding.provider_session.clone()?,
+            binding.provider_key.clone()?,
+        ))
+    }
+
     pub(crate) fn clear_hook_join(&self, name: &str, session: &str) {
         self.hook_joins.locked().runs.retain(|_, run| {
             !run.active

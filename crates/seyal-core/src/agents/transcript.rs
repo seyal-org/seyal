@@ -257,6 +257,46 @@ pub(crate) fn read(
     Ok(Extract { entries, truncated })
 }
 
+/// Extracts one assistant message only when the manifest declares exact per-line provider
+/// session and turn fields that match the independently joined submission.
+pub(crate) fn read_bound_reply(
+    path: &str,
+    profile: &TranscriptProfile,
+    home: Option<&Path>,
+    provider_session: &str,
+    provider_turn: &str,
+    literals: &[String],
+) -> Result<Option<String>, Refusal> {
+    let Some(boundary) = &profile.reply else {
+        return Ok(None);
+    };
+    let roots = resolve_roots(&profile.roots, home);
+    if roots.is_empty() {
+        return Err(Refusal::Outside);
+    }
+    let mut file = open_confined(path, &roots)?;
+    let bytes = tail(&mut file)?;
+    let mut found = None;
+    for bytes in bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty() && line.len() <= MAX_LINE)
+    {
+        let Ok(line) = serde_json::from_slice::<Value>(bytes) else {
+            continue;
+        };
+        if at(&line, &boundary.session_path).and_then(Value::as_str) != Some(provider_session)
+            || at(&line, &boundary.turn_path).and_then(Value::as_str) != Some(provider_turn)
+        {
+            continue;
+        }
+        if let Some(text) = line_text(&line, profile) {
+            let masked = scrub(&text, literals);
+            found = Some(crate::agents::sanitize(&masked, MAX_ENTRY, true));
+        }
+    }
+    Ok(found)
+}
+
 fn unavailable(agent: &str, reason: &str) -> CallResult {
     Ok(json!({"agent": agent, "available": false, "reason": reason}))
 }
@@ -588,6 +628,39 @@ mod tests {
         ] {
             assert!(!text.contains(banned), "{banned} leaked");
         }
+    }
+
+    #[test]
+    fn qualified_reply_needs_exact_manifest_session_and_turn_fields() {
+        let h = Home::new("qualified-reply");
+        let mut profile = profile("message");
+        profile.reply = Some(crate::agents::manifest::TranscriptReplyProfile {
+            session_path: vec!["sessionId".into()],
+            turn_path: vec!["turnId".into()],
+        });
+        let path = h.file(
+            GOOD,
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"sessionId":"s","turnId":"old","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"stale"}]}}),
+                json!({"sessionId":"other","turnId":"t","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"foreign"}]}}),
+                json!({"sessionId":"s","turnId":"t","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"current"}]}}),
+            )
+            .as_bytes(),
+        );
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "t", &[]).unwrap(),
+            Some("current".into())
+        );
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "missing", &[]).unwrap(),
+            None
+        );
+        profile.reply = None;
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "t", &[]).unwrap(),
+            None
+        );
     }
 
     #[test]
