@@ -36,11 +36,8 @@ impl Runtime {
 
 fn scrub_reply(rt: &Runtime, reply: &str, source_truncated: bool) -> (String, bool) {
     let scrubbed = rt.scrub_text(reply);
-    let truncated = source_truncated || scrubbed.len() > crate::agents_api::REPLY_MAX;
-    (
-        crate::platform::clip(&scrubbed, crate::agents_api::REPLY_MAX),
-        truncated,
-    )
+    let truncated = source_truncated || scrubbed.len() > REPLY_LIMIT;
+    (crate::platform::clip(&scrubbed, REPLY_LIMIT), truncated)
 }
 
 const REPLY_LIMIT: usize = 64 * 1024;
@@ -102,8 +99,16 @@ mod tests {
         assert_eq!(clean, "before *** after");
         assert!(!truncated);
 
-        let (clean, truncated) = scrub_reply(&rt, &"é".repeat(crate::agents_api::REPLY_MAX), false);
-        assert!(clean.len() <= crate::agents_api::REPLY_MAX);
+        let (clean, truncated) = scrub_reply(&rt, &"x".repeat(25 * 1024), false);
+        assert_eq!(clean.len(), 25 * 1024);
+        assert!(!truncated);
+
+        let (clean, truncated) = scrub_reply(&rt, &"x".repeat(REPLY_LIMIT), false);
+        assert_eq!(clean.len(), REPLY_LIMIT);
+        assert!(!truncated);
+
+        let (clean, truncated) = scrub_reply(&rt, &"é".repeat(REPLY_LIMIT / 2 + 1), false);
+        assert!(clean.len() <= REPLY_LIMIT);
         assert!(clean.is_char_boundary(clean.len()));
         assert!(truncated);
     }
