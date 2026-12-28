@@ -320,25 +320,15 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let replay_state = s
             .history_replay()
             .map_err(|_| bad("could not read the history of a live session"))?;
-        let replay = replay_state
-            .as_ref()
-            .filter(|state| state.marked)
-            .map(|state| state.text.clone())
-            .unwrap_or_else(|| replay(&snap.screen));
-        let replay = if snap.bracketed_paste {
-            format!("{replay}\x1b[?2004h")
-        } else {
-            replay
+        let (field, mut text) = match replay_state {
+            Some(current) if current.marked => ("history_replay", current.text),
+            Some(current) => ("replay", current.text),
+            None => ("replay", replay(&snap.screen)),
         };
-        session["replay"] = json!(replay);
-        if let Some(current) = replay_state.filter(|state| state.marked) {
-            let owned = if snap.bracketed_paste {
-                format!("{}\x1b[?2004h", current.text)
-            } else {
-                current.text
-            };
-            session["history_replay"] = json!(owned);
+        if snap.bracketed_paste {
+            text.push_str("\x1b[?2004h");
         }
+        session[field] = json!(text);
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -368,6 +358,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
     )
     .map_err(|e| bad(e.to_string()))?;
+    if body.len() > MAX_MSG {
+        return Err(bad(format!(
+            "live handoff envelope exceeds {MAX_MSG} bytes"
+        )));
+    }
 
     let hs = dir.join(format!("handoff-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&hs);
