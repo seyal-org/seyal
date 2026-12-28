@@ -1126,7 +1126,7 @@ impl Runtime {
                 let begun = Instant::now();
                 let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
                 let mut first = true;
-                let mut sampled: std::collections::HashMap<String, ((u64, u64, State, Instant), State, Source)> = std::collections::HashMap::new();
+                let mut sampled: std::collections::HashMap<String, ((u64, String, u64, State, Instant), State, Source)> = std::collections::HashMap::new();
                 loop {
                     // Taken before the states are read, so a change while they are computed
                     // wakes the next wait at once instead of after the tick.
@@ -1151,28 +1151,37 @@ impl Runtime {
                             states.push(json!({"agent":name,"state":st,"source":"acp","run_id":v["run_id"]}));
                             continue;
                         }
-                        let screen_gen = self.get(sid)?.snapshot().generation;
+                        let screen_gen = self.get(sid)?.generation();
                         let signature = self.agents.locked().get(name)
                             .filter(|agent| agent.session == *sid)
-                            .map(|agent| (screen_gen, agent.report_generation, agent.last_state, agent.state_since));
+                            .map(|agent| (screen_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
                         let cached = signature.and_then(|sig| sampled.get(name).filter(|(old, _, _)| *old == sig).map(|(_, state, source)| (*state, *source)));
                         let (st, src) = if let Some(cached) = cached {
                             cached
                         } else {
-                            let sample = self.poll_report(name, Some(sid))
-                                .and_then(|()| self.agent_state(name, Some(sid)));
-                            let (st, src) = match sample {
-                                Ok(view) => view.lifecycle,
+                            self.poll_report(name, Some(sid))?;
+                            let before_gen = self.get(sid)?.generation();
+                            let before_view = self.agents.locked().get(name)
+                                .filter(|agent| agent.session == *sid)
+                                .map(|agent| (before_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
+                            match self.agent_state(name, Some(sid)) {
+                                Ok(view) => {
+                                    let (st, src) = view.lifecycle;
+                                    let after_gen = self.get(sid)?.generation();
+                                    let after_view = self.agents.locked().get(name)
+                                        .filter(|agent| agent.session == *sid)
+                                        .map(|agent| (after_gen, agent.run.id.clone(), agent.report_generation, agent.last_state, agent.state_since));
+                                    if before_view == after_view
+                                        && before_view.as_ref().is_some_and(|sig| sig.0 == view.evidence.generation)
+                                        && !view.reports_pending
+                                    {
+                                        if let Some(sig) = after_view { sampled.insert(name.clone(), (sig, st, src)); }
+                                    }
+                                    (st, src)
+                                }
                                 Err(ref e) if crate::agents::transient_state_error(e) => (State::Unknown, Source::Observed),
                                 Err(e) => return Err(e),
-                            };
-                            let after_gen = self.get(sid).map(|s| s.snapshot().generation).unwrap_or(screen_gen);
-                            if let Some(sig) = self.agents.locked().get(name).filter(|agent| agent.session == *sid)
-                                .map(|agent| (after_gen, agent.report_generation, agent.last_state, agent.state_since))
-                            {
-                                sampled.insert(name.clone(), (sig, st, src));
                             }
-                            (st, src)
                         };
                         let matched = until.contains(&st);
                         any_matched |= matched;
