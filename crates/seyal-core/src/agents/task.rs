@@ -257,15 +257,18 @@ impl Runtime {
             let key = task_request_key(scope, request_id);
             let legacy_key = task_legacy_request_key(request_id);
             let prior = self.x_team(|i| {
-                i.request_receipts.get(&key).or_else(|| i.request_receipts.get(&legacy_key)).map(|receipt| {
-                    (
-                        receipt.task_id.clone(),
-                        receipt.fingerprint.clone(),
-                        receipt.outcome == "pending",
-                        i.tasks.contains_key(&receipt.task_id),
-                        receipt.outcome.clone(),
-                    )
-                })
+                i.request_receipts
+                    .get(&key)
+                    .or_else(|| i.request_receipts.get(&legacy_key))
+                    .map(|receipt| {
+                        (
+                            receipt.task_id.clone(),
+                            receipt.fingerprint.clone(),
+                            receipt.outcome == "pending",
+                            i.tasks.contains_key(&receipt.task_id),
+                            receipt.outcome.clone(),
+                        )
+                    })
             });
             if let Some((id, prior_fingerprint, pending, body_exists, outcome)) = prior {
                 if pending {
@@ -292,7 +295,8 @@ impl Runtime {
                     }
                 }));
             }
-            if self.x_team(|i| i.request_receipts.len()) >= super::task_model::MAX_REQUEST_RECEIPTS {
+            if self.x_team(|i| i.request_receipts.len()) >= super::task_model::MAX_REQUEST_RECEIPTS
+            {
                 return Err(err(
                     "request_capacity",
                     "durable task request receipt capacity is full; no keyed task was started",
@@ -364,7 +368,10 @@ impl Runtime {
                 self.pane_spawn_refund(yes);
             }
             let receipt = self.x_team(|team| {
-                team.request_receipts.values().find(|receipt| receipt.task_id == id).cloned()
+                team.request_receipts
+                    .values()
+                    .find(|receipt| receipt.task_id == id)
+                    .cloned()
             });
             let body_exists = self.x_team(|team| team.tasks.contains_key(&id));
             return Ok(json!({

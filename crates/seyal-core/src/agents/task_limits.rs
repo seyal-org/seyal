@@ -614,16 +614,18 @@ mod tests {
         assert!(replay);
         assert!(rt.x_team(|team| team.tasks.is_empty()));
         rt.x_team(|team| team.request_store_untrusted = true);
-        let error = rt.reserve_task(Reservation {
-            from: "lead",
-            from_session: "",
-            enforce: false,
-            creates: true,
-            depth: 1,
-            p: &json!({}),
-            request: Some((&"fresh-key".to_owned(), &request.1, &request.2)),
-            scope: &scope,
-        }).unwrap_err();
+        let error = rt
+            .reserve_task(Reservation {
+                from: "lead",
+                from_session: "",
+                enforce: false,
+                creates: true,
+                depth: 1,
+                p: &json!({}),
+                request: Some((&"fresh-key".to_owned(), &request.1, &request.2)),
+                scope: &scope,
+            })
+            .unwrap_err();
         assert_eq!(error.code, "persistence_unavailable");
     }
 
