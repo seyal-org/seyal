@@ -318,30 +318,7 @@ impl Runtime {
             }
         }
         let scope = self.task_scope(&from, &from_session, p)?;
-        let expected_target_identity = if p["expected_target_identity"].is_null() {
-            None
-        } else {
-            let Some(identity) = p["expected_target_identity"].as_array() else {
-                return Err(err(
-                    "invalid_params",
-                    "expected_target_identity must be [device, inode]",
-                ));
-            };
-            if identity.len() != 2 {
-                return Err(err(
-                    "invalid_params",
-                    "expected_target_identity must be [device, inode]",
-                ));
-            }
-            Some((
-                identity[0]
-                    .as_u64()
-                    .ok_or_else(|| err("invalid_params", "invalid target device identity"))?,
-                identity[1]
-                    .as_u64()
-                    .ok_or_else(|| err("invalid_params", "invalid target inode identity"))?,
-            ))
-        };
+        let expected_target_identity = super::task_scope::expected_target_identity(p)?;
         if expected_target_identity.is_some_and(|expected| scope.target_identity != Some(expected))
         {
             return Err(err(
@@ -476,6 +453,7 @@ impl Runtime {
         }
         let started = std::cell::Cell::new(false);
         let cancel_cleanup_confirmed = std::cell::Cell::new(false);
+        let stale_target_cleanup_confirmed = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             if let Some(path) = scope.target_path.as_deref()
@@ -645,11 +623,20 @@ impl Runtime {
             let directory_identity = cwd
                 .as_deref()
                 .and_then(super::task_scope::physical_identity);
-            if expected_target_identity.is_some_and(|expected| directory_identity != Some(expected))
-            {
+            if !super::task_scope::launch_directory_matches(
+                &scope,
+                expected_target_identity,
+                created,
+                cwd.as_deref(),
+                directory_identity,
+            ) {
+                stale_target_cleanup_confirmed.set(
+                    self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session))
+                        .is_ok(),
+                );
                 return Err(err(
                     "target_changed",
-                    "the started agent directory differs from the confirmed task directory",
+                    "the approved source or generated worktree changed during task launch",
                 ));
             }
             if !scope.separate_worktree
@@ -991,10 +978,18 @@ impl Runtime {
                     .get_mut(&id)
                     .filter(|task| !is_terminal(&task.status))
                 {
-                    t.status = "uncertain".into();
-                    t.delivery = "uncertain".into();
                     if let Some(ext) = t.ext.as_mut() {
                         ext.launch_claimed = false;
+                        if stale_target_cleanup_confirmed.get() {
+                            t.status = "undelivered".into();
+                            t.delivery = "not_sent".into();
+                            ext.writer_held = Some(false);
+                            ext.delivery_note = Some("target_changed".into());
+                            ext.close_note = Some(json!({"why":"the exact launched child was closed after its approved source or generated worktree changed; the checkout was preserved"}));
+                        } else {
+                            t.status = "uncertain".into();
+                            t.delivery = "uncertain".into();
+                        }
                     }
                 }
             });
