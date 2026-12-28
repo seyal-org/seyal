@@ -1319,6 +1319,37 @@ mod tests {
     }
 
     #[test]
+    fn failed_exact_provider_stop_persistence_keeps_failed_writer_held() {
+        let dir = crate::test_support::unique_dir("tasks-provider-stop-fail");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        put_task(&rt, "t1", "failed");
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.child_session = "session-1".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.run_id = Some("run-1".into());
+            ext.submission = Some(9);
+            ext.writer_held = Some(true);
+        });
+        let file = rt.tasks_file().unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let target = dir.join("target.jsonl");
+        std::fs::write(&target, "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        assert!(!rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
+        rt.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert_eq!(task.status, "failed");
+            assert_eq!(task.ext.as_ref().unwrap().writer_release, None);
+            assert!(super::super::task_table::writer_held("t1", task));
+        });
+        drop(rt);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
     fn exact_child_close_persists_terminal_writer_settlement() {
         let dir = crate::test_support::unique_dir("tasks-terminal-close");
         let state = dir.join("state.json");
