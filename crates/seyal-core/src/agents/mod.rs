@@ -831,6 +831,12 @@ impl Runtime {
                 self.poll_reports();
                 let name = p["agent"].as_str().unwrap_or("");
                 let mut v = self.x_view(name)?;
+                if let Some(session) = v["session"].as_str() {
+                    let places = self.scoped_agent_places(name, session);
+                    v["home"] = places["home"].clone();
+                    v["repos"] = places["repos"].clone();
+                    v["repos_more"] = places["repos_more"].clone();
+                }
                 self.guard_screen_text(name, &mut v);
                 return Ok(v);
             }
@@ -843,6 +849,14 @@ impl Runtime {
                         .iter()
                         .filter_map(|n| self.x_view(n).ok())
                         .map(|mut v| {
+                            if let Some(name) = v["agent"].as_str()
+                                && let Some(session) = v["session"].as_str()
+                            {
+                                let places = self.scoped_agent_places(name, session);
+                                v["home"] = places["home"].clone();
+                                v["repos"] = places["repos"].clone();
+                                v["repos_more"] = places["repos_more"].clone();
+                            }
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("text");
                                 if o.get("driver").and_then(Value::as_str) == Some("acp") {
