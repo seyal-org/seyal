@@ -1055,12 +1055,11 @@ fn replacing_a_child_name_does_not_transfer_a_handover() {
     );
     ready(&rt, "recipient");
     let task = &handover["task"];
-    until("original recipient unavailable", || {
-        let value = sender
-            .call("agent.handovers", json!({"task":task}))
-            .unwrap();
-        (value["delivery"] == "agent_gone").then_some(())
-    });
+    // Once close returns, the original queued handover has a final delivery receipt.
+    let value = sender
+        .call("agent.handovers", json!({"task":task}))
+        .unwrap();
+    assert_eq!(value["delivery"], "agent_gone", "{value}");
     let result = sender
         .call("agent.delegation", json!({"task":task}))
         .unwrap();
