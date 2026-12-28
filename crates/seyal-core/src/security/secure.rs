@@ -268,13 +268,21 @@ pub(crate) fn verification_sandbox(scratch: &str) -> Option<(String, String)> {
 
 fn probe_verification_write_fence(scratch: &str) -> bool {
     let allow = Path::new(scratch);
-    let Some(parent) = allow.parent() else { return false };
+    let Some(parent) = allow.parent() else {
+        return false;
+    };
     let deny = parent.join("probe-denied");
-    if std::fs::create_dir(&deny).is_err() { return false; }
+    if std::fs::create_dir(&deny).is_err() {
+        return false;
+    }
     let profile = sandbox_profile(&[scratch.to_owned()], false);
     let result = run_bounded(
         &[
-            "/usr/bin/sandbox-exec", "-p", &profile, "/bin/sh", "-c",
+            "/usr/bin/sandbox-exec",
+            "-p",
+            &profile,
+            "/bin/sh",
+            "-c",
             "touch allowed; (touch ../probe-denied/parent 2>/dev/null) && exit 41; (sh -c 'touch ../probe-denied/child' 2>/dev/null) && exit 42; exit 0",
         ],
         Some(scratch),

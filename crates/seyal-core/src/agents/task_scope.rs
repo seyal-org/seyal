@@ -49,11 +49,11 @@ pub(super) struct CrossFolder {
 }
 
 impl CrossFolder {
-    pub fn confirmed(&self) -> bool {
+    pub(super) fn confirmed(&self) -> bool {
         self.approved.is_some()
     }
 
-    pub fn consume(&mut self) {
+    pub(super) fn consume(&mut self) {
         self.approved = None;
     }
 }

@@ -3,6 +3,38 @@
 use super::task::is_terminal;
 use crate::sync::LockExt;
 
+/// A notification-finished task can still own an uncertain writer. Only explicit read intent,
+/// not-sent delivery, a verified settled result or a confirmed stop releases the reservation.
+pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
+    let Some(ext) = t.ext.as_ref() else {
+        return true;
+    };
+    if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
+        return false;
+    }
+    if ext.cancel.as_ref().is_some_and(|cancel| {
+        cancel["confirmed"] == true
+            || cancel["order"].as_array().is_some_and(|order| {
+                order.iter().any(|item| {
+                    item["agent"] == t.child
+                        && item["confirmed"] == true
+                        && item["tasks"]
+                            .as_array()
+                            .is_some_and(|tasks| tasks.iter().any(|task| task == id))
+                })
+            })
+    }) {
+        return false;
+    }
+    if matches!(
+        t.status.as_str(),
+        "done" | "dependency_failed" | "undelivered"
+    ) {
+        return false;
+    }
+    true
+}
+
 /// The first cycle that `waiter` awaiting `tasks` would close: who waits on whom through the
 /// agents that run those tasks. An agent waits on the agent of each task it awaits, and an agent
 /// holding a task that is waiting on others (`after`) waits on the agents of those.
@@ -92,6 +124,7 @@ pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
                 && (is_terminal(&t.status)
                     || matches!(t.status.as_str(), "closed" | "parent_closed"))
                 && t.ext.as_ref().is_none_or(|e| e.finished)
+                && !writer_held(k, t)
         })
         .map(|(k, t)| (t.created_ms, k.clone()))
         .collect();
@@ -208,5 +241,54 @@ mod tests {
         ] {
             assert!(!is_terminal(s), "{s}");
         }
+    }
+
+    #[test]
+    fn notification_completion_does_not_release_an_uncertain_writer() {
+        let mut task = task("cancelled", 1, true);
+        task.delivery = "delivered".into();
+        task.ext.as_mut().unwrap().writer_held = Some(true);
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":false}));
+        assert!(writer_held("t1", &task));
+
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":true}));
+        assert!(!writer_held("t1", &task));
+
+        task.status = "deadline".into();
+        task.delivery = "not_sent".into();
+        task.ext.as_mut().unwrap().cancel = None;
+        assert!(!writer_held("t1", &task));
+
+        task.delivery = "delivered".into();
+        task.ext.as_mut().unwrap().writer_held = Some(true);
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
+            "order":[{"agent":"c","confirmed":true,"tasks":["t1"]}]
+        }));
+        assert!(
+            !writer_held("t1", &task),
+            "the exact task's stop was confirmed"
+        );
+        assert!(
+            writer_held("t2", &task),
+            "another task cannot borrow the stop receipt"
+        );
+    }
+
+    #[test]
+    fn a_terminal_but_held_writer_is_never_evicted() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        let mut held = task("cancelled", 0, true);
+        held.delivery = "delivered".into();
+        held.ext.as_mut().unwrap().writer_held = Some(true);
+        held.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":false}));
+        table.tasks.insert("held".into(), held);
+        evict_finished(&mut table);
+        assert!(table.tasks.contains_key("held"));
     }
 }
