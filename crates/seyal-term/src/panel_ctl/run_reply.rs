@@ -42,6 +42,7 @@ impl App {
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         if let Some(run) = self.panels.run_evidence.as_mut() {
             run.reply_refresh_pending = false;
+            run.reply_history_refresh_pending = false;
             run.reply_selected_turn = None;
             run.reply_loading = true;
             run.reply_loaded = false;
@@ -136,33 +137,27 @@ impl App {
         run.reply_history_loading = false;
         if result.get("error").is_some() || result["run_id"].as_str() != Some(run_id) {
             run.reply_history_complete = false;
-            run.reply_history_error = Some(
-                "Turn history is unavailable; open Timeline to inspect retained events.".into(),
-            );
+            run.reply_history_error =
+                Some("Turn history is incomplete. Reopen Reply to retry.".into());
             self.force_dirty = true;
             return;
         }
         let items = result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         let selected = run.reply_selected_turn;
-        let turns = retained_reply_turns(items);
-        let excerpts = super::agent_changes::retained_prompt_excerpts(items);
-        let gap = result["gap"] == true;
-        let interior_gap = result["interior_gap"] == true;
-        run.reply_turns = turns;
-        run.prompt_excerpts = excerpts;
-        run.reply_history_gap = gap;
-        run.reply_history_complete = result["complete"] == true && !interior_gap;
+        let complete = result["complete"] == true && result["interior_gap"] != true;
+        if complete {
+            run.reply_turns = retained_reply_turns(items);
+            run.prompt_excerpts = super::agent_changes::retained_prompt_excerpts(items);
+            run.reply_history_gap = result["gap"] == true;
+        }
+        run.reply_history_complete = complete;
         run.reply_history_error = if run.reply_history_complete {
             None
-        } else if interior_gap {
-            Some(
-                "Retained turn history has a gap; open Timeline before moving between turns."
-                    .into(),
-            )
         } else {
-            Some("Turn history could not finish loading; open Timeline or press V to retry.".into())
+            Some("Turn history is incomplete. Reopen Reply to retry.".into())
         };
-        if !run.reply_follow_latest
+        if complete
+            && !run.reply_follow_latest
             && selected.is_some_and(|generation| {
                 !run.reply_turns
                     .iter()

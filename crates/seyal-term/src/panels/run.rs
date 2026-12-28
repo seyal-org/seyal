@@ -126,6 +126,7 @@ pub(in crate::app) struct RunEvidence {
     pub reply_selected_turn: Option<u64>,
     pub reply_follow_latest: bool,
     pub reply_refresh_pending: bool,
+    pub reply_history_refresh_pending: bool,
     pub reply_history_loading: bool,
     pub reply_history_complete: bool,
     pub reply_history_gap: bool,
