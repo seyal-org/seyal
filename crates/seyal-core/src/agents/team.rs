@@ -307,7 +307,10 @@ impl TeamState {
         self.mail
             .iter()
             .filter_map(|(agent, messages)| {
-                let unread = messages.iter().filter(|message| !message.seen).collect::<Vec<_>>();
+                let unread = messages
+                    .iter()
+                    .filter(|message| !message.seen)
+                    .collect::<Vec<_>>();
                 let latest = unread.iter().max_by_key(|message| message.id)?;
                 Some(InboxEntry {
                     key: format!("mail:{agent}:{}", latest.id),

@@ -587,7 +587,8 @@ mod tests {
             team.tasks.get_mut("t-private-preview").unwrap().result =
                 Some((format!("answer contains {secret}"), 1));
         });
-        rt.call("privacy.config", json!({"redact":[secret]})).unwrap();
+        rt.call("privacy.config", json!({"redact":[secret]}))
+            .unwrap();
 
         let preview = rt
             .call(
