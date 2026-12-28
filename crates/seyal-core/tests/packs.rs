@@ -367,7 +367,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "agent.focus",
         "client?}",
-        "client?, panel?:changes|files|activity}",
+        "client?, panel?:changes|files|activity, session?, pane?}",
     ),
     ("agent.start_preset", "{name, kind", "{name?, kind"),
     (

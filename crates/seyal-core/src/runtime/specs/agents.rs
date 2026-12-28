@@ -83,9 +83,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.focus",
-        description: "Show the agent's pane (its tab and workspace come forward) and mark it seen; panel also shows that right-panel view (changes, files or activity) for it",
+        description: "Show the agent's pane (its tab and workspace come forward) and mark it seen; panel also shows that right-panel view (changes, files or activity) for it. Optional session and pane bind focus to an exact current occupancy",
         scope: "control",
-        params: "{agent, client?, panel?:changes|files|activity}",
+        params: "{agent, client?, panel?:changes|files|activity, session?, pane?}",
     },
     ActionSpec {
         name: "agent.manifest",

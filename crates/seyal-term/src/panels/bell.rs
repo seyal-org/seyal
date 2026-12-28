@@ -147,6 +147,7 @@ fn entry(
     Some(match row["type"].as_str() {
         Some("request") => {
             let approval = row["kind"] == "Approval";
+            let agent_prompt = row["kind"] == "Agent permission prompt";
             let aside = row["aside"] == true;
             let mut detail = plain(row["headline"].as_str().unwrap_or(""), 120);
             if aside {
@@ -154,10 +155,16 @@ fn entry(
             }
             let mut acts = if approval {
                 vec![Act::Review, Act::Reject]
+            } else if agent_prompt {
+                let mut acts = vec![Act::Review];
+                if row["can_reject"] == true {
+                    acts.push(Act::Reject);
+                }
+                acts
             } else {
                 vec![Act::Answer]
             };
-            if row["pane"].is_string() {
+            if row["pane"].is_string() && !agent_prompt {
                 acts.push(Act::Show);
             }
             InboxEntry {
