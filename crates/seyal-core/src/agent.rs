@@ -252,6 +252,8 @@ pub(crate) struct ApprovalGuard {
     pub report_id: u64,
     pub at: Instant,
     pub screen_gen: u64,
+    pub screen: Option<u64>,
+    pub generation: u64,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -833,6 +835,7 @@ impl Agent {
         correlated: bool,
         unstamped: bool,
         work: Option<ReportedWork>,
+        approval_screen: Option<u64>,
     ) {
         // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
         // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
@@ -852,6 +855,8 @@ impl Agent {
                 report_id: report.id,
                 at: report.at,
                 screen_gen: report.screen_gen,
+                screen: approval_screen,
+                generation: self.submission_generation,
             });
         }
         if report.state == State::Working {

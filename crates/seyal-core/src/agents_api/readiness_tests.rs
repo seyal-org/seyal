@@ -8,6 +8,8 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         report_id: 1,
         at: now - WAIT_GRACE - Duration::from_secs(1),
         screen_gen: 10,
+        screen: Some(7),
+        generation: 2,
     };
     assert!(!approval_answered_on_screen(
         guard,
@@ -15,6 +17,8 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         State::Working,
         11,
         Some(guard.at - Duration::from_millis(1)),
+        Some(8),
+        false,
         now,
     ));
     assert!(!approval_answered_on_screen(
@@ -23,6 +27,18 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         State::Working,
         10,
         Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        false,
+        now,
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        false,
+        State::Working,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        Some(7),
+        false,
         now,
     ));
     assert!(approval_answered_on_screen(
@@ -31,6 +47,28 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         State::Working,
         11,
         Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        false,
+        now,
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        false,
+        State::Idle,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        false,
+        now,
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        false,
+        State::Idle,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        true,
         now,
     ));
 }
@@ -282,7 +320,7 @@ fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
         reply: None,
         via: "control",
     };
-    agent.record_report(report, true, false, None);
+    agent.record_report(report, true, false, None, None);
     let event = rt
         .reserve_report_completion(agent, &session, &intake)
         .unwrap();

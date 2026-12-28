@@ -398,6 +398,17 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
         after_unrelated["submission_settled"], false,
         "an unrelated idle report cannot settle work behind the approval guard: {after_unrelated}"
     );
+    assert_eq!(
+        after_unrelated["lifecycle_state"], "blocked",
+        "unresolved approval remains actionable after report freshness expires: {after_unrelated}"
+    );
+    rt.call("agent.report", json!({"agent":"gate","state":"done","seq":3}))
+        .unwrap();
+    let after_done = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
+    assert_eq!(
+        after_done["lifecycle_state"], "blocked",
+        "a later Done report cannot retire unresolved approval work: {after_done}"
+    );
     let prompt = with_caller(Some(mcp()), || {
         rt.call(
             "agent.prompt",
@@ -480,6 +491,32 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
     })
     .unwrap();
     assert!(screen_until(&rt, &sid, |t| t.contains(marker)).contains(marker));
+}
+
+#[test]
+fn a_correlated_answer_that_returns_directly_to_idle_clears_its_guard() {
+    let rt = Runtime::new();
+    rt.call(
+        "agent.start",
+        json!({"name":"gate","kind":"generic","argv":["/bin/sh","-c","exec cat"]}),
+    )
+    .unwrap();
+    let sid = rt.x_session("gate").unwrap();
+    let sent = rt.call("agent.prompt", json!({"agent":"gate","text":"work"})).unwrap();
+    screen_until(&rt, &sid, |text| text.contains("work"));
+    hook_report(&rt, &sent["submission"], "blocked", Some("approval"));
+    agent_until(&rt, |a| a["state"] == "blocked");
+    backdate(&rt, 901);
+
+    with_caller(Some(Caller::embedded()), || {
+        rt.call("session.send_text", json!({"session":sid,"text":"> DIRECT_IDLE_SENTINEL\n"}))
+    })
+    .unwrap();
+    screen_until(&rt, &sid, |text| text.contains("DIRECT_IDLE_SENTINEL"));
+    rt.call("agent.report", json!({"agent":"gate","state":"idle","seq":2,"submission":sent["submission"]})).unwrap();
+    let agent = agent_until(&rt, |a| a["lifecycle_state"] == "idle");
+    assert_eq!(agent["lifecycle_state"], "idle", "{agent}");
+    assert!(rt.agents.locked()["gate"].approval_guard.is_none());
 }
 
 // ---- Interrupt and cancellation -----------------------------------------------------------

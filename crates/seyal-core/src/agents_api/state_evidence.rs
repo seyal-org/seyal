@@ -36,12 +36,16 @@ pub(super) fn approval_answered_on_screen(
     live_observed: State,
     screen_generation: u64,
     output_at: Option<Instant>,
+    screen: Option<u64>,
+    confirmed_idle: bool,
     now: Instant,
 ) -> bool {
     shell_back
-        || (live_observed == State::Working
+        || ((live_observed == State::Working
+            || (confirmed_idle && live_observed != State::Blocked))
             && screen_generation > guard.screen_gen
             && output_at.is_some_and(|at| at > guard.at)
+            && guard.screen.is_some_and(|before| screen.is_some_and(|after| after != before))
             && now.saturating_duration_since(guard.at) >= WAIT_GRACE)
 }
 
@@ -81,22 +85,32 @@ pub(super) fn session_exit_failure(
 pub(super) fn capture_report_screen(
     session: Option<&crate::session::Session>,
     state: State,
-) -> (u64, Option<ReportedWork>) {
+    capture_approval: bool,
+) -> (u64, Option<ReportedWork>, Option<u64>) {
     let Some(session) = session else {
         return (
             0,
             (state == State::Working).then(|| ReportedWork::new(Instant::now(), None)),
+            None,
         );
     };
     if state != State::Working {
-        return (session.generation(), None);
+        let snap = session.snapshot();
+        return (
+            snap.generation,
+            None,
+            capture_approval.then(|| live_screen_fingerprint(&snap.screen)).flatten(),
+        );
     }
     let (generation, at, screen) = session.begin_work_screen();
+    let fingerprint = capture_approval
+        .then(|| screen.as_deref().and_then(live_screen_fingerprint))
+        .flatten();
     let work = match screen {
         Some(screen) => ReportedWork::new(at, live_screen_fingerprint(&screen)),
         None => ReportedWork::after_pending_output(at),
     };
-    (generation, Some(work))
+    (generation, Some(work), fingerprint)
 }
 
 impl Runtime {

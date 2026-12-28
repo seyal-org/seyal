@@ -181,8 +181,13 @@ use state_evidence::{
 };
 
 impl Runtime {
-    pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
-        capture_report_screen(self.get(sid).ok().as_deref(), state)
+    pub(crate) fn report_screen(
+        &self,
+        sid: &str,
+        state: State,
+        approval: bool,
+    ) -> (u64, Option<ReportedWork>, Option<u64>) {
+        capture_report_screen(self.get(sid).ok().as_deref(), state, approval)
     }
 
     /// How long a recognised prompt must stand still before it reads idle
@@ -547,7 +552,7 @@ impl Runtime {
         } else {
             (st, src)
         };
-        let (action_state, action_source) = if snap.exited {
+        let (mut action_state, mut action_source) = if snap.exited {
             (st, src)
         } else {
             (action_state, action_source)
@@ -586,16 +591,21 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
-        // A failed/unrelated report never clears this safety fact. It ends only when the same
-        // occupant's live screen gives the existing post-grace working evidence, or the agent
-        // process has returned to its shell. Check the screen once more before storing the clear.
+        // Release only on qualified same-occupant output or confirmed shell return.
         let approval_answered = approval_guard.is_some_and(|guard| {
+            let confirmed_idle = generation == guard.generation
+                && submission_report.as_ref().is_some_and(|report| {
+                    report.at > guard.at
+                        && matches!(report.state, State::Idle | State::Done | State::Failed)
+                });
             approval_answered_on_screen(
                 guard,
                 shell_back,
                 live_observed,
                 snap.generation,
                 snap.output_at,
+                live_screen_fingerprint(&snap.screen),
+                confirmed_idle,
                 now,
             )
         });
@@ -603,11 +613,11 @@ impl Runtime {
             ag.approval_guard = None;
             evidence.approval_guard = None;
         }
-        // The stamped end counts once a live sample bears it out, and stops counting for the
-        // rest of the submission when work or a question is recognised after it: shown on the
-        // live screen or in a fresh report. A working projection that only holds readiness back
-        // while evidence is awaited (a reported turn with no idle report yet, an output barrier)
-        // is not later work, so it neither withdraws nor withholds the accepted end.
+        if ag.approval_guard.is_some() && !snap.exited {
+            action_state = State::Blocked;
+            action_source = Source::Reported;
+        }
+        // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
         let busy = matches!(action_state, State::Working | State::Blocked)
             && (action_source == Source::Reported
@@ -1003,7 +1013,10 @@ impl Runtime {
         let initial_pane_reply =
             occupant.is_some() && x.submission_generation == 0 && submission.is_none();
         let reply = reply.filter(|_| correlated || initial_pane_reply);
-        let (screen_gen, work_screen) = capture_report_screen(session_handle.as_deref(), a.state);
+        let approval = a.state == State::Blocked
+            && wait.as_ref().is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval);
+        let (screen_gen, work_screen, approval_screen) =
+            capture_report_screen(session_handle.as_deref(), a.state, approval);
         let report = Report {
             state: a.state,
             message,
@@ -1017,7 +1030,7 @@ impl Runtime {
             via,
         };
         let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
-        x.record_report(report, correlated, submission.is_none(), work_screen);
+        x.record_report(report, correlated, submission.is_none(), work_screen, approval_screen);
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session
