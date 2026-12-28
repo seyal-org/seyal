@@ -1147,6 +1147,14 @@ impl Runtime {
                     .iter()
                     .map(|(name, agent)| (name.clone(), agent.session.clone()))
                     .collect();
+                if !places_cache.validate_and_commit(self) {
+                    for view in &mut rows {
+                        Self::set_scoped_agent_list_places(
+                            view,
+                            crate::agents::places::Places::default().view(),
+                        );
+                    }
+                }
                 rows.retain(|view| {
                     view["agent"]
                         .as_str()
@@ -1157,14 +1165,6 @@ impl Runtime {
                                 .is_some_and(|current| current == session)
                         })
                 });
-                if !places_cache.validate_and_commit(self) {
-                    for view in &mut rows {
-                        Self::set_scoped_agent_list_places(
-                            view,
-                            crate::agents::places::Places::default().view(),
-                        );
-                    }
-                }
                 crate::paging::listing(rows, page)
             }
             "agent.get" => {

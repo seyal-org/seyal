@@ -194,22 +194,6 @@ impl Places {
 }
 
 impl Runtime {
-    pub(crate) fn scoped_agent_list_places(
-        &self,
-        name: Option<&str>,
-        session: Option<&str>,
-        request_cache: &mut PlacesRequestCache,
-    ) -> Value {
-        let empty = Places::default().view();
-        let (Some(name), Some(session)) = (name, session) else {
-            return empty;
-        };
-        if self.x_session(name).ok().as_deref() != Some(session) {
-            return empty;
-        }
-        self.scoped_agent_places_cached(name, session, request_cache)
-    }
-
     pub(crate) fn set_scoped_agent_list_places(view: &mut Value, places: Value) {
         let Some(object) = view.as_object_mut() else {
             return;
@@ -739,7 +723,7 @@ mod tests {
         let mut caller = crate::access::Caller::full();
         caller.sessions = Some(vec![caller_session]);
         let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7});
-        let empty = rt.scoped_agent_list_places(None, None, &mut PlacesRequestCache::new());
+        let empty = Places::default().view();
         Runtime::set_scoped_agent_list_places(&mut malformed, empty);
         assert!(malformed["home"].is_null());
         assert_eq!(malformed["repos"], json!([]));

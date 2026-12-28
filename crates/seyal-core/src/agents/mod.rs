@@ -794,12 +794,13 @@ impl Runtime {
                 let mut result = json!(
                     names
                         .iter()
-                        .filter_map(|n| self.x_view_for_list(n).ok())
-                        .map(|mut v| {
-                            let places = self.scoped_agent_list_places(
-                                v["agent"].as_str(),
-                                v["session"].as_str(),
+                        .filter_map(|n| self.x_view_for_list_with_current_dir(n).ok())
+                        .map(|(mut v, current_dir)| {
+                            let places = self.scoped_agent_places_cached_at(
+                                v["agent"].as_str().unwrap_or_default(),
+                                v["session"].as_str().unwrap_or_default(),
                                 &mut places_cache,
+                                current_dir.as_deref(),
                             );
                             Self::set_scoped_agent_list_places(&mut v, places);
                             if let Some(o) = v.as_object_mut() {
@@ -819,6 +820,17 @@ impl Runtime {
                     .iter()
                     .map(|(name, agent)| (name.clone(), agent.session.clone()))
                     .collect();
+                if !places_cache.validate_and_commit(self)
+                    && let Some(rows) = result.as_array_mut()
+                {
+                    for row in rows {
+                        if let Some(object) = row.as_object_mut() {
+                            object.insert("home".into(), Value::Null);
+                            object.insert("repos".into(), json!([]));
+                            object.insert("repos_more".into(), json!(0));
+                        }
+                    }
+                }
                 if let Some(rows) = result.as_array_mut() {
                     rows.retain(|view| {
                         view["agent"]
@@ -830,17 +842,6 @@ impl Runtime {
                                     .is_some_and(|current| current == session)
                             })
                     });
-                }
-                if !places_cache.validate_and_commit(self)
-                    && let Some(rows) = result.as_array_mut()
-                {
-                    for row in rows {
-                        if let Some(object) = row.as_object_mut() {
-                            object.insert("home".into(), Value::Null);
-                            object.insert("repos".into(), json!([]));
-                            object.insert("repos_more".into(), json!(0));
-                        }
-                    }
                 }
                 return Ok(result);
             }
