@@ -130,7 +130,7 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .collect::<Vec<_>>(),
         ["claude", "codex", "bob"]
     );
-    // Launch-only kinds do not become preset kinds.
+    // Every installed or unavailable launch profile appears in the shared preset catalogue.
     let presets = ok(&r, "agent.presets", json!({"verify": false}));
     let names: Vec<&str> = presets
         .as_array()
@@ -138,7 +138,12 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
         .iter()
         .map(|k| k["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["claude", "codex"]);
+    assert_eq!(
+        names,
+        [
+            "amp", "bob", "claude", "codex", "copilot", "droid", "gemini", "opencode", "pi"
+        ]
+    );
 }
 
 #[test]
