@@ -80,7 +80,7 @@ To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal -
 
 ## Connect MCP
 
-The desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, so custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. On the development branch, automatic registration also requires `mcp.grant` to be on. (**Not in release 2026.12.16**)
+The desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, so custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. If the service is down, `seyalctl setup --dry-run` previews the saved and configuration-directory profiles without changing them. On the development branch, automatic registration also requires `mcp.grant` to be on. (**Not in release 2026.12.16**)
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
 

@@ -568,8 +568,8 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
 
 /// Connects and rejects incompatible handoff frames before the successor claims shared state.
 pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
-    use anyhow::Context;
-    let mut conn = UnixStream::connect(hs).with_context(|| format!("connect {}", hs.display()))?;
+    let mut conn = UnixStream::connect(hs)
+        .map_err(|error| anyhow::anyhow!("connect {}: {error}", hs.display()))?;
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
     let fail = |conn: &mut UnixStream, why: &str| {
