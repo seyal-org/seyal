@@ -16,6 +16,25 @@ use serde_json::{Value, json};
 use super::{manifest::redact, now_ms, req_str, sanitize, task_shape::Shape};
 use crate::runtime::{CallResult, Runtime, err};
 
+fn task_request_fingerprint(p: &Value) -> String {
+    let mut request = p.clone();
+    if let Some(object) = request.as_object_mut() {
+        object.remove("request_id");
+    }
+    let bytes = serde_json::to_vec(&request).unwrap_or_default();
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn task_request_scope(from: &str, session: &str) -> String {
+    let caller = crate::access::current();
+    let authority = serde_json::to_vec(&caller).unwrap_or_default();
+    use sha2::{Digest, Sha256};
+    let mut bytes = authority;
+    bytes.extend_from_slice(format!("\0{from}\0{session}").as_bytes());
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 /// Statuses after which a task never changes again.
 pub(crate) const TERMINAL: &[&str] = &[
     "done",
@@ -38,6 +57,15 @@ pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]
 pub(crate) struct TaskExt {
+    /// Stable execution identity returned by agent.start/get, when available.
+    pub run_id: Option<String>,
+    /// Optional client idempotency key, scoped to the caller authority below.
+    pub request_id: Option<String>,
+    /// Digest of the canonical request and caller scope; mismatched key reuse is refused.
+    pub request_fingerprint: Option<String>,
+    pub request_scope: Option<String>,
+    /// Bounded, metadata-only target intent retained to reconcile a partial launch after restart.
+    pub requested_target: Option<String>,
     pub thread: Option<String>,
     pub after: Vec<String>,
     pub reply: String,
@@ -154,6 +182,10 @@ impl Runtime {
     /// and `agent.delegate` build a task request and call it with their own shape (their reply,
     /// limits and result handling stay what they were).
     pub(super) fn start_task(self: &Arc<Self>, p: &Value, shape: Shape) -> CallResult {
+        let request_id = p["request_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        if request_id.is_some_and(|s| s.len() > 128 || s.chars().any(char::is_control)) {
+            return Err(err("invalid_params", "request_id must be at most 128 characters and contain no control characters"));
+        }
         let task_text = match (shape, p["task"].as_str()) {
             (Shape::Delegate, None) => String::new(),
             _ => sanitize(req_str(p, "task")?, 8 * 1024, true),
@@ -239,6 +271,13 @@ impl Runtime {
                     .collect()
             })
             .unwrap_or_default();
+        let mut after = after;
+        for result in &results {
+            if !after.contains(result) { after.push(result.clone()); }
+        }
+        if after.len() > MAX_AWAIT_TASKS {
+            return Err(err("invalid_params", format!("after plus context.results takes at most {MAX_AWAIT_TASKS} tasks")));
+        }
         for t in after.iter().chain(&results) {
             if !self.x_team(|i| i.tasks.contains_key(t)) {
                 return Err(err(
@@ -300,6 +339,26 @@ impl Runtime {
                 format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
             ));
         }
+        let request = (shape == Shape::Task).then(|| {
+            request_id.map(|request_id| {
+                let scope = task_request_scope(&from, &from_session);
+                let fingerprint = task_request_fingerprint(p);
+                (request_id, scope, fingerprint)
+            })
+        }).flatten();
+        if let Some((request_id, scope, fingerprint)) = &request {
+            let prior = self.x_team(|i| i.tasks.iter().find_map(|(id, t)| {
+                t.ext.as_ref().filter(|e| e.request_id.as_deref() == Some(*request_id) && e.request_scope.as_deref() == Some(scope.as_str()))
+                    .map(|e| (id.clone(), e.request_fingerprint.clone()))
+            }));
+            if let Some((id, prior_fingerprint)) = prior {
+                if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                    return Err(err("request_conflict", format!("request_id {request_id} was already used for different arguments")));
+                }
+                return Ok(json!({"task": id, "status": "existing", "replayed": true,
+                    "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+            }
+        }
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -309,13 +368,14 @@ impl Runtime {
                 spent: None,
             },
         };
-        let (id, spent) = match self.reserve_task(
+        let (id, spent, replay) = match self.reserve_task(
             &from,
             &from_session,
             shape == Shape::Task && (!person_or_client || creates),
             creates,
             depth,
             p,
+            request.as_ref().map(|(id, scope, fingerprint)| (*id, scope.as_str(), fingerprint.as_str())),
         ) {
             Ok(r) => r,
             Err(e) => {
@@ -325,6 +385,11 @@ impl Runtime {
                 return Err(e);
             }
         };
+        if replay {
+            if let Some(yes) = &budget.spent { self.pane_spawn_refund(yes); }
+            return Ok(json!({"task": id, "status": "existing", "replayed": true,
+                "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+        }
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
@@ -433,6 +498,24 @@ impl Runtime {
                     ));
                 }
             };
+            let run_id = if created {
+                self.ext_call("agent.get", json!({"agent": to})).ok()
+                    .and_then(|v| v["run_id"].as_str().map(String::from))
+            } else {
+                self.ext_call("agent.get", json!({"agent": to})).ok()
+                    .and_then(|v| v["run_id"].as_str().map(String::from))
+            };
+            self.x_team(|i| if let Some(t) = i.tasks.get_mut(&id) {
+                t.child = to.clone();
+                t.child_session = to_session.clone();
+                if let Some(e) = t.ext.as_mut() { e.run_id = run_id.clone(); }
+            });
+            if let Err(why) = self.persist_task_checked(&id) {
+                if created {
+                    return Err(err("partial_effect", format!("task {id}: child {to} started in session {to_session}, but its correlation record could not be synced ({why}); inspect this child before continuing")));
+                }
+                return Err(err("persistence_unavailable", format!("task {id} was not delivered because its run correlation could not be synced: {why}")));
+            }
             if let Some(c) = &unrecorded {
                 self.register_pane_agent(&c.pane, &c.session);
             }
@@ -566,7 +649,10 @@ impl Runtime {
                     e.text = text.clone();
                 }
             });
-            self.persist_task(&id);
+            self.persist_task_checked(&id).map_err(|why| err(
+                "persistence_unavailable",
+                format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
+            ))?;
             if !waiting && !no_delivery {
                 self.deliver_when_ready(&to, &to_session, &text, Some(id.clone()), secs);
             }
@@ -583,7 +669,7 @@ impl Runtime {
             "driver": "pty", "driver_note": driver_note,
             "status": if waiting { "waiting" } else { "queued" }, "delivery": if waiting { "waiting" } else { "queued" },
             "placement": placement, "thread": thread_task, "after": after,
-            "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
+            "run_id": run_id, "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
             )
         })();
         let res = res.map(|mut v| {
@@ -597,11 +683,9 @@ impl Runtime {
             }
             v
         });
-        if res.is_err() {
+        if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
-            self.x_team(|i| {
-                i.tasks.remove(&id);
-            });
+            self.x_team(|i| { i.tasks.remove(&id); });
             if let Some(yes) = &budget.spent
                 && !started.get()
                 && !crate::pane_spawn::started()
@@ -615,6 +699,12 @@ impl Runtime {
             {
                 self.pane_spawn_refund(&yes);
             }
+        } else if res.is_err() {
+            self.x_team(|i| if let Some(t) = i.tasks.get_mut(&id) {
+                t.status = "uncertain".into();
+                t.delivery = "uncertain".into();
+            });
+            self.persist_task(&id);
         }
         res
     }
