@@ -134,7 +134,9 @@ At `26846c43`, 160 local ACP adapters each accepted one prompt and closed their 
 
 At `eaf00ea3`, six local ACP checks covered clean and dirty checkouts, replacement before and during Git reads, a replaced subdirectory and a replaced parent. The four replacement cases kept the worker and returned no change count. Four PTY checks covered an actual directory change with missing, accurate and misleading terminal reports. The service used the operating system’s directory. Sixteen verified tasks sharing a checkout used one status call in each batch. Delayed reads returned the full set of counts in 0.52 seconds or less.
 
-At `3334f3c0`, the native Activity panel kept the fifth receipt selected when the sixth arrived while another pane had focus. After 100 local ACP turns, 85 retained turn records spanned four pages. With text retention off, Left showed turn 99 as unavailable and Right returned to the live reply for turn 100.
+At `3334f3c0`, the native Activity panel kept the fifth receipt selected when the sixth arrived while another pane had focus. After 100 local ACP turns, 85 retained turn records spanned four pages. With text retention off, Left showed turn 99 as unavailable and Right returned to the live reply for turn 100. At `d5bda594`, the selection stayed on turn 1 while eight new replies arrived. Two presses of Right reached turn 3. Reopening the latest view followed new replies to turn 12.
+
+Two separate 256-handover trials at `43991934` exercised capacity. The first retained every receipt after 22 refused calls. The next accepted handover received `t257`. The second continued `t1`, depended on `t2` and passed the result from `t3`. All three survived cleanup and repeating the request produced one delivery.
 
 The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
