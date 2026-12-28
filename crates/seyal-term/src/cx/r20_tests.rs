@@ -196,3 +196,27 @@ fn contexts_that_answer_in_time_are_still_asked_about_a_name() {
     assert!(ran(&app).is_empty(), "{:?}", ran(&app));
     assert!(!reading_said(&drawn(&app)));
 }
+
+/// Against Core itself: a config of several name pages is listed whole, by the last alias and
+/// the files' stamp.
+#[test]
+fn core_pages_a_long_config_by_name() {
+    let dir = std::env::temp_dir().join(format!("seyal-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("config");
+    let config: String = (0..700)
+        .map(|i| format!("Host box-{i:03}\n  HostName 10.9.{}.{}\n", i / 250, i % 250))
+        .collect();
+    std::fs::write(&path, config).expect("config");
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.cell = (8.0, 16.0);
+    let set = json!({"key": "remote.ssh_config_path", "value": path});
+    app.rt.call("settings.set", set).expect("the setting");
+    show_quick(&mut app);
+    let listed = &app.cx.quick.data.config;
+    assert!(app.cx.quick.data.config_read && !app.cx.quick.data.config_cut);
+    assert_eq!(listed.len(), 700, "{:?}", app.cx.quick.error);
+    assert_eq!(listed[699].alias, "box-699");
+    let _ = std::fs::remove_dir_all(&dir);
+}
