@@ -1,5 +1,7 @@
-use super::{Run, SCAN_DEADLINE, read_refusal, risky_key, run_bounded_out};
+use super::{Run, SCAN_DEADLINE, read_command_until, read_refusal, risky_key, run_bounded_out};
 use std::time::{Duration, Instant};
+
+static PREFLIGHT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Runs `script` as the scan's child and returns how it ended, how long it took, and the
 /// pid the script recorded for its background `sleep`.
@@ -61,6 +63,118 @@ fn an_ordinary_run_still_returns_its_output_and_status() {
     let mut c = std::process::Command::new("/bin/sh");
     c.args(["-c", "echo x; exit 3"]);
     assert!(matches!(run_bounded_out(c), Run::Failed));
+}
+
+#[test]
+fn expired_preflight_fails_closed_and_immediate_retry_can_succeed() {
+    let _guard = PREFLIGHT_TEST_LOCK.lock().unwrap();
+    let dir = crate::test_support::unique_dir("git-preflight-retry");
+    assert!(read_command_until(&dir, Instant::now()).is_none());
+    assert!(
+        read_command_until(&dir, Instant::now() + Duration::from_secs(4)).is_some(),
+        "an expired preflight must not cache a refusal or unknown version"
+    );
+}
+
+#[test]
+fn cold_git_version_probe_timeout_is_not_cached_and_retry_is_immediate() {
+    let cache = std::sync::Mutex::new(None);
+    let program = super::git_bin().as_os_str();
+    let start = Instant::now();
+    let timed_out = super::runner::with_test_spawn_delay(Duration::from_millis(250), || {
+        super::runner::git_version_from_cache(
+            &cache,
+            program,
+            Some(start + Duration::from_millis(90)),
+        )
+    });
+    assert!(timed_out.is_none());
+    assert!(cache.lock().unwrap().is_none());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(
+        super::runner::git_version_from_cache(
+            &cache,
+            program,
+            Some(Instant::now() + Duration::from_secs(4))
+        )
+        .is_some(),
+        "the failed cold probe must not cache a fallback version"
+    );
+}
+
+#[test]
+fn warm_git_version_cache_hit_does_not_probe() {
+    let cache = std::sync::Mutex::new(Some((2, 50)));
+    let got = super::runner::with_test_spawn_delay(Duration::from_millis(250), || {
+        super::runner::git_version_from_cache(
+            &cache,
+            super::git_bin().as_os_str(),
+            Some(Instant::now() + Duration::from_millis(80)),
+        )
+    });
+    assert_eq!(got, Some((2, 50)));
+}
+
+#[test]
+fn delayed_preflight_subprocess_obeys_inherited_deadline_and_retries_cleanly() {
+    let start = Instant::now();
+    let mut slow = std::process::Command::new("/bin/sh");
+    slow.args(["-c", "sleep 30"]);
+    assert!(matches!(
+        super::runner::run_bounded_out_until(slow, Some(start + Duration::from_millis(80))),
+        Run::TimedOut
+    ));
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    let mut fast = std::process::Command::new("/bin/sh");
+    fast.args(["-c", "printf ready"]);
+    assert!(matches!(
+        super::runner::run_bounded_out_until(fast, Some(Instant::now() + Duration::from_secs(1))),
+        Run::Ok(bytes) if bytes == b"ready"
+    ));
+}
+
+#[test]
+fn deadline_read_builder_still_overrides_repository_fsmonitor_programs() {
+    let _guard = PREFLIGHT_TEST_LOCK.lock().unwrap();
+    let dir = crate::test_support::unique_dir("git-preflight-neutralize");
+    let initialized = std::process::Command::new("git")
+        .args(["init", "-q", "--template="])
+        .current_dir(&dir)
+        .output()
+        .expect("git is available for the fixture");
+    assert!(initialized.status.success());
+    std::fs::write(
+        dir.join(".git/config"),
+        "[core]\n\tfsmonitor = /definitely/not/a/command\n",
+    )
+    .unwrap();
+    let mut command = read_command_until(&dir, Instant::now() + Duration::from_secs(4))
+        .expect("the config is safely neutralized");
+    command.args(["status", "--porcelain"]);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+}
+
+#[test]
+fn deadline_read_builder_still_refuses_an_unresolvable_config_include() {
+    let _guard = PREFLIGHT_TEST_LOCK.lock().unwrap();
+    let dir = crate::test_support::unique_dir("git-preflight-refuse-include");
+    let initialized = std::process::Command::new("git")
+        .args(["init", "-q", "--template="])
+        .current_dir(&dir)
+        .output()
+        .expect("git is available for the fixture");
+    assert!(initialized.status.success());
+    std::fs::write(
+        dir.join(".git/config"),
+        "[include]\n\tpath = ~seyal-nonexistent-user/unsafe.cfg\n",
+    )
+    .unwrap();
+    assert!(
+        read_command_until(&dir, Instant::now() + Duration::from_secs(4)).is_none(),
+        "unresolvable include ancestry must remain fail-closed"
+    );
 }
 
 #[test]

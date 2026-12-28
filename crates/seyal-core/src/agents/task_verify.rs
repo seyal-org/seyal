@@ -61,13 +61,36 @@ fn verify_git(
     deadline: Instant,
     cap: usize,
 ) -> Result<String, VerificationError> {
-    let remaining = deadline
-        .saturating_duration_since(Instant::now())
-        .saturating_sub(VERIFY_GIT_CONFIG_RESERVE);
-    if remaining.is_zero() {
-        return Err("verification preparation time budget exhausted".into());
-    }
-    let mut command = crate::gitsafe::command(root, crate::gitsafe::Profile::Read);
+    run_verify_git(
+        root,
+        args,
+        index,
+        VerifyGitBudget {
+            deadline,
+            reserve: VERIFY_GIT_CONFIG_RESERVE,
+            cap,
+            exhausted: "verification preparation time budget exhausted",
+            timeout: "git exceeded the bounded verification phase",
+        },
+    )
+}
+
+struct VerifyGitBudget {
+    deadline: Instant,
+    reserve: Duration,
+    cap: usize,
+    exhausted: &'static str,
+    timeout: &'static str,
+}
+
+fn run_verify_git(
+    root: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    budget: VerifyGitBudget,
+) -> Result<String, VerificationError> {
+    let mut command = crate::gitsafe::read_command_until(root, budget.deadline)
+        .ok_or(VerificationError::Git(budget.exhausted.to_owned()))?;
     command.args(["-c", "core.attributesFile=/dev/null"]);
     command.args(crate::gitsafe::read_args(args));
     if let Some(index) = index {
@@ -79,10 +102,17 @@ fn verify_git(
         .env("GIT_AUTHOR_EMAIL", "seyal@localhost")
         .env("GIT_COMMITTER_NAME", "seyal")
         .env("GIT_COMMITTER_EMAIL", "seyal@localhost");
-    let output =
-        crate::childenv::run_output(command, remaining, cap).map_err(|e| format!("git: {e}"))?;
+    let remaining = budget
+        .deadline
+        .saturating_duration_since(Instant::now())
+        .saturating_sub(budget.reserve);
+    if remaining.is_zero() {
+        return Err(budget.exhausted.into());
+    }
+    let output = crate::childenv::run_output(command, remaining, budget.cap)
+        .map_err(|e| format!("git: {e}"))?;
     if output.timed_out || !output.complete {
-        return Err("git exceeded the bounded verification phase".into());
+        return Err(budget.timeout.into());
     }
     if output.success() {
         Ok(output.stdout_text().trim_end().to_owned())
@@ -101,28 +131,18 @@ fn verify_git_budgeted(
     deadline: Instant,
     cap: usize,
 ) -> Result<String, VerificationError> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err("verification read budget exhausted".into());
-    }
-    let mut command = crate::gitsafe::command(root, crate::gitsafe::Profile::Read);
-    command.args(["-c", "core.attributesFile=/dev/null"]);
-    command.args(crate::gitsafe::read_args(args));
-    command.env("LC_ALL", "C");
-    let output =
-        crate::childenv::run_output(command, remaining, cap).map_err(|e| format!("git: {e}"))?;
-    if output.timed_out || !output.complete {
-        return Err("git exceeded the await changes budget".into());
-    }
-    if output.success() {
-        Ok(output.stdout_text().trim_end().to_owned())
-    } else {
-        Err(VerificationError::Git(crate::redact::sanitize_text(
-            output.stderr_text().trim(),
-            1200,
-            true,
-        )))
-    }
+    run_verify_git(
+        root,
+        args,
+        None,
+        VerifyGitBudget {
+            deadline,
+            reserve: Duration::ZERO,
+            cap,
+            exhausted: "verification read budget exhausted",
+            timeout: "git exceeded the await changes budget",
+        },
+    )
 }
 
 fn checked_candidate_path(root: &Path, raw: &str) -> Result<PathBuf, VerificationError> {
@@ -278,7 +298,8 @@ fn snapshot_candidate(
     let input = dir.join("tracked");
     let result = (|| {
         crate::private::write(&input, index_records.as_bytes()).map_err(|e| e.to_string())?;
-        let mut seed = crate::gitsafe::command(root, crate::gitsafe::Profile::Read);
+        let mut seed = crate::gitsafe::read_command_until(root, deadline)
+            .ok_or("verification preparation time budget exhausted")?;
         seed.env("GIT_INDEX_FILE", &index)
             .args(["update-index", "-z", "--index-info"]);
         let remaining = deadline
@@ -1113,12 +1134,10 @@ mod materialization_tests {
         .unwrap();
         std::fs::write(filtered.join("file.txt"), b"data").unwrap();
         crate::vcs::git(&filtered, &["add", "-A"], None).unwrap();
-        assert!(
-            preflight_candidate(&filtered, Instant::now() + VERIFY_PREPARATION_BUDGET)
-                .unwrap_err()
-                .to_string()
-                .contains("content filter")
-        );
+        let refusal = preflight_candidate(&filtered, Instant::now() + VERIFY_PREPARATION_BUDGET)
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains("content filter"), "{refusal}");
     }
 
     #[test]

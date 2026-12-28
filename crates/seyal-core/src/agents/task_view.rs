@@ -30,12 +30,12 @@ impl AwaitChangesBudget {
 }
 
 fn bounded_git_status(root: &Path, deadline: Instant) -> Option<Value> {
+    let mut command = crate::gitsafe::read_command_until(root, deadline)?;
+    command.args(crate::gitsafe::read_args(&["status", "--porcelain"]));
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return None;
     }
-    let mut command = crate::gitsafe::command(root, crate::gitsafe::Profile::Read);
-    command.args(crate::gitsafe::read_args(&["status", "--porcelain"]));
     let output =
         crate::childenv::run_output(command, remaining, crate::childenv::OUTPUT_CAP).ok()?;
     if output.timed_out || !output.complete || !output.success() {
