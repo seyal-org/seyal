@@ -230,7 +230,7 @@ impl Runtime {
         let id = req_str(p, "task")?;
         let token = req_str(p, "token")?;
         let text = sanitize(req_str(p, "result")?, 8192, true);
-        let (parent, child, parent_session, child_session) = self
+        let (parent, child, parent_session, child_session, task_run, task_submission) = self
             .x_team(|i| {
                 i.tasks.get(id).map(|t| {
                     (
@@ -238,6 +238,8 @@ impl Runtime {
                         t.child.clone(),
                         t.parent_session.clone(),
                         t.child_session.clone(),
+                        t.ext.as_ref().and_then(|e| e.run_id.clone()),
+                        t.ext.as_ref().and_then(|e| e.submission),
                     )
                 })
             })
@@ -248,11 +250,19 @@ impl Runtime {
                 .get(&child)
                 .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
+        let valid_run = self.agents.locked().get(&child).is_some_and(|a| {
+            a.session == child_session
+                && task_run.as_ref().is_none_or(|run| &a.run.id == run)
+                && task_submission.is_none_or(|generation| a.submission_generation == generation)
+        });
         if sid != child_session || !valid_token {
             return Err(err(
                 "bad_token",
-                "token does not belong to the child of this task",
+                format!("token does not belong to the current child of this task (session_match={}, token_match={valid_token})", sid == child_session),
             ));
+        }
+        if !valid_run {
+            return Err(err("stale_submission", "task result is not from the task's current run and submitted turn"));
         }
         // One result per task: a second report for the same submission is ignored and logged.
         let first = self.x_team(|i| match i.tasks.get_mut(id) {

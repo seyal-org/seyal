@@ -342,7 +342,7 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     let t_ok = ok(
         &rt,
         "agent.task",
-        mk("vok", &clean, json!({"command": "exit 0"})),
+        mk("vok", &clean, json!({"command": "basename \"$PWD\""})),
     )["task"]
         .as_str()
         .unwrap()
@@ -365,6 +365,15 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     assert_eq!(ok_r["status"], "done", "{ok_r}");
     assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
     assert_eq!(ok_r["verified"], true);
+    assert_eq!(ok_r["verify"]["task"], t_ok);
+    assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
+    assert!(
+        ok_r["verify"]["output_tail"]
+            .as_str()
+            .unwrap()
+            .contains("candidate"),
+        "{ok_r}"
+    );
     let bad = await_rt(&rt, &t_bad, 15000);
     assert_eq!(
         bad["status"], "done",
@@ -398,6 +407,57 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
             .unwrap()
             .contains("uncommitted")
     );
+}
+
+#[test]
+fn a_verified_dependency_is_not_released_after_its_candidate_changes() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("gate-boss"));
+    let dir = git_repo("orch-gated-candidate");
+    let mut first = tab_child("gate-worker");
+    first["cwd"] = json!(dir);
+    let predecessor = ok(
+        &rt,
+        "agent.task",
+        json!({
+            "from": "gate-boss", "new": first, "task": "work", "verify": {"command": "exit 0"}
+        }),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("predecessor delivered", || {
+        screen(&rt, "gate-worker")
+            .contains("got: Task")
+            .then_some(())
+    });
+    report(&rt, &sock, "gate-worker", &predecessor, "candidate ready");
+    let finished = await_rt(&rt, &predecessor, 15000);
+    assert_eq!(finished["verify"]["passed"], true, "{finished}");
+    std::fs::write(dir.join("late-change.txt"), "changed after verification").unwrap();
+
+    let successor = ok(
+        &rt,
+        "agent.task",
+        json!({
+            "from": "gate-boss", "new": tab_child("gate-next"), "task": "use checked result",
+            "after": [predecessor], "context": {"results": [predecessor]}
+        }),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ended = await_rt(&rt, &successor, 15000);
+    assert_eq!(ended["status"], "dependency_failed", "{ended}");
+    assert!(
+        ended["why"]
+            .as_str()
+            .unwrap_or("")
+            .contains("changed after verification"),
+        "{ended}"
+    );
+    assert!(!screen(&rt, "gate-next").contains("use checked result"));
 }
 
 #[test]
@@ -1110,6 +1170,7 @@ fn task_request_ids_return_the_original_intent_and_reject_changed_replay() {
     let rt = Runtime::new();
     let req = json!({"new": tab_child("idempotent"), "task": "one bounded task", "request_id": "client-call-1"});
     let first = ok(&rt, "agent.task", req.clone());
+    assert!(first["run_id"].as_str().is_some());
     let replay = ok(&rt, "agent.task", req.clone());
     assert_eq!(first["task"], replay["task"]);
     assert_eq!(replay["replayed"], true);
@@ -1127,6 +1188,60 @@ fn task_request_ids_return_the_original_intent_and_reject_changed_replay() {
     changed["task"] = json!("different work");
     let error = rt.call("agent.task", changed).unwrap_err();
     assert_eq!(error.code, "request_conflict", "{}", error.message);
+}
+
+#[test]
+fn a_result_from_an_earlier_turn_cannot_complete_a_followed_up_run() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("turn-boss"));
+    ok(&rt, "agent.start", tab_child("turn-worker"));
+    idle(&rt, "turn-worker");
+    let child_token = token_of(&rt, "turn-worker");
+    let first = ok(
+        &rt,
+        "agent.task",
+        json!({"from": "turn-boss", "to": "turn-worker", "task": "first task"}),
+    );
+    let first_id = first["task"].as_str().unwrap().to_string();
+    assert_eq!(
+        first["run_id"].as_str(),
+        ok(&rt, "agent.get", json!({"agent": "turn-worker"}))["run_id"].as_str()
+    );
+    until("first prompt", || {
+        screen(&rt, "turn-worker")
+            .contains(&format!("got: Task {first_id}"))
+            .then_some(())
+    });
+    let next = ok(
+        &rt,
+        "agent.task",
+        json!({"from": "turn-boss", "thread": first_id, "task": "follow up task"}),
+    );
+    let next_id = next["task"].as_str().unwrap().to_string();
+    until("follow up prompt", || {
+        screen(&rt, "turn-worker")
+            .contains(&format!("got: Task {next_id}"))
+            .then_some(())
+    });
+    let mut child = Client::connect(&sock).unwrap();
+    child
+        .call("core.auth", json!({"token": child_token}))
+        .unwrap();
+    let stale = child
+        .call(
+            "agent.result",
+            json!({"task": first_id, "result": "stale reply"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(stale.starts_with("stale_submission"), "{stale}");
+    child
+        .call(
+            "agent.result",
+            json!({"task": next_id, "result": "current reply"}),
+        )
+        .unwrap();
 }
 
 #[test]

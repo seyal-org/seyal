@@ -44,6 +44,11 @@ impl Runtime {
         if state == PackState::Off
             && let Some(h) = self.packs.get(id.id)
         {
+            if id.id == "teamwork" {
+                // No Teamwork delivery or watcher may silently resume if the person turns the
+                // pack back on before a background tick observes the off state.
+                self.suspend_teamwork_tasks();
+            }
             crate::runtime::state::contain(self, id.id, || h.shutdown());
         }
         self.emit(
@@ -130,6 +135,11 @@ impl Runtime {
                         dependants.join(", ")
                     ),
                 ));
+            }
+            if def.id == "teamwork" && confirm {
+                // Freeze the current task intents before changing the switch. A quick off/on
+                // sequence cannot leave old delivery workers waiting to replay on the next tick.
+                self.suspend_teamwork_tasks();
             }
         } else if let Some(r) = def
             .requires

@@ -75,6 +75,7 @@ impl Runtime {
                                 && matches!(
                                     t.status.as_str(),
                                     "reserving" | "waiting" | "queued" | "running" | "blocked" | "needs_attention" | "cancel_requested"
+                                        | "uncertain" | "suspended"
                                 )
                         })
                         .count();
@@ -95,7 +96,7 @@ impl Runtime {
                         .count()
                         + i.tasks
                             .values()
-                            .filter(|t| t.status == "reserving" && in_root(t) && t.ext.as_ref().is_some_and(|e| e.created))
+                            .filter(|t| matches!(t.status.as_str(), "reserving" | "uncertain") && t.child.is_empty() && in_root(t) && t.ext.as_ref().is_some_and(|e| e.created))
                             .count();
                     if creates_limits && depth > max_depth {
                         return Err(format!("depth {depth} exceeds agents.spawn_max_depth ({max_depth})"));
@@ -179,5 +180,26 @@ impl Runtime {
             }
             Ok((id, spent, false))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn uncertain_launch_keeps_its_parallel_reservation() {
+        let rt = Runtime::new();
+        rt.call("settings.set", json!({"key": "agents.max_parallel_turns", "value": 1, "confirm": true})).unwrap();
+        let (id, _, replay) = rt.reserve_task("lead", "", true, true, 1, &json!({}), None).unwrap();
+        assert!(!replay);
+        rt.x_team(|i| {
+            let t = i.tasks.get_mut(&id).unwrap();
+            t.status = "uncertain".into();
+            t.child = "possible-writer".into();
+        });
+        let denied = rt.reserve_task("lead", "", true, true, 1, &json!({}), None).unwrap_err();
+        assert_eq!(denied.code, "approval_required", "{}", denied.message);
     }
 }

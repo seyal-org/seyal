@@ -8,9 +8,6 @@ use std::{path::PathBuf, sync::Arc};
 use serde_json::{Value, json};
 use seyal_core::{packs, runtime::Runtime};
 
-const STANDIN: &str =
-    "echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
-
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
@@ -24,7 +21,7 @@ fn state_dir(name: &str) -> PathBuf {
 }
 
 fn runtime(name: &str) -> Arc<Runtime> {
-    Runtime::with_state(Some(state_dir(name).join("layout.json")))
+    Runtime::try_with_state(Some(state_dir(name).join("layout.json"))).unwrap()
 }
 
 fn set(r: &Arc<Runtime>, v: &str, confirm: bool) -> Result<Value, seyal_core::proto::ErrorBody> {
@@ -95,11 +92,12 @@ fn with_the_pack_off_its_actions_refuse_and_the_data_stays() {
 #[test]
 fn a_task_in_flight_is_a_live_object_and_switching_off_needs_confirm() {
     let r = runtime("live");
+    let delayed = "sleep 1; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
     let t = ok(
         &r,
         "agent.task",
         json!({"new": {"name": "w1", "kind": "standin",
-            "argv": ["/bin/sh", "-c", STANDIN], "placement": "tab"}, "task": "work"}),
+            "argv": ["/bin/sh", "-c", delayed], "placement": "tab"}, "task": "work"}),
     );
     let id = t["task"].as_str().unwrap().to_string();
     assert_eq!(row(&r)["state"], "running");
@@ -116,5 +114,35 @@ fn a_task_in_flight_is_a_live_object_and_switching_off_needs_confirm() {
             .unwrap()
             .iter()
             .any(|a| a["agent"] == "w1")
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    set(&r, "on", false).unwrap();
+    let suspended = r
+        .call("agent.await", json!({"tasks": [id], "timeout_ms": 4000}))
+        .unwrap();
+    assert_eq!(suspended["done"][0]["status"], "suspended", "{suspended}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let before_recovery = r.call("agent.get", json!({"agent": "w1"})).unwrap();
+    assert!(
+        !before_recovery["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Task t1 from"),
+        "a suspended task must not be redispatched"
+    );
+    let followup = ok(
+        &r,
+        "agent.task",
+        json!({"thread": id, "task": "explicit recovery follow-up"}),
+    );
+    assert_ne!(followup["task"], id);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let after_recovery = r.call("agent.get", json!({"agent": "w1"})).unwrap();
+    assert!(
+        after_recovery["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("explicit recovery follow-up"),
+        "the explicit follow-up is delivered"
     );
 }
