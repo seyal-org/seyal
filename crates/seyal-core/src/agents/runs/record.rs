@@ -110,6 +110,8 @@ pub(super) struct Record {
     pub scan_due: u64,
     pub subagents: BTreeMap<String, Value>,
     pub tasks: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tasks_truncated: bool,
     pub pinned: bool,
     pub revision: u64,
     pub dropped_events: u64,
@@ -177,6 +179,7 @@ impl Record {
             scan_due: 0,
             subagents: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            tasks_truncated: false,
             pinned: false,
             revision: 0,
             dropped_events: 0,
@@ -311,7 +314,7 @@ impl Record {
             "turns":self.turns,"tools":self.tools,"adapter_health":self.adapter_health,"pinned":self.pinned,
             "revision":self.revision,"dropped_events":self.dropped_events,"persistent":self.persistent,
             "save_pending":self.dirty,"save_error":self.problem,"child_sessions":self.subagents.len(),
-            "task_count":self.tasks.len(),"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
+            "task_count":self.tasks.len(),"tasks_truncated":self.tasks_truncated,"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
             "git_transaction_pending":self.pending_git.is_some(),
             "files_touched":self.worktrees.iter().filter_map(|l|l.anchor.as_ref()).map(|a|a.changes.files.len()).sum::<usize>(),
         })
