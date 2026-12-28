@@ -260,3 +260,34 @@ fn refreshing_keys_keeps_the_selected_file_and_never_activates_a_replacement() {
         assert_eq!(called(&app, "file"), None, "{key_press:?}");
     }
 }
+
+#[test]
+fn a_keys_button_that_changes_by_itself_waits_before_return_or_space() {
+    let listed = |loaded| {
+        json!({"dir": "/keys", "usage": false,
+            "keys": [{"file": "/keys/example", "in_agent": loaded, "passphrase": "set"}]})
+    };
+    for button in [NamedKey::Enter, NamedKey::Space] {
+        let mut app = app_with(stub());
+        answered(&mut app, "sshkey.list", &listed(false));
+        page(&mut app, Page::Keys);
+        let mut scene = UiScene::default();
+        draw(&app, &mut scene, Page::Keys, AREA);
+        answered(&mut app, "sshkey.list", &listed(true));
+        key(&mut app, Page::Keys, button);
+        assert!(app.cx.pages.0.borrow().popup.is_none(), "{button:?}");
+        app.cx.pages.0.borrow().keys_moved.age();
+        key(&mut app, Page::Keys, button);
+        assert_eq!(
+            app.cx
+                .pages
+                .0
+                .borrow()
+                .popup
+                .as_ref()
+                .map(|menu| menu.title.as_str()),
+            Some("Install on"),
+            "{button:?}"
+        );
+    }
+}

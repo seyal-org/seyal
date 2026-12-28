@@ -616,7 +616,6 @@ const PANEL_W: f32 = 404.0;
 const PANEL_SHARE: f32 = 0.44;
 const LIST_MIN: f32 = 360.0;
 /// The line of the page menu button above the list, where there is no rail.
-const PAGE_MENU_LINE: f32 = 36.0;
 /// Under this window width the app's sidebar is its rail while the view is open.
 const SIDEBAR_RAIL_UNDER: f32 = 1100.0;
 /// Under this window width the app's sidebar is hidden while the view is open.
@@ -652,7 +651,7 @@ fn frame(app: &App) -> Frame {
     let left = rail.map_or(x, |r| r[0] + r[2]);
     let wide = (x + w - left).max(0.0);
     let menu = if mode == Width::Medium {
-        PAGE_MENU_LINE.min(tall)
+        rail::PAGE_MENU_LINE.min(tall)
     } else {
         0.0
     };

@@ -533,7 +533,7 @@ fn tile(scene: &mut UiScene, [x, y]: [f32; 2], size: f32) {
 }
 
 fn button(
-    app: &App,
+    hot: bool,
     scene: &mut UiScene,
     rect: UiRect,
     label: &str,
@@ -541,7 +541,7 @@ fn button(
     colors: ChromeColors,
 ) {
     let state = ButtonState {
-        hot: contains(rect, app.logical_pointer()),
+        hot,
         ..ButtonState::default()
     };
     kit::pill_button(scene, rect, label, kind, state, None, colors);
@@ -570,7 +570,7 @@ fn draw_list(
         let color = if bad { colors.danger } else { second };
         words(scene, rect, &line, 12.0, color, Weight::Regular);
     }
-    let top = rows_top(app, w);
+    let hovered = at.context_at(app.logical_pointer());
     let contexts = shown(app);
     let here = selected(app).map(|c| c.name);
     let (focus, ring) = {
@@ -597,7 +597,7 @@ fn draw_list(
             if ring && focus == Focus::List {
                 kit::focus_ring(scene, *rect, colors);
             }
-        } else if contains(*rect, app.logical_pointer()) {
+        } else if hovered == Some(*i) {
             chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
         }
         let mid = ry + rh * 0.5;
@@ -645,7 +645,7 @@ fn draw_list(
             Weight::Regular,
         );
     }
-    scene.clip_from(start, [list[0], list[1] + top, list[2], list[3] - top]);
+    scene.clip_rows_from(start, at.context_rows);
 }
 
 fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: ChromeColors) {
@@ -739,7 +739,8 @@ fn draw_panel(
     );
     let value = namespace(app, &context);
     draw_field(app, scene, at, &value, colors);
-    button(app, scene, at.open, OPEN_SHELL, ButtonKind::Primary, colors);
+    let hot = contains(at.open, app.logical_pointer());
+    button(hot, scene, at.open, OPEN_SHELL, ButtonKind::Primary, colors);
     let error = app.cx.kube.0.borrow().error;
     for (rect, line) in &at.help {
         let color = if Some(line.as_str()) == error {
@@ -773,7 +774,8 @@ fn draw_panel(
     } else {
         SHOW_PODS
     };
-    button(app, scene, at.load, label, ButtonKind::Secondary, colors);
+    let hot = contains(at.load, app.logical_pointer());
+    button(hot, scene, at.load, label, ButtonKind::Secondary, colors);
     let (focus, ring, pod) = {
         let s = app.cx.kube.0.borrow();
         (s.focus, s.ring, s.pod)
@@ -796,6 +798,7 @@ fn draw_panel(
         }
         Shown::Listed(p) => {
             let start = scene.len();
+            let hovered = at.pod_button_at(app.logical_pointer());
             for (i, rect) in &at.pods {
                 let Some(row) = p.rows.get(*i) else { continue };
                 let [rx, ry, rw, rh] = *rect;
@@ -848,7 +851,7 @@ fn draw_panel(
                         } else {
                             ButtonKind::Secondary
                         };
-                        button(app, scene, *rect, act.label(), kind, colors);
+                        button(hovered == Some(k), scene, *rect, act.label(), kind, colors);
                         if ring && focus == Focus::Pods(k) {
                             kit::focus_ring(scene, *rect, colors);
                         }
@@ -859,8 +862,7 @@ fn draw_panel(
                 let end = at.below + p.rows.len() as f32 * POD - app.cx.kube.0.borrow().scroll;
                 line_at(scene, end + 4.0, &omitted_words(p.omitted), second);
             }
-            let below = [panel[0], at.below, panel[2], panel[1] + panel[3] - at.below];
-            scene.clip_from(start, below);
+            scene.clip_rows_from(start, at.pod_rows);
         }
     }
     if ring {
@@ -1377,8 +1379,8 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
         }
     }
     let inside = |r: UiRect| r[2] > 0.0 && contains(r, point);
-    if let Some((i, _)) = at.rows.iter().find(|(_, r)| inside(*r)) {
-        if let Some(context) = shown(app).get(*i).filter(|c| c.unusable.is_none()) {
+    if let Some(i) = at.context_at(point) {
+        if let Some(context) = shown(app).get(i).filter(|c| c.unusable.is_none()) {
             choose(app, &context.name);
             // A narrow page slides to the panel.
             focus_on(
@@ -1399,11 +1401,11 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     } else if inside(at.load) {
         focus_on(app, Focus::Load);
         load(app);
-    } else if let Some(k) = at.buttons.iter().position(|r| inside(*r)) {
+    } else if let Some(k) = at.pod_button_at(point) {
         focus_on(app, Focus::Pods(k));
         run(app, pods::ACTS[k], app.modifiers.alt_key());
-    } else if let Some((i, _)) = at.pods.iter().find(|(_, r)| inside(*r)) {
-        app.cx.kube.0.borrow_mut().pod = *i;
+    } else if let Some(i) = at.pod_at(point) {
+        app.cx.kube.0.borrow_mut().pod = i;
         focus_on(app, Focus::Pods(0));
     } else {
         return false;

@@ -331,7 +331,10 @@ fn qc_return_opens_a_new_tab_and_saves_nothing() {
     );
     answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
     let connect = row(&app, "Connect to deploy@10.0.4.41");
-    assert_eq!(connect.subtitle, "Opens in a new tab");
+    assert_eq!(
+        connect.subtitle,
+        "Goes to its pane if open, or opens a new tab"
+    );
     assert_eq!(
         row(&app, "Save as Host\u{2026}").subtitle,
         "Name it now, connect any time"

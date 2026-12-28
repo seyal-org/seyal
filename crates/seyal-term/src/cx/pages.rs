@@ -376,6 +376,7 @@ struct Inner {
     keys: Option<Result<KeyList, String>>,
     /// `Show Hosts Using These Keys` was pressed and its answer is out.
     keys_asking: bool,
+    keys_moved: crate::app::rules::Moved,
     shown: Option<Scope>,
     area: UiRect,
     /// The line with the keyboard, among those with controls, and the control on it.
@@ -571,6 +572,7 @@ fn show(app: &App, scope: &Scope) {
         state.query.clear();
         state.error = None;
         state.ring = false;
+        state.keys_moved.by_person();
     }
 }
 
@@ -742,9 +744,28 @@ fn keep_focus(app: &App, rows: &[Vec<Control>]) -> bool {
     }
 }
 
+/// The keyboard's command on the Keys page, before and after a read changes the list.
+fn lit_key_command(app: &App) -> Option<Cmd> {
+    let scope = Scope::Page(Page::Keys);
+    if app.cx.pages.0.borrow().shown.as_ref() != Some(&scope) {
+        return None;
+    }
+    let rows = controls(app, &scope);
+    if !keep_focus(app, &rows) {
+        return None;
+    }
+    let state = app.cx.pages.0.borrow();
+    rows.get(state.row)?
+        .get(state.column)
+        .map(|control| control.cmd.clone())
+}
+
 /// The person moved the keyboard: it now stays with the line it is on.
 fn hold(app: &App, rows: &[Vec<Control>]) {
-    app.cx.pages.0.borrow_mut().held = None;
+    let mut state = app.cx.pages.0.borrow_mut();
+    state.held = None;
+    state.keys_moved.by_person();
+    drop(state);
     keep_focus(app, rows);
 }
 
@@ -998,6 +1019,9 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::ArrowRight) => to.1 = (column + 1).min(last(row)),
         WinitKey::Named(NamedKey::ArrowLeft) => to.1 = column.saturating_sub(1),
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
+            if *scope == Scope::Page(Page::Keys) && !app.cx.pages.0.borrow().keys_moved.settled() {
+                return true;
+            }
             // Out of sight it is brought back, and nothing is pressed.
             if !scrolling::row_shows(app, scope, row) {
                 reveal(app, scope);

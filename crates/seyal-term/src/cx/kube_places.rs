@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Places {
     pub(super) list: Option<UiRect>,
     pub(super) panel: Option<UiRect>,
+    pub(super) context_rows: UiRect,
+    pub(super) pod_rows: UiRect,
     pub(super) rows: Vec<(usize, UiRect)>,
     pub(super) field: UiRect,
     pub(super) open: UiRect,
@@ -17,6 +19,37 @@ pub(super) struct Places {
     pub(super) pods: Vec<(usize, UiRect)>,
     pub(super) buttons: Vec<UiRect>,
     pub(super) suggest: Vec<(usize, UiRect)>,
+}
+
+impl Places {
+    pub(super) fn context_at(&self, point: [f32; 2]) -> Option<usize> {
+        row_at(self.context_rows, &self.rows, point)
+    }
+
+    pub(super) fn pod_at(&self, point: [f32; 2]) -> Option<usize> {
+        row_at(self.pod_rows, &self.pods, point)
+    }
+
+    pub(super) fn pod_button_at(&self, point: [f32; 2]) -> Option<usize> {
+        if in_rows(self.pod_rows, point) {
+            self.buttons.iter().position(|r| contains(*r, point))
+        } else {
+            None
+        }
+    }
+}
+
+fn in_rows(area: UiRect, point: [f32; 2]) -> bool {
+    area[2] > 0.0 && area[3] > 0.0 && contains(area, point)
+}
+
+fn row_at(area: UiRect, rows: &[(usize, UiRect)], point: [f32; 2]) -> Option<usize> {
+    if !in_rows(area, point) {
+        return None;
+    }
+    rows.iter()
+        .find(|(_, r)| contains(*r, point))
+        .map(|(i, _)| *i)
 }
 
 pub(super) fn places(app: &App, area: UiRect) -> Places {
@@ -40,17 +73,24 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let in_panel = focus != Focus::List;
     let list = (!one || !in_panel).then_some([x, y, if one { w } else { w - panel_w }, h]);
     let panel = (!one || in_panel).then_some([x + w - panel_w, y, panel_w, h]);
-    let rows = list.map_or_else(Vec::new, |[lx, ly, lw, lh]| {
-        let count = shown(app).len();
-        let top = ly + rows_top(app, lw);
-        (0..count)
-            .map(|i| (i, [lx + 8.0, top + i as f32 * ROW - first, lw - 16.0, ROW]))
-            .filter(|(_, r)| r[1] + r[3] > top && r[1] < ly + lh)
-            .collect()
+    let context_rows = list.map_or([0.0; 4], |[lx, ly, lw, lh]| {
+        let inset = rows_top(app, lw);
+        [lx, ly + inset, lw, (lh - inset).max(0.0)]
     });
+    let rows = if context_rows[3] > 0.0 {
+        let [lx, top, lw, lh] = context_rows;
+        (0..shown(app).len())
+            .map(|i| (i, [lx + 8.0, top + i as f32 * ROW - first, lw - 16.0, ROW]))
+            .filter(|(_, r)| r[1] + r[3] > top && r[1] < top + lh)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut out = Places {
         list,
         panel,
+        context_rows,
+        pod_rows: [0.0; 4],
         rows,
         field: [0.0; 4],
         open: [0.0; 4],
@@ -112,9 +152,10 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     top += SMALL + 8.0;
     out.below = top;
     let from = top;
+    out.pod_rows = [px, from, pw, (y + h - from).max(0.0)];
     for (i, _) in pods.iter().flat_map(|p| &p.rows).enumerate() {
         let row = [left - 4.0, from + i as f32 * POD - scroll, wide + 8.0, POD];
-        if row[1] + row[3] > from && row[1] < y + h {
+        if out.pod_rows[3] > 0.0 && row[1] + row[3] > from && row[1] < y + h {
             out.pods.push((i, row));
         }
     }

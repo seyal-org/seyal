@@ -24,7 +24,11 @@ pub(super) fn open_typed(
     let value = if reuse {
         params["reuse"] = json!(true);
         match call(params.clone()) {
-            Err(e) if e.code == "invalid_params" => {
+            Err(e)
+                if e.code == "invalid_params"
+                    && e.message
+                        .starts_with(r#"remote.open_typed has no parameter "reuse";"#) =>
+            {
                 params.as_object_mut().map(|all| all.remove("reuse"));
                 call(params)?
             }

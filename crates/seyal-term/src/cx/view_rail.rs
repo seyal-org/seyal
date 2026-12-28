@@ -22,6 +22,9 @@ pub(super) const SECTIONS: &str = "Connections sections";
 const ITEM: f32 = 32.0;
 const GAP: f32 = 1.0;
 const SEARCH_W: f32 = 250.0;
+const PAGE_MENU_TOP: f32 = 10.0;
+const PAGE_MENU_HEIGHT: f32 = 28.0;
+pub(super) const PAGE_MENU_LINE: f32 = PAGE_MENU_TOP + PAGE_MENU_HEIGHT + 4.0;
 const DONE_SIZE: f32 = 13.0;
 const ESC: &str = "esc";
 const ESC_SIZE: f32 = 12.0;
@@ -266,8 +269,13 @@ pub(super) fn head(app: &App, frame: &Frame) -> Head {
     if frame.mode == Width::Medium {
         // Above the list, where the rail would be.
         let room = frame.list[2] - 24.0;
-        let top = y + head_height(frame.mode) + 10.0;
-        head.page_menu = Some([frame.list[0] + 12.0, top, page_menu_width(app, room), 28.0]);
+        let top = y + head_height(frame.mode) + PAGE_MENU_TOP;
+        head.page_menu = Some([
+            frame.list[0] + 12.0,
+            top,
+            page_menu_width(app, room),
+            PAGE_MENU_HEIGHT,
+        ]);
     }
     if app.cx.view.page.search_words().is_some() {
         let width = SEARCH_W.min(head.new_host[0] - left - 12.0);

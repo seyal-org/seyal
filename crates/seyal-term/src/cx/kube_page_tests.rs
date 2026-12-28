@@ -985,3 +985,79 @@ fn a_namespace_suggestion_stays_the_one_lit_when_the_list_moves() {
     press(&mut app, NamedKey::Enter);
     assert_eq!(namespace(&app, &context), "web");
 }
+
+#[test]
+fn scrolling_a_compact_kubernetes_list_keeps_context_rows_out_of_its_heading() {
+    let area = [8.0, 70.0, 480.0, 290.0];
+    let contexts: Vec<_> = (0..12)
+        .map(|i| json!({"name": format!("context-{i:02}"), "cluster": "example"}))
+        .collect();
+    let mut app = app_with(json!({"contexts": contexts}));
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, area, None);
+    let top = area[1] + rows_top(&app, area[2]);
+    app.pointer = (30.0 * f64::from(app.scale), 160.0 * f64::from(app.scale));
+    let delta = -22.0 * f64::from(app.scale);
+    wheel(
+        &mut app,
+        Page::Kubernetes,
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, delta)),
+    );
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, area, None);
+    let row = scene
+        .texts()
+        .into_iter()
+        .find(|t| t.text == "context-00")
+        .expect("a partial row");
+    assert!(row.rect[1] < top);
+    let clip = row.clip.expect("the row is clipped");
+    let click_hits = super::click(&mut app, Page::Kubernetes, [55.0, top - 8.0]);
+    assert!(
+        clip[1] >= top && !click_hits,
+        "clip {clip:?}, top {top}, heading click {click_hits}"
+    );
+    assert!(super::click(&mut app, Page::Kubernetes, [55.0, top + 8.0]));
+}
+
+#[test]
+fn scrolling_a_compact_kubernetes_panel_keeps_pod_rows_out_of_its_heading() {
+    let area = [8.0, 70.0, 480.0, 290.0];
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    let pods: Vec<_> = (0..12)
+        .map(|i| json!({"name": format!("pod-{i:02}"), "status": "Running"}))
+        .collect();
+    answered(
+        &mut app,
+        "kube.pods",
+        &json!({"pods": pods, "as_of": "14:20"}),
+    );
+    focus_on(&app, Focus::Open);
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, area, None);
+    let top = places(&app, area).below;
+    app.pointer = (30.0 * f64::from(app.scale), 340.0 * f64::from(app.scale));
+    let delta = -22.0 * f64::from(app.scale);
+    wheel(
+        &mut app,
+        Page::Kubernetes,
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, delta)),
+    );
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, area, None);
+    let row = scene
+        .texts()
+        .into_iter()
+        .find(|t| t.text == "pod-00")
+        .expect("a partial row");
+    assert!(row.rect[1] < top);
+    let clip = row.clip.expect("the row is clipped");
+    let click_hits = super::click(&mut app, Page::Kubernetes, [55.0, top - 8.0]);
+    assert!(
+        clip[1] >= top && !click_hits,
+        "clip {clip:?}, top {top}, heading click {click_hits}"
+    );
+    assert!(super::click(&mut app, Page::Kubernetes, [55.0, top + 8.0]));
+}

@@ -566,7 +566,7 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             } else {
                 (
                     format!("Connect to {}", a.display),
-                    "Opens in a new tab",
+                    "Goes to its pane if open, or opens a new tab",
                     "Name it now, connect any time",
                 )
             };

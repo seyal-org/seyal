@@ -409,6 +409,7 @@ fn finish(app: &mut App, mut round: Round) {
 
 /// The keys as `sshkey.list` answered, with or without the hosts that use them.
 pub(super) fn keys_answered(app: &mut App, value: &Value) {
+    let before = lit_key_command(app);
     let reply = match value.get("error") {
         Some(error) => Err(keys::list_failed(error)),
         None => Ok(keys::parse_list(value)),
@@ -419,6 +420,8 @@ pub(super) fn keys_answered(app: &mut App, value: &Value) {
     }
     state.keys = Some(reply);
     drop(state);
+    let after = lit_key_command(app);
+    app.cx.pages.0.borrow().keys_moved.by_itself(before, after);
     app.force_dirty = true;
 }
 

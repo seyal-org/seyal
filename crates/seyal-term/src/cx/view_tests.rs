@@ -652,6 +652,22 @@ fn medium_width_puts_the_rail_in_a_menu() {
 }
 
 #[test]
+fn a_medium_window_reserves_the_full_page_menu_height_before_the_page() {
+    let mut app = app_at(900, stub(), manage());
+    app.viewport_size = (900, 360);
+    super::set_page(&mut app, Page::Forwards);
+    let frame = super::frame(&app);
+    assert_eq!(frame.mode, Width::Medium);
+    let [_, top, _, height] = rail::head(&app, &frame).page_menu.expect("page menu");
+    assert!(
+        frame.page[1] >= top + height,
+        "the page starts at {} inside a button that ends at {}",
+        frame.page[1],
+        top + height
+    );
+}
+
+#[test]
 fn narrow_width_shows_one_thing_at_a_time_and_esc_goes_back() {
     let mut app = app_at(700, stub(), manage());
     let frame = super::frame(&app);

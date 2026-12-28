@@ -130,7 +130,10 @@ fn an_unremembered_address_reuses_on_return_but_chords_and_pasted_lines_open_new
 /// A service from before `reuse` refuses it: the pane is then opened as it always was.
 #[test]
 fn an_older_service_opens_as_before() {
-    let refused = Err(ErrorBody::new("invalid_params", "no parameter reuse"));
+    let refused = Err(ErrorBody::new(
+        "invalid_params",
+        r#"remote.open_typed has no parameter "reuse"; it takes text, pane, placement"#,
+    ));
     let mut app = card(refused);
     take(&mut app, "staging-web", ModifiersState::empty());
     let asked = opens(&app);
@@ -181,4 +184,16 @@ fn return_on_an_unsaved_host_in_the_palette_asks_to_reuse() {
     assert_eq!(asked[0]["reuse"], json!(true));
     assert_eq!(focused_on(&app), [json!("p7")]);
     assert_eq!(app.overlay, Overlay::None);
+}
+
+#[test]
+fn a_refusal_to_open_an_address_is_reported_without_a_second_request() {
+    let invalid = Err(ErrorBody::new("invalid_params", "This address is invalid"));
+    let mut app = card(invalid);
+    take(&mut app, "staging-web", ModifiersState::empty());
+    assert_eq!(opens(&app).len(), 1);
+    assert_eq!(
+        app.cx.quick.error.as_deref(),
+        Some("This address is invalid")
+    );
 }
