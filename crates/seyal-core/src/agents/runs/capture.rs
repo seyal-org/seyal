@@ -9,8 +9,59 @@ use crate::{
     sync::LockExt,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 impl Runtime {
+    pub(crate) fn validate_run_checkout(
+        &self,
+        run_id: &str,
+        path: &Path,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        super::actions::require_id(run_id)?;
+        let anchor = {
+            let book = self.runs.locked();
+            let row = book
+                .rows
+                .get(run_id)
+                .ok_or_else(|| crate::runtime::err("not_found", "no retained run with that id"))?;
+            if !row.is_live() {
+                return Err(crate::runtime::err("stale", "linked run is no longer live"));
+            }
+            row.worktrees
+                .iter()
+                .find(|link| link.path == path && link.kind == super::git::Kind::Created)
+                .and_then(|link| link.anchor.clone())
+                .ok_or_else(|| {
+                    crate::runtime::err(
+                        "denied",
+                        "path is not a created worktree linked to this run",
+                    )
+                })?
+        };
+        anchor.verify_root(path).map_err(|_| {
+            crate::runtime::err("stale", "linked worktree identity or Git checkout changed")
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn record_run_artifact(&self, run_id: &str, path: &Path, kind: &str, data: Value) {
+        if self.validate_run_checkout(run_id, path).is_err() {
+            return;
+        }
+        let data = self.redact_value(&data);
+        let mut book = self.runs.locked();
+        if let Some(row) = book.rows.get_mut(run_id).filter(|row| {
+            row.is_live()
+                && row.worktrees.iter().any(|link| {
+                    link.path == path
+                        && link.anchor.is_some()
+                        && link.kind == super::git::Kind::Created
+                })
+        }) {
+            row.append(Source::Seyal, kind, data);
+        }
+    }
+
     pub(crate) fn run_setting(&self, key: &str) -> bool {
         self.settings
             .locked()
