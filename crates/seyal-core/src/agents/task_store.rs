@@ -15,10 +15,7 @@ fn record_holds_writer(record: &Value) -> bool {
     record["writer_held"].as_bool().unwrap_or_else(|| {
         record["access_read"] != true
             && record["delivery"] != "not_sent"
-            && !matches!(
-                record["status"].as_str(),
-                Some("done" | "dependency_failed" | "undelivered")
-            )
+            && !matches!(record["status"].as_str(), Some("done" | "dependency_failed"))
             && record["cancel"]["confirmed"] != true
             && !record["cancel"]["order"].as_array().is_some_and(|order| {
                 order.iter().any(|item| {
@@ -496,7 +493,7 @@ mod tests {
         rt.persist_task("t1");
         drop(rt);
 
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
+        let restored = Runtime::try_with_state(Some(state.clone())).unwrap();
         restored.restore_tasks();
         restored.x_team(|i| {
             let task = &i.tasks["t1"];
@@ -514,6 +511,23 @@ mod tests {
             assert!(ext.finished, "restore may finish notification work only");
         });
         drop(restored);
+
+        let stopped = Runtime::try_with_state(Some(state.clone())).unwrap();
+        stopped.restore_tasks();
+        stopped.x_team(|i| i.agent_cancelled("historical-session", "t1", true));
+        stopped.persist_task("t1");
+        drop(stopped);
+
+        let settled = Runtime::try_with_state(Some(state)).unwrap();
+        settled.restore_tasks();
+        settled.x_team(|i| {
+            let task = &i.tasks["t1"];
+            assert!(!super::super::task_table::writer_held("t1", task));
+            let receipt = &task.ext.as_ref().unwrap().cancel;
+            assert_eq!(receipt.as_ref().unwrap()["confirmed"], true);
+            assert_eq!(receipt.as_ref().unwrap()["session"], "historical-session");
+        });
+        drop(settled);
         let _ = crate::test_support::remove_own(&dir);
     }
 }
