@@ -306,39 +306,14 @@ impl Runtime {
         Ok(reports)
     }
 
-    /// What the active manifest's screen rules make of `text` for `kind`, and the rule that
-    /// matched. The manifest is the only list: there are no other markers.
-    fn observe_agent_screen(
-        &self,
-        kind: &str,
-        text: &str,
-    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
-        let detection = self.x_inner(|i| i.manifest.active.detect(kind, text));
-        let wait = detection
-            .rule
-            .as_ref()
-            .and_then(|r| r.wait)
-            .map(|w| match w {
-                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-            });
-        (detection.observed(), detection.rule.map(|r| r.id), wait)
-    }
-
-    /// Preserve full-viewport blocked/working rules, but require live idle evidence to reach the
-    /// exact cursor row (or an explicitly recognized empty composer from the manifest input map).
+    /// Detect once from a bounded physical live-screen window, preserving the manifest's state
+    /// priority and cursor requirements.
     pub(crate) fn observe_agent_live_screen(
         &self,
         kind: &str,
         screen: &seyal_protocol::screen::Screen,
-        text: &str,
     ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
-        let full = self.observe_agent_screen(kind, text);
-        if matches!(full.0, State::Blocked | State::Working) {
-            return full;
-        }
-        let detection =
-            self.x_inner(|inner| inner.manifest.active.detect_cursor_idle(kind, screen));
+        let detection = self.x_inner(|inner| inner.manifest.active.detect_live(kind, screen));
         let wait = detection
             .rule
             .as_ref()
@@ -424,7 +399,7 @@ impl Runtime {
         let (raw_observed, rule, screen_wait) = if input_echo {
             (State::Unknown, None, None)
         } else {
-            self.observe_agent_live_screen(&kind, &snap.screen, &text)
+            self.observe_agent_live_screen(&kind, &snap.screen)
         };
         let settle_window = self.settle_window();
         let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);

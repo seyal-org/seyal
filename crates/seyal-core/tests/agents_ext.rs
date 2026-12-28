@@ -811,7 +811,7 @@ fn cancel_confirms_only_when_the_screen_stops_working() {
         &r,
         "c1",
         "fake",
-        r#"stty -icanon; printf 'thinking (esc to interrupt)\n'; dd bs=1 count=1 >/dev/null 2>&1; printf '\033[2J\033[H> \n'; sleep 60"#,
+        r#"stty -icanon; printf 'thinking (esc to interrupt)\n'; dd bs=1 count=1 >/dev/null 2>&1; printf '\033[2J\033[H> '; sleep 60"#,
     );
     until("working", 10, || {
         (state(&r, "c1") == "working").then_some(())
@@ -1006,7 +1006,7 @@ fn inbox_groups_settle_and_unread_are_separate_from_state() {
         &r,
         "w",
         "fake",
-        r#"read x; printf 'thinking (esc to interrupt)\n'; sleep 1; printf '\033[2J\033[H> \n'; sleep 60"#,
+        r#"read x; printf 'thinking (esc to interrupt)\n'; sleep 1; printf '\033[2J\033[H> '; sleep 60"#,
     );
     start(
         &r,
@@ -1087,7 +1087,7 @@ fn queued_replies_wait_for_idle_and_skip_blocked_busy_and_human_drafts() {
         &r,
         "agent.start",
         json!({"name": "qa", "kind": "claude", "argv": ["sh", "-c",
-        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J\033[H> \n'; while read l; do echo GOT:$l; done"#]}),
+        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J\033[H> '; while read l; do echo GOT:$l; done"#]}),
     );
     until("working", 10, || {
         (state(&r, "qa") == "working").then_some(())

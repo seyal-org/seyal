@@ -590,7 +590,7 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_
     // (its output goes quiet and reads idle) without ever sending a hook.
     let script = format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; \
-         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> \\n'; sleep 60",
+         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> '; sleep 60",
         go.display(),
         idle.display()
     );
@@ -1160,7 +1160,7 @@ fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
     start_claude(
         &rt,
         "api",
-        "printf '> \\n'; while read l; do echo GOT:$l; done",
+        "printf '> '; while read l; do echo GOT:$l; done",
     );
     common::report_as(&rt, json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
     )

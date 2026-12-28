@@ -50,6 +50,10 @@ remove = ["codex", "mcp", "remove", "{name}"]
 [capabilities]
 queue = true
 
+[input]
+marks = ["›"]
+placeholders = ["Ask Codex to do anything"]
+
 [integration]
 mechanism = "json-hooks"
 

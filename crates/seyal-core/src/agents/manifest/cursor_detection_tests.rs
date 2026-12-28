@@ -1,33 +1,28 @@
 use super::*;
 use seyal_protocol::screen::{Cell, Cursor, Screen, ScrollState};
 
-fn screen(lines: &[&str], cursor: (u16, u16)) -> Screen {
-    let width = lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
+fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
     let rows = lines
         .iter()
         .map(|line| {
-            let mut cells: Vec<Cell> = line
+            let cells: Vec<Cell> = line
                 .chars()
                 .map(|ch| Cell {
                     text: ch.to_string(),
                     ..Cell::default()
                 })
                 .collect();
-            cells.resize(width, Cell::default());
             cells
         })
         .collect();
     Screen {
-        cols: width as u16,
+        cols: 36,
         rows,
-        cursor: Some(Cursor {
-            x: cursor.0,
-            y: cursor.1,
-        }),
+        cursor: cursor.map(|(x, y)| Cursor { x, y }),
+        scroll: ScrollState {
+            history: scroll,
+            offset: scroll,
+        },
         ..Screen::default()
     }
 }
@@ -42,55 +37,37 @@ fn loaded() -> Loaded {
 }
 
 #[test]
-fn idle_tail_must_reach_live_cursor_at_all_tested_widths() {
+fn idle_cursor_prompt_is_supported_at_real_viewport_heights() {
     let loaded = loaded();
-    for width in [14, 36, 72] {
-        let mut prompt = " ".repeat(width - 1);
-        prompt.push('›');
-        let view = screen(&[&prompt], (width as u16, 0));
-        assert_eq!(loaded.detect_cursor_idle("generic", &view).state, "idle");
+    for height in [14, 36, 72] {
+        let mut lines = vec![""; height - 1];
+        lines.push("›");
+        let view = screen(&lines, Some((1, (height - 1) as u16)), 0);
+        assert_eq!(loaded.detect_live("generic", &view).state, "idle");
 
-        let stale = screen(&["›", "old output", "answer"], (6, 2));
-        assert_eq!(
-            loaded.detect_cursor_idle("generic", &stale).state,
-            "unknown"
-        );
+        lines[height - 2] = "›";
+        lines[height - 1] = "answer";
+        let stale = screen(&lines, Some((6, (height - 1) as u16)), 0);
+        assert_eq!(loaded.detect_live("generic", &stale).state, "unknown");
     }
 }
 
 #[test]
 fn idle_tail_rejects_hidden_scrolled_or_draft_rows() {
     let loaded = loaded();
-    let mut below = screen(&["›", "footer"], (1, 0));
-    assert_eq!(
-        loaded.detect_cursor_idle("generic", &below).state,
-        "unknown"
-    );
+    let below = screen(&["›", "footer"], Some((1, 0)), 0);
+    assert_eq!(loaded.detect_live("generic", &below).state, "unknown");
 
-    let mut draft = screen(&["› do this"], (1, 0));
-    assert_eq!(
-        loaded.detect_cursor_idle("generic", &draft).state,
-        "unknown"
-    );
+    let draft = screen(&["› do this"], Some((1, 0)), 0);
+    assert_eq!(loaded.detect_live("generic", &draft).state, "unknown");
 
-    let mut scrolled = screen(&["›"], (1, 0));
-    scrolled.scroll = ScrollState {
-        history: 1,
-        offset: 1,
-    };
-    assert_eq!(
-        loaded.detect_cursor_idle("generic", &scrolled).state,
-        "unknown"
-    );
+    let scrolled = screen(&["›"], Some((1, 0)), 1);
+    assert_eq!(loaded.detect_live("generic", &scrolled).state, "unknown");
 
-    below.cursor = None;
-    assert_eq!(
-        loaded.detect_cursor_idle("generic", &below).state,
-        "unknown"
-    );
-    draft.cursor = Some(Cursor { x: 9, y: 0 });
-    assert_eq!(
-        loaded.detect_cursor_idle("generic", &draft).state,
-        "unknown"
-    );
+    let hidden = screen(&["›"], None, 0);
+    assert_eq!(loaded.detect_live("generic", &hidden).state, "unknown");
+    let working = screen(&["output", "esc to interrupt"], None, 0);
+    assert_eq!(loaded.detect_live("generic", &working).state, "working");
+    let blocked = screen(&["output", "Press enter to confirm"], None, 0);
+    assert_eq!(loaded.detect_live("generic", &blocked).state, "blocked");
 }
