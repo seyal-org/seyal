@@ -15,44 +15,72 @@ use crate::runtime::{CallResult, Runtime};
 
 static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-fn materialization_safe(root: &Path) -> bool {
+fn materialization_file_count(root: &Path, candidate: &Path, nodes: &mut usize) -> Option<usize> {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return false;
+        return None;
     };
+    let mut count = 0usize;
     for entry in entries {
-        let Ok(entry) = entry else { return false };
+        let Ok(entry) = entry else { return None };
         let path = entry.path();
+        if root == candidate && path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        *nodes = nodes.checked_add(1)?;
+        if *nodes > 8192 {
+            return None;
+        }
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            return false;
+            return None;
         };
         if meta.file_type().is_symlink() {
-            return false;
-        } else if meta.is_dir() {
-            if !materialization_safe(&path) {
-                return false;
-            }
+            return None;
+        }
+        if meta.is_dir() {
+            count = count.checked_add(materialization_file_count(&path, candidate, nodes)?)?;
         } else if !meta.is_file() {
-            return false;
+            return None;
+        } else {
+            count += 1;
+            if count > 4096 {
+                return None;
+            }
         }
     }
-    true
+    Some(count)
 }
 
 fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
-    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-z", tree], None) else {
+    const MAX_FILES: usize = 4096;
+    const MAX_TOTAL_BYTES: u64 = 256 << 20;
+    const MAX_ARGS_BYTES: usize = 1 << 20;
+    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-l", "-z", tree], None) else {
         return false;
     };
-    let mut expected = 0usize;
+    let mut expected = Vec::new();
+    let mut total = 0u64;
+    let mut args_bytes = 0usize;
     for entry in listing.split('\0').filter(|e| !e.is_empty()) {
+        if expected.len() >= MAX_FILES {
+            return false;
+        }
         let Some((meta, raw_path)) = entry.split_once('\t') else {
             return false;
         };
         let mut fields = meta.split_whitespace();
-        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next())
+        let (Some(mode), Some(kind), Some(oid), Some(size)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
         else {
             return false;
         };
         if kind != "blob" || !matches!(mode, "100644" | "100755") {
+            return false;
+        }
+        let Ok(size) = size.parse::<u64>() else {
+            return false;
+        };
+        total = total.saturating_add(size);
+        if total > MAX_TOTAL_BYTES {
             return false;
         }
         let path = Path::new(raw_path);
@@ -66,46 +94,34 @@ fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
         let Ok(meta) = std::fs::symlink_metadata(candidate.join(path)) else {
             return false;
         };
-        if !meta.is_file() || meta.file_type().is_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        if !meta.is_file()
+            || meta.file_type().is_symlink()
+            || (meta.permissions().mode() & 0o111 != 0) != (mode == "100755")
+        {
             return false;
         }
         let Some(path_arg) = path.to_str() else {
             return false;
         };
-        let Ok(actual) = crate::vcs::git(
-            candidate,
-            &["hash-object", "--no-filters", "--", path_arg],
-            None,
-        ) else {
-            return false;
-        };
-        if actual.trim() != oid {
+        args_bytes = args_bytes.saturating_add(path_arg.len() + 1);
+        if args_bytes > MAX_ARGS_BYTES {
             return false;
         }
-        expected += 1;
+        expected.push((oid.to_owned(), path_arg.to_owned()));
     }
-    fn count_files(dir: &Path, candidate: &Path) -> Option<usize> {
-        let mut n = 0;
-        for e in std::fs::read_dir(dir).ok()? {
-            let p = e.ok()?.path();
-            if dir == candidate && p.file_name().is_some_and(|name| name == ".git") {
-                continue;
-            }
-            let m = std::fs::symlink_metadata(&p).ok()?;
-            if m.file_type().is_symlink() {
-                return None;
-            }
-            if m.is_dir() {
-                n += count_files(&p, candidate)?;
-            } else if m.is_file() {
-                n += 1;
-            } else {
-                return None;
-            }
-        }
-        Some(n)
-    }
-    count_files(candidate, candidate) == Some(expected)
+    let mut git_args = vec!["hash-object", "--no-filters", "--"];
+    git_args.extend(expected.iter().map(|(_, path)| path.as_str()));
+    let Ok(hashes) = crate::vcs::git(candidate, &git_args, None) else {
+        return false;
+    };
+    let actual = hashes.lines().collect::<Vec<_>>();
+    actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(&expected)
+            .all(|(hash, (oid, _))| *hash == oid)
+        && materialization_file_count(candidate, candidate, &mut 0) == Some(expected.len())
 }
 
 /// Directory identities survive edits inside a checkout but not replacement of its
@@ -244,12 +260,49 @@ impl Runtime {
         cwd: Option<&str>,
         caller: &crate::access::Caller,
     ) -> Value {
+        let deadline = std::time::Instant::now() + Duration::from_secs(secs);
+        let serial = VERIFY_WORKTREE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let parent = std::env::temp_dir().join(format!(
+            "seyal-verify-{}-{id}-{}-{serial}",
+            std::process::id(),
+            now_ms()
+        ));
+        if std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&parent)
+            .is_err()
+        {
+            return json!({"passed":null,"ran":false,"reason":"could not create private verification directory",
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
+        }
+        let scratch = parent.join("scratch");
+        let scratch_ready = std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&scratch)
+            .is_ok();
+        let scratch_text = scratch
+            .canonicalize()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+        let Some((sandbox, profile)) = scratch_text
+            .as_deref()
+            .and_then(crate::security::secure::verification_sandbox)
+            .filter(|_| scratch_ready)
+        else {
+            let _ = std::fs::remove_dir_all(&parent);
+            return json!({"passed":null,"ran":false,
+                "reason":"write-fenced verification is unsupported on this host",
+                "isolation":{"mechanism":"unsupported","enforced":false,"scope":"unrestricted check not run"}});
+        };
+        let scratch_text = scratch_text.unwrap_or_default();
         let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) else {
+            let _ = std::fs::remove_dir_all(&parent);
             return json!({"passed": null, "ran": false,
                 "reason": "the child's working directory is not known, so nothing was checked",
                 "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
         };
         let Some(source) = self.check_verification_source(id, dir, command, caller) else {
+            let _ = std::fs::remove_dir_all(&parent);
             return json!({"passed":null,"ran":false,
                 "reason":"the original checkout cannot be confirmed or the verification authority changed",
                 "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
@@ -259,38 +312,24 @@ impl Runtime {
             root,
             stamp,
         } = source;
+        if std::time::Instant::now() >= deadline {
+            let _ = std::fs::remove_dir_all(&parent);
+            return json!({"passed":null,"ran":false,
+                "reason":"verification preparation exceeded its time budget",
+                "isolation":{"mechanism":"sandbox-exec","enforced":true,"scope":"check not run"}});
+        }
         let candidate_tree = match crate::vcs::snapshot_tree(&root) {
             Ok(tree) => tree,
             Err(e) => {
+                let _ = std::fs::remove_dir_all(&parent);
                 return json!({"passed": null, "ran": false, "reason": format!("could not snapshot candidate: {e}")});
             }
         };
-        let listing =
-            match crate::vcs::git(&root, &["ls-tree", "-r", candidate_tree.as_str()], None) {
-                Ok(listing) => listing,
-                Err(e) => {
-                    return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
-                "reason":format!("could not validate candidate tree entries: {e}"),
-                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
-                }
-            };
-        if listing
-            .lines()
-            .any(|line| line.starts_with("160000 commit "))
-        {
+        if std::time::Instant::now() >= deadline {
+            let _ = std::fs::remove_dir_all(&parent);
             return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
-                "reason":"candidate contains a Git submodule link that cannot be verified as materialized",
-                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
-        }
-        let serial = VERIFY_WORKTREE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let parent = std::env::temp_dir().join(format!(
-            "seyal-verify-{}-{id}-{}-{serial}",
-            std::process::id(),
-            now_ms()
-        ));
-        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(&parent) {
-            return json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
-                "reason": format!("could not create private candidate directory: {e}")});
+                "reason":"verification preparation exceeded its time budget",
+                "isolation":{"mechanism":"sandbox-exec","enforced":true,"scope":"check not run"}});
         }
         let candidate = parent.join("candidate");
         let candidate_text = candidate.to_string_lossy().into_owned();
@@ -315,6 +354,13 @@ impl Runtime {
             ),
             Err(e) => Err(e),
         };
+        if std::time::Instant::now() >= deadline {
+            let _ = super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
+            let _ = std::fs::remove_dir_all(&parent);
+            return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+                "reason":"verification materialization exceeded its time budget",
+                "isolation":{"mechanism":"sandbox-exec","enforced":true,"scope":"check not run"}});
+        }
         let outcome = if let Err(e) = added {
             json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
                 "reason": format!("could not materialize immutable candidate: {e}")})
@@ -322,33 +368,10 @@ impl Runtime {
             let actual = super::git_out(&candidate, &["rev-parse", "HEAD^{tree}"]);
             if actual.as_deref() != Ok(candidate_tree.as_str())
                 || !raw_tree_matches(&root, &candidate, &candidate_tree)
-                || !materialization_safe(&candidate)
             {
                 json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
                     "reason": "materialized worktree did not match the recorded candidate tree"})
             } else {
-                let scratch = parent.join("scratch");
-                let scratch_ready = std::fs::DirBuilder::new()
-                    .mode(0o700)
-                    .create(&scratch)
-                    .is_ok();
-                let scratch_text = scratch
-                    .canonicalize()
-                    .ok()
-                    .map(|p| p.to_string_lossy().into_owned());
-                let Some((sandbox, profile)) = scratch_text
-                    .as_deref()
-                    .and_then(crate::security::secure::verification_sandbox)
-                    .filter(|_| scratch_ready)
-                else {
-                    let _ =
-                        super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
-                    let _ = std::fs::remove_dir_all(&parent);
-                    return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
-                        "reason":"write-fenced verification is unsupported on this host",
-                        "isolation":{"mechanism":"unsupported","enforced":false,"scope":"unrestricted check not run"}});
-                };
-                let scratch_text = scratch_text.unwrap_or_default();
                 let relative = path.strip_prefix(&root).unwrap_or(std::path::Path::new(""));
                 let cwd = if relative.as_os_str().is_empty() {
                     candidate.clone()
@@ -356,7 +379,15 @@ impl Runtime {
                     candidate.join(relative)
                 };
                 let cwd_text = cwd.to_string_lossy().into_owned();
-                let end = std::time::Instant::now() + Duration::from_secs(secs);
+                let end = deadline;
+                if end <= std::time::Instant::now() {
+                    let _ =
+                        super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
+                    let _ = std::fs::remove_dir_all(&parent);
+                    return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+                        "reason":"verification preparation exceeded its time budget",
+                        "isolation":{"mechanism":"sandbox-exec","enforced":true,"scope":"check not run"}});
+                }
                 let mut interrupted = false;
                 let run = crate::access::with_caller(Some(caller.clone()), || -> CallResult {
                     if self
@@ -430,5 +461,58 @@ impl Runtime {
         let _ = super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
         let _ = std::fs::remove_dir_all(parent);
         outcome
+    }
+}
+
+#[cfg(test)]
+mod materialization_tests {
+    use super::*;
+
+    #[test]
+    fn raw_materialization_checks_bytes_mode_and_file_bound() {
+        let root = crate::test_support::unique_dir("verify-materialized-root");
+        let candidate = crate::test_support::unique_dir("verify-materialized-candidate");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&candidate).unwrap();
+        crate::vcs::git(&root, &["init", "-q"], None).unwrap();
+        std::fs::write(root.join("file.txt"), b"raw bytes\n").unwrap();
+        crate::vcs::git(&root, &["add", "file.txt"], None).unwrap();
+        let tree = crate::vcs::git(&root, &["write-tree"], None).unwrap();
+        std::fs::write(candidate.join("file.txt"), b"raw bytes\n").unwrap();
+        let git_dir = crate::vcs::git(&root, &["rev-parse", "--absolute-git-dir"], None).unwrap();
+        let mut init = crate::childenv::command("git");
+        init.args(["init", "-q"]).current_dir(&candidate);
+        assert!(
+            crate::childenv::run_output(init, Duration::from_secs(5), 4096)
+                .unwrap()
+                .success()
+        );
+        // Give the candidate the source object store so batched hash-object can use the same
+        // object format without materializing a mutable worktree admin file.
+        std::fs::write(
+            candidate.join(".git/objects/info/alternates"),
+            format!("{git_dir}/objects\n"),
+        )
+        .unwrap();
+        assert!(raw_tree_matches(&root, &candidate, &tree));
+        std::fs::write(candidate.join("file.txt"), b"different\n").unwrap();
+        assert!(!raw_tree_matches(&root, &candidate, &tree));
+        std::fs::write(candidate.join("file.txt"), b"raw bytes\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            candidate.join("file.txt"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert!(!raw_tree_matches(&root, &candidate, &tree));
+        std::fs::set_permissions(
+            candidate.join("file.txt"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        for n in 0..4096 {
+            std::fs::write(candidate.join(format!("extra-{n}")), b"").unwrap();
+        }
+        assert!(!raw_tree_matches(&root, &candidate, &tree));
     }
 }
