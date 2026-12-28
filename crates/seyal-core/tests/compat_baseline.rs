@@ -305,6 +305,27 @@ fn the_current_surface_is_compatible_with_the_committed_baseline() {
 }
 
 #[test]
+fn guarded_pane_navigation_keeps_its_identity_parameter_optional() {
+    let now = current();
+    for action in ["pane.focus", "pane.reveal"] {
+        let params = now["methods"][action]
+            .as_array()
+            .expect("registry action parameters");
+        let pane = params
+            .iter()
+            .find(|param| param["name"] == "pane")
+            .expect("required pane parameter remains");
+        assert_eq!(pane["required"], true, "{action}");
+        let expected_session = params
+            .iter()
+            .find(|param| param["name"] == "expected_session")
+            .expect("optional pane identity guard is registered");
+        assert_eq!(expected_session["type"], "string", "{action}");
+        assert_eq!(expected_session["required"], false, "{action}");
+    }
+}
+
+#[test]
 fn the_baseline_lists_what_the_roadmap_says_is_frozen() {
     let base = baseline();
     let methods = base["methods"].as_object().unwrap();

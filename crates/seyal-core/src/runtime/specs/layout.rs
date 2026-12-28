@@ -91,7 +91,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "pane.focus",
         description: "Focus a pane, optionally requiring the session still at that pane",
         scope: "control",
-        params: "{pane, expected_session?}",
+        params: "{pane, expected_session?:string}",
     },
     ActionSpec {
         name: "pane.zoom",
