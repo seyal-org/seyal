@@ -17,6 +17,31 @@ impl App {
         self.refresh_following_run_reply(&run_id, &path);
     }
 
+    pub(super) fn start_pending_run_reply_history_refresh(&mut self) {
+        let Some(run) = self.panels.run_evidence.as_ref().filter(|run| {
+            run.reply_history_refresh_pending
+                && run.view == RunView::Reply
+                && !run.reply_follow_latest
+                && run.reply_selected_turn.is_some()
+        }) else {
+            return;
+        };
+        if run.reply_history_loading || self.panels.run_io_tickets.len() >= 4 {
+            return;
+        }
+        let (run_id, path) = (run.run_id.clone(), run.path.clone());
+        if let Some(run) = self.panels.run_evidence.as_mut() {
+            run.reply_history_refresh_pending = false;
+            run.reply_history_loading = true;
+        }
+        if !self.start_run_io(&run_id, &path, None, RunIoOperation::ReplyHistory)
+            && let Some(run) = self.panels.run_evidence.as_mut()
+        {
+            run.reply_history_loading = false;
+            run.reply_history_refresh_pending = true;
+        }
+    }
+
     pub(super) fn start_pending_run_update(&mut self) {
         if self.panels.run_update_inflight {
             return;

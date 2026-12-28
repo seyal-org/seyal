@@ -72,6 +72,92 @@ fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
 }
 
 #[test]
+fn reply_reads_finish_after_focus_moves_but_stale_detail_reads_do_not() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_view_generation = 6;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-focus-stable".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: false,
+        reply_selected_turn: Some(3),
+        reply_loading: true,
+        reply_history_loading: true,
+        ..Default::default()
+    });
+    let connection_epoch = app.rt.restarts();
+    let old_tab = app.tab.clone();
+    let old_pane = app.focused.clone();
+    let ticket = |id, operation| super::RunIoTicket {
+        id,
+        connection_epoch,
+        run_id: "run-focus-stable".into(),
+        checkout: String::new(),
+        tab: old_tab.clone(),
+        pane: old_pane.clone(),
+        activity_view: true,
+        view_generation: 6,
+        cursor: None,
+        operation,
+    };
+    app.tab = "new-tab".into();
+    app.focused = "new-pane".into();
+
+    app.panels.run_io_tickets.insert(90);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(90, super::RunIoOperation::Reply { turn: Some(3) }),
+        result: json!({
+            "run_id":"run-focus-stable","generation":3,"text":"retained reply",
+            "source":"acp","untrusted":true,"availability":"complete","provenance":"retained"
+        }),
+    });
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_text
+            .as_deref(),
+        Some("retained reply")
+    );
+
+    app.panels.run_io_tickets.insert(91);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(91, super::RunIoOperation::ReplyHistory),
+        result: json!({
+            "run_id":"run-focus-stable","complete":true,"gap":false,"interior_gap":false,
+            "items":[{"seq":1,"kind":"turn_ended","source":"reported","data":{"generation":3,"state":"idle","stop_reason":"end_turn","settled":true}}]
+        }),
+    });
+    assert!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_history_complete
+    );
+
+    app.panels.run_view_generation = 7;
+    app.panels.run_evidence.as_mut().unwrap().reply_text = None;
+    app.panels.run_io_tickets.insert(92);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(92, super::RunIoOperation::Reply { turn: Some(3) }),
+        result: json!({
+            "run_id":"run-focus-stable","generation":3,"text":"stale reply",
+            "source":"acp","untrusted":true,"availability":"complete","provenance":"retained"
+        }),
+    });
+    assert!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_text
+            .is_none()
+    );
+}
+
+#[test]
 fn run_update_refreshes_now_and_tasks_without_changing_view() {
     let mut app = sidebar_app();
     app.set_panel("changes", true, true);
@@ -401,6 +487,108 @@ fn following_reply_refresh_only_tracks_turn_or_state_changes() {
     });
     assert_eq!(app.panels.run_view_generation, 12);
     assert_eq!(app.panels.run_io_next_ticket, 2);
+}
+
+#[test]
+fn historical_reply_coalesces_turn_history_updates_without_losing_selection() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_view_generation = 21;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-historical-refresh".into(),
+        session: "session-h".into(),
+        agent: "worker".into(),
+        pane: Some("pane-h".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: false,
+        reply_selected_turn: Some(1),
+        reply_text: Some("turn one reply".into()),
+        reply_generation: Some(1),
+        reply_history_complete: true,
+        reply_history_loading: true,
+        turns: Some(2),
+        run_state: "idle".into(),
+        ..Default::default()
+    });
+    let connection_epoch = app.rt.restarts();
+    let tab = app.tab.clone();
+    let pane = app.focused.clone();
+    for (id, turns) in (30..38).zip(3..11) {
+        let ticket = super::RunIoTicket {
+            id,
+            connection_epoch,
+            run_id: "run-historical-refresh".into(),
+            checkout: String::new(),
+            tab: tab.clone(),
+            pane: pane.clone(),
+            activity_view: true,
+            view_generation: 21,
+            cursor: None,
+            operation: super::RunIoOperation::Update,
+        };
+        app.panels.run_io_tickets.insert(id);
+        app.panels.run_update_inflight = true;
+        app.run_io_finished(super::RunIoReply {
+            ticket,
+            result: json!({"run":{
+                "run_id":"run-historical-refresh","session":"session-h","agent":"worker",
+                "disposition":"live","pane":"pane-h","state":"idle","turns":turns,
+                "tools":0,"tasks":{}
+            },"requests":{"items":[]}}),
+        });
+        let run = app.panels.run_evidence.as_ref().unwrap();
+        assert!(run.reply_history_refresh_pending);
+        assert_eq!(run.reply_selected_turn, Some(1));
+        assert_eq!(run.reply_text.as_deref(), Some("turn one reply"));
+        assert_eq!(app.panels.run_view_generation, 21);
+    }
+
+    app.panels
+        .run_evidence
+        .as_mut()
+        .unwrap()
+        .reply_history_loading = false;
+    app.start_pending_run_reply_history_refresh();
+    assert_eq!(app.panels.run_io_next_ticket, 1);
+    assert!(
+        !app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_history_refresh_pending
+    );
+    let items = (1..=10)
+        .map(|generation| json!({
+            "seq":generation,
+            "kind":"turn_ended",
+            "source":"reported",
+            "data":{"generation":generation,"state":"idle","stop_reason":"end_turn","settled":true}
+        }))
+        .collect::<Vec<_>>();
+    app.apply_run_reply_history(
+        "run-historical-refresh",
+        json!({"run_id":"run-historical-refresh","complete":true,"gap":false,"interior_gap":false,"items":items}),
+    );
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_text
+            .as_deref(),
+        Some("turn one reply")
+    );
+    app.select_run_reply_turn(1);
+    app.select_run_reply_turn(1);
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_selected_turn,
+        Some(3)
+    );
 }
 
 #[test]

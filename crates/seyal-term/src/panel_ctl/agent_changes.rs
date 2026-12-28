@@ -129,6 +129,7 @@ impl App {
         let load_reply = view == RunView::Reply;
         if load_reply {
             run.reply_refresh_pending = false;
+            run.reply_history_refresh_pending = false;
             run.reply_follow_latest = true;
             run.reply_selected_turn = None;
             run.reply_text = None;
@@ -297,6 +298,10 @@ impl App {
 
     pub(in crate::app) fn run_io_finished(&mut self, reply: RunIoReply) {
         let is_update = reply.ticket.operation == RunIoOperation::Update;
+        let is_reply_read = matches!(
+            &reply.ticket.operation,
+            RunIoOperation::Reply { .. } | RunIoOperation::ReplyHistory
+        );
         self.panels.run_io_tickets.remove(&reply.ticket.id);
         if is_update {
             self.panels.run_update_inflight = false;
@@ -322,9 +327,18 @@ impl App {
                     .as_ref()
                     .is_some_and(|run| run.run_id == reply.ticket.run_id)
         };
+        let selected_reply_detail = is_reply_read
+            && self.run_detail_is_visible()
+            && self.panels.run_evidence.as_ref().is_some_and(|run| {
+                run.run_id == reply.ticket.run_id
+                    && run.view == RunView::Reply
+                    && (reply.ticket.checkout.is_empty() || run.path == reply.ticket.checkout)
+            });
+        let active_run = active_run || selected_reply_detail;
+        let focus_matches = (reply.ticket.tab == self.tab && reply.ticket.pane == self.focused)
+            || selected_reply_detail;
         if reply.ticket.connection_epoch != self.rt.restarts()
-            || reply.ticket.tab != self.tab
-            || reply.ticket.pane != self.focused
+            || !focus_matches
             || reply.ticket.view_generation != self.panels.run_view_generation
             || !active_run
             || (!reply.ticket.checkout.is_empty()
@@ -349,6 +363,7 @@ impl App {
             }
             self.start_pending_run_update();
             self.start_pending_run_reply_refresh();
+            self.start_pending_run_reply_history_refresh();
             return;
         }
         match reply.ticket.operation {
@@ -553,6 +568,7 @@ impl App {
         }
         self.start_pending_run_update();
         self.start_pending_run_reply_refresh();
+        self.start_pending_run_reply_history_refresh();
         if !is_update {
             self.force_dirty = true;
         }
@@ -652,6 +668,10 @@ impl App {
         let refresh_reply = run.view == RunView::Reply
             && run.reply_follow_latest
             && (before.turns != run.turns || before.run_state != run.run_state);
+        let refresh_reply_history = run.view == RunView::Reply
+            && !run.reply_follow_latest
+            && run.reply_selected_turn.is_some()
+            && before.turns != run.turns;
         let reply_run_id = run.run_id.clone();
         let reply_path = run.path.clone();
         let _ = run;
@@ -674,7 +694,10 @@ impl App {
         }
         if refresh_reply {
             self.refresh_following_run_reply(&reply_run_id, &reply_path);
+        } else if refresh_reply_history && let Some(run) = self.panels.run_evidence.as_mut() {
+            run.reply_history_refresh_pending = true;
         }
+        self.start_pending_run_reply_history_refresh();
     }
 
     fn append_timeline_page(run: &mut RunEvidence, result: &Value, after: u64) {
@@ -978,6 +1001,7 @@ impl App {
             reply_selected_turn: None,
             reply_follow_latest: false,
             reply_refresh_pending: false,
+            reply_history_refresh_pending: false,
             reply_history_loading: false,
             reply_history_complete: false,
             reply_history_gap: timeline["gap"] == true,
