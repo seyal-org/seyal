@@ -41,6 +41,8 @@ pub(crate) struct TaskExt {
     pub access_read: bool,
     /// Explicit reservation state; `None` is a legacy/unknown held writer.
     pub writer_held: Option<bool>,
+    /// Admission is not replayable until the complete intent snapshot has been synced.
+    pub admission_pending: bool,
     pub shared_writer: bool,
     pub mixed_changes: bool,
     pub writer_warning: bool,

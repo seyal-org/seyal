@@ -263,10 +263,13 @@ impl Runtime {
                             e.request_id.as_deref() == Some(*request_id)
                                 && e.request_scope.as_deref() == Some(scope.as_str())
                         })
-                        .map(|e| (id.clone(), e.request_fingerprint.clone()))
+                        .map(|e| (id.clone(), e.request_fingerprint.clone(), e.admission_pending))
                 })
             });
-            if let Some((id, prior_fingerprint)) = prior {
+            if let Some((id, prior_fingerprint, pending)) = prior {
+                if pending {
+                    return Err(err("persistence_unavailable", format!("task {id} admission is still pending durable sync")));
+                }
                 if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(err(
                         "request_conflict",
@@ -287,6 +290,29 @@ impl Runtime {
         let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
         let cross_confirmed = cross_folder.confirmed();
         let canonical_target = cross_folder.canonical_target.take();
+        let ctx = &p["context"];
+        let packs_more = shape != Shape::Delegate && ctx["recap"] == true
+            || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
+            || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
+        if packs_more
+            && !cross_confirmed
+            && !crate::access::current().allows_action("context.pack")
+        {
+            return Err(err("denied", shape.no_pack_message()));
+        }
+        let git_dir = match &ctx["git"] {
+            Value::String(d) => Some(d.clone()),
+            Value::Bool(true) => p["new"]["cwd"].as_str().map(String::from),
+            _ => None,
+        };
+        let git = git_dir
+            .as_deref()
+            .map(|dir| {
+                self.authorize_repo(std::path::Path::new(dir))
+                    .map_err(|e| err("denied", e.message))?;
+                self.git_state(dir)
+            })
+            .transpose()?;
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -323,6 +349,15 @@ impl Runtime {
             return Ok(json!({"task": id, "status": "existing", "replayed": true,
                 "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
         }
+        if let Err(why) = self.persist_task_checked(&id) {
+            if let Some(yes) = &budget.spent {
+                self.pane_spawn_refund(yes);
+            }
+            return Err(err(
+                "persistence_unavailable",
+                format!("task {id} admission could not be synced; no effect was attempted: {why}"),
+            ));
+        }
         let (shared_writer, mixed_changes, writer_warning) = self.x_team(|i| {
             i.tasks
                 .get(&id)
@@ -348,22 +383,6 @@ impl Runtime {
                     "the approved task directory changed before launch",
                 ));
             }
-            let ctx = &p["context"];
-            let packs_more = shape != Shape::Delegate && ctx["recap"] == true
-                || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
-                || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-            if packs_more
-                && !cross_confirmed
-                && !crate::access::current().allows_action("context.pack")
-            {
-                return Err(err("denied", shape.no_pack_message()));
-            }
-            let git_dir = match &ctx["git"] {
-                Value::String(d) => Some(d.clone()),
-                Value::Bool(true) => p["new"]["cwd"].as_str().map(String::from),
-                _ => None,
-            };
-            let git = git_dir.as_deref().map(|d| self.git_state(d)).transpose()?;
             let waiting = !after.is_empty();
             // A delegation without a prompt only starts the child and records the task.
             let no_delivery = shape == Shape::Delegate && task_text.trim().is_empty();
@@ -679,10 +698,22 @@ impl Runtime {
                     e.text = text.clone();
                 }
             });
-            self.persist_task_checked(&id).map_err(|why| err(
-                "persistence_unavailable",
-                format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
-            ))?;
+            self.x_team(|i| {
+                if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
+                    e.admission_pending = false;
+                }
+            });
+            if let Err(why) = self.persist_task_checked(&id) {
+                self.x_team(|i| {
+                    if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
+                        e.admission_pending = true;
+                    }
+                });
+                return Err(err(
+                    "persistence_unavailable",
+                    format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
+                ));
+            }
             if !waiting && !no_delivery {
                 self.deliver_when_ready(&to, &to_session, &text, Some(id.clone()), secs);
             }
@@ -775,6 +806,12 @@ impl Runtime {
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
             if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
+            if matches!(t.delivery.as_str(), "queued" | "waiting" | "none" | "reserving") {
+                t.delivery = "not_sent".into();
+                if let Some(e) = t.ext.as_mut() {
+                    e.writer_held = Some(false);
+                }
+            }
             t.status = "suspended".into();
             if let Some(e) = t.ext.as_mut() {
                 e.finished = false;
@@ -788,6 +825,27 @@ impl Runtime {
                 "agent.task_suspended",
                 json!({"task": id, "reason": "teamwork_off"}),
             );
+        }
+    }
+
+    /// The handover worker calls this only at its guarded pre-send boundary.
+    pub(super) fn suspend_task_not_sent(&self, id: &str) {
+        let changed = self.x_team(|i| {
+            let Some(t) = i.tasks.get_mut(id) else { return false };
+            if t.status != "running" || t.delivery != "delivering" {
+                return false;
+            }
+            t.status = "suspended".into();
+            t.delivery = "not_sent".into();
+            if let Some(e) = t.ext.as_mut() {
+                e.writer_held = Some(false);
+                e.finished = false;
+                e.close_note = Some(json!({"why":"Teamwork was switched off before delivery. No prompt was sent; submit an explicit follow-up after re-enabling."}));
+            }
+            true
+        });
+        if changed {
+            self.persist_task(id);
         }
     }
 

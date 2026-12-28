@@ -170,6 +170,9 @@ pub struct Runtime {
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
     pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
+    /// Constructor-time intent: claimed runtimes promise durable task admission even if they
+    /// later lose their claim. Explicitly unclaimed embedders remain in-memory task runtimes.
+    pub(crate) task_store_required: bool,
     pub(crate) history: crate::persistence::restore::History,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
@@ -440,6 +443,7 @@ impl Runtime {
         defer_handoff_cleanup: bool,
         adoption_tokens: Option<crate::security::token::Tokens>,
     ) -> Arc<Runtime> {
+        let task_store_required = state_file.is_some() && claim.is_some();
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
         // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
@@ -591,6 +595,7 @@ impl Runtime {
             }),
             ids_blocked,
             state_lock: Mutex::new(claim),
+            task_store_required,
             history: Default::default(),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),

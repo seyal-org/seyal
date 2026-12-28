@@ -89,6 +89,7 @@ impl Runtime {
                 "folder_identity": e.folder_identity.map(|(dev, ino)| json!([dev, ino])),
                 "access_read": e.access_read,
                 "writer_held": super::task_table::writer_held(id, t),
+                "admission_pending": e.admission_pending,
                 "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,
                 "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
@@ -115,16 +116,15 @@ impl Runtime {
     /// Persist a task snapshot with a durable append. Admissions use the checked form before
     /// effects; a configured but unavailable state directory must not look like durability.
     pub(super) fn persist_task_checked(&self, id: &str) -> Result<(), TaskStoreError> {
+        if !self.task_store_required {
+            if let Some(record) = self.task_record(id) {
+                self.run_task_receipt(&record);
+            }
+            return Ok(());
+        }
         // Only the runtime that owns the state directory writes to it.
         if !self.owns_state_dir() {
-            return if self.st.dir.is_none() {
-                if let Some(record) = self.task_record(id) {
-                    self.run_task_receipt(&record);
-                }
-                Ok(()) // genuinely in-memory runtime
-            } else {
-                Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None))
-            };
+            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
         }
         let Some(file) = self.tasks_file() else {
             if let Some(record) = self.task_record(id) {
@@ -318,6 +318,7 @@ impl Runtime {
                     folder_identity: r["folder_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     access_read: r["access_read"] == true,
                     writer_held: Some(record_holds_writer(r)),
+                    admission_pending: r["admission_pending"] == true,
                     cancel: r["cancel"].as_object().map(|_| r["cancel"].clone()),
                     root: r["root"].as_str().unwrap_or("").into(),
                     run_id: r["run_id"].as_str().map(String::from),
@@ -531,6 +532,20 @@ mod tests {
             assert_eq!(receipt.as_ref().unwrap()["session"], "historical-session");
         });
         drop(settled);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn explicitly_unclaimed_with_state_keeps_task_receipts_in_memory_only() {
+        let dir = crate::test_support::unique_dir("tasks-unclaimed-state");
+        let state = dir.join("state.json");
+        let rt = Runtime::with_state(Some(state));
+        put_task(&rt, "t1", "queued");
+        assert!(!rt.task_store_required);
+        rt.persist_task_checked("t1").unwrap();
+        rt.run_task_receipt(&rt.task_record("t1").unwrap());
+        assert!(!dir.join("runs/tasks.jsonl").exists());
+        drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
 }
