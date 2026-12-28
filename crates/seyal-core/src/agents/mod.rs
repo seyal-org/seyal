@@ -236,9 +236,6 @@ pub(crate) struct Meta {
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
     pub session: String,
-    /// Full launch-time manifest snapshot hash; cooperative frame qualification cannot be enabled
-    /// later by reloading a profile onto an already running process.
-    pub screen_reply_profile: Option<String>,
     pub child_pid: Option<u32>,
     pub alias: Option<String>,
     pub labels: BTreeMap<String, String>,
@@ -278,7 +275,6 @@ impl Per {
     fn new(session: &str) -> Per {
         Per {
             session: session.into(),
-            screen_reply_profile: None,
             child_pid: None,
             alias: None,
             labels: BTreeMap::new(),
@@ -1056,13 +1052,21 @@ impl Runtime {
             self.discard_screen_reply(&prior, None);
         }
         let (child, _) = self.get(&sid).map(|s| s.pids()).unwrap_or((None, None));
+        let screen_reply_peer = child.and_then(|pid| {
+            crate::platform::process::start_identity(pid)
+                .map(|start| team::ScreenReplyPeer { pid, start })
+        });
         let rp = path.clone();
+        let teamwork_active = self.pack_state("teamwork") != crate::packs::PackState::Off;
         self.x_per(&name, &sid, |per| {
             per.token = token;
             per.report_path = Some(rp);
             per.control_path = Some(control);
             per.child_pid = child;
-            per.screen_reply_profile = screen_reply_profile;
+            if teamwork_active {
+                per.team().screen_reply_profile = screen_reply_profile;
+                per.team().screen_reply_peer = screen_reply_peer;
+            }
         });
         self.note_agent_home(&name, &sid, &p);
         if let Some(initial) = initial {

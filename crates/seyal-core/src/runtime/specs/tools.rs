@@ -42,7 +42,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "agent.screen_reply_challenge",
         description: "Opt-in cooperative wrapper challenge for a live managed submission; the one-use nonce is returned only to the directly launched profile-qualified process and the resulting frame is untrusted evidence",
-        scope: "control",
+        scope: "input",
         params: "{agent, run_id, task}",
     },
     ActionSpec {
