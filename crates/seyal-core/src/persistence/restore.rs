@@ -665,6 +665,22 @@ fn load(file: &Path) -> Option<Value> {
     (v["schema"] == 1).then_some(v)
 }
 
+fn remove_snapshot(path: &Path) -> std::io::Result<u32> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(1),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+fn remove_snapshots(dir: &Path) -> std::io::Result<u32> {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.try_fold(0, |n, entry| Ok(n + remove_snapshot(&entry?.path())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
 /// What a restore puts on a screen: the lines, dim, between two marks.
 fn restored_text(lines: &[String], saved_at_ms: &Value, tag: &str, source: Option<u64>) -> Vec<u8> {
     let mut out = "\r\n\x1b[7m".to_owned();
@@ -977,16 +993,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let last = rt.last_assigned_session_id();
             let mut history = rt.history.write()?;
             history.epoch = history.epoch.wrapping_add(1);
-            let mut n = 0;
-            if all {
+            let deleted = if all {
                 history.cleared_through = history.cleared_through.max(last);
-                if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
-                    && let Ok(rd) = std::fs::read_dir(d)
-                {
-                    for e in rd.flatten() {
-                        n += std::fs::remove_file(e.path()).is_ok() as u32;
-                    }
-                }
+                rt.st.dir.as_ref().map_or(Ok(0), |dir| {
+                    remove_snapshots(&dir.join("more").join("history"))
+                })
             } else {
                 let session = named.unwrap_or_default();
                 let file = hist_file(rt, &session)?;
@@ -994,9 +1005,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if let Some(id) = session_number(&session).filter(|&id| id >= 1 && id <= last) {
                     history.remember_cleared(id);
                 }
-                n = std::fs::remove_file(file).is_ok() as u32;
+                remove_snapshot(&file)
             }
-            Ok(json!({"deleted": n}))
+            .map_err(|e| err("io", e.to_string()))?;
+            Ok(json!({"deleted": deleted}))
         }
         "resume.agent" => {
             if p["trust"] != true {

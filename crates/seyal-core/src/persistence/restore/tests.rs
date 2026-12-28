@@ -4,6 +4,47 @@ const SESSION: &str = "s1";
 const OLD: &[u8] = br#"{"schema":1,"lines":["predecessor"]}"#;
 const NEW: &[u8] = br#"{"schema":1,"lines":["successor"]}"#;
 
+#[test]
+fn history_clear_reports_disk_failures_and_can_be_retried() {
+    let state = crate::test_support::unique_dir("history-clear-io").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    let file = hist_file(&rt, SESSION).unwrap();
+    let dir = file.parent().unwrap();
+    let named = json!({"session": SESSION, "confirm": "clear"});
+    let all = json!({"all": true, "confirm": "clear"});
+
+    std::fs::create_dir_all(&file).unwrap();
+    for request in [&named, &all] {
+        let before = rt.call("history.clear", request.clone());
+        assert_eq!(before.unwrap_err().code, "io");
+    }
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    std::fs::write(dir, []).unwrap();
+    assert_eq!(
+        rt.call("history.clear", all.clone()).unwrap_err().code,
+        "io"
+    );
+    std::fs::remove_file(dir).unwrap();
+
+    assert_eq!(rt.call("history.clear", all.clone()).unwrap()["deleted"], 0);
+    std::fs::create_dir(dir).unwrap();
+    for request in [named, all] {
+        std::fs::write(&file, NEW).unwrap();
+        assert_eq!(
+            rt.call("history.clear", request.clone()).unwrap()["deleted"],
+            1
+        );
+        assert_eq!(rt.call("history.clear", request).unwrap()["deleted"], 0);
+        assert_eq!(
+            rt.call("history.get", json!({"session": SESSION}))
+                .unwrap_err()
+                .code,
+            "not_found"
+        );
+    }
+}
+
 // Exercise the checkpoint's final commit separately from scrollback capture so the test
 // can finish the handoff between the snapshot and its write without scheduling a timer.
 #[test]
