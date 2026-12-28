@@ -29,6 +29,34 @@ struct WaitSignature {
 }
 type WaitSample = (WaitSignature, State, Source, Instant);
 
+fn wait_signature(
+    agent: &crate::agent::Agent,
+    screen_generation: u64,
+    exited: bool,
+    reports_pending: bool,
+    settle_window: Duration,
+    report_ttl: Duration,
+) -> WaitSignature {
+    WaitSignature {
+        screen_generation,
+        run_id: agent.run.id.clone(),
+        occupant: agent.created,
+        submission_generation: agent.submission_generation,
+        report_generation: agent.report_generation,
+        submission_seq: agent.submission_seq,
+        state: agent.last_state,
+        state_since: agent.state_since,
+        report: agent.report.as_ref().map(report_identity),
+        submission_report: agent.submission_report.as_ref().map(report_identity),
+        approval_guard: agent.approval_guard,
+        discovered_pgid: agent.discovered_pgid,
+        exited,
+        reports_pending,
+        settle_window,
+        report_ttl,
+    }
+}
+
 #[derive(Default)]
 struct WaitReportPollSlot {
     next_probe: Option<Instant>,
@@ -86,7 +114,7 @@ impl Runtime {
             // Taken before the states are read, so a change while they are computed
             // wakes the next wait at once instead of after the tick.
             let observed = subscription.generation();
-            let mut states = vec![];
+            let mut states: Vec<(String, State, String, Option<String>)> = vec![];
             let mut any_matched = false;
             let mut all_matched = true;
             let mut fallback = Duration::from_secs(1);
@@ -101,8 +129,12 @@ impl Runtime {
                     let matched = until.contains(&st);
                     any_matched |= matched;
                     all_matched &= matched;
-                    states
-                        .push(json!({"agent":name,"state":st,"source":"acp","run_id":v["run_id"]}));
+                    states.push((
+                        name.clone(),
+                        st,
+                        "acp".to_owned(),
+                        v["run_id"].as_str().map(str::to_owned),
+                    ));
                     continue;
                 }
                 let session_obj = self.get(sid)?;
@@ -111,28 +143,20 @@ impl Runtime {
                 let exited = session_snapshot.exited;
                 let settle_window = self.settle_window();
                 let report_ttl = self.report_limits().ttl;
-                let signature = self
+                let mut signature = self
                     .agents
                     .locked()
                     .get(name)
                     .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
-                    .map(|agent| WaitSignature {
-                        screen_generation: screen_gen,
-                        run_id: agent.run.id.clone(),
-                        occupant: agent.created,
-                        submission_generation: agent.submission_generation,
-                        report_generation: agent.report_generation,
-                        submission_seq: agent.submission_seq,
-                        state: agent.last_state,
-                        state_since: agent.state_since,
-                        report: agent.report.as_ref().map(report_identity),
-                        submission_report: agent.submission_report.as_ref().map(report_identity),
-                        approval_guard: agent.approval_guard,
-                        discovered_pgid: agent.discovered_pgid,
-                        exited,
-                        reports_pending: session_snapshot.reports_pending,
-                        settle_window,
-                        report_ttl,
+                    .map(|agent| {
+                        wait_signature(
+                            agent,
+                            screen_gen,
+                            exited,
+                            session_snapshot.reports_pending,
+                            settle_window,
+                            report_ttl,
+                        )
                     });
                 if signature
                     .as_ref()
@@ -175,16 +199,12 @@ impl Runtime {
                 }
                 if matches!(probe, Some(ReportProbe::InFlight)) {
                     fallback = fallback.min(REPORT_PROBE_INTERVAL);
-                    states.push(
-                        json!({"agent":name,"state":State::Unknown,"source":Source::Observed}),
-                    );
+                    states.push((name.clone(), State::Unknown, "observed".to_owned(), None));
                     all_matched = false;
                     continue;
                 }
                 if matches!(probe, Some(ReportProbe::NotDue { usable: false, .. })) {
-                    states.push(
-                        json!({"agent":name,"state":State::Unknown,"source":Source::Observed}),
-                    );
+                    states.push((name.clone(), State::Unknown, "observed".to_owned(), None));
                     all_matched = false;
                     continue;
                 }
@@ -204,46 +224,40 @@ impl Runtime {
                     if let Err(error) = poll_result {
                         if crate::agents::transient_state_error(&error) {
                             fallback = fallback.min(REPORT_PROBE_INTERVAL);
-                            states.push(json!({"agent":name,"state":State::Unknown,"source":Source::Observed}));
+                            states.push((
+                                name.clone(),
+                                State::Unknown,
+                                "observed".to_owned(),
+                                None,
+                            ));
                             all_matched = false;
                             continue;
                         }
                         return Err(error);
                     }
                     fallback = fallback.min(REPORT_PROBE_INTERVAL);
-                }
-                let (st, src) = {
                     let current_session = self.get(sid)?;
                     let current_snapshot = current_session.snapshot();
                     let current_settle = self.settle_window();
                     let current_ttl = self.report_limits().ttl;
-                    let current_signature = self
+                    signature = self
                         .agents
                         .locked()
                         .get(name)
                         .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
-                        .map(|agent| WaitSignature {
-                            screen_generation: current_snapshot.generation,
-                            run_id: agent.run.id.clone(),
-                            occupant: agent.created,
-                            submission_generation: agent.submission_generation,
-                            report_generation: agent.report_generation,
-                            submission_seq: agent.submission_seq,
-                            state: agent.last_state,
-                            state_since: agent.state_since,
-                            report: agent.report.as_ref().map(report_identity),
-                            submission_report: agent
-                                .submission_report
-                                .as_ref()
-                                .map(report_identity),
-                            approval_guard: agent.approval_guard,
-                            discovered_pgid: agent.discovered_pgid,
-                            exited: current_snapshot.exited,
-                            reports_pending: current_snapshot.reports_pending,
-                            settle_window: current_settle,
-                            report_ttl: current_ttl,
+                        .map(|agent| {
+                            wait_signature(
+                                agent,
+                                current_snapshot.generation,
+                                current_snapshot.exited,
+                                current_snapshot.reports_pending,
+                                current_settle,
+                                current_ttl,
+                            )
                         });
-                    let current = current_signature.as_ref();
+                }
+                let (st, src) = {
+                    let current = signature.as_ref();
                     let cached = current
                         .filter(|sig| sig.discovered_pgid.is_none() && !sig.reports_pending)
                         .and_then(|sig| {
@@ -257,35 +271,7 @@ impl Runtime {
                     if let Some(cached) = cached {
                         cached
                     } else {
-                        let before_snapshot = self.get(sid)?.snapshot();
-                        let settle_window = self.settle_window();
-                        let report_ttl = self.report_limits().ttl;
-                        let before_view = self
-                            .agents
-                            .locked()
-                            .get(name)
-                            .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
-                            .map(|agent| WaitSignature {
-                                screen_generation: before_snapshot.generation,
-                                run_id: agent.run.id.clone(),
-                                occupant: agent.created,
-                                submission_generation: agent.submission_generation,
-                                report_generation: agent.report_generation,
-                                submission_seq: agent.submission_seq,
-                                state: agent.last_state,
-                                state_since: agent.state_since,
-                                report: agent.report.as_ref().map(report_identity),
-                                submission_report: agent
-                                    .submission_report
-                                    .as_ref()
-                                    .map(report_identity),
-                                approval_guard: agent.approval_guard,
-                                discovered_pgid: agent.discovered_pgid,
-                                exited: before_snapshot.exited,
-                                reports_pending: before_snapshot.reports_pending,
-                                settle_window,
-                                report_ttl,
-                            });
+                        let before_view = signature.clone();
                         match self.agent_state(name, Some(sid)) {
                             Ok(view) => {
                                 let (st, src) = view.lifecycle;
@@ -299,26 +285,15 @@ impl Runtime {
                                     .filter(|agent| {
                                         agent.session == *sid && agent.run.id == target.run_id
                                     })
-                                    .map(|agent| WaitSignature {
-                                        screen_generation: after_snapshot.generation,
-                                        run_id: agent.run.id.clone(),
-                                        occupant: agent.created,
-                                        submission_generation: agent.submission_generation,
-                                        report_generation: agent.report_generation,
-                                        submission_seq: agent.submission_seq,
-                                        state: agent.last_state,
-                                        state_since: agent.state_since,
-                                        report: agent.report.as_ref().map(report_identity),
-                                        submission_report: agent
-                                            .submission_report
-                                            .as_ref()
-                                            .map(report_identity),
-                                        approval_guard: agent.approval_guard,
-                                        discovered_pgid: agent.discovered_pgid,
-                                        exited: after_snapshot.exited,
-                                        reports_pending: after_snapshot.reports_pending,
-                                        settle_window: after_settle_window,
-                                        report_ttl: after_report_ttl,
+                                    .map(|agent| {
+                                        wait_signature(
+                                            agent,
+                                            after_snapshot.generation,
+                                            after_snapshot.exited,
+                                            after_snapshot.reports_pending,
+                                            after_settle_window,
+                                            after_report_ttl,
+                                        )
                                     });
                                 if before_view == after_view
                                     && before_view.as_ref().is_some_and(|sig| {
@@ -375,7 +350,16 @@ impl Runtime {
                 let matched = until.contains(&st);
                 any_matched |= matched;
                 all_matched &= matched;
-                states.push(json!({"agent": name, "state": st, "source": src}));
+                states.push((
+                    name.clone(),
+                    st,
+                    match src {
+                        Source::Reported => "reported",
+                        Source::Observed => "observed",
+                    }
+                    .to_owned(),
+                    None,
+                ));
             }
             let done = if all { all_matched } else { any_matched };
             let left = end.saturating_duration_since(Instant::now());
@@ -386,6 +370,16 @@ impl Runtime {
                 ));
             }
             if done || left.is_zero() {
+                let states = states
+                    .into_iter()
+                    .map(|(agent, state, source, run_id)| {
+                        let mut row = json!({"agent": agent, "state": state, "source": source});
+                        if let Some(run_id) = run_id {
+                            row["run_id"] = json!(run_id);
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>();
                 return Ok(
                     json!({"satisfied": done, "timed_out": !done, "agents": states,
                             "already_matched": done && first, "waited_ms": begun.elapsed().as_millis() as u64,
