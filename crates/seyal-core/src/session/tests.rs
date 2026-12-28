@@ -96,6 +96,41 @@ fn wait_for(s: &Session, needle: &str) -> bool {
 }
 
 #[test]
+fn a_failed_handoff_pause_keeps_output_buffered_until_the_predecessor_resumes() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "printf 'before-fence\\n'; sleep 1; printf 'after-fence\\n'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "before-fence"));
+    session
+        .prepare_handoff(Instant::now() + Duration::from_secs(5))
+        .expect("reader and writer fence acknowledged");
+    thread::sleep(Duration::from_millis(1100));
+    assert!(
+        !text(&session.snapshot().screen).contains("after-fence"),
+        "the paused predecessor reader consumed output"
+    );
+    session.resume_handoff();
+    assert!(wait_for(&session, "after-fence"));
+}
+
+#[test]
+fn ordinary_key_input_retires_its_screen_update_and_keeps_readiness_live() {
+    let session =
+        Session::spawn(&["/bin/sh".into(), "-c".into(), "cat".into()], 40, 5, || {}).unwrap();
+    let before = session.generation();
+    session.key(crate::engine::api::KeyPress {
+        key: crate::engine::api::Key::Enter,
+        mods: Default::default(),
+        text: Some("\r".into()),
+    });
+    assert!(session.wait_change(before, Duration::from_secs(3)) > before);
+    assert!(!session.matches_screen(before, false));
+}
+
+#[test]
 fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     let argv = [
         "/bin/sh".into(),

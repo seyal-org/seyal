@@ -1,5 +1,7 @@
 //! Running a runtime as a service: the lifecycle `seyald` and `seyal-term --service` share.
 
+pub use crate::persistence::live::preflight as preflight_adoption;
+
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
@@ -15,7 +17,7 @@ pub fn run(
     rt: Arc<Runtime>,
     socket: PathBuf,
     restart_args: Vec<String>,
-    adopt: Option<PathBuf>,
+    adopt: Option<crate::persistence::live::PendingAdoption>,
     others: &[PathBuf],
 ) -> Result<()> {
     // Panes and their helpers hold many descriptors: ask for more than the 256 a service starts with.
@@ -68,8 +70,8 @@ pub fn run(
             }
         }
     });
-    if let Some(hs) = adopt {
-        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+    if let Some(pending) = adopt {
+        let mut conn = match crate::persistence::live::adopt_pending(&rt, pending) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("handoff failed: {e}");
@@ -79,14 +81,18 @@ pub fn run(
         };
         eprintln!("handoff adopted");
         let shown = socket.clone();
-        // Said once the socket is ours; the restore then runs while clients wait in the queue, so
-        // a slow restore cannot outlast the predecessor's wait after the swap.
+        // Confirm socket takeover and wait for PTY release; cleanup and restore run while clients
+        // wait in the queue.
         let served = server::serve_takeover(
             rt.clone(),
             &socket,
             || {
                 eprintln!("seyald listening on {}", shown.display());
-                crate::persistence::live::serving(&mut conn)
+                if crate::persistence::live::serving(&mut conn) {
+                    Ok(())
+                } else {
+                    anyhow::bail!("predecessor did not release PTY ownership")
+                }
             },
             |rt| {
                 // The socket is already ours: keep serving if cleanup panics, and leave the

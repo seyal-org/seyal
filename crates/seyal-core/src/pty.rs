@@ -133,6 +133,19 @@ impl Pty {
         self.master.as_ref()?.as_raw_fd()
     }
 
+    /// A poll handle for the reader thread. It shares readiness with the PTY master and is kept
+    /// open independently so a handoff can wake and pause the reader without closing the PTY.
+    pub(crate) fn duplicate_poll_fd(&self) -> std::io::Result<std::os::fd::OwnedFd> {
+        use std::os::fd::BorrowedFd;
+        let raw = self
+            .raw_fd()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotConnected))?;
+        // SAFETY: `raw` comes from `self.master`, which remains owned by the Session while its
+        // reader thread runs; `dup` creates an independently owned poll descriptor.
+        let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
+        borrowed.try_clone_to_owned()
+    }
+
     /// The kernel's idea of the terminal size.
     pub fn size(&self) -> Option<(u16, u16)> {
         self.master

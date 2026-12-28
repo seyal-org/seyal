@@ -446,15 +446,23 @@ impl Runtime {
         self.tokens().remove_stale_pane_sessions(&live);
     }
 
-    /// Cold cleanup after a successor has taken the socket. Agent identity is not transferred,
-    /// so credentials for adopted sessions retire only once that handoff is committed.
+    /// Finish after the successor has accepted the incumbent's exact pane and agent receipts.
     pub(crate) fn finish_adoption_startup(&self) {
-        if let Some(dir) = &self.st.dir {
-            crate::agents::sweep_report_dir(dir);
-        }
-        let adopted: Vec<String> = self.sessions.locked().keys().cloned().collect();
-        self.tokens().remove_pane_sessions(&adopted);
+        let sessions: Vec<(String, Arc<crate::session::Session>)> = self
+            .sessions
+            .locked()
+            .iter()
+            .map(|(id, session)| (id.clone(), session.clone()))
+            .collect();
+        let adopted: Vec<String> = sessions.iter().map(|(id, _)| id.clone()).collect();
+        // The receipt validation preserved current pane grants; only sessions that did not
+        // survive adoption are stale. Agent report files are pruned selectively after their
+        // validated paths have been restored.
         self.drop_stale_pane_tokens();
+        for (_, session) in sessions {
+            session.activate_after_handoff();
+        }
+        crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
         self.adoption_pending
             .store(false, std::sync::atomic::Ordering::Release);
     }

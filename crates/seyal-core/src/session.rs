@@ -6,7 +6,8 @@
 
 use crate::sync::LockExt;
 use std::{
-    io::{Read, Write},
+    io::Write,
+    os::unix::net::UnixStream,
     sync::{
         Arc, Condvar, Mutex,
         mpsc::{self, Receiver, SyncSender},
@@ -27,6 +28,7 @@ use crate::{
     pty::{self, Child, Pty},
 };
 
+use handoff::ReaderControl;
 use interest::Interest;
 pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
@@ -109,10 +111,26 @@ enum Msg {
         Arc<std::sync::atomic::AtomicBool>,
     ),
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
+    /// Writer queue barrier used to transfer PTY ownership without a late old write.
+    HandoffBarrier(mpsc::Sender<Result<(), String>>),
     Stop,
 }
 
 impl Msg {
+    fn writes_pty(&self) -> bool {
+        matches!(
+            self,
+            Self::Key(_)
+                | Self::Paste(_)
+                | Self::PasteAndSubmit(_)
+                | Self::Raw(_)
+                | Self::Mouse(_)
+                | Self::Wheel(_)
+                | Self::Focus(_)
+                | Self::ClickMove(..)
+        )
+    }
+
     fn may_move_viewport(&self) -> bool {
         matches!(
             self,
@@ -246,6 +264,13 @@ pub struct Session {
     interest: Arc<Interest>,
     /// Shared with the engine thread, which sets the kernel size after the grid (SYS-03).
     pty: Arc<Mutex<Pty>>,
+    /// Stops the sole reader before a handoff snapshot; an adopted successor stays inactive until
+    /// the predecessor has exited.
+    reader_control: Arc<ReaderControl>,
+    /// Orders and acknowledges writes already accepted by the PTY writer.
+    input_control: crate::pty_input::InputControl,
+    /// Serializes PTY input admission with the handoff barrier.
+    input_gate: Mutex<bool>,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
     /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
@@ -369,7 +394,15 @@ impl Session {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let spawned = pty::spawn(argv, cols, rows, cwd, env)?;
-        Self::from_spawned(spawned, argv.is_empty(), (cols, rows), &[], start, wake)
+        Self::from_spawned(
+            spawned,
+            argv.is_empty(),
+            (cols, rows),
+            &[],
+            start,
+            wake,
+            false,
+        )
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
@@ -390,6 +423,29 @@ impl Session {
             replay,
             start,
             wake,
+            false,
+        )
+    }
+
+    /// A live successor constructs this session without reading or writing the PTY until the
+    /// predecessor has exited and committed ownership.
+    pub(crate) fn adopt_deferred(
+        fd: std::os::fd::OwnedFd,
+        pid: i32,
+        cols: u16,
+        rows: u16,
+        replay: &[u8],
+        start: Start,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Session> {
+        Self::from_spawned(
+            pty::adopt(fd, pid, cols, rows)?,
+            false,
+            (cols, rows),
+            replay,
+            start,
+            wake,
+            true,
         )
     }
 
@@ -412,6 +468,7 @@ impl Session {
             cursor,
         }: Start,
         wake: impl Fn() + Send + 'static,
+        defer_io: bool,
     ) -> Result<Session> {
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
         // First in the queue, ahead of anything the program prints.
@@ -423,7 +480,7 @@ impl Session {
         }
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
 
-        let mut reader = spawned.reader;
+        let reader = spawned.reader;
         let out = tx.clone();
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
@@ -435,43 +492,32 @@ impl Session {
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
+        let (mut writer, writer_thread, input_gauge, input_control) =
+            crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
         let interest = Arc::new(Interest::new());
         let engine_interest = interest.clone();
-        let (reap_child, reap_closing) = (child.clone(), closing.clone());
+        let engine_input_control = input_control.clone();
         let reader_state = shared.clone();
-        let reader_thread =
-            thread::Builder::new()
-                .name("seyal-pty-read".into())
-                .spawn(move || {
-                    let mut buf = vec![0u8; READ_CHUNK];
-                    loop {
-                        match reader.read(&mut buf) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                // Register the chunk before it can enter the engine queue.
-                                let received_at = reader_state.0.locked().register_output();
-                                {
-                                    let mut g = reader_tap.locked();
-                                    if g.as_mut().is_some_and(|t| !t(&buf[..n])) {
-                                        *g = None;
-                                    }
-                                }
-                                if out
-                                    .send(Msg::Output(buf[..n].to_vec(), received_at))
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    if out.send(Msg::Eof).is_ok() {
-                        reap_after_eof(&reap_child, &reap_closing, &out);
-                    }
-                })?;
+        let poll_fd = spawned.pty.duplicate_poll_fd()?;
+        let (wake_read, wake_write) = UnixStream::pair()?;
+        let reader_control = Arc::new(ReaderControl {
+            active: std::sync::atomic::AtomicBool::new(!defer_io),
+            paused_ack: Mutex::new(false),
+            cv: Condvar::new(),
+            wake: Mutex::new(wake_write),
+        });
+        let reader_thread = handoff::spawn_pty_reader(
+            reader,
+            poll_fd,
+            wake_read,
+            reader_control.clone(),
+            out.clone(),
+            reader_tap,
+            reader_state,
+            child.clone(),
+            closing.clone(),
+        )?;
 
-        let (mut writer, writer_thread, input_gauge) =
-            crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
         let pty = Arc::new(Mutex::new(spawned.pty));
         let engine_pty = pty.clone();
@@ -495,6 +541,7 @@ impl Session {
                                         &state,
                                         &wake,
                                         (&engine_stop, &engine_interest, &engine_pty),
+                                        &engine_input_control,
                                         (cols.max(1), rows.max(1)),
                                     );
                                 }));
@@ -529,6 +576,9 @@ impl Session {
             shared,
             interest,
             pty,
+            reader_control,
+            input_control,
+            input_gate: Mutex::new(!defer_io),
             human: Mutex::new(None),
             person_unsent: std::sync::atomic::AtomicBool::new(false),
             child,
@@ -546,6 +596,17 @@ impl Session {
 
     /// Fire-and-forget messages block while the engine queue is full: that is the back-pressure.
     fn send(&self, m: Msg) {
+        if m.writes_pty() {
+            let admitted = self.input_gate.locked();
+            if !*admitted {
+                return;
+            }
+            if m.needs_screen_update() {
+                self.shared.0.locked().pending_screen_updates += 1;
+            }
+            let _ = self.tx.send(m);
+            return;
+        }
         if m.needs_screen_update() {
             self.shared.0.locked().pending_screen_updates += 1;
         }
@@ -843,6 +904,15 @@ impl Session {
                 "a person is typing in this session",
             ));
         }
+        // The handoff admission is outermost for all input paths, then the shared publication
+        // lock. `send` uses the same order, so no input can appear after its handoff barrier.
+        let admitted = self.input_gate.locked();
+        if !*admitted {
+            return Err(crate::runtime::err(
+                "busy",
+                "terminal input is paused for live handoff",
+            ));
+        }
         // Keep the locks through admission so human input or earlier PTY output
         // cannot get in front of a submission authorized by an older snapshot.
         let mut shared = self.shared.0.locked();
@@ -877,6 +947,7 @@ impl Session {
         }
         sent
     }
+
     /// Why the engine thread ended, when it panicked (the session then counts as exited).
     pub fn engine_fault(&self) -> Option<String> {
         self.shared.0.locked().fault.clone()
@@ -1358,6 +1429,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 }
 
 mod engine_loop;
+mod handoff;
 mod interest;
 mod reap;
 mod rejected;

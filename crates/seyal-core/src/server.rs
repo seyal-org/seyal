@@ -210,23 +210,23 @@ pub fn serve_after_bind(
         rt,
         path,
         others,
-        None::<fn()>,
+        None::<fn() -> Result<()>>,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
 
 /// `serve` with an explicit list of other socket paths to check for a rival daemon.
 pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<()> {
-    serve_inner(rt, path, others, None::<fn()>, None)
+    serve_inner(rt, path, others, None::<fn() -> Result<()>>, None)
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
-/// the path over instead of refusing. `bound` runs once the new socket exists, then `after_bind`
-/// (clients that connect meanwhile wait in the listen queue, as at an ordinary start).
+/// the path over instead of refusing. `bound` runs once the new socket exists and may wait for
+/// the predecessor's ownership release; `after_bind` then runs before queued clients are served.
 pub fn serve_takeover(
     rt: Arc<Runtime>,
     path: &Path,
-    bound: impl FnOnce(),
+    bound: impl FnOnce() -> Result<()>,
     after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
 ) -> Result<()> {
     let rt2 = rt.clone();
@@ -304,7 +304,7 @@ fn serve_inner(
     rt: Arc<Runtime>,
     path: &Path,
     others: &[PathBuf],
-    takeover: Option<impl FnOnce()>,
+    takeover: Option<impl FnOnce() -> Result<()>>,
     after_bind: Option<Box<dyn FnOnce() + 'static>>,
 ) -> Result<()> {
     if let Some(dir) = path.parent() {
@@ -345,7 +345,7 @@ fn serve_inner(
     }
     let listener = bind_private(path, takeover.is_some())?;
     if let Some(bound) = takeover {
-        bound();
+        bound()?;
     }
     if let Some(after) = after_bind {
         // Clients that connect meanwhile wait in the listen queue.

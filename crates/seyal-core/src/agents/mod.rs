@@ -32,9 +32,9 @@ pub mod dispatch;
 mod handover;
 pub mod identify;
 pub mod integ;
-pub(crate) mod live_adoption;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
+pub(crate) mod live_adoption;
 pub mod manifest;
 pub mod mcp_registration;
 mod meta;
@@ -1162,10 +1162,7 @@ pub(crate) fn sweep_report_dir(state: &std::path::Path) {
 /// Removes prior-run report and control files except channels held by agents already restored
 /// from a validated live handoff. This is called only by the state-directory owner after the
 /// successor has crossed its release handshake.
-pub(crate) fn sweep_report_dir_except(
-    state: &std::path::Path,
-    retained: &[std::path::PathBuf],
-) {
+pub(crate) fn sweep_report_dir_except(state: &std::path::Path, retained: &[std::path::PathBuf]) {
     let d = state.join(REPORT_DIR);
     if !crate::platform::private_dir_ok(&d) {
         return;

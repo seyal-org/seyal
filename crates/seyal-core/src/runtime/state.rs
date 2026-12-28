@@ -364,7 +364,12 @@ impl State {
         }
     }
 
-    pub fn new(dir: Option<PathBuf>, revision: u64, status: persist::Status) -> State {
+    pub fn new(
+        dir: Option<PathBuf>,
+        revision: u64,
+        status: persist::Status,
+        adoption_tokens: Option<crate::security::token::Tokens>,
+    ) -> State {
         let (redact_loaded, redact_status) = privacy::load(dir.as_deref());
         crate::redact::set_panic_configuration(redact_loaded.clone());
         State {
@@ -396,9 +401,11 @@ impl State {
             tokens: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::TOKENS,
                 "tokens",
-                crate::security::token::Tokens::load(
-                    dir.as_ref().map(|d| d.join("ext").join("tokens.json")),
-                ),
+                adoption_tokens.unwrap_or_else(|| {
+                    crate::security::token::Tokens::load(
+                        dir.as_ref().map(|d| d.join("ext").join("tokens.json")),
+                    )
+                }),
             ),
             boot: crate::security::token::random_hex(6).unwrap_or_else(|_| "boot".into()),
             dir,

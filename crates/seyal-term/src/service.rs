@@ -206,6 +206,11 @@ fn run_on_socket(
     {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
+    let adoption = adopt
+        .as_deref()
+        .map(seyal_core::daemon::preflight_adoption)
+        .transpose()
+        .map_err(ServiceError)?;
     detach_from_terminal();
     eprintln!(
         "seyal service {} starting on {}",
@@ -214,7 +219,7 @@ fn run_on_socket(
     );
     // One writer per state directory: a second service on the same state is refused.
     let state_file = Some(state_file_for(name.as_deref()));
-    let runtime = if adopt.is_some() {
+    let runtime = if adoption.is_some() {
         Runtime::try_with_state_for_adoption(state_file)
     } else {
         Runtime::try_with_state(state_file)
@@ -235,12 +240,12 @@ fn run_on_socket(
     }
     // The default session is the user's one daemon: another live one on a candidate socket (the
     // old in-window runtime, `seyald`) must be stopped first. Named sessions are separate.
-    let others = if name.is_none() && adopt.is_none() {
+    let others = if name.is_none() && adoption.is_none() {
         socket::candidates()
     } else {
         Vec::new()
     };
-    seyal_core::daemon::run(rt, socket, args, adopt, &others)
+    seyal_core::daemon::run(rt, socket, args, adoption, &others)
         .map_err(|e| ServiceError(format!("{e:#}")))
 }
 

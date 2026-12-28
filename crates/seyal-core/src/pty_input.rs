@@ -1,12 +1,15 @@
 //! PTY input written off the engine thread (F04, #58); see `session.rs` for the engine loop.
 
 use std::io::Write;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
-    mpsc,
-};
 use std::thread;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 
@@ -19,7 +22,78 @@ pub(crate) const INPUT_QUEUE: usize = 64;
 /// the whole session and made `Drop` hang joining it, so the writes happen on their own thread
 /// (`spawn_input_writer`) behind a bounded queue. A full queue refuses the chunk (`WouldBlock`):
 /// the input is dropped, which is what the kernel would have done with it, and nothing else waits.
-struct InputQueue(mpsc::SyncSender<Vec<u8>>, Arc<InputGauge>);
+enum InputMsg {
+    Bytes(Vec<u8>),
+    Barrier(mpsc::Sender<()>),
+    Park(mpsc::Sender<()>),
+}
+
+struct InputQueue(mpsc::SyncSender<InputMsg>, Arc<InputGauge>);
+
+/// Control handle for the same ordered queue used by terminal writes.
+#[derive(Clone)]
+pub(crate) struct InputControl(
+    mpsc::SyncSender<InputMsg>,
+    Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+);
+
+impl InputControl {
+    /// Waits for the writer to finish every `write_all` queued before this barrier.
+    pub(crate) fn barrier(&self, deadline: Instant) -> std::io::Result<()> {
+        let (done, answer) = mpsc::channel();
+        let mut msg = InputMsg::Barrier(done);
+        loop {
+            match self.0.try_send(msg) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Err(mpsc::TrySendError::Full(back)) => {
+                    if Instant::now() >= deadline {
+                        return Err(std::io::ErrorKind::TimedOut.into());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    msg = back;
+                }
+            }
+        }
+        answer
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| std::io::ErrorKind::TimedOut.into())
+    }
+
+    pub(crate) fn activate(&self) {
+        let (lock, cv) = &*self.1;
+        *lock.lock().unwrap_or_else(crate::sync::recover) = true;
+        cv.notify_all();
+    }
+
+    /// Parks the predecessor writer after the successor has taken the public socket. It retains
+    /// its sink so dropping a platform writer cannot inject a final newline or EOF into the child.
+    pub(crate) fn park(&self, deadline: Instant) -> std::io::Result<()> {
+        *self.1.0.lock().unwrap_or_else(crate::sync::recover) = false;
+        let (done, answer) = mpsc::channel();
+        let mut msg = InputMsg::Park(done);
+        loop {
+            match self.0.try_send(msg) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Err(mpsc::TrySendError::Full(back)) => {
+                    if Instant::now() >= deadline {
+                        return Err(std::io::ErrorKind::TimedOut.into());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    msg = back;
+                }
+            }
+        }
+        answer
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| std::io::ErrorKind::TimedOut.into())
+    }
+}
 
 /// How full the PTY input queue is, and how much input it refused (SYS-02).
 #[derive(Default)]
@@ -42,16 +116,18 @@ impl InputGauge {
 
 impl Write for InputQueue {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self.0.try_send(buf.to_vec()) {
-            Ok(()) => {
-                self.1.pending.fetch_add(1, Ordering::Relaxed);
-                Ok(buf.len())
-            }
+        self.1.pending.fetch_add(1, Ordering::Relaxed);
+        match self.0.try_send(InputMsg::Bytes(buf.to_vec())) {
+            Ok(()) => Ok(buf.len()),
             Err(mpsc::TrySendError::Full(_)) => {
+                self.1.pending.fetch_sub(1, Ordering::Relaxed);
                 self.1.dropped.fetch_add(1, Ordering::Relaxed);
                 Err(std::io::ErrorKind::WouldBlock.into())
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => Err(std::io::ErrorKind::BrokenPipe.into()),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.1.pending.fetch_sub(1, Ordering::Relaxed);
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
         }
     }
 
@@ -65,6 +141,7 @@ pub(crate) type InputWriter = (
     Box<dyn Write + Send>,
     thread::JoinHandle<()>,
     Arc<InputGauge>,
+    InputControl,
 );
 
 /// Starts the thread that owns the PTY writer and returns the queue feeding it plus its handle.
@@ -72,21 +149,55 @@ pub(crate) type InputWriter = (
 /// detaches it because a full input buffer can block until process exit; rejected cleanup tracks
 /// completion without joining until `is_finished`. At most one such thread (and `INPUT_QUEUE`
 /// chunks of input) is held per session.
-pub(crate) fn spawn_input_writer(mut sink: Box<dyn Write + Send>) -> Result<InputWriter> {
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
+pub(crate) fn spawn_input_writer(
+    mut sink: Box<dyn Write + Send>,
+    start_paused: bool,
+) -> Result<InputWriter> {
+    let (tx, rx) = mpsc::sync_channel::<InputMsg>(INPUT_QUEUE);
     let gauge = Arc::new(InputGauge::default());
     let seen = Arc::clone(&gauge);
+    let gate = Arc::new((
+        std::sync::Mutex::new(!start_paused),
+        std::sync::Condvar::new(),
+    ));
+    let control = InputControl(tx.clone(), gate.clone());
     let writer = thread::Builder::new()
         .name("seyal-pty-write".into())
         .spawn(move || {
-            while let Ok(chunk) = rx.recv() {
-                seen.pending.fetch_sub(1, Ordering::Relaxed);
-                if sink.write_all(&chunk).and_then(|()| sink.flush()).is_err() {
-                    break;
+            let (lock, cv) = &*gate;
+            let mut active = lock.lock().unwrap_or_else(crate::sync::recover);
+            while !*active {
+                active = cv.wait(active).unwrap_or_else(crate::sync::recover);
+            }
+            drop(active);
+            while let Ok(msg) = rx.recv() {
+                match msg {
+                    InputMsg::Bytes(chunk) => {
+                        seen.pending.fetch_sub(1, Ordering::Relaxed);
+                        if sink.write_all(&chunk).and_then(|()| sink.flush()).is_err() {
+                            break;
+                        }
+                    }
+                    InputMsg::Barrier(reply) => {
+                        let _ = reply.send(());
+                    }
+                    InputMsg::Park(reply) => {
+                        let _ = reply.send(());
+                        let (lock, cv) = &*gate;
+                        let mut active = lock.lock().unwrap_or_else(crate::sync::recover);
+                        while !*active {
+                            active = cv.wait(active).unwrap_or_else(crate::sync::recover);
+                        }
+                    }
                 }
             }
         })?;
-    Ok((Box::new(InputQueue(tx, Arc::clone(&gauge))), writer, gauge))
+    Ok((
+        Box::new(InputQueue(tx, Arc::clone(&gauge))),
+        writer,
+        gauge,
+        control,
+    ))
 }
 
 #[cfg(test)]
@@ -108,7 +219,7 @@ mod tests {
     #[test]
     fn a_full_queue_counts_drops_and_reports_no_room() {
         let (release, gate) = mpsc::channel();
-        let (mut w, _t, gauge) = spawn_input_writer(Box::new(Stuck(gate))).unwrap();
+        let (mut w, _t, gauge, _) = spawn_input_writer(Box::new(Stuck(gate)), false).unwrap();
         assert!(gauge.has_room(1));
         let mut refused = 0;
         for _ in 0..(INPUT_QUEUE + 10) {
@@ -120,5 +231,32 @@ mod tests {
         assert_eq!(gauge.dropped(), refused);
         assert!(!gauge.has_room(1));
         drop(release);
+    }
+
+    #[test]
+    fn writer_barrier_acknowledges_only_after_earlier_write_all_finishes() {
+        let (release, gate) = mpsc::channel();
+        let (mut w, writer, _, control) = spawn_input_writer(Box::new(Stuck(gate)), false).unwrap();
+        w.write_all(b"first").unwrap();
+        assert_eq!(
+            control
+                .barrier(Instant::now() + Duration::from_millis(20))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut,
+            "barrier must wait behind the blocked PTY write"
+        );
+        release.send(()).unwrap();
+        control
+            .barrier(Instant::now() + Duration::from_secs(1))
+            .expect("barrier follows the completed write");
+        control
+            .park(Instant::now() + Duration::from_secs(1))
+            .expect("parked writer acknowledges relinquishing ownership");
+        assert!(!writer.is_finished(), "park retains the PTY writer sink");
+        control.activate();
+        drop(w);
+        drop(control);
+        writer.join().unwrap();
     }
 }
