@@ -364,6 +364,35 @@ fn shipping_is_three_confirmed_steps_bound_to_exact_revisions() {
 }
 
 #[test]
+fn ship_preview_rejects_malformed_run_identity_before_path_access() {
+    let r = rt();
+    assert_eq!(
+        code(
+            &r,
+            "ship.preview",
+            json!({"path":"/path/that/must/not/be/read", "run_id": 7}),
+        ),
+        "invalid_params"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.preview",
+            json!({"path":"/path/that/must/not/be/read", "run_id":""}),
+        ),
+        "invalid_params"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.preview",
+            json!({"path":"/path/that/must/not/be/read", "run_id": null}),
+        ),
+        "invalid_params"
+    );
+}
+
+#[test]
 fn repo_hooks_are_listed_and_never_bypassed() {
     let r = rt();
     let d = repo("hook", &[("f.txt", "one\n")]);
