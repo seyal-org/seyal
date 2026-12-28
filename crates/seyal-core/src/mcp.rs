@@ -561,7 +561,7 @@ pub fn handle(
         "ping" => reply(json!({})),
         "tools/list" => {
             let profile = profile(call);
-            let mut tools = crate::mcp_tools::curated_list();
+            let mut tools = crate::mcp_tools::curated_list(profile.full);
             let hide_presets = crate::access::ambient().is_some_and(|caller| caller.restricted())
                 && call("agent.presets", json!({})).is_err();
             if hide_presets {
