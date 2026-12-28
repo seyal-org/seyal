@@ -934,7 +934,7 @@ impl Runtime {
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
         mut p: Value,
-        stable_run_id: Option<&str>,
+        stable_identity: Option<&runs::Identity>,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
@@ -981,11 +981,11 @@ impl Runtime {
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let run_id = if let Some(id) = stable_run_id {
-            if !runs::valid_id(id) {
+        let run_id = if let Some(identity) = stable_identity {
+            if !identity.valid() {
                 return Err(err("invalid_params", "run id is invalid"));
             }
-            id.to_owned()
+            identity.id.clone()
         } else {
             runs::fresh_id()?
         };
@@ -1001,12 +1001,19 @@ impl Runtime {
             ),
             ("SEYAL_AGENT_PROTOCOL".to_string(), "1".to_string()),
         ];
+        if let Some(identity) = stable_identity {
+            env.push(("SEYAL_ROOT_RUN".into(), identity.root.clone()));
+            env.push((
+                "SEYAL_PARENT_RUN".into(),
+                identity.parent.clone().unwrap_or_default(),
+            ));
+        }
         // The agent's own PATH is the user's, not the app's short one.
         if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
         {
             env.push(("PATH".to_string(), path));
         }
-        let initial = stable_run_id
+        let initial = stable_identity
             .is_none()
             .then(|| self.prepare_run_git(&p))
             .flatten();

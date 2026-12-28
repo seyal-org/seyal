@@ -8,9 +8,13 @@ impl crate::runtime::Runtime {
     pub(crate) fn run_folders(&self, run_id: &str) -> Vec<String> {
         use crate::sync::LockExt;
         let book = self.runs.locked();
-        let Some(row) = book.rows.get(run_id) else { return Vec::new() };
+        let Some(row) = book.rows.get(run_id) else {
+            return Vec::new();
+        };
         let mut paths = Vec::new();
-        if let Some(path) = row.home["path"].as_str() { paths.push(path.to_owned()); }
+        if let Some(path) = row.home["path"].as_str() {
+            paths.push(path.to_owned());
+        }
         paths.extend(row.repos.iter().cloned());
         paths
     }
@@ -75,6 +79,30 @@ pub(crate) fn launching_id() -> Result<String, crate::proto::ErrorBody> {
         return Ok(id);
     }
     fresh_id()
+}
+
+pub(crate) fn launching_identity() -> Result<Option<Identity>, crate::proto::ErrorBody> {
+    let env = super::spawn_env();
+    let get = |key: &str| {
+        env.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    };
+    let Some(root) = get("SEYAL_ROOT_RUN") else {
+        return Ok(None);
+    };
+    let id = get("SEYAL_RUN")
+        .ok_or_else(|| crate::runtime::err("invalid_state", "launch run id is missing"))?;
+    let parent = get("SEYAL_PARENT_RUN").filter(|s| !s.is_empty());
+    let identity = Identity { id, root, parent };
+    if identity.valid() {
+        Ok(Some(identity))
+    } else {
+        Err(crate::runtime::err(
+            "invalid_state",
+            "launch lineage is invalid",
+        ))
+    }
 }
 
 pub(crate) fn fresh_id() -> Result<String, crate::proto::ErrorBody> {

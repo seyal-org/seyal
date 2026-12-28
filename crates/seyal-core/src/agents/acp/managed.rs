@@ -735,7 +735,22 @@ impl Runtime {
             m.updated_ms = crate::agents::now_ms();
             (m.cancel.clone(), m.provider_session.clone(), m.generation)
         };
-        cancel.cancel(&provider_session).map_err(driver_error)?;
+        if let Err(error) = cancel.cancel(&provider_session) {
+            if self.mark_error(&run, active_generation) {
+                {
+                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(m) = registry
+                        .by_run
+                        .get_mut(&run)
+                        .filter(|m| m.session == session && m.generation == active_generation)
+                    {
+                        m.stop_reason = Some("adapter_error".into());
+                    }
+                }
+                self.record_acp_stop(&run, active_generation, "adapter_error", "");
+            }
+            return Err(driver_error(error));
+        }
         Ok(json!({"requested":true,"run_id":run,"session":session,"generation":active_generation}))
     }
 
@@ -851,6 +866,17 @@ impl Runtime {
                 )
             })?
             .to_owned();
+        let identity = crate::agents::runs::Identity {
+            id: run_id.to_owned(),
+            root: info["root_run_id"]
+                .as_str()
+                .ok_or_else(|| err("invalid_state", "saved root run id is missing"))?
+                .to_owned(),
+            parent: info["parent_run_id"].as_str().map(str::to_owned),
+        };
+        if !identity.valid() {
+            return Err(err("invalid_state", "saved run lineage is invalid"));
+        }
         let provider_session = info["provider_session"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 1024)
@@ -933,14 +959,13 @@ impl Runtime {
             self.claim_takeover(run_id, &provider_session)?;
             let started = self.ext_start_made_with_run(
                 json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
-                Some(run_id),
+                Some(&identity),
             )?;
             let new_session = started["session"]
                 .as_str()
                 .ok_or_else(|| err("invalid_state", "PTY continuation did not attach"))?;
-            self.complete_acp_takeover(run_id, new_session, started["pane"].as_str())?;
             return Ok(
-                json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"confirmed":false}),
+                json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"continuity_confirmed":false}),
             );
         }
         let (driver, provider) =
@@ -965,15 +990,13 @@ impl Runtime {
         self.claim_takeover(run_id, &provider)?;
         let started = self.ext_start_made_with_run(
             json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
-            Some(run_id),
+            Some(&identity),
         )?;
         let new_session = started["session"]
             .as_str()
             .ok_or_else(|| err("invalid_state", "PTY continuation did not return a session"))?;
-        let pane = started["pane"].as_str();
-        self.complete_acp_takeover(run_id, new_session, pane)?;
         Ok(
-            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"confirmed":false}),
+            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"continuity_confirmed":false}),
         )
     }
 
