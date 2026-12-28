@@ -565,13 +565,15 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     if app.cx.quick.retry.is_some_and(|due| due <= now) {
         app.cx.quick.retry = None;
         app.cx.quick.retrying = true;
-        if app.cx_open() && app.overlay == Overlay::QuickConnect {
-            read_hosts(app);
-            read_typed(app);
-            app.force_dirty = true;
-        } else if app.overlay == Overlay::Palette {
-            flow::reload_hosts(app);
-        }
+        refreshed(app, |app| {
+            if app.cx_open() && app.overlay == Overlay::QuickConnect {
+                read_hosts(app);
+                read_typed(app);
+                app.force_dirty = true;
+            } else if app.overlay == Overlay::Palette {
+                flow::reload_hosts(app);
+            }
+        });
         app.cx.quick.retrying = false;
         press_held_return(app);
     }
@@ -859,16 +861,7 @@ fn default_line(app: &App, items: &[Item]) -> Option<usize> {
     } else {
         Some(&Read::Nothing)
     };
-    let typed = flow::field(app);
-    if app.scopes.pills.level() == Some(&super::scopes::Level::Contexts)
-        && !crate::app::form::trim_spaces(typed).is_empty()
-        && !rows::rows(items).any(|(_, row)| {
-            row.target == Target::Context(crate::app::form::trim_spaces(typed).to_owned())
-        })
-    {
-        return None;
-    }
-    rows::default_row(items, &data, typed, read)
+    rows::default_row(items, &data, flow::field(app), read)
 }
 
 fn announce_troubles(app: &mut App) {

@@ -83,7 +83,7 @@ Type a word on its own, in Quick Connect or in the command palette, then press *
 | Words | Pill | What you can do | Availability |
 |---|---|---|---|
 | `ssh`, `host` | SSH | Search saved hosts, type an address, or find a command about hosts and keys. **Tab** on a host lists its actions | **Not in release 2026.12.16** |
-| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster | **Not in release 2026.12.16** |
+| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster. Part of a context's name searches the list and **Return** opens the first match; a name typed exactly is always first. A namespace that is not listed opens as you typed it | **Not in release 2026.12.16** |
 | `forward`, `fwd` | Forward | Pick a host, then a port. Turn a saved forward on or off, or start a new one from a port | **Not in release 2026.12.16** |
 
 A pasted `ssh staging-web` makes no pill: it runs as pasted. (**Not in release 2026.12.16**)
@@ -133,7 +133,7 @@ In the Connections view, choose **New Host**. One field is enough: an address, a
 
 When the `ssh` of a pane opened on a **saved** host fails, a card appears under its output. It appears only after `ssh` has exited, and only when `ssh` itself failed (exit status 255, or a signal). A shell you leave normally shows no card. A host you typed, or a plain `ssh` command, gets none. (**Not in release 2026.12.16**)
 
-The card says the host key likely changed only when `ssh` said so; a key `ssh` does not know yet, or one you answered **no** to, is not called changed. The reason is read from the last lines on screen. The far side can print text too, so every card says **likely**, and the reason changes only the words. Nothing is retried by itself. There is no button to trust a host key. (**Not in release 2026.12.16**)
+The card says the host key likely changed only when `ssh` said so; a key `ssh` does not know yet, or one you answered **no** to, is not called changed. The reason is read from the last lines on screen. The far side can print text too, so every card says **likely**, and the reason changes only the words. Nothing is retried by itself. A card takes a key only after it has been on screen for half a second with nothing typed, so a line you were typing when the connection dropped presses nothing, and a key held down presses nothing anywhere in the window. There is no button to trust a host key. (**Not in release 2026.12.16**)
 
 | Card | Buttons | Availability |
 |---|---|---|

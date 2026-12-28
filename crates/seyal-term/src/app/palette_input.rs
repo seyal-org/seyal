@@ -316,6 +316,15 @@ impl App {
         self.scopes_decorate(&mut rows);
         // A later page keeps the selection where the person was; so does a favorite toggle.
         let keep = offset > 0 && self.selected < rows.len();
+        // The same search listed again is not of the person's doing (their own `more` and
+        // favorite keys keep the row): a row it changes under Return waits (`rules`).
+        let again = offset == 0
+            && self.palette_reselect.is_none()
+            && self.scopes.listed.as_str() == self.query.as_str();
+        fn lit(rows: &[Value], at: usize) -> Option<String> {
+            rows.get(at).map(|row| palette_rows::key_of(row).to_owned())
+        }
+        let before = again.then(|| lit(&self.filtered, self.selected)).flatten();
         let reselect = self
             .palette_reselect
             .take()
@@ -333,6 +342,10 @@ impl App {
         {
             self.selected = rows.len();
         }
+        self.cx
+            .quick
+            .moved
+            .by_itself(before, lit(&rows, self.selected));
         self.filtered = rows;
         self.force_dirty = true;
         self.scopes_listed();

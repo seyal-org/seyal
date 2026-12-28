@@ -1188,6 +1188,7 @@ impl App {
             && index != self.selected
         {
             self.selected = index;
+            self.list_is_mine();
             self.force_dirty = true;
             self.sync();
         }
@@ -1223,6 +1224,7 @@ impl App {
                 self.overflow_first = first;
                 // The selection stays among the rows shown.
                 self.selected = self.selected.clamp(first, first + layout.capacity - 1);
+                self.list_is_mine();
                 self.force_dirty = true;
                 self.sync();
             }

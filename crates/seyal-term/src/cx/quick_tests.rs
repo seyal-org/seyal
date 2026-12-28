@@ -807,3 +807,6 @@ mod gaps;
 
 #[path = "rules_quick_tests.rs"]
 mod rules_quick;
+
+#[path = "rules_lists_tests.rs"]
+mod rules_lists;

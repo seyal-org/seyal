@@ -562,6 +562,8 @@ struct App {
     typed_before: Option<Instant>,
     /// When the question now up appeared, if it did so by itself.
     confirm_arrived: Option<Instant>,
+    /// The lit row of Sessions or the inbox (`rules`).
+    lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
     paste_focus: request_layout::Target,
