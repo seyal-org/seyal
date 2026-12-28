@@ -53,6 +53,9 @@ impl Runtime {
             if row.pruning {
                 return Err(err("conflict", "run cleanup is in progress"));
             }
+            if row.pending_git.is_some() {
+                return Err(err("conflict", "run Git evidence needs recovery before it can be pinned"));
+            }
             if row.pinned != a.pinned {
                 row.pinned = a.pinned;
                 row.append(
@@ -143,6 +146,7 @@ impl Runtime {
                     continue;
                 }
                 if row.pruning
+                    || row.pending_git.is_some()
                     || row.dirty
                     || row.problem.is_some()
                     || row.git_scan.try_lock().is_err()
@@ -238,13 +242,29 @@ impl Runtime {
         if serde_json::to_vec(r).ok().as_deref() != Some(bytes.as_slice()) {
             return Err(err("stale_plan", "run file changed since the preview"));
         }
-        super::git_scan::remove_pins(r)?;
-        if fs::remove_file(&path).is_err() {
-            let _ = super::git_scan::restore_pins(r);
-            return Err(err("io", "could not remove the run record"));
+        if let Err(error) = super::git_journal::prepare_delete(&root, r) {
+            if crate::private::written_not_durable(&error)
+                && let Some(current) = self.runs.locked().rows.get_mut(&r.run_id)
+            {
+                current.pending_git = Some(Vec::new());
+                current.problem = Some("Git cleanup journal durability is uncertain".into());
+            }
+            return Err(err("persistence_unavailable", "could not journal run cleanup"));
         }
+        if let Some(current) = self.runs.locked().rows.get_mut(&r.run_id) {
+            current.pending_git = Some(Vec::new());
+            current.problem = None;
+        }
+        super::git_journal::delete_refs(r)
+            .map_err(|_| err("stale_plan", "private Git refs changed or need recovery"))?;
+        fs::remove_file(&path).map_err(|_| err("io", "could not remove the run record"))?;
         if let Some(dir) = path.parent() {
-            let _ = fs::remove_dir(dir);
+            fs::File::open(dir).and_then(|file| file.sync_all())
+                .map_err(|_| err("io", "run cleanup directory durability is uncertain"))?;
+            if fs::remove_dir(dir).is_ok() {
+                fs::File::open(&root).and_then(|file| file.sync_all())
+                    .map_err(|_| err("io", "run cleanup directory durability is uncertain"))?;
+            }
         }
         Ok(())
     }

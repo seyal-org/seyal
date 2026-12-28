@@ -4,7 +4,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -21,70 +20,13 @@ use crate::{
     runs_io,
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
-    vcs::{self, run_refs},
+    vcs,
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scan {
     run_id: String,
-}
-
-type Refs = BTreeMap<String, String>;
-type Groups = BTreeMap<PathBuf, Refs>;
-
-fn groups(links: &[Link]) -> io::Result<Groups> {
-    let mut groups = Groups::new();
-    for (i, link) in links.iter().enumerate() {
-        let Some(anchor) = &link.anchor else {
-            continue;
-        };
-        anchor.verify_common()?;
-        let refs = groups.entry(anchor.common.clone()).or_default();
-        refs.extend(anchor.refs(i));
-    }
-    Ok(groups)
-}
-
-fn replace(id: &str, before: &[Link], after: &[Link]) -> io::Result<()> {
-    let old = groups(before)?;
-    let new = groups(after)?;
-    let empty = Refs::new();
-    let mut applied = Vec::new();
-    for path in old
-        .keys()
-        .chain(new.keys().filter(|k| !old.contains_key(*k)))
-    {
-        let was = old.get(path).unwrap_or(&empty);
-        let next = new.get(path).unwrap_or(&empty);
-        if let Err(e) = run_refs::change(path, id, was, next) {
-            // Cross-repo atomicity is not available in Git. A failed compensation leaves
-            // ownership intact and requires reconciliation, never a blind ref deletion.
-            for p in applied.into_iter().rev() {
-                run_refs::change(
-                    p,
-                    id,
-                    new.get(p).unwrap_or(&empty),
-                    old.get(p).unwrap_or(&empty),
-                )?;
-            }
-            return Err(e);
-        }
-        applied.push(path.as_path());
-    }
-    Ok(())
-}
-
-pub(super) fn remove_pins(row: &Record) -> Result<(), ErrorBody> {
-    replace(&row.run_id, &row.worktrees, &[]).map_err(|_| {
-        err(
-            "stale_plan",
-            "the private Git refs or repository identity changed. Nothing else will be removed",
-        )
-    })
-}
-pub(super) fn restore_pins(row: &Record) -> io::Result<()> {
-    replace(&row.run_id, &[], &row.worktrees)
 }
 
 struct Projection {
@@ -121,7 +63,7 @@ impl Runtime {
                 return Err(err("denied", "this service cannot retain Git evidence"));
             }
             let row = self.run_record(id)?;
-            if row.pruning || !row.persistent || row.git_final {
+            if row.pruning || row.pending_git.is_some() || !row.persistent || row.git_final {
                 return Err(err("conflict", "run no longer accepts Git evidence"));
             }
             let root = self
@@ -132,25 +74,30 @@ impl Runtime {
             if super::record::encoded_size(&proposed) > super::record::MAX_FILE_BYTES {
                 return Err(err("limit", "Git evidence would exceed the run size bound"));
             }
-            replace(id, &row.worktrees, &proposed.worktrees).map_err(|_| {
-                err(
-                    "evidence_unavailable",
-                    "could not verify the original private Git refs",
-                )
-            })?;
-            if super::store::save(&root, &proposed).is_err() {
-                let _ = replace(id, &proposed.worktrees, &row.worktrees);
-                return Err(err(
-                    "persistence_unavailable",
-                    "could not save the scan result",
-                ));
-            }
+            let committed = match super::git_journal::publish(&root, &row, &proposed)
+                .map_err(|_| err("persistence_unavailable", "could not journal the Git scan"))?
+            {
+                super::git_journal::PublishState::Committed(row) => row,
+                super::git_journal::PublishState::CommittedUncertain(row, problem) => {
+                    let mut book = self.runs.locked();
+                    if let Some(latest) = book.rows.get_mut(id) { *latest = row; latest.problem = Some(problem); }
+                    return Err(err("persistence_unavailable", "Git scan was written but directory durability is uncertain"));
+                }
+                super::git_journal::PublishState::Unresolved(problem) => {
+                    if let Some(latest) = self.runs.locked().rows.get_mut(id) {
+                        latest.pending_git = Some(proposed.worktrees.clone());
+                        latest.problem = Some(problem);
+                    }
+                    return Err(err("persistence_unavailable", "Git scan needs recovery"));
+                }
+            };
             let mut book = self.runs.locked();
             if let Some(latest) = book.rows.get_mut(id) {
                 if latest.revision == row.revision {
-                    proposed.dirty = false;
-                    proposed.problem = None;
-                    *latest = proposed;
+                    let mut committed = committed;
+                    committed.dirty = false;
+                    committed.problem = None;
+                    *latest = committed;
                 } else {
                     // Keep lifecycle events received while Git and the store were busy.
                     project.install(latest);
@@ -376,6 +323,7 @@ impl Runtime {
         let current = self.run_record(id)?;
         if current.git_final
             || current.pruning
+            || current.pending_git.is_some()
             || current.is_live() == final_scan
             || current.disposition == Disposition::Orphaned
         {

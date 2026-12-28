@@ -48,6 +48,7 @@ impl Runtime {
             ));
         };
         if snapshot.driver != "acp"
+            || snapshot.pending_git.is_some()
             || session.claimed
             || !matches!(
                 snapshot.disposition,
@@ -144,6 +145,7 @@ impl Runtime {
                 .get_mut(id)
                 .ok_or_else(|| err("conflict", "takeover run disappeared after PTY attach"))?;
             if row.driver != "acp"
+                || row.pending_git.is_some()
                 || row.disposition != Disposition::Closed
                 || !row.acp.as_ref().is_some_and(|s| s.claimed && s.stopped)
             {
@@ -359,6 +361,7 @@ impl Runtime {
             ));
         };
         if !session.stopped
+            || snapshot.pending_git.is_some()
             || session.claimed
             || snapshot.disposition != Disposition::Closed
             || (snapshot.submission_generation.is_some() && !snapshot.submission_settled)

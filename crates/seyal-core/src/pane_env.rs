@@ -479,9 +479,10 @@ impl Runtime {
             session.activate_after_handoff();
         }
         crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
-        self.reconcile_restored_runs();
+        self.recover_committed_pending_runs();
         self.adoption_pending
             .store(false, std::sync::atomic::Ordering::Release);
+        self.reconcile_restored_runs();
     }
 
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the
