@@ -225,7 +225,7 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
         .map(|(_, h)| h.clone())
         .collect();
     if let Some(host) = all.iter().find(|h| is_kept(h))
-        && !shown.iter().any(|h| is_kept(h))
+        && !shown.iter().any(is_kept)
     {
         shown.push(host.clone());
     }

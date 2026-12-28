@@ -829,7 +829,7 @@ fn a_chosen_context_that_is_gone_is_not_replaced() {
 
 #[test]
 fn the_context_in_the_panel_stays_when_the_default_changes() {
-    let mut app = app();
+    let app = app();
     assert_eq!(selected(&app).unwrap().name, "dev-local");
     focus_on(&app, Focus::Namespace);
     let mut list = contexts();

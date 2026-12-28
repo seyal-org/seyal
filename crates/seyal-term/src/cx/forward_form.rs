@@ -664,7 +664,7 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
         y += LINE;
     }
     y -= 4.0;
-    let help = help_lines
+    let mut help: Vec<(UiRect, String, bool)> = help_lines
         .into_iter()
         .map(|(line, bad)| {
             let rect = [x, y, inner, 18.0];
@@ -673,14 +673,10 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
         })
         .collect();
     y += 12.0;
-    let name_label = [x, y, 50.0, INPUT];
+    let mut name_label = [x, y, 50.0, INPUT];
     put("label", [x + 56.0, y, inner - 56.0, INPUT], Vec::new());
     y += LINE;
     put("auto_start", [x, y, inner, 24.0], Vec::new());
-    let mut boxes = boxes;
-    let mut words = words;
-    let mut help: Vec<(UiRect, String, bool)> = help;
-    let mut name_label = name_label;
     let (mut scrolled, mut furthest) = (0.0, 0.0);
     if shown < tall {
         let body = [top + HEAD - 4.0, top + shown - FOOT];
