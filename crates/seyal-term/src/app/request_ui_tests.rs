@@ -480,19 +480,30 @@ fn a_schedule_allow_goes_through_schedule_approve() {
     for _ in 0..60 {
         key(&mut app, NamedKey::PageDown);
     }
+    assert_eq!(
+        app.eligible_request().and_then(|row| row["id"].as_str()),
+        Some(id.as_str())
+    );
+    let (_, end) = app.lay_out_card(&request, 1300.0, 820.0);
     assert!(
-        app.card_seen_end,
-        "the scheduled action's full review was read"
+        end.at_end && end.allow,
+        "the scheduled action review is readable and allowed"
     );
     let before = app.call("schedule.list", json!({}));
-    assert!(before.to_string().contains("nightly"));
+    fn nightly(rows: &Value) -> Option<&Value> {
+        rows.as_array()?.iter().find(|row| row["name"] == "nightly")
+    }
+    assert_eq!(
+        nightly(&before).and_then(|row| row["approved"].as_bool()),
+        Some(false)
+    );
     ch(&mut app, "y");
     // `schedule.approve` answers the request itself, bound to the digest.
     assert_eq!(status(&app, &id), "answered");
-    let after = app.call("schedule.list", json!({})).to_string();
-    assert!(
-        after.contains("\"approved\":true") || after.contains("approved"),
-        "{after}"
+    let after = app.call("schedule.list", json!({}));
+    assert_eq!(
+        nightly(&after).and_then(|row| row["approved"].as_bool()),
+        Some(true)
     );
 }
 
