@@ -12,23 +12,38 @@ impl Loaded {
             evidence: vec![],
             fingerprint: String::new(),
         };
-        let physical: Vec<(String, usize)> = screen.rows.iter().map(row_text).collect();
-        let total = physical.len();
-        let Some(last_content) = physical
-            .iter()
-            .rposition(|(line, _)| !line.trim().is_empty())
-        else {
+        let Some(last_content) = screen.rows.iter().rposition(row_has_content) else {
             return unknown();
         };
         let start = last_content.saturating_sub(199);
-        let window = physical[start..=last_content]
+        let physical: Vec<String> = screen.rows[start..=last_content]
             .iter()
-            .map(|(line, _)| line.as_str())
+            .map(|row| row_text(row).0)
+            .collect();
+        let window = physical
+            .iter()
+            .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
         let detected = self.detect(kind, &window);
         if matches!(detected.state, "blocked" | "working") {
             return detected;
+        }
+        let cursor_status = screen.cursor.and_then(|cursor| {
+            let y = cursor.y as usize;
+            (y < screen.rows.len()).then(|| {
+                let start = y.saturating_sub(199);
+                let rows = screen.rows[start..=y]
+                    .iter()
+                    .map(|row| row_text(row).0)
+                    .collect::<Vec<_>>();
+                self.detect(kind, &rows.join("\n"))
+            })
+        });
+        if let Some(status) =
+            cursor_status.filter(|status| matches!(status.state, "blocked" | "working"))
+        {
+            return status;
         }
         if screen.scroll.offset != 0 {
             return unknown();
@@ -38,13 +53,10 @@ impl Loaded {
         };
         let y = cursor.y as usize;
         let x = cursor.x as usize;
-        if y >= total || x > physical[y].1 {
+        if y >= screen.rows.len() || x > screen.rows[y].len() || y < start {
             return unknown();
         }
-        let rows_below = physical
-            .iter()
-            .skip(y + 1)
-            .any(|(line, _)| !line.trim().is_empty());
+        let rows_below = screen.rows.iter().skip(y + 1).any(row_has_content);
         let (cursor_prefix, after_cursor_text) = row_text_at(&screen.rows[y], x);
         let after_cursor = after_cursor_text.chars().any(|ch| !ch.is_whitespace());
         let mut cursor_start = y;
@@ -58,9 +70,12 @@ impl Loaded {
         {
             cursor_start -= 1;
         }
-        let logical_line = physical[cursor_start..=y]
+        let logical_line = screen.rows[cursor_start..=y]
             .iter()
-            .map(|(line, _)| line.as_str())
+            .map(|row| row_text(row).0)
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str)
             .collect::<Vec<_>>()
             .join("");
         let cursor_detection = self.detect(kind, &logical_line);
@@ -118,6 +133,10 @@ fn row_text(row: &seyal_protocol::screen::Row) -> (String, usize) {
         });
     }
     (text, row.len())
+}
+
+fn row_has_content(row: &seyal_protocol::screen::Row) -> bool {
+    row.iter().any(|cell| !cell.text.trim().is_empty())
 }
 
 fn row_text_at(row: &seyal_protocol::screen::Row, cell_x: usize) -> (String, String) {
