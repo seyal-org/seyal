@@ -43,7 +43,7 @@ The workflow runs a macOS Arm64 unit-test PR gate and a weekly and manual Linux 
 ## Open
 
 - Accessibility: AccessKit tree (Connections surfaces included) has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
-- Provider qualification covers selected local Claude Code and Codex versions. Bob Shell and a third authenticated provider remain unverified. The full #89, #134 and #388 gates are open. See the [qualification evidence](performance.md#status-of-134-and-388).
+- Local trials cover Claude Code and Codex in terminal panes, plus Codex and OpenCode over ACP. The OpenCode worker used an existing OpenAI connection. Bob Shell remains unverified. See the [provider checks](design/agent-recording.md#opencode-acp-and-mixed-drivers) and [open #89, #134 and #388 gates](performance.md#status-of-134-and-388).
 - No remote network transport (local Unix socket only); no sixel; one window per client process (no tear-off or global hotkey).
 - Perf rows the harness reports as `unsupported` (input-to-present latency, atlas pressure, idle wakeups): [perf-harness](perf-harness.md). Scale is measured, not unsupported: the `service` row records seyald and child RSS at 1, 4, 16 and 50 panes with the per-pane increment (F15); other scale columns (search, scrollback, reconnect under load) are not measured.
 - Historical notes per task, kept for context only: [`docs/tasks/`](tasks/), [`docs/design/`](design/), [baseline](baseline.md) (a snapshot of the repository before the Foundation work).

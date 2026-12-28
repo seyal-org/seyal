@@ -317,7 +317,7 @@ impl Runtime {
                 ));
             }
         }
-        let scope = self.task_scope(&from, &from_session, p)?;
+        let mut scope = self.task_scope(&from, &from_session, p)?;
         let expected_target_identity = super::task_scope::expected_target_identity(p)?;
         if expected_target_identity.is_some_and(|expected| scope.target_identity != Some(expected))
         {
@@ -326,13 +326,14 @@ impl Runtime {
                 "the selected task directory changed after confirmation",
             ));
         }
+        let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
+        self.resolve_task_repo(p, &mut scope)?;
         if scope.separate_worktree && scope.repo.is_none() {
             return Err(err(
                 "invalid_params",
                 "worktree:true requires an existing Git repository folder",
             ));
         }
-        let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
         let cross_confirmed = cross_folder.confirmed();
         let canonical_target = cross_folder.canonical_target.take();
         let ctx = &p["context"];
@@ -977,8 +978,7 @@ impl Runtime {
                     .tasks
                     .get_mut(&id)
                     .filter(|task| !is_terminal(&task.status))
-                {
-                    if let Some(ext) = t.ext.as_mut() {
+                    && let Some(ext) = t.ext.as_mut() {
                         ext.launch_claimed = false;
                         if stale_target_cleanup_confirmed.get() {
                             t.status = "undelivered".into();
@@ -991,7 +991,6 @@ impl Runtime {
                             t.delivery = "uncertain".into();
                         }
                     }
-                }
             });
             self.persist_task(&id);
         }

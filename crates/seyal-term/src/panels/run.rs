@@ -29,6 +29,7 @@ pub(in crate::app) struct RunApproval {
 pub(in crate::app) struct RunEvidence {
     pub details_loading: bool,
     pub run_id: String,
+    pub session: String,
     pub agent: String,
     pub pane: Option<String>,
     pub worktree: usize,

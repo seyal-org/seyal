@@ -12,6 +12,32 @@ fn run_prune_uses_the_exact_preview_digest_only_after_a_second_confirmation() {
 }
 
 #[test]
+fn run_detail_scroll_uses_activity_geometry_and_keeps_wheel_and_end_offsets() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.mode = crate::app::panels::RightMode::Changes;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-scroll".into(),
+        view: crate::app::panels::RunView::Timeline,
+        timeline: (0..40).map(|seq| format!("event {seq}")).collect(),
+        ..Default::default()
+    });
+    let rect = app.geometry().right_panel.unwrap();
+    let layout = crate::app::panels::panel_layout(rect, &app.panels);
+    assert!(layout.title[1] + layout.title[3] <= layout.list[1]);
+    app.pointer = (
+        f64::from(layout.list[0] + 8.0),
+        f64::from(layout.list[1] + 8.0),
+    );
+    assert!(app.panel_wheel(5));
+    assert!(app.panels.first > 0);
+    let first_after_wheel = app.panels.first;
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::End)));
+    assert!(app.panels.first > first_after_wheel);
+    assert_eq!(app.panels.selected, 39);
+}
+
+#[test]
 fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 8;
@@ -52,6 +78,7 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     app.panels.run_view_generation = 4;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-live".into(),
+        session: "session-a".into(),
         agent: "worker".into(),
         pane: Some("p-run".into()),
         disposition: "live".into(),
@@ -75,13 +102,13 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"run":{
-            "run_id":"run-live","agent":"worker","disposition":"live",
+            "run_id":"run-live","session":"session-a","agent":"worker","disposition":"live",
             "pane":"p-run",
             "state":"working","source":"observed","turns":1,"tools":2,
             "task_count":1,"tasks":{"t9":{"status":"running","delivery":"pending","source":"hook"}}
         },"agent":null,"requests":{"items":[
-            {"id":"req-for-run","status":"pending","return_pane":"p-run","title":"Approve write","kind":"permission"},
-            {"id":"req-other","status":"pending","return_pane":"p-other","title":"Other","kind":"permission"}
+            {"id":"req-for-run","status":"pending","agent":"worker","session":"session-a","return_pane":"p-run","title":"Approve write","kind":"permission"},
+            {"id":"req-other","status":"pending","agent":"worker","session":"old-session","return_pane":"p-run","title":"Other","kind":"permission"}
         ]}}),
     });
     let run = app.panels.run_evidence.as_ref().unwrap();
@@ -93,6 +120,52 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     assert_eq!(run.tasks[0].status, "running");
     assert_eq!(run.approvals.len(), 1);
     assert_eq!(run.approvals[0].id, "req-for-run");
+}
+
+#[test]
+fn replacement_with_the_same_agent_name_cannot_supply_run_task_or_approval() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 9;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-original".into(),
+        session: "session-original".into(),
+        agent: "worker".into(),
+        pane: Some("pane-reused".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Tasks,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 19,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-original".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 9,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "run":{"run_id":"run-original","session":"session-original","agent":"worker","pane":"pane-reused","disposition":"live","state":"working","tasks":{}},
+            "agent":{"agent":"worker","run_id":"run-replacement","session":"session-replacement","current_task":{"id":"t-replacement","status":"running"}},
+            "requests":{"items":[{"id":"replacement-approval","status":"pending","agent":"worker","session":"session-replacement","return_pane":"pane-reused","title":"Replacement approval"}]}
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(
+        run.tasks.is_empty(),
+        "replacement task is not attributed to the old run"
+    );
+    assert!(
+        run.approvals.is_empty(),
+        "same-name replacement approval is not attributed through a reused pane"
+    );
 }
 
 #[test]
@@ -269,7 +342,7 @@ fn live_timeline_refresh_follows_only_the_live_edge_and_marks_older_views() {
 }
 
 #[test]
-fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
+fn focusing_an_agent_keeps_the_physical_ticket_until_the_worker_finishes() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 9;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
@@ -291,11 +364,12 @@ fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
     app.panels.run_io_tickets.insert(ticket.id);
     app.after_action("agent.focus", &json!({"focused":true}));
     assert!(app.panels.run_evidence.is_none());
-    assert!(app.panels.run_io_tickets.is_empty());
+    assert!(app.panels.run_io_tickets.contains(&ticket.id));
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"run":{"run_id":"run-a"}}),
     });
+    assert!(app.panels.run_io_tickets.is_empty());
     assert!(app.panels.run_evidence.is_none());
 }
 
@@ -448,6 +522,7 @@ fn run_approval_opens_only_the_matching_pending_pane_request() {
     app.panels.run_view_generation = 13;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-approval".into(),
+        session: "session-approval".into(),
         agent: "worker".into(),
         disposition: "live".into(),
         pane: Some("pane-1".into()),
@@ -477,8 +552,8 @@ fn run_approval_opens_only_the_matching_pending_pane_request() {
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"items":[
-            {"id":"request-elsewhere","status":"pending","return_pane":"pane-2"},
-            {"id":"request-1","status":"pending","return_pane":"pane-1","title":"Allow file write"}
+            {"id":"request-elsewhere","status":"pending","agent":"worker","session":"old-session","return_pane":"pane-1"},
+            {"id":"request-1","status":"pending","agent":"worker","session":"session-approval","return_pane":"pane-1","title":"Allow file write"}
         ]}),
     });
     assert_eq!(app.pending_requests[0]["id"], "request-1");

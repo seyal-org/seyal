@@ -3,12 +3,14 @@ set -eu
 
 # This fixture records wire bytes only when the test explicitly passes --trace PATH.
 trace=
-if [ "${1-}" = "--trace" ]; then
-    [ "$#" -eq 2 ] || exit 64
-    trace=$2
-elif [ "$#" -ne 0 ]; then
-    exit 64
-fi
+delay_initialize=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --trace) [ "$#" -ge 2 ] || exit 64; trace=$2; shift 2 ;;
+      --delay-initialize) delay_initialize=1; shift ;;
+      *) exit 64 ;;
+    esac
+done
 log_wire() {
     [ -z "$trace" ] || printf '%s %s\n' "$1" "$2" >> "$trace"
 }
@@ -22,11 +24,14 @@ while IFS= read -r line; do
     id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     case "$line" in
       *'"method":"initialize"'*)
+        echo initialize >> requests
+        if [ "$delay_initialize" = 1 ]; then : > initialize-received; sleep 60; fi
         case "$line" in *'"clientCapabilities":{}'*) : ;; *) exit 8 ;; esac
         reply '{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{},"close":{}}}}' ;;
       *'"method":"session/new"'*) echo new >> requests; reply '{"sessionId":"test-session"}' ;;
       *'"method":"session/resume"'*) echo resume >> requests; reply '{}' ;;
       *'"method":"session/close"'*) echo close >> requests; if [ "$fail_close" = 1 ]; then exit 13; fi; reply '{}' ;;
+      *'"method":"session/cancel"'*) continue ;;
       *'"method":"session/prompt"'*)
         echo prompt >> requests
         case "$line" in

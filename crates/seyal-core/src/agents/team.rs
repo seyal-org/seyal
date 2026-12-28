@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{Per, task, task_model::RequestReceipts};
 use crate::{
     packs::{
-        hooks::{AgentClosed, AgentFacts, CurrentTask, MailFacts},
+        hooks::{AgentClosed, AgentFacts, CurrentTask, InboxEntry, MailFacts},
         slots::Slots,
     },
     runtime::Runtime,
@@ -299,6 +299,25 @@ impl TeamState {
                 .last_key_value()
                 .map(|(_, reason)| reason.clone()),
         })
+    }
+
+    /// One metadata-only inbox entry per recipient with unread mail. New mail changes the key;
+    /// message bodies remain in the mailbox and never enter the people-facing inbox projection.
+    pub(crate) fn unread_mail(&self) -> Vec<InboxEntry> {
+        self.mail
+            .iter()
+            .filter_map(|(agent, messages)| {
+                let unread = messages.iter().filter(|message| !message.seen).collect::<Vec<_>>();
+                let latest = unread.iter().max_by_key(|message| message.id)?;
+                Some(InboxEntry {
+                    key: format!("mail:{agent}:{}", latest.id),
+                    kind: "mail",
+                    id: agent.clone(),
+                    title: format!("{} unread message(s) for agent {agent}", unread.len()),
+                    at_ms: latest.at_ms,
+                })
+            })
+            .collect()
     }
 
     /// The agent `name` in `session` is gone: its mailbox goes, and the open tasks at either end

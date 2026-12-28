@@ -74,6 +74,8 @@ pub struct Req {
     pub agent: Option<String>,
     /// Who made the request (the connection's client id, if known).
     pub requester: Option<String>,
+    /// Exact session that made the request, when the caller was a bound pane.
+    pub requester_session: Option<String>,
     /// The pane that had focus when the request was made; clients give focus back to it.
     pub return_pane: Option<String>,
     pub status: Status,
@@ -166,6 +168,7 @@ fn view(id: &str, r: &Req) -> Value {
         "min": (r.kind == "multi").then_some(r.min), "max": (r.kind == "multi").then_some(r.max),
         "default": r.default, "schema": r.schema.as_ref().map(|s| json!({"type": s.ty, "min": s.min, "max": s.max, "min_len": s.min_len, "max_len": s.max_len, "pattern": s.pattern})),
         "agent": r.agent, "requester": r.requester, "return_pane": r.return_pane,
+        "session": r.requester_session,
         "status": r.status.name(), "answer": r.answer, "resolved_by": r.resolved_by, "reason": r.reason,
         "age_secs": r.created.elapsed().as_secs(),
         "expires_in_ms": (r.status == Status::Pending)
@@ -413,6 +416,8 @@ impl Runtime {
                 schema: a.schema,
                 agent: a.agent.map(|x| clean(&x, MAX_ID)),
                 requester: ctx_client().map(|c| one_line(&c, MAX_ID)),
+                requester_session: crate::access::spawn_source(&crate::access::current())
+                    .map(|(_, session)| session.to_owned()),
                 return_pane: a.pane.or(focused),
                 status: if empty {
                     Status::Cancelled

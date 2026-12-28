@@ -686,7 +686,7 @@ impl Runtime {
         name: &str,
         expected_session: &str,
     ) -> CallResult {
-        if self.is_acp(name) {
+        if self.acp_session_tracked(name, expected_session) {
             return self.revoke_acp_agent(name, expected_session);
         }
         self.x_close(

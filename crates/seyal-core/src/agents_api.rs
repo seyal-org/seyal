@@ -1140,11 +1140,14 @@ impl Runtime {
                 let mut rows: Vec<Value> = rows
                     .into_iter()
                     .filter(|view| {
-                        view["agent"].as_str().zip(view["session"].as_str()).is_some_and(
-                            |(name, session)| {
-                                current_sessions.get(name).is_some_and(|current| current == session)
-                            },
-                        )
+                        view["agent"]
+                            .as_str()
+                            .zip(view["session"].as_str())
+                            .is_some_and(|(name, session)| {
+                                current_sessions
+                                    .get(name)
+                                    .is_some_and(|current| current == session)
+                            })
                     })
                     .collect();
                 if !places_cache.still_current() {
@@ -1154,10 +1157,7 @@ impl Runtime {
                         view["repos_more"] = json!(0);
                     }
                 }
-                crate::paging::listing(
-                    rows,
-                    page,
-                )
+                crate::paging::listing(rows, page)
             }
             "agent.get" => {
                 let a: One = params(p)?;

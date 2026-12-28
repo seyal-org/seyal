@@ -185,11 +185,18 @@ impl Runtime {
                 Err(e) => e.code != "not_found" && e.code != "disabled",
             },
             "session" | "forward" | "host" => self.thing_alive(e),
-            _ => self
-                .agents
-                .locked()
-                .get(&e.1)
-                .is_some_and(|a| Some(&a.session) == e.2.as_ref()),
+            _ => {
+                let live_agent = self
+                    .agents
+                    .locked()
+                    .get(&e.1)
+                    .is_some_and(|a| Some(&a.session) == e.2.as_ref());
+                live_agent
+                    || e.0 == "agent"
+                        && e.2
+                            .as_deref()
+                            .is_some_and(|session| self.acp_session_tracked(&e.1, session))
+            }
         }
     }
 
@@ -384,6 +391,7 @@ impl Runtime {
         };
         let mut work = work;
         work.sort_by_key(|(_, e)| rank(e.0));
+        let mut failed = Vec::new();
         for (grant, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
@@ -440,6 +448,17 @@ impl Runtime {
                     _ => &mut agents,
                 }
                 .push(e.1);
+            } else {
+                failed.push((grant, e));
+            }
+        }
+        for (grant, entry) in failed {
+            if self.work_alive(&entry) {
+                let mut tokens = self.st.tokens.locked();
+                let owned = tokens.owned.entry(grant).or_default();
+                if !owned.contains(&entry) {
+                    owned.push(entry);
+                }
             }
         }
         // Only now: ending the grant's own connections would cut the notice short.

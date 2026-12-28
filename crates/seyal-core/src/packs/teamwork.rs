@@ -269,6 +269,10 @@ impl PackHooks for TeamworkPack {
         self.team.locked().mail_facts(name)
     }
 
+    fn inbox_items(&self) -> Vec<super::hooks::InboxEntry> {
+        self.team.locked().unread_mail()
+    }
+
     fn assigned_objective(&self, ag: &crate::agent::Agent) -> Option<(String, String)> {
         let team = self.team.locked();
         let (id, task) = team.current_assignment(&ag.name, &ag.session)?;

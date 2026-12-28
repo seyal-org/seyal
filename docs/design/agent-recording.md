@@ -145,6 +145,14 @@ Use `--seyal-bin DIR` to select a matched pair of binaries. The report identifie
 
 The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea` and the pinned binaries from `af0c665a`. This evidence covers those configurations only. No subscription or installation is part of these checks.
 
+## OpenCode ACP and mixed drivers
+
+At `8865bbb7`, OpenCode 2.5.1 with `opencode acp` returned two exact replies on one session. The task scenario passed 22 checks including isolated edits, review, dependency ordering, verification, cancellation and replay protection. The 16 restart checks covered a stopped writer, a cold service restart and a follow-up that recovered the original marker. The default permission scenario produced no request. With the disposable project configured to ask for shell and edit operations, all nine denial checks passed. No file was written and no answer could be replayed.
+
+A Codex CLI 0.180.0 lead used its pane grant to start a Codex terminal worker and an OpenCode ACP worker in separate linked worktrees. It awaited both replies, transferred one finding to the other worker and returned the expected combined result. The follow-up kept the worker’s run ID. The project selected an available model on an existing OpenAI connection. This verifies a third client, with two underlying providers across the trials.
+
+Without that model selection, two earlier attempts left the structured task unresolved after a provider error. A separate read-only lead started the reader and declined the edit. Neither counts as a completed journey. Bob Shell was unavailable for a live run.
+
 ## Limits
 
 - The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.

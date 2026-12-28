@@ -65,7 +65,8 @@ impl Runtime {
                 ext.writer_held = Some(false);
                 if let Some(cancel) = ext.cancel.as_mut() {
                     cancel["confirmed"] = serde_json::Value::Bool(true);
-                    cancel["why"] = serde_json::Value::String("launch cleanup was confirmed".into());
+                    cancel["why"] =
+                        serde_json::Value::String("launch cleanup was confirmed".into());
                 }
             }
             Some(prior)
