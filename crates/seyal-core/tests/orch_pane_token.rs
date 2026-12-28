@@ -704,7 +704,12 @@ fn worker_guide_is_bounded_private_and_requires_a_live_teamwork_lead() {
     caller.panes = Some(vec![lead["pane"].as_str().unwrap().into()]);
     caller.sessions = Some(vec![lead["session"].as_str().unwrap().into()]);
     caller.actions = Some(vec!["agent.guide".into(), "agent.task".into()]);
-    caller.scopes.push(seyal_core::access::SPAWN_SCOPE.into());
+    caller.scopes = vec![
+        "read".into(),
+        "input".into(),
+        seyal_core::access::SPAWN_SCOPE.into(),
+    ];
+    caller.token = Some("pane-issued-test-token".into());
     let projection = seyal_core::access::with_caller(Some(caller.clone()), || {
         rt.call("agent.guide", json!({"workers":true}))
     })

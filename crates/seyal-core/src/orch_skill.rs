@@ -338,12 +338,15 @@ impl Runtime {
             if self.pack_state("teamwork") != crate::packs::PackState::On {
                 return Err(err("denied", "worker discovery needs Teamwork enabled"));
             }
-            // A pane caller has no target-bearing task to authorize here; a synthetic `new`
-            // request fails the target gate and could accidentally imply real admission. Check
-            // only the scopes and action capability that managed task creation needs.
+            // A pane caller has no target-bearing task to authorize here. Use the same pure
+            // spawn policy as `agent.task`; this checks the real pane credential without
+            // creating a task or spending an approval.
             if !caller.allows_action("agent.task")
-                || !caller.has("task")
                 || !caller.has(crate::access::SPAWN_SCOPE)
+                || !matches!(
+                    self.spawn_gate(&caller, "agent.task", &json!({"new":{"kind":"generic"}})),
+                    Some(Ok(()))
+                )
             {
                 return Err(err(
                     "denied",
@@ -374,8 +377,16 @@ impl Runtime {
                     .profile
                     .as_ref()
                     .is_some_and(|profile| profile.acp.is_some());
+                let acp_command = kind
+                    .profile
+                    .as_ref()
+                    .and_then(|profile| profile.acp.as_ref())
+                    .and_then(|profile| profile.command.first());
+                let acp_installed = acp_command.is_some_and(|command| {
+                    crate::agent_path::find_for_inventory(command, &setting).is_some()
+                });
                 json!({"kind":id,"enabled":true,"installed":installed,
-                    "available":{"pty":installed,"acp":installed && acp_declared},
+                    "available":{"pty":installed,"acp":acp_declared && acp_installed},
                     "configured":{"pty":true,"acp":acp_declared},
                     "negotiated":{"pty":null,"acp":null},"qualified":false})
             })
