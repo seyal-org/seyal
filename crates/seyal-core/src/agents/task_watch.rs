@@ -11,12 +11,91 @@ use serde_json::{Value, json};
 
 use super::{
     now_ms,
-    task::{Attention, Inferred},
+    task::{Attention, Inferred, TaskExt, bounded, is_terminal},
 };
 use crate::runtime::Runtime;
 use crate::sync::LockExt;
 
 impl Runtime {
+    /// An explicit result proves the worker participated. Only the current driver's
+    /// correlated settlement can turn it into a completed task or release verification.
+    pub(super) fn resolve_task_turn(
+        self: &Arc<Self>,
+        id: &str,
+        ext: &TaskExt,
+        view: &Value,
+        has_result: bool,
+        status: &str,
+    ) -> bool {
+        let Some(generation) = ext.submission else {
+            return false;
+        };
+        if view["submission"]["generation"] != generation
+            || view["run_id"].as_str() != ext.run_id.as_deref()
+        {
+            self.set_status(
+                id,
+                "orphaned",
+                Some("the original worker turn is no longer available"),
+            );
+            return true;
+        }
+        if view["driver"] != "acp" {
+            if !has_result {
+                return false;
+            }
+            if view["submission_settled"] == true
+                && matches!(
+                    view["lifecycle_state"].as_str(),
+                    Some("done" | "idle" | "failed")
+                )
+            {
+                if view["lifecycle_state"] == "failed" {
+                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
+                } else {
+                    self.complete(id, "done", "result");
+                }
+                return true;
+            }
+            return false;
+        }
+        let state = view["lifecycle_state"].as_str().unwrap_or("unknown");
+        if view["submission_settled"] == true {
+            match view["stop_reason"].as_str() {
+                Some("cancelled") => self.set_status(id, "cancelled", None),
+                Some("end_turn") => {
+                    let text = view["reply"]["text"].as_str().unwrap_or_default();
+                    self.x_team(|i| {
+                        if let Some(t) = i
+                            .tasks
+                            .get_mut(id)
+                            .filter(|t| !is_terminal(&t.status) && t.status != "cancel_requested")
+                        {
+                            t.result = Some((bounded(text), now_ms()));
+                        }
+                    });
+                    self.complete(id, "done", "acp");
+                }
+                _ => self.set_status(
+                    id,
+                    "failed",
+                    Some("the structured turn did not complete normally"),
+                ),
+            }
+        } else if super::ended(view) {
+            self.set_status(
+                id,
+                "orphaned",
+                Some("adapter exited without a terminal response"),
+            );
+        } else if state == "blocked" && status != "blocked" {
+            self.set_status(id, "blocked", None);
+        } else if state != "blocked" && status == "blocked" {
+            self.set_status(id, "running", None);
+        }
+        true
+    }
+
     /// One look at a handover or delegation. Returns true when there is nothing left to watch.
     pub(super) fn tick_borrowed(self: &Arc<Self>, id: &str) -> bool {
         let Some((status, child, session, ext)) = self.x_team(|i| {

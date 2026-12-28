@@ -424,6 +424,7 @@
     "run.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.pin": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.prune": "scope=control effect=destroy sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.resume": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.scan": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.timeline": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "schedule.add": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false family=-",

@@ -267,7 +267,7 @@ impl Runtime {
                 if !still_wanted(&rt) {
                     return;
                 }
-                if rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
                     if let Some(t) = &task { rt.suspend_task(t); }
                     return;
                 }
@@ -329,7 +329,7 @@ impl Runtime {
                     if !claim(&rt) {
                         return;
                     }
-                    if rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                    if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
                         if let Some(t) = &task { rt.suspend_task(t); }
                         return;
                     }

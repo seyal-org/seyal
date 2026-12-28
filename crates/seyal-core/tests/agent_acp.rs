@@ -1,0 +1,339 @@
+//! Exercise structured execution through public Core actions and an actual stdio child.
+//! The fixture has no provider accounts, external network calls or shared configuration.
+mod common;
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const ADAPTER: &str = r#"#!/bin/sh
+set -eu
+emit() { printf '%s\n' "$1"; }
+reply() { emit "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"; }
+update() { emit "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"test-session\",\"update\":$1}}"; }
+while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*)
+        case "$line" in *'"clientCapabilities":{}'*) : ;; *) exit 8 ;; esac
+        reply '{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{},"close":{}}}}' ;;
+      *'"method":"session/new"'*) echo new >> requests; reply '{"sessionId":"test-session"}' ;;
+      *'"method":"session/resume"'*) echo resume >> requests; reply '{}' ;;
+      *'"method":"session/close"'*) echo close >> requests; reply '{}' ;;
+      *'"method":"session/prompt"'*)
+        echo prompt >> requests
+        case "$line" in
+          *permission-fixture*)
+            emit '{"jsonrpc":"2.0","id":"tool-a","method":"session/request_permission","params":{"sessionId":"test-session","toolCall":{"toolCallId":"fixture-operation","title":"Inspect synthetic file","kind":"read"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
+            IFS= read -r answer
+            case "$answer" in
+                *'"method":"session/cancel"'*) IFS= read -r decision; echo cancelled >> requests; reply '{"stopReason":"cancelled"}'; continue ;;
+                *'"optionId":"no"'*) echo rejected >> requests ;;
+                *) exit 9 ;;
+            esac ;;
+          *slow-fixture*)
+            IFS= read -r cancel
+            case "$cancel" in *'"method":"session/cancel"'*) reply '{"stopReason":"cancelled"}'; continue ;; *) exit 10 ;; esac ;;
+          *foreign-fixture*)
+            emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"different-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"wrong reply"}}}}'
+            continue ;;
+        esac
+        update '{"sessionUpdate":"plan","entries":[{"content":"inspect","priority":"medium","status":"completed"}]}'
+        update '{"sessionUpdate":"tool_call","toolCallId":"fixture-operation","title":"Inspect","kind":"read","status":"completed","locations":[{"path":"/synthetic/fixture"}]}'
+        update '{"sessionUpdate":"usage_update","used":12,"size":6400}'
+        update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"verified "}}'
+        update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture"}}'
+        reply '{"stopReason":"end_turn"}' ;;
+      *) exit 11 ;;
+    esac
+done
+"#;
+
+fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    rt.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn service(dir: &Path) -> Arc<Runtime> {
+    Runtime::try_with_state(Some(dir.join("state/layout.json"))).unwrap()
+}
+fn fixture() -> (Arc<Runtime>, PathBuf) {
+    let dir = common::unique_dir("acp-service");
+    let adapter = dir.join("adapter.sh");
+    fs::write(&adapter, ADAPTER).unwrap();
+    let takeover = dir.join("takeover.sh");
+    fs::write(
+        &takeover,
+        "test \"$1\" = test-session || exit 17\necho takeover >> requests\nexec /bin/cat\n",
+    )
+    .unwrap();
+    let profile = format!(
+        r#"id="fixture"
+version="1"
+engine=1
+[launch]
+command=["/bin/cat"]
+[drivers.acp]
+command=["/bin/sh","{}"]
+takeover=["/bin/sh","{}","{{session}}"]
+"#,
+        adapter.display(),
+        takeover.display()
+    );
+    let rt = service(&dir);
+    call(&rt, "agent.manifest_load", json!({"json":profile}));
+    (rt, dir)
+}
+fn start(rt: &Arc<Runtime>, dir: &Path) -> Value {
+    let reply = call(
+        rt,
+        "agent.start",
+        json!({"name":"structured","kind":"fixture","driver":"acp","cwd":dir,"wait_ready":true}),
+    );
+    assert_eq!(reply["driver"], "acp", "{reply}");
+    assert_eq!(reply["state"], "idle");
+    assert!(reply["pane"].is_null());
+    assert_eq!(reply["ready"]["ready"], true);
+    reply
+}
+fn wait(rt: &Arc<Runtime>, state: &str) -> Value {
+    let r = call(
+        rt,
+        "agent.wait",
+        json!({"agents":["structured"],"until":[state],"timeout_ms":5000}),
+    );
+    assert_eq!(r["satisfied"], true, "{r}");
+    assert_eq!(r["agents"][0]["source"], "acp");
+    call(rt, "agent.get", json!({"agent":"structured"}))
+}
+fn submit(rt: &Arc<Runtime>, text: &str) -> Value {
+    call(
+        rt,
+        "agent.prompt",
+        json!({"agent":"structured","text":text}),
+    )
+}
+fn close(rt: &Arc<Runtime>) {
+    call(
+        rt,
+        "agent.close",
+        json!({"agent":"structured","confirm":true}),
+    );
+}
+fn count(dir: &Path, action: &str) -> usize {
+    fs::read_to_string(dir.join("requests"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| *s == action)
+        .count()
+}
+fn deadline(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(8);
+    while !done() {
+        assert!(Instant::now() < end, "timeout waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_profile_drives_two_structured_turns_with_the_same_run_evidence_and_no_pty() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    let mut last = None;
+    for text in ["one", "two"] {
+        let receipt = submit(&rt, text);
+        assert_eq!(receipt["sent"], true);
+        let view = wait(&rt, "idle");
+        assert_eq!(view["run_id"], first["run_id"]);
+        assert_eq!(view["submission"], receipt["submission"]);
+        assert_eq!(view["submission_settled"], true);
+        assert_ne!(last, Some(view["submission"].clone()));
+        last = Some(view["submission"].clone());
+        assert_eq!(view["reply"]["source"], "acp");
+        assert_eq!(view["reply"]["text"], "verified fixture");
+    }
+    assert_eq!(count(&dir, "new"), 1);
+    assert_eq!(count(&dir, "prompt"), 2);
+    let row = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
+    assert_eq!(row["driver"], "acp");
+    assert_eq!(row["turns"], 2);
+    assert_eq!(row["tools"], 2);
+    assert_eq!(row["plan"]["completed"], 1);
+    assert_eq!(row["usage"]["used"], 12);
+    assert_eq!(row["provider_session"], "test-session");
+    let export = call(&rt, "run.export", json!({"run_id":first["run_id"]}));
+    assert!(
+        !export.to_string().contains("verified fixture"),
+        "reply retention is off by default"
+    );
+    close(&rt);
+    assert_eq!(count(&dir, "close"), 1);
+}
+
+#[test]
+fn structured_worker_uses_task_identity_and_a_bounded_untrusted_reply() {
+    let (rt, dir) = fixture();
+    let args = json!({"new":{"name":"structured","kind":"fixture","cwd":dir,"driver":"acp"},
+        "task":"inspect fixture","request_id":"structured-one","reply":"turn"});
+    let admitted = call(&rt, "agent.task", args.clone());
+    assert_eq!(admitted["driver"], "acp");
+    let replay = call(&rt, "agent.task", args);
+    assert_eq!(replay["task"], admitted["task"]);
+    let reply = call(
+        &rt,
+        "agent.await",
+        json!({"tasks":[admitted["task"]],"timeout_ms":8000}),
+    );
+    let task = &reply["done"][0];
+    assert_eq!(task["status"], "done", "{reply}");
+    assert_eq!(task["result"]["source"], "acp");
+    assert_eq!(task["result"]["untrusted"], true);
+    assert_eq!(task["result"]["text"], "verified fixture");
+    assert_eq!(count(&dir, "prompt"), 1);
+    close(&rt);
+}
+
+#[test]
+fn an_active_permission_cannot_be_answered_by_typing_or_replayed_after_a_decision() {
+    let (rt, dir) = fixture();
+    let started = start(&rt, &dir);
+    submit(&rt, "permission-fixture");
+    let view = wait(&rt, "blocked");
+    assert_eq!(view["wait"]["kind"], "approval");
+    assert!(
+        rt.call(
+            "agent.prompt",
+            json!({"agent":"structured","text":"y","force":true})
+        )
+        .is_err()
+    );
+    let mut request = Value::Null;
+    deadline("Core permission", || {
+        let items = call(&rt, "request.list", json!({}));
+        request = items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["review"]["kind"] == "acp_permission")
+            .cloned()
+            .unwrap_or_default();
+        !request.is_null()
+    });
+    let id = request["id"].clone();
+    assert_eq!(request["review"]["run_id"], started["run_id"]);
+    assert!(
+        rt.call("request.answer", json!({"id":id,"value":"made-up"}))
+            .is_err()
+    );
+    call(&rt, "request.answer", json!({"id":id,"value":"no"}));
+    assert!(
+        rt.call("request.answer", json!({"id":id,"value":"yes"}))
+            .is_err()
+    );
+    wait(&rt, "idle");
+    assert_eq!(count(&dir, "rejected"), 1);
+    let history = call(&rt, "run.timeline", json!({"run_id":started["run_id"]}));
+    assert!(
+        history["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "approval" && e["data"]["choice"] == "no")
+    );
+    close(&rt);
+}
+
+#[test]
+fn cancellation_reaches_the_active_turn_and_foreign_updates_cannot_finish_another() {
+    let (rt, dir) = fixture();
+    start(&rt, &dir);
+    submit(&rt, "slow-fixture");
+    wait(&rt, "working");
+    assert!(
+        rt.call(
+            "agent.prompt",
+            json!({"agent":"structured","text":"duplicate"})
+        )
+        .is_err()
+    );
+    let cancel = call(
+        &rt,
+        "agent.cancel",
+        json!({"agent":"structured","wait_ms":0}),
+    );
+    assert_eq!(cancel["requested"], true);
+    let stopped = wait(&rt, "idle");
+    assert_eq!(stopped["stop_reason"], "cancelled");
+    submit(&rt, "foreign-fixture");
+    deadline("failed adapter", || {
+        let v = call(&rt, "agent.get", json!({"agent":"structured"}));
+        assert_ne!(v["reply"]["text"], "wrong reply");
+        v["process"]["exited"] == true && v["submission_settled"] == false
+    });
+    let other = call(
+        &rt,
+        "agent.start",
+        json!({"name":"other","kind":"generic","argv":["/bin/cat"]}),
+    );
+    assert_eq!(other["driver"], "pty");
+    call(&rt, "agent.close", json!({"agent":"other","confirm":true}));
+}
+
+#[test]
+fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    submit(&rt, "one");
+    wait(&rt, "idle");
+    let args = json!({"run_id":first["run_id"]});
+    assert!(rt.call("run.resume", args.clone()).is_err());
+    close(&rt);
+    let _ = rt.shutdown(Duration::from_secs(3));
+    drop(rt);
+    let rt = service(&dir);
+    let second = call(&rt, "run.resume", args.clone());
+    assert_eq!(second["resumed_from"], first["run_id"]);
+    assert_ne!(first["run_id"], second["run_id"]);
+    assert_eq!(second["parent_run_id"], first["run_id"]);
+    assert!(rt.call("run.resume", args).is_err());
+    assert_eq!(count(&dir, "prompt"), 1);
+    assert_eq!(count(&dir, "resume"), 1);
+    submit(&rt, "second");
+    wait(&rt, "idle");
+    assert_eq!(count(&dir, "prompt"), 2);
+    close(&rt);
+}
+
+#[test]
+fn an_unavailable_adapter_cannot_fall_through_to_a_pty_after_launch() {
+    let (rt, dir) = fixture();
+    let missing = rt
+        .call(
+            "agent.start",
+            json!({"name":"absent","kind":"generic","driver":"acp","cwd":dir}),
+        )
+        .unwrap_err();
+    assert_eq!(missing.code, "unsupported_driver");
+    let bad = dir.join("bad.sh");
+    fs::write(&bad, "echo started >> launches\nexit 4\n").unwrap();
+    let profile = format!(
+        "id=\"bad\"\nversion=\"1\"\nengine=1\n[launch]\ncommand=[\"/bin/cat\"]\n[drivers.acp]\ncommand=[\"/bin/sh\",\"{}\"]\n",
+        bad.display()
+    );
+    call(&rt, "agent.manifest_load", json!({"json":profile}));
+    assert!(
+        rt.call(
+            "agent.start",
+            json!({"name":"bad","kind":"bad","driver":"auto","cwd":dir})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("launches")).unwrap(),
+        "started\n"
+    );
+    assert!(rt.call("agent.get", json!({"agent":"bad"})).is_err());
+}

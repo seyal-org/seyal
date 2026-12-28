@@ -34,6 +34,7 @@ impl Runtime {
             report.tasks_cancelled = crate::pool::cancel_owner(life.id());
             life.drain_until(budget.at(0.25));
             // Durable state is written while the sessions still know their directories.
+            self.shutdown_acp();
             self.flush_durable();
             self.more.power.stop();
             report.jobs_stopped = self.packs.stop_work(self, JOB_GRACE.min(bound / 8));

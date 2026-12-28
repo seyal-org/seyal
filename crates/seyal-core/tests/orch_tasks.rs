@@ -263,6 +263,11 @@ fn a_dependent_task_waits_gets_the_results_and_fails_when_a_dependency_does() {
         !screen(&rt, "wc").contains("combine"),
         "not delivered before its dependencies"
     );
+    until("predecessors received their own tasks", || {
+        (screen(&rt, "wa").contains(&format!("got: Task {a}"))
+            && screen(&rt, "wb").contains(&format!("got: Task {b}")))
+        .then_some(())
+    });
     report(&rt, &sock, "wa", &a, "result-of-a");
     report(&rt, &sock, "wb", &b, "result-of-b");
     until("combine delivered with results", || {
@@ -1658,4 +1663,43 @@ fn a_yes_spent_at_the_pane_gate_comes_back_on_every_early_failure() {
         }
         assert_eq!(requests(&rt), seen, "{what}: no new request");
     }
+}
+
+#[test]
+fn an_early_explicit_result_waits_for_the_exact_turn_before_verification() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("early-lead"));
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"early-lead","new":tab_child("early-worker"),"task":"finish the work"}),
+    );
+    let id = task["task"].as_str().unwrap();
+    let stamp = until("task submission", || {
+        let view = ok(&rt, "agent.get", json!({"agent":"early-worker"}));
+        (view["submission"]["generation"]
+            .as_u64()
+            .is_some_and(|g| g > 0)
+            && screen(&rt, "early-worker").contains("got: Task "))
+        .then(|| view["submission"].clone())
+    });
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent":"early-worker","state":"working","submission":stamp,"seq":1}),
+    );
+    report(&rt, &sock, "early-worker", id, "still checking");
+    let pending = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":750}));
+    assert!(pending["done"].as_array().unwrap().is_empty(), "{pending}");
+    assert_eq!(pending["pending"][0]["status"], "working", "{pending}");
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent":"early-worker","state":"idle","submission":stamp,"seq":2,"reply":"lower priority reply"}),
+    );
+    let done = await_rt(&rt, id, 5000);
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"]["text"], "still checking");
+    assert_eq!(done["result"]["source"], "result");
 }

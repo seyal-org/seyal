@@ -722,6 +722,11 @@ impl TurnRecord {
         })
     }
 
+    /// A result received from the bound worker is evidence of work, never an end.
+    pub(crate) fn note_result_activity(&mut self) {
+        self.activity = true;
+    }
+
     pub(crate) fn activity(&self) -> bool {
         self.activity
     }

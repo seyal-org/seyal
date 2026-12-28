@@ -840,6 +840,12 @@ impl Runtime {
         occupant: Option<crate::pane_env::PaneReportOccupant<'_>>,
     ) -> CallResult {
         let a: Rep = params(p)?;
+        if self.is_acp(&a.agent) {
+            return Err(err(
+                "unsupported_driver",
+                "structured turns are reported on their exact adapter connection",
+            ));
+        }
         let pane_occupant = occupant.is_some();
         a.state.validate_reply(a.reply.is_some())?;
         // The status line and the reply are claims: masked, then bounded, before they
@@ -1141,6 +1147,16 @@ impl Runtime {
                     let mut any_matched = false;
                     let mut all_matched = true;
                     for (name, sid) in &targets {
+                        if self.is_acp(name) {
+                            let v = self.structured_view(name, Some(sid), false)?;
+                            let st = serde_json::from_value::<State>(v["lifecycle_state"].clone())
+                                .unwrap_or(State::Unknown);
+                            let matched = until.contains(&st);
+                            any_matched |= matched;
+                            all_matched &= matched;
+                            states.push(json!({"agent":name,"state":st,"source":"acp","run_id":v["run_id"]}));
+                            continue;
+                        }
                         let sample = self
                             .poll_report(name, Some(sid))
                             .and_then(|()| self.agent_state(name, Some(sid)));
