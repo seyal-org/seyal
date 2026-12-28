@@ -1080,6 +1080,7 @@ impl Runtime {
         if let Some(event) = completion {
             self.emit("agent.state", event);
         }
+        self.publish_team_wait();
         if correlated {
             let _ = self.agent_state(&report_agent, Some(&sid));
         }
