@@ -171,16 +171,20 @@ const PAGE_GROUP: &str = "Put them in group";
 const UNREADABLE: &str = "ssh could not read this entry";
 
 /// `They keep following ~/.ssh/config, …` with the file Core read.
-fn follows(path: &str) -> String {
+fn shown_path(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let shown = match path.strip_prefix(&home).filter(|_| !home.is_empty()) {
+    match path.strip_prefix(&home).filter(|_| !home.is_empty()) {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ if path.is_empty() => "~/.ssh/config".to_owned(),
         _ => super::super::panels::plain(path, 300),
-    };
+    }
+}
+
+fn follows(path: &str) -> String {
     format!(
-        "They keep following {shown}, which Seyal never writes to. Listing their settings runs \
-         your ssh, and any Match exec line in the file."
+        "They keep following {}, which Seyal never writes to. Listing their settings runs \
+         your ssh, and any Match exec line in the file.",
+        shown_path(path),
     )
 }
 
@@ -218,18 +222,24 @@ fn save_label(count: usize) -> String {
     }
 }
 
-/// The height under the list: the wildcard sentence, the group and the buttons.
+const PAGE_HEAD: f32 = 96.0;
+const COMPACT_HEAD: f32 = 74.0;
+/// The wildcard explanation, group label and button row below a full list.
 const PAGE_FOOT: f32 = 118.0;
+
+fn compact_page(height: f32) -> bool {
+    height < PAGE_HEAD + IMPORT_ROW + PAGE_FOOT
+}
 
 fn page_list(area: UiRect) -> UiRect {
     let [x, y, w, h] = area;
     let inner = (w - 48.0).clamp(0.0, 520.0);
-    [
-        x + 24.0,
-        y + 96.0,
-        inner,
-        (h - 96.0 - PAGE_FOOT).max(IMPORT_ROW),
-    ]
+    let (head, foot) = if compact_page(h) {
+        (COMPACT_HEAD, 69.0)
+    } else {
+        (PAGE_HEAD, PAGE_FOOT)
+    };
+    [x + 24.0, y + head, inner, (h - head - foot).max(IMPORT_ROW)]
 }
 
 const BACK_TO_LIST: &str = "Back to the List";
@@ -272,15 +282,55 @@ fn draw_in(
     let colors = pen.colors;
     let second = pen.second();
     let [left, top, inner, room] = page_list(area);
+    let compact = compact_page(h);
+    let message = message(view);
+    let mut title_width = inner;
+    if compact && message.is_none() && view.patterns > 0 {
+        let entries = if view.patterns == 1 {
+            "entry"
+        } else {
+            "entries"
+        };
+        let said = format!("{} wildcard {entries} left out", view.patterns);
+        let width = (kit::text_width(&said, 12.0) + 2.0).min(inner * 0.4);
+        title_width -= width + 10.0;
+        pen.cut(
+            [left + inner - width, y + 19.0, width, 18.0],
+            &said,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+    }
     pen.cut(
-        [left, y + 18.0, inner, 20.0],
+        [left, y + 18.0, title_width, 20.0],
         PAGE_TITLE,
         16.0,
         colors.text,
         Weight::Semibold,
     );
-    pen.para([left, y + 46.0, inner], &follows(&view.path), 12.5, second);
-    let message = message(view);
+    if compact {
+        let source = format!(
+            "Follows {}. Seyal leaves this file unchanged.",
+            shown_path(&view.path)
+        );
+        pen.cut(
+            [left, y + 41.0, inner, 16.0],
+            &source,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        pen.cut(
+            [left, y + 56.0, inner, 16.0],
+            "Listing settings runs your ssh and any Match exec lines in the file.",
+            12.0,
+            second,
+            Weight::Regular,
+        );
+    } else {
+        pen.para([left, y + 46.0, inner], &follows(&view.path), 12.5, second);
+    }
     let lowest = y + h - 46.0;
     if let Some((title, detail)) = message {
         pen.cut(
@@ -370,7 +420,7 @@ fn draw_in(
         at += IMPORT_ROW;
     }
     at += 6.0;
-    if let Some(sentence) = wildcards(view.patterns) {
+    if !compact && let Some(sentence) = wildcards(view.patterns) {
         at += pen.para([left, at, inner], &sentence, 12.0, second);
     }
     // The group and the buttons follow the list, and stay in the page when it is long.

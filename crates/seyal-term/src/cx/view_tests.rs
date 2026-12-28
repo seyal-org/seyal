@@ -702,6 +702,63 @@ fn ssh_config_page_titles_and_controls_start_below_the_medium_page_menu() {
 }
 
 #[test]
+fn compact_ssh_config_import_rows_and_footer_have_separate_space() {
+    for width in [500, 900] {
+        let mut app = app_at(width, stub(), manage());
+        app.viewport_size = (width, 360);
+        cards::import::open_import(&mut app);
+        app.cx_answered(
+            "host.import_ssh_config",
+            &json!({
+                "path": "/example/config",
+                "dry_run": true,
+                "skipped": [{"pattern": "*"}],
+                "candidates": [{
+                    "alias": "sample-alias",
+                    "status": "new",
+                    "effective": {"hostname": "example.invalid", "user": "ops", "port": 22}
+                }]
+            }),
+        );
+        let mut scene = crate::app::gpu::UiScene::default();
+        super::draw(&app, &mut scene, width as f32, 360.0);
+        let texts = scene.texts();
+        let by_text = |word: &str| {
+            texts
+                .iter()
+                .find(|text| text.text.contains(word))
+                .unwrap_or_else(|| panic!("missing {word} at {width}×360"))
+                .rect
+        };
+        let detail = by_text("ops@example.invalid");
+        let wildcard = by_text("wildcard entry");
+        let heading = by_text("Put them in group");
+        let group = cards::rect_of(&app, cards::Ctl::Group).expect("group");
+        let row = cards::rect_of(&app, cards::Ctl::Row(0)).expect("visible host row");
+        assert!(
+            detail[1] + detail[3] <= wildcard[1] || wildcard[1] + wildcard[3] <= detail[1],
+            "detail overlaps the summary at {width}×360"
+        );
+        assert!(
+            row[1] + row[3] <= wildcard[1] || wildcard[1] + wildcard[3] <= row[1],
+            "row hit overlaps the summary at {width}×360"
+        );
+        assert!(
+            wildcard[1] + wildcard[3] <= heading[1],
+            "summary overlaps the group label at {width}×360"
+        );
+        assert!(
+            wildcard[1] + wildcard[3] <= group[1],
+            "summary overlaps the group control at {width}×360"
+        );
+        assert!(
+            row[1] + row[3] <= heading[1],
+            "row hit overlaps the group label at {width}×360"
+        );
+    }
+}
+
+#[test]
 fn narrow_width_shows_one_thing_at_a_time_and_esc_goes_back() {
     let mut app = app_at(700, stub(), manage());
     let frame = super::frame(&app);
