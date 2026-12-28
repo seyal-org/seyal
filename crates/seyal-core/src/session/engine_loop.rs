@@ -221,16 +221,10 @@ pub(super) fn run(
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }
                 Msg::Shown(reply) => {
-                    let alt = engine.alt_screen();
                     let captured = (|| {
                         let owned = engine.owned_history().ok()?;
-                        let (text, rows) = engine.history_text(0, usize::MAX, false, true).ok()?;
-                        Some(Shown {
-                            text,
-                            rows,
-                            alt,
-                            owned,
-                        })
+                        let (text, _) = engine.history_text(0, usize::MAX, false, true).ok()?;
+                        Some(Shown { text, owned })
                     })();
                     let _ = reply.send(captured);
                 }

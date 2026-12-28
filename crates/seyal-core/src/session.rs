@@ -64,9 +64,6 @@ const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
 pub(crate) struct Shown {
     pub text: String,
     pub owned: Option<Vec<Vec<crate::engine::vt::history::Span>>>,
-    /// Rows of history and screen.
-    pub rows: u64,
-    pub alt: bool,
 }
 
 enum Msg {

@@ -434,6 +434,9 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
             crate::proto::VERSION
         ));
     }
+    if !super::restore::supports_handoff_history(msg) {
+        return Err("this history format needs a cold restart".into());
+    }
     Ok(())
 }
 

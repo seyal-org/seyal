@@ -1,17 +1,20 @@
-//! Where the lines other sessions put on a screen are, so that a save and a Reconnect leave them
-//! out by position: never a line elsewhere for reading the same.
+//! History presentation markers. The position-based test model below covers the earlier draft.
 
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
 
 /// The most line records held for all blocks together; past it the oldest blocks keep only
 /// their marks, which is what finds them.
+#[cfg(test)]
 pub(crate) const MAX_HELD_LINES: usize = 100_000;
 
 /// The fewest lines of a block, in order at the very top, that are taken once both its marks
 /// are gone from a history at its limit.
+#[cfg(test)]
 const RUN: usize = 3;
 
 /// The rows a mark's own wrapped remainder may add to a block.
+#[cfg(test)]
 const MARK_ROWS: usize = 3;
 
 /// How a mark starts. A line that starts so anywhere else is no mark, and is not put on a screen
@@ -22,7 +25,7 @@ const MARKS: [&str; 3] = [
     "— reconnected ",
 ];
 
-/// A value no program can guess, one for each block's marks.
+/// A visible reference code for each displayed history block.
 pub(crate) fn tag() -> String {
     crate::security::token::random_hex(3).unwrap_or_else(|_| {
         // Without the system's randomness: still different each time.
@@ -59,6 +62,7 @@ pub(crate) fn reconnected(time: &str, tag: &str) -> String {
     format!("— reconnected {time} · {tag} —")
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum Mark {
     /// Restored history, between a line above and one below that carry this value.
@@ -68,7 +72,8 @@ pub(crate) enum Mark {
     Above(Option<String>),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(test)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Screen {
     /// The history is at its limit: the oldest lines may have been pushed out.
     pub full: bool,
@@ -78,6 +83,7 @@ pub(crate) struct Screen {
     pub scrolled: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Block {
     /// Whose lines they are.
@@ -102,6 +108,7 @@ pub(crate) fn line_of(text: &str) -> u64 {
     })
 }
 
+#[cfg(test)]
 impl Block {
     /// Takes the block out of `text`, the lines of `screen`. False when nothing of it is there.
     pub(crate) fn cut(&self, text: &mut Vec<String>, screen: &Screen) -> bool {
@@ -214,6 +221,7 @@ impl Block {
 }
 
 /// Keeps the line records of all blocks within [`MAX_HELD_LINES`], newest first.
+#[cfg(test)]
 pub(crate) fn bound<'a>(blocks: impl Iterator<Item = &'a mut Block>) {
     let mut blocks: Vec<&mut Block> = blocks.collect();
     blocks.sort_by_key(|b| std::cmp::Reverse(b.seq));

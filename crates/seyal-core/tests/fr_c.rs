@@ -450,6 +450,28 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }
 
+#[test]
+fn handoff_refuses_legacy_position_based_history_before_adoption() {
+    use seyal_core::persistence::live::check_compat;
+
+    for schema in ["seyal.handoff.live/1", "seyal.handoff.live/2"] {
+        let mut offer =
+            json!({"schema": schema, "daemon": {"protocol": seyal_core::proto::VERSION}});
+        assert!(check_compat(&offer).is_ok());
+        offer["history"] = json!({"cleared": [], "cleared_through": 0, "others": {}});
+        assert!(check_compat(&offer).is_ok());
+        offer["history"]["others"] = json!({"s2": []});
+        assert!(check_compat(&offer).is_ok());
+        // This format has no cell owner for a program's later repaint of a restored row.
+        offer["history"]["others"] = json!({"s2": [{
+            "from": ["s1"], "mark": {"Restored": "legacy"}, "count": 1, "lines": [],
+        }]});
+        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
+        offer["history"]["others"] = json!(7);
+        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
+    }
+}
+
 // ---- STATE-014: descendants reparented to init are still found and ended ------------------
 
 fn ppid_of(pid: i64) -> Option<i64> {

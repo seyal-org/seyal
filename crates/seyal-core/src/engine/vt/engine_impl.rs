@@ -43,6 +43,7 @@ impl VtEngine {
     }
 
     /// Whether the other (full screen) screen is up.
+    #[cfg(test)]
     pub(crate) fn alt_screen(&self) -> bool {
         matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate))
     }

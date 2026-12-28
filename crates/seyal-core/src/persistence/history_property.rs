@@ -281,7 +281,7 @@ fn program(seed: u64) -> usize {
                 let want = texts(pane.lines().iter().filter(|(_, o)| o.source.is_none()));
                 let screen = pane.screen();
                 let read = history.put;
-                let own = history.own(&pane.id(), screen, read);
+                let own = history.own_legacy(&pane.id(), screen, read);
                 let mut got = saved_lines(own, &[], 20_000);
                 got.retain(|l| !l.is_empty());
                 let all = pane.lines();
@@ -310,7 +310,7 @@ fn saving_after_a_program_repaints_one_restored_row_keeps_the_repaint() {
 
     let mut screen = pane.screen();
     screen.owned = pane.engine.owned_history().expect("owned text");
-    let saved = history.own(&pane.id(), screen, history.put);
+    let saved = own_lines(&pane.id(), screen);
     assert!(saved.iter().any(|line| line == "new output"), "{saved:?}");
     assert!(
         !saved.iter().any(|line| line.contains("restored")),
@@ -421,7 +421,7 @@ fn an_own_duplicate_stays_at_the_scrollback_limit_and_after_handoff() {
 }
 
 #[test]
-fn reconnect_history_respects_new_owners_alongside_an_inherited_block() {
+fn reconnect_history_respects_distinct_cell_owners() {
     let dir = crate::test_support::unique_dir("mixed-history-ownership");
     let rt = Runtime::with_state(Some(dir.join("layout.json")));
     let pane = rt
@@ -429,14 +429,12 @@ fn reconnect_history_respects_new_owners_alongside_an_inherited_block() {
         .expect("pane");
     let id = pane["session"].as_str().unwrap();
     let session = rt.get(id).expect("session");
-    let legacy = vec!["legacy-output".to_owned()];
-    session.inject_output(restored_text(&legacy, &json!(1), "legacy", None));
-    {
-        let mut history = rt.history.gate.locked();
-        put(&mut history, id, restored_block("s8", &legacy, "legacy"));
-        history.remember_cleared(9);
-    }
-    for (source, content) in [(9, "cleared-output"), (10, "available-output")] {
+    rt.history.gate.locked().remember_cleared(9);
+    for (source, content) in [
+        (8, "older-output"),
+        (9, "cleared-output"),
+        (10, "available-output"),
+    ] {
         session.inject_history(restored_text(
             &[content.into()],
             &json!(1),
@@ -455,15 +453,9 @@ fn reconnect_history_respects_new_owners_alongside_an_inherited_block() {
 
     let got = joined(&old_lines(&rt, id, &session).lines);
     assert!(!got.contains("cleared-output"), "{got}");
-    for text in ["legacy-output", "available-output", "own-output"] {
+    for text in ["older-output", "available-output", "own-output"] {
         assert!(got.contains(text), "{got}");
     }
-    rt.history.gate.locked().others.get_mut(id).unwrap()[0]
-        .from
-        .push("s11".to_owned());
-    let ambiguous = joined(&old_lines(&rt, id, &session).lines);
-    assert!(!ambiguous.contains("legacy-output") && !ambiguous.contains("cleared-output"));
-    assert!(ambiguous.contains("available-output") && ambiguous.contains("own-output"));
     rt.shutdown(std::time::Duration::from_secs(5));
 }
 

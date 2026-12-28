@@ -324,15 +324,30 @@ mod tests {
                 ok(&self.r, "session.wait", p);
             }
 
+            fn read_output_then_exit(&self, session: &str, marker: &str) {
+                screen_with(&self.r, session, marker);
+                let end_of_input = json!({"session": session, "key": "d", "ctrl": true});
+                ok(&self.r, "session.send_key", end_of_input);
+                self.settle(session);
+            }
+
             /// Reconnects; returns the new session and what it shows.
             fn reopen(&mut self) -> (usize, String) {
-                let argv = vec!["printf".to_owned(), "new-output\\n".to_owned()];
+                let marker = format!("new-output-{}", self.session);
+                let argv = [
+                    "/bin/sh",
+                    "-c",
+                    "printf '%s\\n' \"$1\"; read -r _ || :",
+                    "reopen",
+                    &marker,
+                ]
+                .map(str::to_owned);
                 let (new, shown) = self
                     .r
                     .reopen_in_pane(&self.pane, &self.session, &argv, SessMeta::default())
                     .unwrap();
                 self.session = new;
-                self.settle(&self.session);
+                self.read_output_then_exit(&self.session, &marker);
                 (shown, self.screen())
             }
 
@@ -874,10 +889,15 @@ mod tests {
         #[test]
         fn a_new_pattern_brings_nothing_back() {
             for pattern in ["zebra", "reconnected"] {
-                let mut e = ended(&format!("pattern-{pattern}"), "echo keep-zebra-a");
+                let mut e = ended_or_running(
+                    &format!("pattern-{pattern}"),
+                    "echo keep-zebra-a; read -r _ || :",
+                );
                 e.history_on();
                 let first = e.session.clone();
+                e.read_output_then_exit(&first, "keep-zebra-a");
                 e.save(&first);
+                assert!(e.saved_of(&first).contains("keep-zebra-a"), "{pattern}");
                 e.reopen();
                 e.clear(&first);
                 e.redact(pattern);
