@@ -420,7 +420,7 @@ impl Runtime {
             argv.extend(pm.args.clone());
             applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
         }
-        self.resolve_program(&km.command[0])?;
+        self.resolve_program(&km.command[0], super::launch::Origin::Kind)?;
         Ok((argv, applied))
     }
 
