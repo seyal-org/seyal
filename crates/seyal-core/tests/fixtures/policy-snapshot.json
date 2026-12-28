@@ -424,9 +424,9 @@
     "run.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.pin": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.prune": "scope=control effect=destroy sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "run.resume": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.resume": "scope=control effect=execute sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "run.scan": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "run.takeover": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "run.takeover": "scope=control effect=execute sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "run.timeline": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "schedule.add": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false family=-",
     "schedule.approve": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
@@ -602,5 +602,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 24
+  "policy_revision": 25
 }
