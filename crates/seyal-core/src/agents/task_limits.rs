@@ -815,8 +815,10 @@ mod tests {
 
     #[test]
     fn activity_change_resamples_and_allows_a_proven_disjoint_writer() {
-        let live = std::env::temp_dir().join(format!("seyal-admission-live-{}", std::process::id()));
-        let candidate = std::env::temp_dir().join(format!("seyal-admission-other-{}", std::process::id()));
+        let live =
+            std::env::temp_dir().join(format!("seyal-admission-live-{}", std::process::id()));
+        let candidate =
+            std::env::temp_dir().join(format!("seyal-admission-other-{}", std::process::id()));
         let _ = crate::test_support::remove_own(&live);
         let _ = crate::test_support::remove_own(&candidate);
         std::fs::create_dir_all(&live).unwrap();
@@ -840,15 +842,22 @@ mod tests {
             request: None,
             scope: &scope,
         });
-        assert!(result.is_ok(), "the retry observes unrelated work: {result:?}");
-        let _ = rt.call("agent.close", json!({"agent":"newly_working","confirm":true}));
+        assert!(
+            result.is_ok(),
+            "the retry observes unrelated work: {result:?}"
+        );
+        let _ = rt.call(
+            "agent.close",
+            json!({"agent":"newly_working","confirm":true}),
+        );
         let _ = crate::test_support::remove_own(&live);
         let _ = crate::test_support::remove_own(&candidate);
     }
 
     #[test]
     fn activity_change_resamples_and_refuses_an_overlapping_writer() {
-        let live = std::env::temp_dir().join(format!("seyal-admission-overlap-{}", std::process::id()));
+        let live =
+            std::env::temp_dir().join(format!("seyal-admission-overlap-{}", std::process::id()));
         let _ = crate::test_support::remove_own(&live);
         std::fs::create_dir_all(&live).unwrap();
         let live = std::fs::canonicalize(live).unwrap();
@@ -873,7 +882,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(denied.code, "shared_writer");
         assert_eq!(rt.x_team(|team| team.tasks.len()), 0);
-        let _ = rt.call("agent.close", json!({"agent":"newly_working","confirm":true}));
+        let _ = rt.call(
+            "agent.close",
+            json!({"agent":"newly_working","confirm":true}),
+        );
         let _ = crate::test_support::remove_own(&live);
     }
 

@@ -45,7 +45,10 @@ impl Runtime {
             let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
             if let Some(expected) = &ext.verify_source
                 && self
-                    .verification_source(d, std::time::Instant::now() + std::time::Duration::from_secs(30))?
+                    .verification_source(
+                        d,
+                        std::time::Instant::now() + std::time::Duration::from_secs(30),
+                    )?
                     .stamp
                     != *expected
             {

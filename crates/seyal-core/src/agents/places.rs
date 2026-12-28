@@ -150,11 +150,7 @@ impl Runtime {
         None
     }
 
-    fn cached_checkout_root(
-        &self,
-        path: &Path,
-        cache: &[RepoCache],
-    ) -> Option<String> {
+    fn cached_checkout_root(&self, path: &Path, cache: &[RepoCache]) -> Option<String> {
         let path = path.to_str()?;
         let entry = cache.iter().find(|entry| entry.directory == path)?;
         if super::task_scope::physical_identity(path) != Some(entry.directory_identity)
@@ -231,13 +227,15 @@ impl Runtime {
                 .per
                 .get(name)
                 .filter(|per| per.session == session)
-                .map(|per| (
-                    per.places.home.clone(),
-                    per.places.repos.clone(),
-                    per.places.observed_dirs.clone(),
-                    per.places.repo_cache.clone(),
-                    per.places.more,
-                ))
+                .map(|per| {
+                    (
+                        per.places.home.clone(),
+                        per.places.repos.clone(),
+                        per.places.observed_dirs.clone(),
+                        per.places.repo_cache.clone(),
+                        per.places.more,
+                    )
+                })
         }) else {
             return Places::default().view();
         };
@@ -295,7 +293,10 @@ impl Runtime {
         let more = candidates.len().saturating_sub(MAX_REPOS) as u64;
         candidates.truncate(MAX_REPOS);
         if let Some(saved) = &mut home
-            && saved.repo.as_ref().is_none_or(|repo| !candidates.contains(repo))
+            && saved
+                .repo
+                .as_ref()
+                .is_none_or(|repo| !candidates.contains(repo))
         {
             home = None;
         }
@@ -534,9 +535,18 @@ mod tests {
         });
         assert!(scoped["home"].is_null(), "foreign home is hidden: {scoped}");
         assert_eq!(scoped["repos"], json!([]), "foreign list is filtered");
-        assert_eq!(scoped["repos_more"], 0, "hidden entries do not affect counts");
-        let _ = rt.call("agent.close", json!({"agent":"scope-caller","confirm":true}));
-        let _ = rt.call("agent.close", json!({"agent":"scope-target","confirm":true}));
+        assert_eq!(
+            scoped["repos_more"], 0,
+            "hidden entries do not affect counts"
+        );
+        let _ = rt.call(
+            "agent.close",
+            json!({"agent":"scope-caller","confirm":true}),
+        );
+        let _ = rt.call(
+            "agent.close",
+            json!({"agent":"scope-target","confirm":true}),
+        );
         let _ = crate::test_support::remove_own(&allowed);
         let _ = crate::test_support::remove_own(&foreign);
     }

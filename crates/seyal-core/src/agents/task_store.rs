@@ -95,36 +95,45 @@ impl Runtime {
                     None,
                 ));
             }
-            let staged = self
-                .x_team(|team| {
-                    if team.task_erase_in_progress {
-                        return Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some("another task erasure is already in progress".into())));
+            let staged = self.x_team(|team| {
+                if team.task_erase_in_progress {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::EraseTaskBodies,
+                        Some("another task erasure is already in progress".into()),
+                    ));
+                }
+                if team.tasks.iter().any(|(id, task)| {
+                    !is_terminal(&task.status)
+                        || task.status == "suspended"
+                        || task.ext.as_ref().is_some_and(|ext| {
+                            ext.admission_pending || super::task_table::writer_held(id, task)
+                        })
+                }) {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::EraseTaskBodies,
+                        Some(
+                            "active or unresolved Teamwork tasks must settle before erasure".into(),
+                        ),
+                    ));
+                }
+                let mut receipts = team.request_receipts.clone();
+                for row in Self::request_tombstones(&file)?.into_values() {
+                    if let Some((key, receipt)) = Self::receipt_from_record(&row) {
+                        receipts.entry(key).or_insert(receipt);
                     }
-                    if team.tasks.iter().any(|(id, task)| {
-                        !is_terminal(&task.status)
-                            || task.status == "suspended"
-                            || task.ext.as_ref().is_some_and(|ext| {
-                                ext.admission_pending || super::task_table::writer_held(id, task)
-                            })
-                    }) {
-                        return Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some("active or unresolved Teamwork tasks must settle before erasure".into())));
-                    }
-                    let mut receipts = team.request_receipts.clone();
-                    for row in Self::request_tombstones(&file)?.into_values() {
-                        if let Some((key, receipt)) = Self::receipt_from_record(&row) {
-                            receipts.entry(key).or_insert(receipt);
-                        }
-                    }
-                    for receipt in receipts.values_mut() {
-                        receipt.erased = true;
-                    }
-                    if receipts.len() > MAX_REQUEST_RECEIPTS {
-                        return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, Some("task request receipt capacity exceeded".into())));
-                    }
-                    team.task_erase_in_progress = true;
-                    Ok(receipts)
-                })
-                ?;
+                }
+                for receipt in receipts.values_mut() {
+                    receipt.erased = true;
+                }
+                if receipts.len() > MAX_REQUEST_RECEIPTS {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::OversizedStore,
+                        Some("task request receipt capacity exceeded".into()),
+                    ));
+                }
+                team.task_erase_in_progress = true;
+                Ok(receipts)
+            })?;
             let receipts = staged;
             let body = receipts
                 .iter()
@@ -231,18 +240,27 @@ impl Runtime {
         row: Value,
     ) -> Result<(), TaskStoreError> {
         let Some(key) = row["key"].as_str() else {
-            return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("request receipt has no key".into())));
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("request receipt has no key".into()),
+            ));
         };
         if let Some(previous) = receipts.get(key)
             && (previous["fingerprint"] != row["fingerprint"]
                 || previous["task_id"] != row["task_id"])
         {
-            return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("request receipt key has conflicting durable identities".into())));
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("request receipt key has conflicting durable identities".into()),
+            ));
         }
         receipts.insert(key.to_owned(), row.clone());
         if let Some(legacy_key) = row["legacy_key"].as_str().map(str::to_owned) {
             if legacy_key.len() != 64 || !legacy_key.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("legacy request receipt key is malformed".into())));
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt key is malformed".into()),
+                ));
             }
             let mut alias = row;
             alias["key"] = json!(&legacy_key);
@@ -258,12 +276,18 @@ impl Runtime {
                 && (previous["fingerprint"] != alias["fingerprint"]
                     || previous["task_id"] != alias["task_id"])
             {
-                return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("legacy request receipt key has conflicting durable identities".into())));
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt key has conflicting durable identities".into()),
+                ));
             }
             receipts.insert(legacy_key, alias);
         }
         if receipts.len() > MAX_REQUEST_RECEIPTS {
-            return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, Some("task request receipt capacity exceeded".into())));
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::OversizedStore,
+                Some("task request receipt capacity exceeded".into()),
+            ));
         }
         Ok(())
     }
@@ -276,17 +300,32 @@ impl Runtime {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Default::default());
             }
-            Err(error) => return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(format!("could not read bounded task journal: {error}")))),
+            Err(error) => {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(format!("could not read bounded task journal: {error}")),
+                ));
+            }
         };
-        let text =
-            String::from_utf8(bytes).map_err(|_| TaskStoreError::new(TaskStoreOperation::Read, Some("task journal is not valid UTF-8".into())))?;
+        let text = String::from_utf8(bytes).map_err(|_| {
+            TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("task journal is not valid UTF-8".into()),
+            )
+        })?;
         let mut receipts = std::collections::BTreeMap::new();
         for (index, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
             let row = serde_json::from_str::<Value>(line).map_err(|error| {
-                TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} is malformed: {error}", index + 1)))
+                TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(format!(
+                        "task journal line {} is malformed: {error}",
+                        index + 1
+                    )),
+                )
             })?;
             if row["kind"] == "request_tombstone" {
                 if row["key"].as_str().is_none_or(|key| {
@@ -299,11 +338,25 @@ impl Runtime {
                         .is_none_or(|id| id.len() < 2 || !id.starts_with('t'))
                     || row["outcome"].as_str().is_none()
                 {
-                    return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} has an invalid request receipt", index + 1))));
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(format!(
+                            "task journal line {} has an invalid request receipt",
+                            index + 1
+                        )),
+                    ));
                 }
                 Self::insert_tombstone(&mut receipts, row)?;
             } else if row["request_id"].is_string() {
-                let tombstone = Self::task_request_tombstone(&row).ok_or_else(|| TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} has incomplete replay metadata", index + 1))))?;
+                let tombstone = Self::task_request_tombstone(&row).ok_or_else(|| {
+                    TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(format!(
+                            "task journal line {} has incomplete replay metadata",
+                            index + 1
+                        )),
+                    )
+                })?;
                 Self::insert_tombstone(&mut receipts, tombstone)?;
             }
         }
