@@ -792,3 +792,41 @@ pub(super) fn wheel_probe() -> (String, Vec<String>) {
         .map(|(_, p)| p["context"].as_str().unwrap_or("").to_owned());
     (opened.unwrap_or_default(), drawn)
 }
+
+/// The wheel table's pods row: 40 pods scrolled to the end with the keyboard on their actions,
+/// then Return. The pod it acted on, and whether the list drew it.
+pub(super) fn pods_probe() -> (String, bool) {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    let many: Vec<Value> = (0..40)
+        .map(|i| {
+            json!({"name": format!("row-{i:02}"), "status": "Running", "ready": "1/1",
+                "restarts": 0, "created": "2026-12-01T10:00:00Z"})
+        })
+        .collect();
+    answered(
+        &mut app,
+        "kube.pods",
+        &json!({"pods": many, "as_of": "14:20"}),
+    );
+    focus_on(&app, Focus::Pods(0));
+    let panel = places(&app, AREA).panel.expect("a panel");
+    app.pointer = (
+        f64::from((panel[0] + 40.0) * app.scale),
+        f64::from((panel[1] + panel[3] - 60.0) * app.scale),
+    );
+    let down = winit::event::MouseScrollDelta::LineDelta(0.0, -1000.0);
+    wheel(&mut app, Page::Kubernetes, down);
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, AREA, None);
+    let shown: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    let before = launched(&app).len();
+    press(&mut app, NamedKey::Enter);
+    let acted = launched(&app)[before..]
+        .iter()
+        .find_map(|(_, p)| p["pod"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let seen = !acted.is_empty() && shown.iter().any(|t| t.contains(&acted));
+    (acted, seen)
+}

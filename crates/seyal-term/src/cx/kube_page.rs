@@ -41,6 +41,10 @@ mod tests;
 pub(in crate::app) fn wheel_probe() -> (String, Vec<String>) {
     tests::wheel_probe()
 }
+#[cfg(test)]
+pub(in crate::app) fn pods_probe() -> (String, bool) {
+    tests::pods_probe()
+}
 
 pub(in crate::app) const CAPTION: &str = "Contexts in your kubeconfig";
 pub(in crate::app) const READING: &str = "Reading your kubeconfig\u{2026}";

@@ -1084,3 +1084,36 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, rect: UiRect) {
 pub(super) fn draw_menu(app: &App, scene: &mut UiScene, view: UiRect) {
     menu::paint(app, scene, view);
 }
+
+/// The wheel table's look at the panel and New Host: the control with the keyboard if it is out
+/// of sight, and everything a press could have changed.
+#[cfg(test)]
+pub(in crate::app::cx) fn press_probe(app: &App) -> (Option<String>, String) {
+    let hidden = if super::cards::new_host::shown(app) {
+        super::cards::new_host::out_of_sight(app).map(|c| format!("{c:?}"))
+    } else {
+        draw::out_of_sight(app).map(|s| format!("{s:?}"))
+    };
+    let changed = format!(
+        "{} {} {} {} {} {} {}",
+        crate::app::cx::view::tests::sent(app).len(),
+        app.overlay == Overlay::Confirm,
+        app.cx.panel.menu.is_some(),
+        app.cx.sheets.picker.is_some(),
+        app.cx.panel.more,
+        super::cards::new_host::unfolded(app),
+        app.cx.panel.unlocked.len(),
+    );
+    (hidden, changed)
+}
+
+/// The control with the keyboard, for the wheel table.
+#[cfg(test)]
+pub(in crate::app::cx) fn control_name(app: &App) -> String {
+    format!("{:?} {:?}", app.cx.sheets.focus, app.cx.panel.stop)
+}
+
+#[cfg(test)]
+pub(in crate::app::cx) fn unfold_new_host(app: &mut App) {
+    super::cards::new_host::unfold(app);
+}

@@ -1493,6 +1493,6 @@ fn stop_access_says_what_stays_and_what_the_setting_closes() {
 #[path = "pages_popup_tests.rs"]
 mod popup;
 
-#[path = "pages_wheel_probe.rs"]
+#[path = "pages_probe_tests.rs"]
 mod probe;
-pub(super) use probe::wheel_probe;
+pub(in crate::app::cx) use probe::{activity_probe, forwards_probe, keys_probe, wheel_probe};

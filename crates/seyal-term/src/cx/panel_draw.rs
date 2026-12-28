@@ -1453,3 +1453,16 @@ pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
     }
     app.force_dirty = true;
 }
+
+/// The control with the keyboard, when scrolling has taken it out of sight.
+#[cfg(test)]
+pub(super) fn out_of_sight(app: &App) -> Option<Stop> {
+    let stop = app.cx.panel.stop;
+    let area = view::panel_rect(app)?;
+    let body = body_area(app, area);
+    let (hits, _) = layout(app, None, area);
+    let hit = hits.iter().find(|h| h.stop == stop && h.body)?;
+    let shows =
+        hit.rect[1] >= body[1] - 0.5 && hit.rect[1] + hit.rect[3] <= body[1] + body[3] + 0.5;
+    (!shows).then_some(stop)
+}

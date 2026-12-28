@@ -80,17 +80,18 @@ pub(super) fn reads_asked(app: &App) -> Vec<String> {
     stub.launched.iter().map(|(name, _)| name.clone()).collect()
 }
 
+/// What the card holds that another surface's decision needs too.
+type Elsewhere<'a> = (
+    &'a [rows::ConfigHost],
+    &'a [rows::KubeRecent],
+    Vec<&'a str>,
+    [bool; 2],
+    &'a [rows::KubeRecent],
+);
+
 /// The config hosts, recent contexts and unusable names held, and whether the config has yet
 /// to answer: a list that shows none of them still must not pick another machine than one.
-pub(super) fn held_elsewhere(
-    app: &App,
-) -> (
-    &[rows::ConfigHost],
-    &[rows::KubeRecent],
-    Vec<&str>,
-    [bool; 2],
-    &[rows::KubeRecent],
-) {
+pub(super) fn held_elsewhere(app: &App) -> Elsewhere<'_> {
     let data = &app.cx.quick.data;
     let barred = data.barred_config.iter().chain(&data.barred_contexts);
     (

@@ -32,6 +32,8 @@ mod paint;
 mod popup;
 #[path = "pages_read.rs"]
 mod reads;
+#[path = "pages_scroll.rs"]
+mod scrolling;
 #[path = "pages_wait.rs"]
 mod wait;
 pub(super) use popup::{close_popup, popup_wheel};
@@ -46,6 +48,8 @@ mod tests;
 pub(in crate::app::cx) fn wheel_probe() -> (String, Vec<String>) {
     tests::wheel_probe()
 }
+#[cfg(test)]
+pub(in crate::app::cx) use tests::{activity_probe, forwards_probe, keys_probe};
 
 pub(in crate::app) const FOOTER_NOTE: &str = "Off means the port is closed";
 pub(in crate::app) const NEW_FORWARD: &str = "New Forward\u{2026}";
@@ -1030,50 +1034,6 @@ fn redraw(app: &mut App) {
     }
 }
 
-/// After the wheel the keyboard is on a line that shows, so Return acts on nothing out of sight.
-fn keep_row_in_view(app: &mut App) {
-    let Some(scope) = app.cx.pages.0.borrow().shown.clone() else {
-        return;
-    };
-    let rows = controls(app, &scope);
-    let lines = lines(app, &scope);
-    let (area, row, column, scroll) = {
-        let state = app.cx.pages.0.borrow();
-        (state.area, state.row, state.column, state.scroll)
-    };
-    let placed = paint::place(&lines, area, 0.0);
-    let end = placed.last().map_or(area[1], |p| p.rect[1] + p.rect[3]);
-    // As the draw bounds it.
-    let scroll = scroll.min((end - area[1] - area[3] + 8.0).max(0.0));
-    let shows: Vec<bool> = placed
-        .iter()
-        .zip(&lines)
-        .filter(|(_, l)| !l.controls.is_empty())
-        .map(|(at, _)| {
-            let top = at.rect[1] - area[1] - scroll;
-            top >= -0.5 && top + at.rect[3] <= area[3] + 0.5
-        })
-        .collect();
-    if shows.get(row).copied().unwrap_or(false) {
-        return;
-    }
-    let near = shows
-        .iter()
-        .enumerate()
-        .filter(|(_, shown)| **shown)
-        .map(|(i, _)| i)
-        .min_by_key(|i| i.abs_diff(row));
-    let Some(near) = near else {
-        return;
-    };
-    {
-        let mut state = app.cx.pages.0.borrow_mut();
-        state.row = near;
-        state.column = column.min(rows.get(near).map_or(0, |r| r.len().saturating_sub(1)));
-    }
-    hold(app, &rows);
-}
-
 fn scroll(app: &mut App, delta: MouseScrollDelta) {
     let travel = match delta {
         MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
@@ -1083,7 +1043,7 @@ fn scroll(app: &mut App, delta: MouseScrollDelta) {
         let mut state = app.cx.pages.0.borrow_mut();
         state.scroll = (state.scroll + travel).max(0.0);
     }
-    keep_row_in_view(app);
+    scrolling::keep_row_in_view(app);
     redraw(app);
 }
 
@@ -1145,6 +1105,12 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::ArrowRight) => to.1 = (column + 1).min(last(row)),
         WinitKey::Named(NamedKey::ArrowLeft) => to.1 = column.saturating_sub(1),
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
+            // Out of sight it is brought back, and nothing is pressed.
+            if !scrolling::row_shows(app, scope, row) {
+                reveal(app, scope);
+                redraw(app);
+                return true;
+            }
             // What had the keyboard is gone: its neighbour is not acted on in its place.
             let cmd = rows.get(row).filter(|_| kept).and_then(|r| r.get(column));
             if let Some(cmd) = cmd.map(|c| c.cmd.clone()) {

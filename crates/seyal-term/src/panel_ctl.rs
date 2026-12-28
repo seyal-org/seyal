@@ -367,7 +367,7 @@ impl App {
         }
     }
 
-    fn apply_panel_state(&mut self, state: Value) {
+    pub(super) fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
         if state["rows"].is_array() {
             let mut rows = pane_rows(&state);

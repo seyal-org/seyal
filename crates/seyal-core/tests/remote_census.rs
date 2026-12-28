@@ -285,6 +285,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Stop Access pressed, then the card's own button; and the answer's handling; a third names its reply to say which panes were kept (calls nothing)",
     ),
     (
+        "cx/pages_read.rs",
+        "sshkey.list",
+        1,
+        "Show Hosts Using These Keys pressed on the SSH Keys page: `ssh -G` per saved host, no connection",
+    ),
+    (
         "cx/pages_wait.rs",
         "forward.open",
         1,

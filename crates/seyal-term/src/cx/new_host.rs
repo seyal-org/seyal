@@ -169,7 +169,7 @@ impl State {
 }
 
 /// Whether the form takes the panel's place.
-pub(super) fn shown(app: &App) -> bool {
+pub(in crate::app::cx) fn shown(app: &App) -> bool {
     app.cx.sheets.add.open && view::panel_rect(app).is_some()
 }
 
@@ -605,6 +605,12 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
         }
         return;
     };
+    // Return and Space act on nothing out of sight: the control is brought back first.
+    let pressing = *named == NamedKey::Enter || *named == NamedKey::Space && field.is_none();
+    if pressing && out_of_sight(app).is_some() {
+        reveal(app);
+        return;
+    }
     match named {
         NamedKey::Escape => dismiss(app),
         NamedKey::Enter => match focus {
@@ -702,6 +708,25 @@ fn body_of(add: &State, [x, y, w, h]: UiRect) -> UiRect {
     [x, y + HEAD, w, (h - HEAD - footer_height(add, w)).max(0.0)]
 }
 
+/// Whether a control of the body at `rect` can be seen and pressed.
+fn shows(body: UiRect, [_, y, _, h]: UiRect) -> bool {
+    let mid = y + h * 0.5;
+    mid >= body[1] && mid <= body[1] + body[3]
+}
+
+/// The control with the keyboard, when scrolling has taken it out of sight. The footer's
+/// buttons stay put.
+pub(in crate::app::cx) fn out_of_sight(app: &App) -> Option<Ctl> {
+    let (rect, focus) = (view::panel_rect(app)?, app.cx.sheets.focus?);
+    if !shown(app) || matches!(focus, Ctl::Cancel | Ctl::Save | Ctl::SaveConnect) {
+        return None;
+    }
+    let body = body_of(&app.cx.sheets.add, rect);
+    let (hits, _, _) = layout_all(app, None, rect);
+    let (at, _) = hits.iter().find(|(_, c)| *c == focus)?;
+    (!shows(body, *at)).then_some(focus)
+}
+
 pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {
     view::panel_rect(app).map_or_else(Vec::new, |rect| layout(app, None, rect).0)
 }
@@ -726,7 +751,7 @@ pub(super) fn reveal(app: &mut App) {
         return;
     };
     let body = body_of(&app.cx.sheets.add, rect);
-    let (hits, _) = layout(app, None, rect);
+    let (hits, _, _) = layout_all(app, None, rect);
     let Some((at, _)) = hits.iter().find(|(_, c)| *c == focus) else {
         return;
     };
@@ -1064,11 +1089,13 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3]) -> f32 {
 }
 
 /// Lays the form out, with every control where it is, clipped or not; and the body's height.
-pub(super) fn layout(
+/// The form drawn and measured, with every control's place, the clipped ones too, so that the
+/// keyboard finds them. The count is of those that scroll.
+fn layout_all(
     app: &App,
     scene: Option<&mut UiScene>,
     rect: UiRect,
-) -> (Vec<(UiRect, Ctl)>, f32) {
+) -> (Vec<(UiRect, Ctl)>, f32, usize) {
     let add = &app.cx.sheets.add;
     let mut pen = Pen::new(app, scene);
     if !(view::ring(app) && view::focus(app) == Column::Panel) {
@@ -1127,18 +1154,24 @@ pub(super) fn layout(
         ButtonKind::Secondary,
         blocked,
     );
+    (pen.hits, height, in_body)
+}
+
+pub(super) fn layout(
+    app: &App,
+    scene: Option<&mut UiScene>,
+    rect: UiRect,
+) -> (Vec<(UiRect, Ctl)>, f32) {
+    let body = body_of(&app.cx.sheets.add, rect);
+    let (all, height, in_body) = layout_all(app, scene, rect);
     // The clipped part of the body takes no press.
-    let hits = pen
-        .hits
+    let pressable = all
         .into_iter()
         .enumerate()
-        .filter(|(i, (r, _))| {
-            let mid = r[1] + r[3] * 0.5;
-            *i >= in_body || (mid >= body[1] && mid <= body[1] + body[3])
-        })
+        .filter(|(i, (r, _))| *i >= in_body || shows(body, *r))
         .map(|(_, hit)| hit)
         .collect();
-    (hits, height)
+    (pressable, height)
 }
 
 pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
@@ -1216,4 +1249,15 @@ pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
         format!("{SAVE_CONNECT}, button{dim}"),
     ));
     out
+}
+
+/// Whether `More` is unfolded, for the wheel table.
+#[cfg(test)]
+pub(in crate::app::cx) fn unfolded(app: &App) -> bool {
+    app.cx.sheets.add.draft.more
+}
+
+#[cfg(test)]
+pub(in crate::app::cx) fn unfold(app: &mut App) {
+    app.cx.sheets.add.draft.more = true;
 }
