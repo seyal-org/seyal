@@ -12,6 +12,9 @@ use super::*;
 use crate::app::cx::{Show, View};
 use crate::app::ui_tests::app_with_real_tabs;
 
+#[path = "view_context_tests.rs"]
+mod context_requests;
+
 /// Stands in for Core: canned answers, and the list of what was asked.
 #[derive(Default)]
 pub(in crate::app::cx) struct Stub {
@@ -20,6 +23,7 @@ pub(in crate::app::cx) struct Stub {
     pub(in crate::app::cx) sent: Vec<(String, Value)>,
     /// Slow reads asked of the window's worker; their replies are injected by a test.
     pub(in crate::app::cx) launched: Vec<(String, Value)>,
+    pub(super) context_requests: Vec<Value>,
 }
 
 impl Stub {

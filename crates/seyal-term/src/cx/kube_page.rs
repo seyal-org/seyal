@@ -173,7 +173,7 @@ pub(super) fn closed(app: &mut App) {
 
 // ---------------------------------------------------------------- what Core says
 
-fn take_contexts(app: &App, value: &Value) {
+pub(super) fn take_contexts(app: &App, value: &Value) {
     let mut listing = Listing::default();
     listing.listed(value);
     let text = |v: &Value| {
@@ -227,12 +227,6 @@ fn take_contexts(app: &App, value: &Value) {
 
 /// An action answered. True when it was this page's own read, which says its failure itself.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    let open = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
-    if name == "kube.contexts" && open {
-        take_contexts(app, value);
-        app.force_dirty = true;
-        return false;
-    }
     if name == "connections.environments" {
         return take_labels(app, value);
     }

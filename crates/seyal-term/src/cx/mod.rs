@@ -845,10 +845,19 @@ impl App {
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
         self.cx.once.end(requests::asked(value));
-        if name == "kube.contexts" && requests::asked(value)["owner"] == quick::CONTEXTS_OWNER {
-            // A closed or reopened card's list cannot answer a different surface's read.
-            quick::answered(self, name, value);
-            return true;
+        if name == "kube.contexts" {
+            // Each surface consumes only the reply to its own current request.
+            match requests::asked(value)["owner"].as_str() {
+                Some(quick::CONTEXTS_OWNER) => {
+                    quick::answered(self, name, value);
+                    return true;
+                }
+                Some(view::CONTEXTS_OWNER) => {
+                    view::answered(self, name, value);
+                    return true;
+                }
+                _ => {}
+            }
         }
         // A connect the person cancelled is not a failure: nothing is shown for it. What went
         // with its launch says which one it was.

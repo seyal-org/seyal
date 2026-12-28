@@ -229,7 +229,7 @@ pub(in crate::app) struct State {
     searching: bool,
     /// Core's words for why the last thing asked did not happen.
     error: Option<String>,
-    awaiting_contexts: bool,
+    awaiting_contexts: Option<u64>,
     awaiting_keys: bool,
     /// The request number of the config's dry run the view's menu waits for.
     awaiting_config: Option<u64>,
@@ -317,6 +317,9 @@ fn launch(app: &mut App, name: &str, params: Value) {
 fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
+        if name == "kube.contexts" {
+            stub.context_requests.push(asked);
+        }
         stub.launched.push((name.to_owned(), params));
         return;
     }
@@ -373,8 +376,14 @@ pub(super) fn opened(app: &mut App) {
     for id in super::connected(&app.cx.view.data.hosts) {
         launch(app, super::STATUS, json!({"host_id": id}));
     }
-    app.cx.view.awaiting_contexts = true;
-    launch(app, "kube.contexts", json!({}));
+    let n = super::requests::next();
+    app.cx.view.awaiting_contexts = Some(n);
+    launch_asked(
+        app,
+        "kube.contexts",
+        json!({}),
+        super::requests::tag(CONTEXTS_OWNER, n),
+    );
 
     if let Some(request) = request {
         let view = &mut app.cx.view;
@@ -414,6 +423,8 @@ pub(super) fn opened(app: &mut App) {
     cards::opened(app);
 }
 
+pub(super) const CONTEXTS_OWNER: &str = "view-contexts";
+
 /// A reply to one of the slow reads, or to an action this view launched.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
@@ -421,9 +432,14 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     let state = &mut app.cx.view;
     match name {
-        "kube.contexts" if state.awaiting_contexts => {
-            state.awaiting_contexts = false;
+        "kube.contexts"
+            if state
+                .awaiting_contexts
+                .is_some_and(|n| super::requests::answers(value, CONTEXTS_OWNER, n)) =>
+        {
+            state.awaiting_contexts = None;
             state.data.contexts = value["contexts"].as_array().map(Vec::len);
+            kube_page::take_contexts(app, value);
         }
         "sshkey.list" if state.awaiting_keys => {
             state.awaiting_keys = false;
