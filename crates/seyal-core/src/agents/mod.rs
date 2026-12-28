@@ -357,9 +357,8 @@ impl Runtime {
                 format!("agent {name} changed sessions"),
             ));
         }
-        if self.is_acp(name) {
-            return Ok(());
-        }
+        // Sampling may already hold the registry. The exact session, including a headless
+        // one, must pass the same caller-ownership check without re-entering that lock.
         self.check_spawn_session(sid)
     }
 
