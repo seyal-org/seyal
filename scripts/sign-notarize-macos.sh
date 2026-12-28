@@ -9,9 +9,12 @@ set -euo pipefail
 : "${RELEASE_VERSION:?missing release version}"
 : "${CASK_CHANNEL:?missing channel}"
 umask 077
+# Retain the runner search list and restore it even when signing fails.
+original_keychains=$(security list-keychains -d user)
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/seyal-sign.XXXXXX")
 keychain="$work/signing.keychain-db"
 cleanup() {
+  python3 -I -c 'import shlex,subprocess,sys; subprocess.run(["security","list-keychains","-d","user","-s",*shlex.split(sys.argv[1])],check=True)' "$original_keychains" >/dev/null 2>&1 || true
   security delete-keychain "$keychain" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -29,6 +32,7 @@ keychain_password=$(openssl rand -hex 32)
 keychain_step "create temporary keychain" security create-keychain -p "$keychain_password" "$keychain"
 keychain_step "set keychain timeout" security set-keychain-settings -lut 21600 "$keychain"
 keychain_step "unlock temporary keychain" security unlock-keychain -p "$keychain_password" "$keychain"
+keychain_step "register temporary keychain in search list" python3 -I -c 'import shlex,subprocess,sys; subprocess.run(["security","list-keychains","-d","user","-s",sys.argv[1],*shlex.split(sys.argv[2])],check=True)' "$keychain" "$original_keychains"
 python3 -I -c 'import base64,os,sys; sys.stdout.buffer.write(base64.b64decode(os.environ["APPLE_CERTIFICATE_P12_BASE64"], validate=True))' > "$work/identity.p12"
 chmod 600 "$work/identity.p12"
 keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
@@ -62,7 +66,10 @@ if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   echo "::error::Expected exactly one valid Developer ID Application identity for the configured team."
   exit 1
 fi
-keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+# The prior -s filter matches only keys marked as signing-capable.
+# Select private keys in this freshly created keychain instead, and keep the ACL restricted.
+keychain_step "locate imported private key" security find-key -t private "$keychain"
+keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -t private -k "$keychain_password" "$keychain"
 archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
 ditto -x -k "dist/$archive" "$work"
 app="$work/Seyal.app"
@@ -74,22 +81,31 @@ sign() {
   codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$1"
 }
 # Sign real files before the helper and outer bundle. Preserve existing symlinks.
+echo "Signing Seyal executables and nested helper"
 sign "$app/Contents/MacOS/seyal-term"
 sign "$app/Contents/MacOS/seyalctl"
 sign "$helper"
 sign "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ditto -c -k --keepParent "$app" "$work/submit.zip"
-xcrun notarytool submit "$work/submit.zip" \
+echo "Submitting to Apple notarization"
+if ! xcrun notarytool submit "$work/submit.zip" \
   --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-  --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$work/result.json"
-python3 -I - "$work/result.json" <<'PY'
-import json, sys
-result = json.load(open(sys.argv[1]))
-print("Notarization:", result.get("status"), "submission:", result.get("id"))
-if result.get("status") != "Accepted":
-    sys.exit("Notarization failed. Retrieve the submission log with notarytool log.")
-PY
+  --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$work/result.json"; then
+  echo "::error::Apple notarization submission failed."
+  exit 1
+fi
+status=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$work/result.json")
+submission=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$work/result.json")
+echo "Notarization: $status; submission: $submission"
+if [ "$status" != Accepted ]; then
+  if [[ "$submission" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    xcrun notarytool log "$submission" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+      --password "$APPLE_APP_SPECIFIC_PASSWORD" || true
+  fi
+  echo "::error::Apple notarization was not accepted."
+  exit 1
+fi
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 spctl --assess --type execute --verbose=4 "$app"
@@ -98,4 +114,10 @@ ditto -c -k --keepParent "$app" "dist/$archive"
 (cd dist && shasum -a 256 "$archive" > SHA256SUMS)
 if [ "$CASK_CHANNEL" != alpha ]; then
   python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+fi
+
+# The release job uses this result only after independently checking the final ZIP.
+# Diagnostics using a historical fixture leave this unset.
+if [ -n "${SEYAL_NOTARY_RESULT_PATH:-}" ]; then
+  cp "$work/result.json" "$SEYAL_NOTARY_RESULT_PATH"
 fi
