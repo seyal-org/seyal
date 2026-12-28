@@ -747,6 +747,14 @@ struct App {
     palette_tx: std::sync::mpsc::Sender<(u64, usize, Value)>,
     palette_rx: std::sync::mpsc::Receiver<(u64, usize, Value)>,
     palette_dispatch: Option<dispatch::Dispatch>,
+    /// Search Panes uses the same bounded Core projection on a worker so typing never blocks
+    /// terminal input. Sequence and overlay checks discard replies for an older query or view.
+    pane_search_seq: u64,
+    pane_search_latest: Arc<std::sync::atomic::AtomicU64>,
+    pane_search_pending: bool,
+    pane_search_tx: std::sync::mpsc::Sender<(u64, String, Value)>,
+    pane_search_rx: std::sync::mpsc::Receiver<(u64, String, Value)>,
+    pane_search_dispatch: Option<dispatch::Dispatch>,
     /// Tests stand in for the service with this.
     palette_hook: Option<PaletteHook>,
     /// Live agents as of the last search, for the forms that pick one.
@@ -876,6 +884,7 @@ impl Drop for App {
             &mut self.action_dispatch,
             &mut self.resize_dispatch,
             &mut self.palette_dispatch,
+            &mut self.pane_search_dispatch,
         ]);
     }
 }

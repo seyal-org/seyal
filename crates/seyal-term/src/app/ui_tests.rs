@@ -45,6 +45,28 @@ fn pane_search_keeps_only_panes() {
 }
 
 #[test]
+fn search_panes_worker_returns_the_newest_metadata_match() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    let pane = pane_of_tab(&app, &tabs[0]).expect("tab pane");
+    app.call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":"plum parser objective marker"}),
+    );
+    app.open_pane_search();
+    app.query = "plum parser objective marker".into();
+    app.refresh_search_results();
+    app.settle_palette();
+    assert_eq!(app.search_results.len(), 1);
+    assert_eq!(app.search_results[0]["pane"], pane);
+    assert_eq!(
+        app.search_results[0]["objective_match"],
+        "plum parser objective marker"
+    );
+}
+
+#[test]
 fn window_mode_consumes_management_keys_and_pointer_focus_respects_overlays() {
     assert_eq!(
         window_mode_action(&WinitKey::Character("h".into())),

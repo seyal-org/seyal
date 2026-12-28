@@ -77,9 +77,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "session.search",
-        "Find sessions, tabs, panes and agents by name/title/id with identity for a picker",
+        "Find sessions, tabs, panes and agents by name/title/id; local pane search can omit terminal snapshots",
         "read",
-        "{query, limit?}",
+        "{query, limit?, metadata_only?}",
     ),
     spec(
         "session.resize_owner",
