@@ -197,50 +197,50 @@ impl Runtime {
                             let name = model.session_names.get(&pane.session);
                             let title = pane.title_override.as_deref().unwrap_or(&pane.title);
                             // What is on the pane now and where its shell says it is.
-                            let (preview, cwd) = (!metadata_only)
-                                .then(|| {
-                                    live_sessions
-                                        .get(&pane.session)
-                                        .cloned()
-                                        .map(|s| {
-                                            let screen = s.snapshot().screen;
-                                            let lines: Vec<String> = screen
-                                                .rows
-                                                .iter()
-                                                .map(|r| {
-                                                    r.iter()
-                                                        .map(|c| {
-                                                            if c.text.is_empty() {
-                                                                " "
-                                                            } else {
-                                                                c.text.as_str()
-                                                            }
-                                                        })
-                                                        .collect::<String>()
-                                                        .trim_end()
-                                                        .to_string()
-                                                })
-                                                .filter(|l| !l.is_empty())
-                                                .collect();
-                                            let tail = lines
-                                                .iter()
-                                                .rev()
-                                                .take(3)
-                                                .rev()
-                                                .cloned()
-                                                .collect::<Vec<_>>()
-                                                .join(" | ");
-                                            (
-                                                tail.chars()
-                                                    .map(|c| if c.is_control() { ' ' } else { c })
-                                                    .take(160)
-                                                    .collect::<String>(),
-                                                screen.cwd.clone(),
-                                            )
-                                        })
-                                        .unwrap_or_default()
-                                })
-                                .unwrap_or_default();
+                            let (preview, cwd) = if metadata_only {
+                                (String::new(), None)
+                            } else {
+                                live_sessions
+                                    .get(&pane.session)
+                                    .cloned()
+                                    .map(|s| {
+                                        let screen = s.snapshot().screen;
+                                        let lines: Vec<String> = screen
+                                            .rows
+                                            .iter()
+                                            .map(|r| {
+                                                r.iter()
+                                                    .map(|c| {
+                                                        if c.text.is_empty() {
+                                                            " "
+                                                        } else {
+                                                            c.text.as_str()
+                                                        }
+                                                    })
+                                                    .collect::<String>()
+                                                    .trim_end()
+                                                    .to_string()
+                                            })
+                                            .filter(|l| !l.is_empty())
+                                            .collect();
+                                        let tail = lines
+                                            .iter()
+                                            .rev()
+                                            .take(3)
+                                            .rev()
+                                            .cloned()
+                                            .collect::<Vec<_>>()
+                                            .join(" | ");
+                                        (
+                                            tail.chars()
+                                                .map(|c| if c.is_control() { ' ' } else { c })
+                                                .take(160)
+                                                .collect::<String>(),
+                                            screen.cwd.clone(),
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            };
                             // Where it runs; "unknown" when that is not known, never "local" (#431).
                             let host = meta.get(&pane.session).map_or_else(
                                 || "unknown".to_owned(),
@@ -282,12 +282,10 @@ impl Runtime {
                                     "objective_historical": assignment.is_none() && (!live.contains(&pane.session)
                                         || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored"))),
                                     "host": host});
-                                if metadata_only {
-                                    if let Some(fields) = row.as_object_mut() {
-                                        fields.remove("preview");
-                                        fields.remove("cwd");
-                                        fields.remove("note");
-                                    }
+                                if metadata_only && let Some(fields) = row.as_object_mut() {
+                                    fields.remove("preview");
+                                    fields.remove("cwd");
+                                    fields.remove("note");
                                 }
                                 out.push(row);
                             }
