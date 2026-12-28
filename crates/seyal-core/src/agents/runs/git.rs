@@ -60,6 +60,16 @@ pub(super) struct Link {
 pub(super) struct AuthorizedRoot {
     pub path: PathBuf,
     pub identity: Stamp,
+    #[serde(default)]
+    pub source: RootSource,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RootSource {
+    Launch,
+    #[default]
+    OwnerConfigured,
 }
 
 impl AuthorizedRoot {
@@ -69,7 +79,7 @@ impl AuthorizedRoot {
 }
 
 pub(crate) struct Prepared {
-    pub(super) link: io::Result<Link>,
+    pub(super) link: Option<io::Result<Link>>,
     pub(super) launch_roots: Vec<AuthorizedRoot>,
 }
 
@@ -91,7 +101,7 @@ fn clean(p: &Path) -> bool {
             .is_some_and(|s| s.len() <= MAX_PATH && !s.chars().any(char::is_control))
 }
 
-fn common_dir(root: &Path) -> io::Result<PathBuf> {
+pub(super) fn common_dir(root: &Path) -> io::Result<PathBuf> {
     let raw = vcs::git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -233,24 +243,36 @@ impl Runtime {
             return None;
         }
         let dir = Path::new(p["cwd"].as_str()?);
-        let (root, _) = vcs::repo_of(dir)?;
+        let launch = dir.canonicalize().ok()?;
         let kind = if p["worktree_created"].is_object() {
             Kind::Created
         } else {
             Kind::Started
         };
-        let launch_roots = self
+        let mut launch_roots = Vec::new();
+        if let Ok(stamp) = identity(&launch) {
+            launch_roots.push(AuthorizedRoot {
+                path: launch.clone(),
+                identity: stamp,
+                source: RootSource::Launch,
+            });
+        }
+        launch_roots.extend(self
             .read_roots()
             .into_iter()
             .filter_map(|path| {
                 let path = path.canonicalize().ok()?;
                 let identity = identity(&path).ok()?;
-                Some(AuthorizedRoot { path, identity })
+                Some(AuthorizedRoot {
+                    path,
+                    identity,
+                    source: RootSource::OwnerConfigured,
+                })
             })
-            .take(MAX_AUTHORIZED_ROOTS)
-            .collect();
+            .take(MAX_AUTHORIZED_ROOTS.saturating_sub(launch_roots.len())));
+        let link = vcs::repo_of(&launch).map(|(root, _)| self.first_link(&root, kind));
         Some(Prepared {
-            link: self.first_link(&root, kind),
+            link,
             launch_roots,
         })
     }
