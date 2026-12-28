@@ -810,6 +810,23 @@ impl App {
                 .panels
                 .run_evidence
                 .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Reply)
+            && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
+        {
+            let delta = if *key == WinitKey::Named(NamedKey::ArrowRight) {
+                1
+            } else {
+                -1
+            };
+            self.select_run_reply_turn(delta);
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
                 .is_some_and(|run| run.view == panels::RunView::Changes)
             && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
         {

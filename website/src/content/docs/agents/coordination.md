@@ -270,6 +270,13 @@ An expanded receipt shows the task ID, delivery status, reply source and verific
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
 
+Press **V** to open the existing **Reply** view on the latest available turn. Use the left and
+right arrows to move between adjacent retained ACP turns after history loads. A missing or
+cancelled reply is labelled as unavailable; the view shows a prompt excerpt only when Core
+retained text for that exact generation. If retention has a gap or the bounded history could not
+finish loading, the panel says so and disables turn navigation rather than skipping a generation.
+Reply text is untrusted input.
+
 A scan refreshes the live run’s checkout snapshots. Automatic additions require an OS-verified agent or descendant directory inside the launch directory or an owner-configured root captured at launch. A non-Git launch can therefore gain a checkout link later when its process enters an authorized Git directory. Hook, ACP, and terminal-reported paths remain inert receipts. To accept one additional checkout, supply its exact path with `candidate` in `run.scan`; the path must be inside a currently configured owner root. The scan records that root’s identity, and removing the root or replacing its directory prevents later scans. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 
 The results include file counts, commits and a bounded diff. Check `truncated`, `git_error` and the final snapshot flag. Review is possible after a branch moves or a linked worktree disappears while the common Git object directory survives. The timeline records pushes visible in the local remote-tracking reflog. For a detected history rewrite the previous commit gets a private ref. A direct URL push, an API update or an expired reflog may leave no evidence.
