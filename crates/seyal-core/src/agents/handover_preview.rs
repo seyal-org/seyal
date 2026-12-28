@@ -575,6 +575,11 @@ mod tests {
         let (rt, pane, session, run_id, generation, source_root) = source();
         insert_reply(&rt, &session, &run_id, generation, "t-stale");
         let params = json!({"agent":"source","pane":pane,"session":session,"run_id":run_id});
+        // Keep the owner's non-destructive call first so a disabled-pack run reports the
+        // actual lock reason to the pack inventory instead of the later scoped denial.
+        let preview = rt.call("agent.handover.preview", params.clone()).unwrap_or_else(|error| {
+            panic!("owner preview should be available under the normal Teamwork policy: {} {}", error.code, error.message)
+        });
         let mut grant = crate::access::Caller::full();
         grant.token = Some("test-grant".into());
         assert_eq!(
@@ -585,7 +590,6 @@ mod tests {
             "denied"
         );
 
-        let preview = rt.call("agent.handover.preview", params).unwrap();
         let sandbox = crate::test_support::unique_dir("handover-replace");
         let root = sandbox.join("destination");
         let old = sandbox.join("original");
