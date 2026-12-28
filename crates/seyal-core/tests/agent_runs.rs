@@ -389,3 +389,6 @@ fn privacy_cleanup_uses_the_reviewed_plan_and_does_not_delete_task_or_approval_f
         "keep"
     );
 }
+
+#[path = "agent_runs/git_evidence.rs"]
+mod git_evidence;

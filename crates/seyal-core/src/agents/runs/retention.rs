@@ -133,7 +133,11 @@ impl Runtime {
                 if !selected {
                     continue;
                 }
-                if row.pruning || row.dirty || row.problem.is_some() {
+                if row.pruning
+                    || row.dirty
+                    || row.problem.is_some()
+                    || row.git_scan.try_lock().is_err()
+                {
                     return Err(err(
                         "conflict",
                         "run data changed or could not be saved. Preview cleanup again",
@@ -141,6 +145,10 @@ impl Runtime {
                 }
                 hash.update(row.run_id.as_bytes());
                 hash.update(row.revision.to_le_bytes());
+                hash.update(
+                    serde_json::to_vec(row)
+                        .map_err(|_| err("internal", "could not calculate cleanup identity"))?,
+                );
                 hash.update((len as u64).to_le_bytes());
                 ids.push(row.run_id.clone());
                 bytes += len;
@@ -211,7 +219,11 @@ impl Runtime {
         if serde_json::to_vec(r).ok().as_deref() != Some(bytes.as_slice()) {
             return Err(err("stale_plan", "run file changed since the preview"));
         }
-        fs::remove_file(&path).map_err(|_| err("io", "could not remove the run record"))?;
+        super::git_scan::remove_pins(r)?;
+        if fs::remove_file(&path).is_err() {
+            let _ = super::git_scan::restore_pins(r);
+            return Err(err("io", "could not remove the run record"));
+        }
         if let Some(dir) = path.parent() {
             let _ = fs::remove_dir(dir);
         }

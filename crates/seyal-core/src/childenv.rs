@@ -379,11 +379,20 @@ impl Finished {
 /// waits longer than `timeout` plus a short grace. At the deadline it kills the process group;
 /// callers must check `complete` before treating output as a full result. An error means the
 /// process could not be started. Never call it with a ranked lock held.
-pub fn run_output(mut c: Command, timeout: Duration, cap: usize) -> std::io::Result<Finished> {
+pub fn run_output(c: Command, timeout: Duration, cap: usize) -> std::io::Result<Finished> {
+    run_output_from(c, Stdio::null(), timeout, cap)
+}
+
+/// As `run_output`, with an already prepared input file. Nothing writes to a potentially
+/// blocked child pipe on the caller's thread.
+pub(crate) fn run_output_from(
+    mut c: Command,
+    input: Stdio,
+    timeout: Duration,
+    cap: usize,
+) -> std::io::Result<Finished> {
     crate::lockrank::assert_none_held("a bounded subprocess run");
-    c.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    c.stdin(input).stdout(Stdio::piped()).stderr(Stdio::piped());
     own_group(&mut c);
     let mut child = c.spawn()?;
     // One extra byte distinguishes an exact-limit stream from a truncated one.

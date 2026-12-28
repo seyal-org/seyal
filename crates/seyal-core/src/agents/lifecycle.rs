@@ -289,6 +289,12 @@ impl Runtime {
     /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
     /// asked, the placement, a worktree's directory. Never overrides what the caller gave.
     pub(crate) fn start_defaults(self: &Arc<Self>, p: &mut Value) -> Result<(), ErrorBody> {
+        if p.get("worktree_created").is_some() {
+            return Err(err(
+                "invalid_params",
+                "worktree_created is reserved for Core",
+            ));
+        }
         // Refuse a bad `dir` or `cwd` before anything is created (a worktree, below).
         if let Some(d) = p["dir"].as_str()
             && !matches!(d, "right" | "down")
@@ -631,6 +637,7 @@ impl Runtime {
                 None => self.end_session(&ag.session),
             }
         }
+        self.finish_run_git(&ag.run.id);
         let mut out = report;
         out["mode"] = json!(if detach { "detach" } else { "close" });
         out["pane"] = json!(ag.pane);

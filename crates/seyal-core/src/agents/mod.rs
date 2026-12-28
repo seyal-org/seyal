@@ -69,6 +69,8 @@ pub(crate) const NAMES: &[&str] = &[
     "run.list",
     "run.get",
     "run.timeline",
+    "run.changes",
+    "run.scan",
     "run.export",
     "run.pin",
     "run.prune",
@@ -943,8 +945,9 @@ impl Runtime {
         {
             env.push(("PATH".to_string(), path));
         }
+        let initial = self.prepare_run_git(&p);
         let r = {
-            let _g = EnvGuard::set(self, run_id, env);
+            let _g = EnvGuard::set(self, run_id.clone(), env);
             self.agent_call("agent.start", p.clone())
         };
         let mut r = r?;
@@ -958,6 +961,7 @@ impl Runtime {
             per.child_pid = child;
         });
         self.note_agent_home(&name, &sid, &p);
+        self.install_run_git(&run_id, initial);
         if ready_wait {
             r["ready"] = self.wait_ready(&name, &sid, ready_ms);
         }

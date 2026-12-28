@@ -137,3 +137,20 @@ The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `
 With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
 
 Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seyal --ctl run.prune` to preview what falls outside the age, count or byte limits. The defaults are 30 days, 256 records and 32 MiB. Use `{"run_id":"<run-id>"}` to preview a single run, or `{"all":true}` for all eligible history. To apply, repeat the same request with the returned `digest`. Review a new preview if the plan changes. Live and pinned runs, working directories and branches stay in place. For the privacy action, use `privacy.delete` with `what:["runs"]` alone, `confirm:"delete"` and the all-runs preview’s `run_digest` set to its digest.
+
+### Review a run’s Git changes
+
+With the service running, turn on `runs.git_evidence` before starting a run in a Git checkout. This setting is off by default. The first snapshot includes tracked and non-ignored untracked files, including any secrets in those files. Git keeps the objects in the original repository under `refs/seyal/runs/`. Consider who can read that repository before enabling snapshots. The service leaves your working index and branches alone.
+
+Use the worktree number from `run.get`. The first checkout is number zero.
+
+```sh
+seyal --ctl run.scan '{"run_id":"<run-id>"}'
+seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
+```
+
+A scan refreshes the live run’s checkout snapshots. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
+
+The results include file counts, commits and a bounded diff. Check `truncated`, `git_error` and the final snapshot flag. Review is possible after a branch moves or a linked worktree disappears while the common Git object directory survives. The timeline records pushes visible in the local remote-tracking reflog. For a detected history rewrite the previous commit gets a private ref. A direct URL push, an API update or an expired reflog may leave no evidence.
+
+Pruning a run removes its own verified private refs and history. Moving a ref or replacing the repository prevents removal. Git can retain unreachable objects until its own garbage collection. The byte limit counts run records separately from Git objects.

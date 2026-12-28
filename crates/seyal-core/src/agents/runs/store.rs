@@ -70,7 +70,7 @@ fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
     Ok((row, bytes.len() as u64))
 }
 
-fn save(root: &Path, row: &Record) -> io::Result<()> {
+pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
     let path = record_path(root, &row.run_id, true)?;
     let bytes = serde_json::to_vec(row).map_err(io::Error::other)?;
     if bytes.len() > MAX_FILE_BYTES {

@@ -66,6 +66,8 @@ pub const WAITING_METHODS: &[&str] = &[
     "request.wait",
     "agent.wait",
     "agent.await",
+    "run.scan",
+    "run.changes",
     // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
     "agent.task_cancel",
     "agent.prompt",
@@ -187,6 +189,8 @@ impl FrameClass {
 const METADATA_METHODS: &[&str] = &[
     "run.get",
     "run.timeline",
+    "run.scan",
+    "run.changes",
     "run.export",
     "run.prune",
     "events.poll",

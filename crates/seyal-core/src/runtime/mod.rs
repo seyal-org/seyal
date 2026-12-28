@@ -710,6 +710,7 @@ impl Runtime {
         // Every 5 s, core's own sweep of the work a grant started. Teamwork's automatic dispatch
         // is the Teamwork pack's tick.
         if tick.is_multiple_of(50) {
+            runtime.supervisor_pass("run evidence", || runtime.scan_due_run());
             runtime.supervisor_pass("grant work", || {
                 if let Ok(admission) = runtime.life.admit() {
                     let _scope = admission.enter();

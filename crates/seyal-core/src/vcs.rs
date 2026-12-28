@@ -1,6 +1,7 @@
 //! Worktrees, change review and checkpoints on top of the git CLI (an established tool).
 //! Checkpoints never touch the real index or branches: they are commits under `refs/seyal/`.
 
+pub(crate) mod run_refs;
 pub mod worktree;
 
 use std::path::{Path, PathBuf};

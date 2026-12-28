@@ -46,6 +46,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "run.list",
             "run.get",
             "run.timeline",
+            "run.changes",
             "run.export",
             "agent.list",
             "agent.mail_read",
@@ -349,6 +350,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.cancel",
             "agent.grant",
             "run.prune",
+            "run.scan",
             "agent.close",
             "agent.delegate",
             "agent.delegation_result",
@@ -737,6 +739,7 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 pub(super) const RUNS_TO_END: &[&str] = &[
     "run.pin",
     "run.prune",
+    "run.scan",
     "activity.seen",
     "adapter.negotiate",
     "agent.answer",

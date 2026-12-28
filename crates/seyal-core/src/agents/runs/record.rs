@@ -21,6 +21,7 @@ pub(crate) struct Book {
     pub(super) rows: BTreeMap<String, Record>,
     /// Core-issued, scoped to the launch guard. Never copied from extra_env or a report.
     pub(super) starting: BTreeMap<String, String>,
+    pub(super) scanner: std::sync::Weak<()>,
     pub(super) unreadable: usize,
     pub(super) capacity_reached: bool,
 }
@@ -90,6 +91,16 @@ pub(super) struct Record {
     pub adapter_health: Option<String>,
     pub home: Value,
     pub repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<super::git::Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_error: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub git_final: bool,
+    #[serde(skip)]
+    pub git_scan: std::sync::Arc<std::sync::Mutex<()>>,
+    #[serde(skip)]
+    pub scan_due: u64,
     pub subagents: BTreeMap<String, Value>,
     pub tasks: BTreeMap<String, Value>,
     pub pinned: bool,
@@ -150,6 +161,11 @@ impl Record {
             adapter_health: None,
             home: Value::Null,
             repos: Vec::new(),
+            worktrees: Vec::new(),
+            git_error: None,
+            git_final: false,
+            git_scan: Default::default(),
+            scan_due: 0,
             subagents: BTreeMap::new(),
             tasks: BTreeMap::new(),
             pinned: false,
@@ -238,6 +254,8 @@ impl Record {
             || self.revision == u64::MAX
             || self.events.len() > MAX_EVENTS
             || self.repos.len() > super::super::places::MAX_REPOS
+            || self.worktrees.len() > super::git::MAX_LINKS
+            || self.worktrees.iter().any(|w| !w.valid())
             || self.tasks.len() > 64
             || self.subagents.len() > 64
             || self.is_live() != self.ended_ms.is_none()
@@ -279,7 +297,8 @@ impl Record {
             "turns":self.turns,"tools":self.tools,"adapter_health":self.adapter_health,"pinned":self.pinned,
             "revision":self.revision,"dropped_events":self.dropped_events,"persistent":self.persistent,
             "save_pending":self.dirty,"save_error":self.problem,"child_sessions":self.subagents.len(),
-            "task_count":self.tasks.len(),"repo_count":self.repos.len(),
+            "task_count":self.tasks.len(),"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
+            "files_touched":self.worktrees.iter().filter_map(|l|l.anchor.as_ref()).map(|a|a.changes.files.len()).sum::<usize>(),
         })
     }
 
@@ -293,6 +312,15 @@ impl Record {
             v["resume_claimed"] = json!(acp.claimed);
         }
         v["repos"] = json!(self.repos);
+        v["worktrees"] = Value::Array(
+            self.worktrees
+                .iter()
+                .enumerate()
+                .map(|(i, w)| w.view(&self.run_id, i))
+                .collect(),
+        );
+        v["git_error"] = json!(self.git_error);
+        v["git_final"] = json!(self.git_final);
         v["subagents"] = json!(self.subagents);
         v["tasks"] = json!(self.tasks);
         v["usage"] = json!(self.usage);

@@ -221,6 +221,9 @@ impl Runtime {
         self.update_run(&ag.run.id, |row| {
             if row.session == ag.session {
                 row.finish(Disposition::Closed, reason);
+                if !row.worktrees.is_empty() {
+                    row.scan_due = now_ms().saturating_add(1000);
+                }
             }
         });
         self.flush_run(&ag.run.id);

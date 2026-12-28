@@ -72,6 +72,8 @@ pub const UNTARGETED: &[&str] = &[
     "run.list",
     "run.get",
     "run.timeline",
+    "run.changes",
+    "run.scan",
     "run.export",
     "run.pin",
     "run.prune",

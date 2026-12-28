@@ -15,6 +15,18 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{run_id}",
     },
     ActionSpec {
+        name: "run.changes",
+        description: "Compare the recorded initial and latest Git trees of one linked checkout, including after close",
+        scope: "read",
+        params: "{run_id, worktree?:integer}",
+    },
+    ActionSpec {
+        name: "run.scan",
+        description: "Refresh opt-in Git evidence for the live run's verified checkouts",
+        scope: "control",
+        params: "{run_id}",
+    },
+    ActionSpec {
         name: "run.timeline",
         description: "Read a bounded page of source-labelled events for a run",
         scope: "read",

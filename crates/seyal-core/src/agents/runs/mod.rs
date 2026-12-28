@@ -72,8 +72,13 @@ pub(crate) fn fresh_id() -> Result<String, crate::proto::ErrorBody> {
 mod acp;
 mod actions;
 mod capture;
+mod changes;
+mod git;
+mod git_scan;
+mod push;
 mod record;
 mod retention;
 mod store;
 
+pub(crate) use git::Prepared;
 pub(crate) use record::Book;
