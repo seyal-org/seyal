@@ -285,7 +285,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "privacy.delete",
         "attachments], confirm:'delete'}",
-        "attachments|runs], confirm:'delete', run_digest?}",
+        "attachments], confirm:'delete', run_digest?:string}",
     ),
     (
         "agent.report",
