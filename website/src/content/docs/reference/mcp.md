@@ -85,6 +85,8 @@ Ask the MCP client to use `tools/list` and try a read action such as listing the
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
 
+With a pane token that can delegate, discovery includes `seyal_agent_task`. Each request must target an agent in that pane’s own tree or start an authorized child. **Not in release 2026.12.16.**
+
 ## Long waits and concurrent calls
 
 **Not in release 2026.12.16.** The stdio adapter can run up to eight waits on dedicated connections. Routine calls such as reads and lists use a separate connection and run in input order, with room for eight queued calls. Wait replies can arrive out of order. Match replies by their JSON-RPC `id`. The same grant applies to every connection.

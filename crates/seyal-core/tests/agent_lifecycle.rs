@@ -290,11 +290,7 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
     );
     let tools = tools["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|tool| tool["name"] == "seyal_agent_task"));
-    assert!(
-        !tools
-            .iter()
-            .any(|tool| tool["name"] == "seyal_settings_set")
-    );
+    assert!(!tools.iter().any(|tool| tool["name"] == "seyal_pane_zoom"));
     let (err, v) = mcp_in_pane(
         &sock,
         &pb,
