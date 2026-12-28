@@ -1,5 +1,5 @@
 use super::gpu::UiColor;
-use super::panels::{PanelFocus, RightMode, RunView};
+use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;
 
@@ -609,7 +609,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if app.overlay == Overlay::None
                 && app.panels.focus == Some(PanelFocus::Right)
-                && app.panels.mode == RightMode::Changes
                 && app.panels.run_evidence.is_some()
                 && key.chars().count() == 1
                 && matches!(

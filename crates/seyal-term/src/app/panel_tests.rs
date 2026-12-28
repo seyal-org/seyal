@@ -456,12 +456,13 @@ fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
         }}
     ]);
     assert_eq!(app.attention_count(), 1);
-    app.panels.bell = vec![json!({"agent":"worker","state":"working","pane":"p1"})];
+    app.panels.bell =
+        vec![json!({"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1"})];
     app.refresh_open_bell_mail(&json!([
-        {"agent":"worker","state":"working","pane":"p1","mail":{
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
             "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
         }},
-        {"agent":"idle-recipient","state":"idle","pane":"p2","mail":{
+        {"agent":"idle-recipient","state":"idle","pane":"p2","session":"s2","run_id":"r2","mail":{
             "unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"
         }}
     ]));
@@ -478,13 +479,18 @@ fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
     app.selected = app
         .inbox_entries()
         .iter()
-        .position(|entry| entry.title == "idle-recipient")
+        .position(|entry| {
+            app.panels
+                .bell
+                .get(entry.source)
+                .is_some_and(|row| row["agent"] == "idle-recipient")
+        })
         .expect("the new mail row can be selected");
     app.refresh_open_bell_mail(&json!([
-        {"agent":"worker","state":"working","pane":"p1","mail":{
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
             "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
         }},
-        {"agent":"idle-recipient","state":"idle","pane":"p2","mail":{
+        {"agent":"idle-recipient","state":"idle","pane":"p2","session":"s2","run_id":"r2","mail":{
             "unread_count":0,"unwoken_count":0,"last_unwoken_reason":null
         }}
     ]));
@@ -493,6 +499,27 @@ fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
         app.inbox_entries().len(),
         "acknowledgement removes the mail row without selecting another action"
     );
+}
+
+#[test]
+fn bell_mail_refresh_uses_new_same_name_occupancy_as_a_distinct_row() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![
+        json!({"type":"mail","agent":"worker","session":"s1","run_id":"r1","mail":{"unread_count":1,"unwoken_count":1}}),
+    ];
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"idle","pane":"p9","session":"s9","run_id":"r9","mail":{"unread_count":2,"unwoken_count":2,"last_unwoken_reason":"off"}}
+    ]));
+    let current = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["type"] == "mail")
+        .unwrap();
+    assert_eq!(current["session"], "s9");
+    assert_eq!(current["run_id"], "r9");
+    assert_eq!(current["mail"]["unread_count"], 2);
 }
 
 #[test]

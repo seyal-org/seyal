@@ -455,6 +455,11 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
                 && !run.timeline.is_empty()),
         "opening a run shows retained timeline without scanning Git"
     );
+    assert!(app.panel_key(&WinitKey::Character("v".into())));
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().view,
+        panels::RunView::Reply
+    );
     assert!(app.panel_key(&WinitKey::Character("t".into())));
     assert_eq!(
         app.panels.run_evidence.as_ref().unwrap().view,
