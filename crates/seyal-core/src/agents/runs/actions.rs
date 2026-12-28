@@ -354,7 +354,16 @@ impl Runtime {
         let redactions = self.redactions();
         let projections = rows
             .iter()
-            .map(|row| self.redact_value(&row.view(quiet)))
+            .map(|row| {
+                let mut projection = self.redact_value(&row.view(quiet));
+                // These fields depend only on the wall clock and can change between pages
+                // without any run mutation. Keep paged exports stable across that boundary.
+                if let Some(fields) = projection.as_object_mut() {
+                    fields.remove("turn_elapsed_ms");
+                    fields.remove("stalled");
+                }
+                projection
+            })
             .collect::<Vec<_>>();
         let snapshot_input = json!({
             "format":format,
