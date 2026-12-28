@@ -38,6 +38,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     let report = hook_report("p1", CLAUDE, "Stop", &huge, || {
         Some(Needs {
             revision: None,
+            digest: None,
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
             exact: Vec::new(),
@@ -229,6 +230,86 @@ fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
 }
 
 #[test]
+fn correlated_submit_is_digested_before_any_payload_is_forwarded() {
+    use crate::agents::manifest::{HookCorrelation, HookEvent};
+    let profile = HookProfile {
+        settings: vec![".fixture".into(), "hooks.json".into()],
+        events: vec![
+            HookEvent {
+                event: "UserPromptSubmit".into(),
+                report: "hook".into(),
+            },
+            HookEvent {
+                event: "Stop".into(),
+                report: "hook".into(),
+            },
+        ],
+        correlation: Some(HookCorrelation {
+            submit_event: "UserPromptSubmit".into(),
+            stop_event: "Stop".into(),
+            session_field: "session_id".into(),
+            submit_key_field: "prompt_id".into(),
+            prompt_field: "prompt".into(),
+            reply_field: "last_assistant_message".into(),
+        }),
+        ..HookProfile::default()
+    };
+    let prompt = "a unique managed task body";
+    let payload = json!({"prompt":prompt, "session_id":"provider-session", "prompt_id":"p1"});
+    let mut requests = Vec::new();
+    let mut call = |request: Value| -> Result<Value, crate::client::ClientError> {
+        if request["hook"]["needs"] == true {
+            return Ok(needs_answer(&profile, "UserPromptSubmit"));
+        }
+        requests.push(request);
+        Ok(json!({"applied":false}))
+    };
+    send_hook_report(
+        "pane-1",
+        "claude",
+        "UserPromptSubmit",
+        &payload,
+        &mut call,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["hook"]["fields"]["prompt"],
+        crate::work::sha256_hex(prompt.as_bytes())
+    );
+    assert_ne!(requests[0]["hook"]["fields"]["prompt"], prompt);
+    assert_eq!(requests[0]["hook"]["revision"], profile_revision(&profile));
+    assert_eq!(requests[0]["hook"]["fields"]["prompt_id"], "p1");
+}
+
+#[test]
+fn a_failed_needs_probe_never_sends_the_raw_payload() {
+    use crate::client::ClientError;
+    let payload = json!({"prompt":"never forward this text", "session_id":"s", "turn_id":"t"});
+    let mut sent = 0;
+    let mut call = |request: Value| -> Result<Value, ClientError> {
+        if request["hook"]["needs"] == true {
+            return Err(ClientError::Link("offline".into()));
+        }
+        sent += 1;
+        Ok(json!({"applied":true}))
+    };
+    assert!(matches!(
+        send_hook_report(
+            "pane",
+            "codex",
+            "UserPromptSubmit",
+            &payload,
+            &mut call,
+            &|| true
+        ),
+        Err(SendFailure::Call(ClientError::Link(_)))
+    ));
+    assert_eq!(sent, 0);
+}
+
+#[test]
 fn metadata_only_declared_events_keep_only_normalized_scalar_receipts() {
     let profile = HookProfile {
         events: vec![crate::agents::manifest::HookEvent {
@@ -270,6 +351,7 @@ fn competing_profile() -> HookProfile {
     };
     HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -453,6 +535,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         .collect();
     let profile = HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -515,6 +598,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
     let needs = || {
         Some(Needs {
             revision: None,
+            digest: None,
             fields: names.clone(),
             matched: Some(names.clone()),
             exact: Vec::new(),

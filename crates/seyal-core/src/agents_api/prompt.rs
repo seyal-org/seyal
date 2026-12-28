@@ -5,6 +5,7 @@ use super::*;
 pub(crate) enum SubmissionText<'a> {
     Prompt(&'a str),
     Internal(&'a str),
+    Task { text: &'a str, task_id: &'a str },
 }
 
 impl Runtime {
@@ -23,6 +24,21 @@ impl Runtime {
         if !merge {
             self.draft_gate(name, session)?;
         }
+        let managed_task_id = text.as_ref().and_then(|x| match x {
+            SubmissionText::Task { task_id, .. } => Some(*task_id),
+            _ => None,
+        });
+        let hook_profile_revision = managed_task_id.and_then(|_| {
+            let kind = self.agents.locked().get(name).map(|a| a.kind.clone())?;
+            self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&kind)
+                    .and_then(|k| k.hooks.as_ref())
+                    .filter(|h| h.correlation.is_some())
+                    .map(crate::hooks::profile_revision)
+            })
+        });
         let pty = self.get(session)?;
         let mut agents = self.agents.locked();
         let agent = agents
@@ -50,6 +66,7 @@ impl Runtime {
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
         let typed = text.as_ref().map(|text| match text {
             SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
+            SubmissionText::Task { text, .. } => *text,
         });
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
         if crate::runtime::lifecycle::cancelled() {
@@ -63,11 +80,20 @@ impl Runtime {
         }
         let result = send()?;
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
-        if let Some(SubmissionText::Prompt(text)) = text {
+        if let Some(SubmissionText::Prompt(text) | SubmissionText::Task { text, .. }) = text {
             crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);
         }
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
+        if let (Some(SubmissionText::Task { task_id, .. }), Some(text)) = (text, typed) {
+            self.arm_hook_join(
+                agent,
+                task_id,
+                generation,
+                text,
+                hook_profile_revision.as_deref(),
+            );
+        }
         self.run_prompt(agent, typed);
         agent.submission_report = None;
         agent.submission_seq = 0;
@@ -125,6 +151,7 @@ impl Runtime {
         expected: Option<&str>,
         require_ready: bool,
         grant: Option<&str>,
+        managed_task_id: Option<&str>,
     ) -> CallResult {
         let a: Prompt = params(p)?;
         let sid = self.x_session(&a.agent)?;
@@ -196,7 +223,13 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let text = Some(SubmissionText::Prompt(&a.text));
+            let text = Some(match managed_task_id {
+                Some(task_id) => SubmissionText::Task {
+                    text: &a.text,
+                    task_id,
+                },
+                None => SubmissionText::Prompt(&a.text),
+            });
             let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, || {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)

@@ -8,6 +8,7 @@
 //! Layout: this file holds shared state, dispatch and helpers; `ext/*` hold one feature family each.
 
 pub(crate) mod acp;
+pub(crate) mod hook_join;
 
 use crate::sync::LockExt;
 use std::{
@@ -1146,6 +1147,28 @@ impl Runtime {
         require_ready: bool,
         grant: Option<&str>,
     ) -> CallResult {
+        self.ext_prompt_inner(p, expected, require_ready, grant, None)
+    }
+
+    pub(crate) fn ext_task_prompt(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        require_ready: bool,
+        grant: Option<&str>,
+        task_id: &str,
+    ) -> CallResult {
+        self.ext_prompt_inner(p, expected, require_ready, grant, Some(task_id))
+    }
+
+    fn ext_prompt_inner(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        require_ready: bool,
+        grant: Option<&str>,
+        managed_task_id: Option<&str>,
+    ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         self.poll_reports();
         let sid = self.x_session(&name)?;
@@ -1160,7 +1183,7 @@ impl Runtime {
                 .filter(|per| per.session == sid)
                 .and_then(|per| per.turn.clone())
         });
-        let mut r = self.prompt_session(p, Some(&sid), require_ready, grant)?;
+        let mut r = self.prompt_session(p, Some(&sid), require_ready, grant, managed_task_id)?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
             && let Some(turn) = v["turn"]["id"].as_str()
             && Some(turn) != turn_before.as_deref()
@@ -1172,6 +1195,7 @@ impl Runtime {
 
     /// Drops everything core keeps about a closed agent, with the slots of its record.
     pub(crate) fn x_forget(&self, name: &str, session: &str) {
+        self.clear_hook_join(name, session);
         let mut g = self.ext.inner.locked();
         g.subagents.remove(session);
         g.observed.remove(name);

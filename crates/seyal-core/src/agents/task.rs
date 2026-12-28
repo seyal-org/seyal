@@ -625,6 +625,7 @@ impl Runtime {
                     e.driver_note = driver_note.clone();
                     e.created = creates || thread_created;
                     e.results = results.clone();
+                    e.correlate_reply = shape != Shape::Delegate;
                 }
                 None
             });

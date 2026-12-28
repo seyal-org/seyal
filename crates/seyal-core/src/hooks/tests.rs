@@ -770,6 +770,7 @@ fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
 fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
     HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".shared-agents".into(), "hooks.json".into()],
         events: events
             .iter()

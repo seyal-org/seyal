@@ -69,6 +69,8 @@ pub(crate) struct TaskExt {
     pub ignored_reports: u32,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
+    /// Volatile opt-in set only for managed task/handover shapes; never restored from disk.
+    pub correlate_reply: bool,
 }
 
 /// A child that cannot go on without a person.

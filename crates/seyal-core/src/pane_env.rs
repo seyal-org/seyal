@@ -517,6 +517,13 @@ impl Runtime {
         let mut a: Rep = params(p)?;
         let supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
+        let mut hook_correlation: Option<(
+            String,
+            String,
+            crate::agents::manifest::HookCorrelation,
+            Value,
+            String,
+        )> = None;
         // The transcript path this report names: only the field the kind's hook profile names
         // (`hooks.transcript_field`) in the hook payload, through this pane-authenticated call.
         let mut transcript: Option<(String, String)> = None;
@@ -565,6 +572,17 @@ impl Runtime {
                 &h.fields,
                 &crate::hooks::fields_read(&profile, &h.event),
             ));
+            if let Some(correlation) = profile.correlation.clone()
+                && (h.event == correlation.submit_event || h.event == correlation.stop_event)
+            {
+                hook_correlation = Some((
+                    h.kind.clone(),
+                    h.event.clone(),
+                    correlation,
+                    fields.clone(),
+                    crate::hooks::profile_revision(&profile),
+                ));
+            }
             // Metadata receipts require a declared event and an existing pane occupant. They
             // are inert evidence and are retained even when the event has no state mapping.
             if profile
@@ -572,7 +590,14 @@ impl Runtime {
                 .iter()
                 .any(|declared| declared.event == h.event)
             {
-                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &h.fields);
+                let mut receipt_fields = h.fields.clone();
+                if let Some(c) = &profile.correlation
+                    && let Some(fields) = receipt_fields.as_object_mut()
+                {
+                    fields.remove(&c.prompt_field);
+                    fields.remove(&c.reply_field);
+                }
+                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));
@@ -583,7 +608,15 @@ impl Runtime {
             };
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);
-            a.reply = m.reply;
+            a.reply = if profile
+                .correlation
+                .as_ref()
+                .is_some_and(|c| c.stop_event == h.event)
+            {
+                None
+            } else {
+                m.reply
+            };
         }
         let state: crate::agent::State = params(a.state)?;
         state.validate_reply(a.reply.is_some())?;
@@ -625,6 +658,26 @@ impl Runtime {
             checkpoint();
         }
         let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
+        if let Some((kind, event, c, fields, revision)) = hook_correlation {
+            let provider_session = fields[&c.session_field].as_str().unwrap_or("");
+            let key = fields[&c.submit_key_field].as_str().unwrap_or("");
+            let event_binding = crate::agents::hook_join::HookJoinEvent {
+                name: &name,
+                pane: &a.pane,
+                session: &session,
+                kind: &kind,
+                provider_session,
+                provider_key: key,
+                profile_revision: &revision,
+            };
+            if event == c.submit_event {
+                let digest = fields[&c.prompt_field].as_str().unwrap_or("");
+                self.accept_hook_join_submit(event_binding, digest);
+            } else {
+                let reply = fields[&c.reply_field].as_str().unwrap_or("");
+                self.accept_hook_join_stop(event_binding, reply);
+            }
+        }
         let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
         if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
             report["wait"] = json!(wait);

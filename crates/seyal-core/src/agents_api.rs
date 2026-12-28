@@ -1106,7 +1106,9 @@ impl Runtime {
                 Ok(v)
             }
             "agent.report" => self.apply_agent_report(p, None),
-            "agent.prompt" => self.prompt_session(p, None, false, Self::grant_token().as_deref()),
+            "agent.prompt" => {
+                self.prompt_session(p, None, false, Self::grant_token().as_deref(), None)
+            }
             "agent.wait" => {
                 let a: Wait = params(p)?;
                 let until = a.until.unwrap_or_else(|| {
