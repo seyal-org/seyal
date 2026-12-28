@@ -65,6 +65,26 @@ fn retain_task(tasks: &mut BTreeMap<String, Value>, truncated: &mut bool, id: &s
 }
 
 impl Runtime {
+    fn signal_run_update(&self) {
+        self.run_update_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.signal_run_event_waiters();
+    }
+
+    pub(crate) fn publish_pending_run_updates(&self) {
+        let pending = std::mem::take(&mut self.runs.locked().pending_updates);
+        for run_id in pending {
+            self.emit("run.updated", json!({"run_id":run_id}));
+        }
+    }
+
+    pub(crate) fn queue_run_update(&self, run_id: &str) {
+        let inserted = self.runs.locked().pending_updates.insert(run_id.to_owned());
+        if inserted {
+            self.signal_run_update();
+        }
+    }
+
     pub(crate) fn validate_run_checkout(
         &self,
         run_id: &str,
@@ -103,7 +123,7 @@ impl Runtime {
         }
         let data = self.redact_value(&data);
         let mut book = self.runs.locked();
-        if let Some(row) = book.rows.get_mut(run_id).filter(|row| {
+        let changed = if let Some(row) = book.rows.get_mut(run_id).filter(|row| {
             row.is_live()
                 && row.worktrees.iter().any(|link| {
                     link.path == path
@@ -112,6 +132,13 @@ impl Runtime {
                 })
         }) {
             row.append(Source::Seyal, kind, data);
+            true
+        } else {
+            false
+        };
+        drop(book);
+        if changed {
+            self.queue_run_update(run_id);
         }
     }
 
@@ -188,6 +215,7 @@ impl Runtime {
                 return;
             }
         }
+        let inserted = !book.rows.contains_key(&ag.run.id);
         book.rows.entry(ag.run.id.clone()).or_insert_with(|| {
             let mut row = Record::new(ag, starter, profile, persistent);
             row.provider_session = provider;
@@ -197,11 +225,24 @@ impl Runtime {
             }
             row
         });
+        if inserted {
+            drop(book);
+            self.queue_run_update(&ag.run.id);
+        }
     }
 
     pub(super) fn update_run(&self, id: &str, update: impl FnOnce(&mut Record)) {
-        if let Some(row) = self.runs.locked().rows.get_mut(id).filter(|r| r.is_live()) {
+        let changed = {
+            let mut book = self.runs.locked();
+            let Some(row) = book.rows.get_mut(id).filter(|r| r.is_live()) else {
+                return;
+            };
+            let previous = row.revision;
             update(row);
+            row.revision != previous
+        };
+        if changed {
+            self.queue_run_update(id);
         }
     }
 
@@ -369,6 +410,9 @@ impl Runtime {
         row.home = places["home"].clone();
         row.repos = repos;
         row.append(Source::Observed, "worktree", places);
+        let id = row.run_id.clone();
+        drop(book);
+        self.queue_run_update(&id);
     }
 
     pub(crate) fn run_subagent(
@@ -396,6 +440,9 @@ impl Runtime {
             row.subagents.remove(&id);
         }
         row.append(Source::Reported, "subagent", info);
+        let run_id = row.run_id.clone();
+        drop(book);
+        self.queue_run_update(&run_id);
     }
 
     pub(crate) fn run_approval(&self, decision: &Value) {
@@ -410,12 +457,19 @@ impl Runtime {
         }
         let event = self.redact_value(&event);
         let mut book = self.runs.locked();
-        if let Some(row) = book
+        let changed = if let Some(row) = book
             .rows
             .values_mut()
             .find(|r| r.is_live() && r.session == session && decision["agent"] == r.agent)
         {
             row.append(Source::Seyal, "approval", event);
+            Some(row.run_id.clone())
+        } else {
+            None
+        };
+        drop(book);
+        if let Some(run_id) = changed {
+            self.queue_run_update(&run_id);
         }
     }
 
@@ -430,6 +484,7 @@ impl Runtime {
             "source":receipt["source"],"inferred_source":receipt["inferred"]["source"],
             "run_id":receipt["run_id"],"verified":receipt["verified"]["passed"], "thread":receipt["thread"]}));
         let mut book = self.runs.locked();
+        let mut changed = Vec::new();
         for row in book.rows.values_mut().filter(|r| {
             receipt["run_id"] == r.run_id
                 || (r.is_live()
@@ -441,6 +496,11 @@ impl Runtime {
             }
             retain_task(&mut row.tasks, &mut row.tasks_truncated, id, data.clone());
             row.append(Source::Seyal, "task", data.clone());
+            changed.push(row.run_id.clone());
+        }
+        drop(book);
+        for run_id in changed {
+            self.queue_run_update(&run_id);
         }
     }
 }
