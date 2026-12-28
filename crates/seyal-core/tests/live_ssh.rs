@@ -97,6 +97,25 @@ fn free_port() -> u16 {
 }
 
 #[test]
+fn the_raw_ssh_helpers_round_trip_through_the_private_fixture() {
+    let _fixture = need_live!();
+    use seyal_core::remote::{exec, read_file, write_file_run};
+
+    let timeout = Duration::from_secs(8);
+    let result = exec("livebox", "echo ok", timeout).unwrap();
+    assert_eq!(result.status, Some(0), "{}", result.stderr);
+    assert_eq!(result.stdout, b"ok\n");
+
+    let path = format!("/tmp/seyal-remote-{}", std::process::id());
+    let contents = b"it's \"fine\"\n";
+    let written = write_file_run("livebox", &path, contents, timeout).unwrap();
+    assert_eq!(written.status, Some(0), "{}", written.stderr);
+    assert_eq!(read_file("livebox", &path, timeout).unwrap(), contents);
+    let removed = exec("livebox", &format!("rm -f {path}"), timeout).unwrap();
+    assert_eq!(removed.status, Some(0), "{}", removed.stderr);
+}
+
+#[test]
 fn live_connect_exec_reuse_and_user_config() {
     let _l = need_live!();
     let (r, _d) = rt("conn");

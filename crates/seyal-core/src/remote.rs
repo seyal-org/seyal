@@ -254,34 +254,6 @@ mod tests {
         assert!(session_argv("-x").is_err());
     }
 
-    /// Runs only where `ssh localhost` works non-interactively; otherwise reports and passes.
-    #[test]
-    fn live_roundtrip_when_localhost_ssh_is_available() {
-        let t = Duration::from_secs(8);
-        match exec("localhost", "echo ok", t) {
-            Ok(o) if o.status == Some(0) => {}
-            other => {
-                crate::test_support::skipped(&format!(
-                    "no non-interactive ssh to localhost ({:?})",
-                    other.map(|o| o.stderr)
-                ));
-                return;
-            }
-        }
-        let path = format!("/tmp/seyal-remote-{}", std::process::id());
-        assert_eq!(
-            write_file_run("localhost", &path, b"it's \"fine\"\n", t)
-                .unwrap()
-                .status,
-            Some(0)
-        );
-        assert_eq!(
-            read_file("localhost", &path, t).unwrap(),
-            b"it's \"fine\"\n"
-        );
-        exec("localhost", &format!("rm -f {}", quote(&path)), t).unwrap();
-    }
-
     /// EXT-07: the ssh runner never hands the caller's token or socket variables on.
     #[test]
     fn an_ssh_run_drops_credential_and_socket_variables() {
