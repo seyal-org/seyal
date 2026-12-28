@@ -116,6 +116,30 @@ fn warm_git_version_cache_hit_does_not_probe() {
 }
 
 #[test]
+fn budgeted_version_probe_does_not_wait_behind_a_normal_cold_probe() {
+    let cache = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let normal_cache = cache.clone();
+    let program = super::git_bin().clone();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let normal = std::thread::spawn(move || {
+        super::runner::with_test_spawn_delay(Duration::from_millis(800), || {
+            started_tx.send(()).unwrap();
+            super::runner::git_version_from_cache(&normal_cache, program.as_os_str(), None)
+        })
+    });
+    started_rx.recv().unwrap();
+    let began = Instant::now();
+    let budgeted = super::runner::git_version_from_cache(
+        &cache,
+        super::git_bin().as_os_str(),
+        Some(Instant::now() + Duration::from_secs(2)),
+    );
+    assert!(budgeted.is_some());
+    assert!(began.elapsed() < Duration::from_millis(500));
+    assert_eq!(normal.join().unwrap(), budgeted);
+}
+
+#[test]
 fn delayed_preflight_subprocess_obeys_inherited_deadline_and_retries_cleanly() {
     let start = Instant::now();
     let mut slow = std::process::Command::new("/bin/sh");
