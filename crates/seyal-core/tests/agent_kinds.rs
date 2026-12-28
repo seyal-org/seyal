@@ -443,25 +443,88 @@ register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
 "#,
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &config)
-        .env("XDG_STATE_HOME", &root.join("xdg-state"))
-        .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
-        .env("SEYAL_STATE_DIR", &state)
-        .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
-        .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
-        .env_remove("SEYAL_TOKEN")
-        .env_remove("SEYAL_PANE_TOKEN")
-        .args(["setup", "zeta", "--dry-run"])
-        .output()
-        .unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let saved = state.join("agent-profiles.json");
+    let temp = state.join(".agent-profiles.json.tmp-999999999-preview");
+    let corrupt = b"{this is not valid store json";
+    std::fs::write(&saved, corrupt).unwrap();
+    std::fs::write(&temp, b"temporary bytes").unwrap();
+    let setup = |kind: &str| {
+        Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_STATE_HOME", &root.join("xdg-state"))
+            .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
+            .env("SEYAL_STATE_DIR", &state)
+            .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
+            .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
+            .env_remove("SEYAL_TOKEN")
+            .env_remove("SEYAL_PANE_TOKEN")
+            .args(["setup", kind, "--dry-run"])
+            .output()
+            .unwrap()
+    };
+    let output = setup("zeta");
     assert!(output.status.success(), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stdout)
             .contains("Registered  (/usr/bin/touch fictional-attach"),
         "{output:?}"
     );
+    assert_eq!(std::fs::read(&saved).unwrap(), corrupt);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
+    assert!(std::fs::read_dir(&state).unwrap().flatten().all(|entry| {
+        !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("agent-profiles.json.corrupt-")
+    }));
+
+    let legacy_profile = r#"id = "alpha"
+version = "1"
+engine = 1
+
+[launch]
+command = ["/usr/bin/touch"]
+
+[mcp]
+list = ["/usr/bin/touch", "list"]
+register = ["/usr/bin/touch", "legacy-attach", "{launch...}"]
+"#;
+    let legacy = serde_json::json!({
+        "profiles": [{
+            "id": "alpha",
+            "sha256": "test-digest",
+            "source": "test",
+            "text": legacy_profile,
+            "loaded_ms": 1
+        }]
+    });
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    std::fs::write(&saved, &legacy_bytes).unwrap();
+    let output = setup("alpha");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("Registered  (/usr/bin/touch legacy-attach"),
+        "{output:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), legacy_bytes);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
+    assert!(!state.join("agent-profiles.json.v0.bak").exists());
+
+    let current_bytes = serde_json::to_vec(&serde_json::json!({
+        "store_schema": 1,
+        "saved_by": "test",
+        "data": legacy,
+    }))
+    .unwrap();
+    std::fs::write(&saved, &current_bytes).unwrap();
+    let output = setup("alpha");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("legacy-attach"));
+    assert_eq!(std::fs::read(&saved).unwrap(), current_bytes);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
 }
 
 const CAPABILITIES: [&str; 7] = [

@@ -58,6 +58,26 @@ impl Persisted {
         }
     }
 
+    /// Reads profiles for a command preview without claiming ownership of or changing state.
+    pub fn read_only(state_dir: Option<&Path>) -> Persisted {
+        let data = state_dir
+            .map(|dir| {
+                store_schema::read_only_as::<Data>(&dir.join(FILE), STORE_SCHEMA, &|_, payload| {
+                    Some(payload)
+                })
+                .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        Persisted {
+            file: None,
+            status: StoreStatus {
+                schema: STORE_SCHEMA,
+                ..Default::default()
+            },
+            data,
+        }
+    }
+
     /// Records the profile loaded as `text` (replacing an earlier load of the same kind) and
     /// writes the file. A frozen store keeps the entry in memory only and says so in its status.
     pub fn record(&mut self, id: &str, text: &str, source: &str) {
@@ -109,8 +129,20 @@ impl Store {
     /// files in `config_agents` (normally `<config>/agents`). Anything that is not accepted is
     /// left out and listed in `problems`; startup never fails.
     pub fn with_overrides(state_dir: Option<&Path>, config_agents: Option<&Path>) -> Store {
+        Self::with_persisted_overrides(Persisted::open(state_dir), config_agents)
+    }
+
+    /// A read-only profile view for previews when no runtime owns the state directory.
+    pub fn with_read_only_overrides(
+        state_dir: Option<&Path>,
+        config_agents: Option<&Path>,
+    ) -> Store {
+        Self::with_persisted_overrides(Persisted::read_only(state_dir), config_agents)
+    }
+
+    fn with_persisted_overrides(persisted: Persisted, config_agents: Option<&Path>) -> Store {
         let mut store = Store {
-            persisted: Persisted::open(state_dir),
+            persisted,
             ..Store::default()
         };
         let saved: Vec<Entry> = store.persisted.entries().to_vec();
