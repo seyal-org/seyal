@@ -202,7 +202,8 @@ impl App {
             {
                 self.pane_search_pending = false;
                 self.search_results = pane_search_results(response);
-                self.search_results.retain(|row| form::also_found(row, &query));
+                self.search_results
+                    .retain(|row| form::also_found(row, &query));
                 self.selected = self
                     .selected
                     .min(self.search_results.len().saturating_sub(1));
