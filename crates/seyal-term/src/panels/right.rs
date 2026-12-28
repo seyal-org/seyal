@@ -476,13 +476,18 @@ impl PanelsState {
                 )),
                 age: None,
                 sub: [
-                    Some(run.activity.as_str()),
-                    Some(run.source.as_str()),
-                    run.pinned.then_some("Pinned"),
+                    (!run.activity.is_empty()).then(|| run.activity.clone()),
+                    run.parent_run_id
+                        .as_ref()
+                        .map(|id| format!("child of {}", id.chars().take(12).collect::<String>())),
+                    run.root_run_id
+                        .as_ref()
+                        .map(|id| format!("root {}", id.chars().take(12).collect::<String>())),
+                    Some(run.source.clone()),
+                    run.pinned.then(|| "Pinned".into()),
                 ]
                 .into_iter()
                 .flatten()
-                .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" · "),
                 place: None,
@@ -744,7 +749,26 @@ fn draw_changes(
         );
         return;
     }
-    let branch = state.focused_row().and_then(|r| r.branch.as_deref());
+    let run_note = state.run_evidence.as_ref().map(|run| {
+        let stale = if run.stale { " · stale snapshot" } else { "" };
+        let earlier = run
+            .earlier_changes
+            .as_deref()
+            .map_or("", |what| match what {
+                "untracked" => " · earlier untracked changes included",
+                "excluded" => " · earlier excluded changes included",
+                _ => "",
+            });
+        let id = run.run_id.chars().take(12).collect::<String>();
+        format!(
+            "Run {id} · worktree {} · {} · writer not verified{stale}{earlier}",
+            run.worktree + 1,
+            run.link_kind
+        )
+    });
+    let branch = run_note
+        .as_deref()
+        .or_else(|| state.focused_row().and_then(|r| r.branch.as_deref()));
     kit::section_header(
         scene,
         [

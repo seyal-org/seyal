@@ -65,6 +65,8 @@ pub(in crate::app) struct RunItem {
     pub activity: String,
     pub pinned: bool,
     pub needs_attention: bool,
+    pub root_run_id: Option<String>,
+    pub parent_run_id: Option<String>,
 }
 
 pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
@@ -83,6 +85,8 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
                 activity: opt(&item["activity"], 120).unwrap_or_default(),
                 pinned: item["pinned"] == true,
                 needs_attention: item["wait"].is_object() || item["stalled"] == true,
+                root_run_id: opt(&item["root_run_id"], 96),
+                parent_run_id: opt(&item["parent_run_id"], 96),
             })
         })
         .collect()

@@ -2,9 +2,110 @@
 //! [`AgentChanges`](super::super::panels::AgentChanges).
 
 use super::*;
-use crate::app::panels::AgentChanges;
+use crate::app::panels::{AgentChanges, ChangedFile, Changes, RunEvidence};
 
 impl App {
+    /// Opens retained run evidence in the existing Changes panel.
+    pub(super) fn open_run_changes(&mut self, run_id: &str) {
+        let live = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .any(|run| run.run_id == run_id && run.disposition == "live");
+        let scan = live && self.action_accepts_param("run.scan", "run_id");
+        let mut fresh = false;
+        if scan {
+            let value = self.call("run.scan", json!({"run_id":run_id}));
+            if value.get("error").is_some() {
+                self.note_action_result("run.scan", &value);
+            } else {
+                fresh = true;
+            }
+        }
+        let run = self.call("run.get", json!({"run_id":run_id}));
+        if run.get("error").is_some() {
+            self.note_action_result("run.get", &run);
+            return;
+        }
+        let worktrees = run["worktrees"].as_array().map_or(0, Vec::len);
+        let mut request = json!({"run_id":run_id});
+        if worktrees > 0 {
+            request["worktree"] = json!(0);
+        }
+        let changes = self.call("run.changes", request);
+        if changes.get("error").is_some() {
+            self.note_action_result("run.changes", &changes);
+            return;
+        }
+        let path = changes["path"].as_str().unwrap_or("").to_owned();
+        let files = changes["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| {
+                let path = file["path"].as_str()?;
+                let added = file["added"].as_u64().unwrap_or(0);
+                let deleted = file["deleted"].as_u64().unwrap_or(0);
+                let status = if added > 0 && deleted == 0 {
+                    'A'
+                } else if deleted > 0 && added == 0 {
+                    'D'
+                } else {
+                    'M'
+                };
+                Some(ChangedFile {
+                    path: super::panels::plain(path, 1024),
+                    status,
+                })
+            })
+            .take(500)
+            .collect();
+        let commits = changes["commits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(100)
+            .filter_map(|commit| {
+                Some(format!(
+                    "{} {}",
+                    super::panels::plain(commit["id"].as_str()?, 24),
+                    super::panels::plain(commit["subject"].as_str().unwrap_or(""), 160)
+                ))
+            })
+            .collect();
+        self.panels.changes = Changes {
+            repo: path.clone(),
+            files,
+            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+            truncated: changes["truncated"] == true,
+            error: None,
+        };
+        self.panels.run_evidence = Some(RunEvidence {
+            run_id: run_id.to_owned(),
+            worktree: 0,
+            worktrees,
+            path,
+            link_kind: changes["link_kind"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_owned(),
+            base: changes["base"].as_str().unwrap_or("").to_owned(),
+            head: changes["head"].as_str().unwrap_or("").to_owned(),
+            initial: changes["initial"].as_str().unwrap_or("").to_owned(),
+            end: changes["end"].as_str().unwrap_or("").to_owned(),
+            commits,
+            earlier_changes: changes["earlier_changes"].as_str().map(str::to_owned),
+            exclusive_writer_verified: changes["exclusive_writer_verified"] == true,
+            stale: live && !fresh,
+        });
+        self.panels.agent_changes = None;
+        self.panels.selected = 0;
+        self.panels.first = 0;
+        self.panels.diff_first = 0;
+        self.set_panel("changes", true, true);
+    }
+
     /// Opens Changes for the agent a sidebar item names (`agent:NAME`, as the screen reader
     /// keys it) and shows the right panel's Changes view.
     pub(super) fn open_agent_changes(&mut self, key: &str) {
@@ -30,9 +131,10 @@ impl App {
 
     /// Back to the focused pane's changes. False when no agent's were shown.
     pub(super) fn close_agent_changes(&mut self) -> bool {
-        if self.panels.agent_changes.take().is_none() {
+        if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }
+        self.panels.run_evidence = None;
         self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
         self.panels.changes_request_pane = None;
         self.panels.loading = None;
@@ -47,6 +149,9 @@ impl App {
     /// Keeps an agent's view current. True while one is shown (the focused pane's repository is
     /// then left alone). Moving focus to another pane ends it.
     pub(super) fn refresh_agent_changes(&mut self) -> bool {
+        if self.panels.run_evidence.is_some() {
+            return true;
+        }
         let Some(view) = &self.panels.agent_changes else {
             return false;
         };
