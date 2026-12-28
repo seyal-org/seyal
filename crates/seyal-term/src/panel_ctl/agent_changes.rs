@@ -158,7 +158,6 @@ impl App {
     pub(in crate::app) fn clear_run_detail_for_context_change(&mut self) {
         if self.panels.run_evidence.take().is_some() {
             self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
-            self.panels.run_io_tickets.clear();
             self.panels.changes = Changes::default();
             self.panels.selected = 0;
             self.panels.first = 0;
@@ -348,7 +347,9 @@ impl App {
             return;
         }
         match reply.ticket.operation {
-            RunIoOperation::Open { .. } => self.open_run_changes_finished(reply.result),
+            RunIoOperation::Open { .. } => {
+                self.open_run_changes_finished(&reply.ticket, reply.result)
+            }
             RunIoOperation::Update => self.refresh_live_run_finished(reply.result),
             RunIoOperation::Timeline { after } => {
                 let visible = self
@@ -458,7 +459,7 @@ impl App {
                             run.approvals
                                 .iter()
                                 .find(|approval| approval.id == request_id)
-                                .map(|_| (run.agent.clone(), run.pane.clone()))
+                                .map(|_| (run.agent.clone(), run.pane.clone(), run.session.clone()))
                         });
                     let request = reply.result["items"]
                         .as_array()
@@ -467,12 +468,12 @@ impl App {
                         .find(|request| {
                             request["id"] == request_id
                                 && request["status"] == "pending"
-                                && target.as_ref().is_some_and(|(agent, pane)| {
-                                    if let Some(pane) = pane {
-                                        request["return_pane"] == pane.as_str()
-                                    } else {
-                                        request["agent"] == agent.as_str()
-                                    }
+                                && target.as_ref().is_some_and(|(agent, pane, session)| {
+                                    request["agent"] == agent.as_str()
+                                        && request["session"] == session.as_str()
+                                        && pane.as_ref().is_some_and(|pane| {
+                                            request["return_pane"] == pane.as_str()
+                                        })
                                 })
                         })
                         .cloned();
@@ -574,7 +575,8 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_mut() else {
             return;
         };
-        if row["run_id"] != run.run_id || row["agent"] != run.agent {
+        if row["run_id"] != run.run_id || row["session"] != run.session || row["agent"] != run.agent
+        {
             return;
         }
         let before = run.clone();
@@ -600,10 +602,12 @@ impl App {
             .filter(|request| {
                 row["disposition"] == "live"
                     && request["status"] == "pending"
+                    && request["session"] == run.session
+                    && request["agent"] == run.agent
                     && if let Some(pane) = row["pane"].as_str() {
                         request["return_pane"] == pane
                     } else {
-                        request["agent"] == row["agent"]
+                        false
                     }
             })
             .take(8)
@@ -835,8 +839,11 @@ impl App {
         run.timeline_error = None;
     }
 
-    fn open_run_changes_finished(&mut self, result: Value) {
+    fn open_run_changes_finished(&mut self, ticket: &RunIoTicket, result: Value) {
         let run = &result["run"];
+        if run["run_id"] != ticket.run_id {
+            return;
+        }
         if run.get("error").is_some() {
             self.note_action_result("run.get", run);
             self.panels.run_evidence = None;
@@ -915,7 +922,13 @@ impl App {
             },
             ..Changes::default()
         };
-        let current_task = &result["agent"]["current_task"];
+        let current_task = if result["agent"]["run_id"] == run["run_id"]
+            && result["agent"]["session"] == run["session"]
+        {
+            result["agent"]["current_task"].clone()
+        } else {
+            Value::Null
+        };
         let tasks = run["tasks"].as_object();
         let task_count = run["task_count"]
             .as_u64()
@@ -950,10 +963,12 @@ impl App {
             .filter(|request| {
                 run["disposition"] == "live"
                     && request["status"] == "pending"
+                    && request["session"] == run["session"]
+                    && request["agent"] == run_agent
                     && if let Some(pane) = run_pane {
                         request["return_pane"] == pane
                     } else {
-                        request["agent"] == run_agent
+                        false
                     }
             })
             .take(8)
@@ -971,6 +986,7 @@ impl App {
         self.panels.run_evidence = Some(RunEvidence {
             details_loading: false,
             run_id: run["run_id"].as_str().unwrap_or("").to_owned(),
+            session: run["session"].as_str().unwrap_or("").to_owned(),
             agent: run_agent.to_owned(),
             pane: run_pane.map(str::to_owned),
             worktree: 0,
@@ -1220,6 +1236,9 @@ impl App {
     }
 
     fn apply_run_changes(&mut self, run_id: &str, worktree: usize, changes: &Value, stale: bool) {
+        if changes["run_id"] != run_id || changes["worktree"].as_u64() != Some(worktree as u64) {
+            return;
+        }
         let path = changes["path"].as_str().unwrap_or("").to_owned();
         self.panels.changes = Changes {
             repo: path.clone(),
