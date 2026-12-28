@@ -376,6 +376,12 @@ pub const DEFS: &[Def] = &[
         description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
     },
     Def {
+        key: "agents.cross_workspace",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Allow task hand-offs to an explicit working folder outside the sender's recorded run folders; agent-initiated hand-offs still need a person's exact-request approval",
+    },
+    Def {
         key: "agents.max_parallel_turns",
         kind: Kind::Int(1, 32),
         default: || json!(4),
