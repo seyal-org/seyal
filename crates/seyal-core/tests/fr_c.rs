@@ -495,12 +495,19 @@ fn handoff_refuses_legacy_position_based_history_before_adoption() {
         let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&offer).unwrap_err().contains("schema"));
     }
-    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[2,2]],"others":{}}});
+    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[3,2]],"others":{}}});
     assert!(
         check_compat(&malformed)
             .unwrap_err()
             .contains("history format")
     );
+    for others in [
+        json!({"s2":[{"from":["s1"],"mark":{"Restored":"legacy"},"count":1,"lines":[]}]}),
+        json!(7),
+    ] {
+        let offer = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":others}});
+        assert!(check_compat(&offer).unwrap_err().contains("history format"));
+    }
 }
 
 fn ppid_of(pid: i64) -> Option<i64> {

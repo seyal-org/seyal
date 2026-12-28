@@ -813,16 +813,7 @@ impl App {
                 .min(self.search_results.len().saturating_sub(1));
             return;
         }
-        let query: String = super::form::trim_spaces(&self.query)
-            .chars()
-            .scan(0usize, |bytes, ch| {
-                let next = *bytes + ch.len_utf8();
-                (next <= 128).then(|| {
-                    *bytes = next;
-                    ch
-                })
-            })
-            .collect();
+        let query = super::palette_input::bounded_pane_query(super::form::trim_spaces(&self.query));
         if query.is_empty() {
             return;
         }

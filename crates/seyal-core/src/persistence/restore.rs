@@ -390,11 +390,10 @@ pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
 
 /// Development builds used row positions in place of cell owners. A stored position cannot
 /// distinguish an adopted cell from output that repaints it, so it requires a cold restart.
-pub(super) fn supports_handoff_history(message: &Value, extended: bool) -> bool {
+pub(super) fn supports_handoff_history(message: &Value) -> bool {
     let Some(wire) = message.get("history") else {
-        return !extended;
+        return false;
     };
-    let _ = extended;
     Handed::deserialize(wire).is_ok_and(|handed| {
         handed.clearance().is_some() && handed.others.values().all(empty_legacy_blocks)
     })
