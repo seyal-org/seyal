@@ -147,7 +147,7 @@ impl crate::runtime::Runtime {
             let profile = self.x_inner(|i| {
                 i.manifest
                     .active
-                    .kind(&kind)
+                    .kind(kind)
                     .and_then(|k| k.transcript.clone())
             })?;
             profile.reply.as_ref()?;
