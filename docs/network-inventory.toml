@@ -117,6 +117,34 @@ turn_off = "Turn the Remote pack off (`packs.remote`)"
 pack = "remote"
 
 [[entry]]
+id = "structured agent adapter"
+kind = "program"
+where = ["crates/seyal-core/src/agents/acp/mod.rs"]
+finds = ["spawn:profile.command[0]"]
+purpose = "Launch the locally configured ACP command for an agent you start or resume"
+trigger = "user action"
+default = "off"
+data_sent = "The adapter receives the working directory, prompts and permission decisions over local pipes. Its provider may receive data under the adapter's own configuration"
+data_kept = "Bounded local activity, permission and run records under your history settings. Redacted diagnostics are held in memory"
+turn_off = "Use the terminal driver or remove the adapter from the agent profile"
+pack = "core"
+
+# The scanner also matches the literal name of the adapter's reported push field.
+# That branch consumes a claim. Neither evidence path invokes a publishing command.
+[[entry]]
+id = "git (run evidence)"
+kind = "program"
+where = ["crates/seyal-core/src/agents/runs/acp.rs", "crates/seyal-core/src/agents/runs/push.rs", "crates/seyal-core/src/vcs/run_refs.rs"]
+finds = ["spawn:git-Read", "git-net:push"]
+purpose = "Compare local Git objects and tracking reflogs, maintain private run refs and record structured push reports from tools"
+trigger = "opt-in setting"
+default = "off"
+data_sent = "Nothing leaves the machine for Git evidence. An agent may independently use a remote"
+data_kept = "Local worktree baselines, snapshots, change summaries and push evidence. A tool report alone never creates a Git ref"
+turn_off = "Leave `runs.git_evidence` off to disable Git capture. Turn off `runs.enabled` to stop saving new run history"
+pack = "core"
+
+[[entry]]
 id = "git (local reads)"
 kind = "program"
 where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs"]
