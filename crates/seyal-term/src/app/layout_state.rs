@@ -227,13 +227,13 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 self.refresh_agent_status();
-                if let Some(run_id) = self
+                let live_run_id: Option<String> = self
                     .panels
                     .run_evidence
                     .as_ref()
                     .filter(|run| run.disposition == "live")
-                    .map(|run| run.run_id.clone())
-                {
+                    .map(|run| run.run_id.clone());
+                if let Some(run_id) = live_run_id {
                     self.run_updated_event(&run_id);
                 }
                 layout_changed = true;

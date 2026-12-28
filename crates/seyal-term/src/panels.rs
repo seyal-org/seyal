@@ -617,130 +617,9 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 // ---------------------------------------------------------------- changes
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum RunView {
-    #[default]
-    Now,
-    Timeline,
-    Reply,
-    Changes,
-    Tasks,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct RunTask {
-    pub id: String,
-    pub status: String,
-    pub delivery: String,
-    pub source: String,
-    pub child_run_id: Option<String>,
-    pub detail: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct RunApproval {
-    pub id: String,
-    pub title: String,
-    pub kind: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct RunEvidence {
-    pub details_loading: bool,
-    pub run_id: String,
-    pub agent: String,
-    pub pane: Option<String>,
-    pub worktree: usize,
-    pub worktrees: usize,
-    pub worktrees_known: bool,
-    pub path: String,
-    pub home_path: Option<String>,
-    pub link_kind: String,
-    pub driver: Option<String>,
-    pub base: String,
-    pub head: String,
-    pub initial: String,
-    pub end: String,
-    pub commits: Vec<String>,
-    /// Bounded, source-labelled Core timeline summaries for the selected run.
-    pub timeline: Vec<String>,
-    pub timeline_next: u64,
-    pub timeline_more: bool,
-    pub timeline_new_activity: bool,
-    pub timeline_inflight: Option<u64>,
-    pub view: RunView,
-    pub timeline_gap: bool,
-    pub timeline_text_available: bool,
-    pub timeline_error: Option<String>,
-    /// Opt-in, bounded prompt excerpts keyed to the exact retained turn generation.
-    pub prompt_excerpts: Vec<(u64, String)>,
-    /// Reply text is fetched only after the person opens the Reply view.
-    pub reply_loaded: bool,
-    pub reply_loading: bool,
-    pub reply_generation: Option<u64>,
-    pub reply_text: Option<String>,
-    pub reply_source: Option<String>,
-    pub reply_provenance: Option<String>,
-    pub reply_availability: String,
-    pub reply_error: Option<String>,
-    pub earlier_changes: Option<String>,
-    pub exclusive_writer_verified: bool,
-    pub stale: bool,
-    pub run_state: String,
-    pub source: String,
-    pub disposition: String,
-    pub pinned: bool,
-    pub pinned_known: bool,
-    pub parent_run_id: Option<String>,
-    pub root_run_id: String,
-    pub tasks: Vec<RunTask>,
-    pub tasks_truncated: bool,
-    pub unresolved_tasks_included: usize,
-    pub unresolved_tasks_omitted: usize,
-    pub approvals: Vec<RunApproval>,
-    pub approvals_error: Option<String>,
-    pub subagents: Vec<String>,
-    pub reported_activity: Option<String>,
-    pub reported_plan: Option<String>,
-    pub usage: Option<String>,
-    pub adapter_health: Option<String>,
-    pub turns: Option<u64>,
-    pub tools: Option<u64>,
-    pub task_count: Option<usize>,
-    pub repo_count: Option<usize>,
-    pub known_files: Vec<String>,
-    pub state_since_ms: Option<u64>,
-    pub stalled: Option<bool>,
-    pub last_activity_ms: Option<u64>,
-    pub ended_ms: Option<u64>,
-    pub attention: Option<String>,
-    pub wait: String,
-    pub git_error: Option<String>,
-    pub git_loaded: bool,
-}
-
-impl RunEvidence {
-    pub(super) fn now_rows(&self) -> usize {
-        3 + self.subagents.len().max(1)
-            + usize::from(self.driver.is_some() || self.turns.is_some() || self.tools.is_some())
-            + usize::from(self.worktrees_known)
-            + usize::from(self.worktrees_known && self.worktrees > 0)
-            + usize::from(self.home_path.is_some())
-            + usize::from(self.state_since_ms.is_some())
-            + usize::from(self.last_activity_ms.is_some())
-            + usize::from(self.stalled == Some(true))
-            + usize::from(self.reported_activity.is_some())
-            + usize::from(!self.wait.is_empty())
-            + usize::from(self.attention.is_some())
-            + usize::from(self.adapter_health.is_some())
-            + usize::from(self.reported_plan.is_some())
-            + usize::from(self.usage.is_some())
-            + usize::from(self.task_count.is_some())
-            + usize::from(self.repo_count.is_some())
-            + usize::from(!self.known_files.is_empty())
-            + self.approvals.len()
-    }
-}
+#[path = "panels/run.rs"]
+mod run;
+pub(super) use run::{RunApproval, RunEvidence, RunTask, RunView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
@@ -1475,18 +1354,7 @@ impl PanelsState {
             return match run.view {
                 RunView::Now => run.now_rows(),
                 RunView::Timeline => run.timeline.len(),
-                RunView::Reply => {
-                    run.reply_text
-                        .as_ref()
-                        .map_or(0, |text| text.lines().count())
-                        + 3
-                        + usize::from(run.reply_error.is_some())
-                        + usize::from(
-                            !run.reply_loading
-                                && run.reply_text.is_none()
-                                && run.reply_error.is_none(),
-                        )
-                }
+                RunView::Reply => run.reply_rows((self.right_width - 40.0).max(60.0)).len(),
                 RunView::Changes if run.git_loaded => self.changes.files.len(),
                 RunView::Changes => 0,
                 RunView::Tasks => run.tasks.len() + run.approvals.len(),

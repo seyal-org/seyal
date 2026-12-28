@@ -1,0 +1,608 @@
+use super::*;
+
+#[test]
+fn run_prune_uses_the_exact_preview_digest_only_after_a_second_confirmation() {
+    let card = super::agent_changes::run_prune_confirmation("run-1", "sha256:preview", 2);
+    assert_eq!(card.action, "run.prune");
+    assert_eq!(card.params["digest"], "sha256:preview");
+    assert_eq!(card.params["run_id"], "run-1");
+    assert_eq!(card.label, "Prune");
+    assert_eq!(card.confirm_value, None);
+    assert_eq!(card.rich.as_ref().unwrap().typed, None);
+}
+
+#[test]
+fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
+    let mut app = sidebar_app();
+    app.panels.run_view_generation = 8;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-b".into(),
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 1,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-a".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 7,
+        cursor: None,
+        operation: super::RunIoOperation::Open { live: false },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{"run_id":"run-a"}}),
+    });
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.as_str()),
+        Some("run-b")
+    );
+}
+
+#[test]
+fn run_update_refreshes_now_and_tasks_without_changing_view() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 4;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-live".into(),
+        agent: "worker".into(),
+        pane: Some("p-run".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Tasks,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 8,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-live".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 4,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.panels.run_update_inflight = true;
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{
+            "run_id":"run-live","agent":"worker","disposition":"live",
+            "pane":"p-run",
+            "state":"working","source":"observed","turns":1,"tools":2,
+            "task_count":1,"tasks":{"t9":{"status":"running","delivery":"pending","source":"hook"}}
+        },"agent":null,"requests":{"items":[
+            {"id":"req-for-run","status":"pending","return_pane":"p-run","title":"Approve write","kind":"permission"},
+            {"id":"req-other","status":"pending","return_pane":"p-other","title":"Other","kind":"permission"}
+        ]}}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.view, crate::app::panels::RunView::Tasks);
+    assert_eq!(run.run_state, "working");
+    assert_eq!(run.turns, Some(1));
+    assert_eq!(run.tasks.len(), 1);
+    assert_eq!(run.tasks[0].id, "t9");
+    assert_eq!(run.tasks[0].status, "running");
+    assert_eq!(run.approvals.len(), 1);
+    assert_eq!(run.approvals[0].id, "req-for-run");
+}
+
+#[test]
+fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket_cap() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-live".into(),
+        disposition: "live".into(),
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+
+    // Snapshot captures use the same apply_events path as the live window. A full ticket
+    // queue records one follow-up instead of dropping the opaque invalidation.
+    app.apply_events(json!([{
+        "seq": 1,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+    app.apply_events(json!([{
+        "seq": 2,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+
+    // A missed event batch invalidates the currently visible live detail as well.
+    app.panels.run_update_pending = None;
+    app.apply_events(json!([{"kind":"events.gap"}]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+
+    app.panels.run_update_pending = None;
+    app.set_panel("activity", true, true);
+    app.apply_events(json!([{
+        "seq": 3,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert!(app.panels.run_update_pending.is_none());
+}
+
+#[test]
+fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_generation() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-reply".into(),
+        disposition: "closed".into(),
+        view: crate::app::panels::RunView::Reply,
+        prompt_excerpts: vec![(8, "previous prompt".into()), (9, "matching prompt".into())],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 41,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-reply".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: None,
+        operation: super::RunIoOperation::Reply,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "run_id":"run-reply", "generation":9, "text":"A safe reply\nsecond line",
+            "source":"protocol", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.reply_generation, Some(9));
+    assert_eq!(run.reply_availability, "complete");
+    assert_eq!(run.reply_text.as_deref(), Some("A safe reply\nsecond line"));
+    assert_eq!(run.reply_source.as_deref(), Some("protocol"));
+
+    let bad_ticket = super::RunIoTicket {
+        id: 42,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-reply".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: None,
+        operation: super::RunIoOperation::Reply,
+    };
+    app.panels.run_io_tickets.insert(bad_ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket: bad_ticket,
+        result: json!({
+            "run_id":"other-run", "generation":9, "text":"wrong run",
+            "source":"protocol", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(run.reply_text.is_none());
+    assert_eq!(
+        run.reply_error.as_deref(),
+        Some("Core returned an unbound reply")
+    );
+}
+
+#[test]
+fn live_timeline_refresh_follows_only_the_live_edge_and_marks_older_views() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-timeline".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Timeline,
+        timeline: vec!["#1 · task · hook".into()],
+        timeline_next: 1,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 50,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-timeline".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: Some(1),
+        operation: super::RunIoOperation::Timeline { after: 1 },
+    };
+    app.panels.run_evidence.as_mut().unwrap().timeline_inflight = Some(1);
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[{"seq":2,"kind":"task","source":"hook","data":{"status":"done"}}],"next":2,"more":false}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.timeline.len(), 2);
+    assert_eq!(run.timeline_next, 2);
+    assert_eq!(run.timeline_inflight, None);
+    assert!(!run.timeline_new_activity);
+
+    app.panels.first = 0;
+    app.panels.selected = 0;
+    let run = app.panels.run_evidence.as_mut().unwrap();
+    run.timeline_more = true;
+    run.timeline_new_activity = true;
+    run.timeline_inflight = Some(2);
+    let ticket = super::RunIoTicket {
+        id: 51,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-timeline".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: Some(2),
+        operation: super::RunIoOperation::Timeline { after: 2 },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[{"seq":3,"kind":"task","source":"hook","data":{"status":"running"}}],"next":3,"more":true}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(app.panels.first, 0);
+    assert_eq!(app.panels.selected, 0);
+    assert!(run.timeline_new_activity);
+}
+
+#[test]
+fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
+    let mut app = sidebar_app();
+    app.panels.run_view_generation = 9;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-a".into(),
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 4,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-a".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 9,
+        cursor: None,
+        operation: super::RunIoOperation::Open { live: false },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.after_action("agent.focus", &json!({"focused":true}));
+    assert!(app.panels.run_evidence.is_none());
+    assert!(app.panels.run_io_tickets.is_empty());
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{"run_id":"run-a"}}),
+    });
+    assert!(app.panels.run_evidence.is_none());
+}
+
+#[test]
+fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.activity.runs = (0..20)
+        .map(|index| crate::app::panels::RunItem {
+            run_id: format!("run-{index:02}"),
+            started_ms: 100 - index as u64,
+            agent: "worker".into(),
+            state: crate::app::panels::RunState::Running,
+            disposition: "live".into(),
+            source: "observed".into(),
+            activity: String::new(),
+            pinned: false,
+            needs_attention: false,
+            root_run_id: Some("run-root".into()),
+            parent_run_id: if index == 0 {
+                Some("run-not-loaded".into())
+            } else {
+                None
+            },
+            depth: 0,
+        })
+        .collect();
+    let cursor = json!({"started_ms":1,"run_id":"run-19"});
+    let as_of = json!({"started_ms":100,"run_id":"run-19"});
+    app.panels.activity.runs_cursor = Some(cursor.clone());
+    app.panels.activity.runs_as_of = Some(as_of.clone());
+    app.panels.activity.runs_more = true;
+    app.panels.activity_runs_ticket = 7;
+    app.panels.act_sel = 19;
+    let reply = super::ActivityRunsReply {
+        ticket: 7,
+        connection_epoch: app.rt.restarts(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        cursor: Some(cursor),
+        as_of: Some(as_of.clone()),
+        result: json!({
+            "items":(20..25).map(|index| json!({
+                "run_id":format!("run-{index:02}"),"agent":"worker","state":"running",
+                "disposition":"live","source":"observed","root_run_id":"run-root",
+                "parent_run_id":"run-19"
+            })).collect::<Vec<_>>(),
+            "cursor":null,"as_of":as_of,"more":false
+        }),
+    };
+    let mut stale = reply.clone();
+    stale.connection_epoch = stale.connection_epoch.wrapping_add(1);
+    app.activity_runs_finished(stale);
+    assert_eq!(
+        app.panels.activity.runs.len(),
+        20,
+        "late page from an old connection is dropped"
+    );
+    app.activity_runs_finished(reply);
+    assert_eq!(app.panels.activity.runs.len(), 25);
+    let parent = app
+        .panels
+        .activity
+        .runs
+        .iter()
+        .position(|run| run.run_id == "run-19")
+        .unwrap();
+    let child = app
+        .panels
+        .activity
+        .runs
+        .iter()
+        .position(|run| run.run_id == "run-20")
+        .unwrap();
+    assert!(parent < child, "known parent precedes its later-page child");
+    assert_eq!(app.panels.activity.runs[child].depth, 1);
+    assert_eq!(
+        app.panels
+            .activity
+            .runs
+            .iter()
+            .find(|run| run.run_id == "run-00")
+            .unwrap()
+            .depth,
+        0,
+        "missing parent stays explicit and unindented"
+    );
+    assert_eq!(
+        app.panels.act_rows()[app.panels.act_sel].run_id.as_deref(),
+        Some("run-19")
+    );
+    assert!(!app.panels.activity.runs_more);
+}
+
+#[test]
+fn run_tasks_open_exact_metadata_and_never_show_the_task_prompt() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 12;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-task-parent".into(),
+        view: crate::app::panels::RunView::Tasks,
+        tasks: vec![crate::app::panels::RunTask {
+            id: "task-42".into(),
+            status: "running".into(),
+            delivery: "sent".into(),
+            source: "hook".into(),
+            child_run_id: Some("run-task-child".into()),
+            detail: None,
+        }],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 5,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-task-parent".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 12,
+        cursor: None,
+        operation: super::RunIoOperation::Task {
+            task_id: "task-42".into(),
+        },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "id":"task-42","title":"Review parser","stage":"doing",
+            "blocked":false,"work":"workspace","prompt":"private prompt must stay hidden"
+        }),
+    });
+    let task = &app.panels.run_evidence.as_ref().unwrap().tasks[0];
+    assert_eq!(task.id, "task-42");
+    assert!(task.detail.as_deref().unwrap().contains("Review parser"));
+    assert!(!task.detail.as_deref().unwrap().contains("private prompt"));
+    assert!(
+        super::super::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids)[0]
+            .label
+            .contains("Tasks and pending approvals")
+    );
+}
+
+#[test]
+fn run_approval_opens_only_the_matching_pending_pane_request() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 13;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-approval".into(),
+        agent: "worker".into(),
+        disposition: "live".into(),
+        pane: Some("pane-1".into()),
+        view: crate::app::panels::RunView::Tasks,
+        approvals: vec![crate::app::panels::RunApproval {
+            id: "request-1".into(),
+            title: "Allow file write".into(),
+            kind: "permission".into(),
+        }],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 6,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-approval".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 13,
+        cursor: None,
+        operation: super::RunIoOperation::Approval {
+            request_id: "request-1".into(),
+        },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[
+            {"id":"request-elsewhere","status":"pending","return_pane":"pane-2"},
+            {"id":"request-1","status":"pending","return_pane":"pane-1","title":"Allow file write"}
+        ]}),
+    });
+    assert_eq!(app.pending_requests[0]["id"], "request-1");
+    assert_eq!(app.pending_requests[0]["return_pane"], "pane-1");
+
+    app.pending_requests.clear();
+    app.pending_total = 0;
+    app.panels.run_evidence.as_mut().unwrap().disposition = "closed".into();
+    let stale_ticket = super::RunIoTicket {
+        id: 8,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-approval".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 13,
+        cursor: None,
+        operation: super::RunIoOperation::Approval {
+            request_id: "request-1".into(),
+        },
+    };
+    app.panels.run_io_tickets.insert(stale_ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket: stale_ticket.clone(),
+        result: json!({"items":[
+            {"id":"request-1","status":"pending","return_pane":"pane-1"}
+        ]}),
+    });
+    assert!(
+        app.pending_requests.is_empty(),
+        "closed-run pane reuse is inert"
+    );
+}
+
+#[test]
+fn run_tasks_show_newest_numeric_ids_and_keep_selection_by_id() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 14;
+    app.panels.selected = 1;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-task-order".into(),
+        view: crate::app::panels::RunView::Tasks,
+        tasks: vec![
+            crate::app::panels::RunTask {
+                id: "t8".into(),
+                status: "done".into(),
+                ..Default::default()
+            },
+            crate::app::panels::RunTask {
+                id: "t7".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+            crate::app::panels::RunTask {
+                id: "t6".into(),
+                status: "open".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let tasks = (1..=12)
+        .map(|number| {
+            (
+                format!("t{number}"),
+                json!({"status":if number == 8 || number == 2 { "running" } else { "done" },"delivery":"sent","source":"hook"}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let ticket = super::RunIoTicket {
+        id: 7,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-task-order".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 14,
+        cursor: None,
+        operation: super::RunIoOperation::Open { live: false },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "run":{"run_id":"run-task-order","agent":"worker","pane":"old-pane","driver":"fixture-driver","state":"idle","state_since_ms":123,"stalled":true,"disposition":"closed","source":"observed","tasks":tasks,"worktrees":[{"path":"/fixture/worktree","link_kind":"managed","files":[{"path":"src/ledger.rs"}]}],"repos":["/fixture/repo"],"home":{"path":"/fixture/home"}},
+            "timeline":{"items":[],"next":0,"more":false},
+            "requests":{"items":[{"id":"stale-request","status":"pending","return_pane":"old-pane"}]}
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(
+        run.tasks
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect::<Vec<_>>(),
+        ["t12", "t11", "t10", "t9", "t8", "t7", "t6", "t5", "t2"]
+    );
+    assert!(run.tasks_truncated);
+    assert_eq!(run.unresolved_tasks_included, 1);
+    assert_eq!(run.unresolved_tasks_omitted, 0);
+    assert_eq!(run.task_count, Some(12));
+    assert_eq!(run.driver.as_deref(), Some("fixture-driver"));
+    assert_eq!(run.state_since_ms, Some(123));
+    assert_eq!(run.stalled, Some(true));
+    assert_eq!(run.known_files, ["src/ledger.rs"]);
+    assert_eq!(run.repo_count, Some(1));
+    assert_eq!(run.home_path.as_deref(), Some("/fixture/home"));
+    assert!(
+        run.approvals.is_empty(),
+        "a reused pane cannot attach a closed-run request"
+    );
+    assert_eq!(
+        run.tasks
+            .iter()
+            .find(|task| task.id == "t8")
+            .unwrap()
+            .status,
+        "running"
+    );
+    assert_eq!(
+        app.panels.selected, 5,
+        "selection follows t7 after numeric reorder"
+    );
+}

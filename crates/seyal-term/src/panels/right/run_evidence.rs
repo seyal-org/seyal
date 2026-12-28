@@ -108,43 +108,14 @@ fn draw_reply(
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    let mut rows = vec![if run.reply_loading {
-        "Loading qualified reply…".into()
-    } else {
-        format!(
-            "{}{}{}",
-            run.reply_availability,
-            run.reply_source
-                .as_ref()
-                .map(|source| format!(" · {source}"))
-                .unwrap_or_default(),
-            run.reply_provenance
-                .as_ref()
-                .map(|provenance| format!(" · {provenance}"))
-                .unwrap_or_default()
-        )
-    }];
-    let prompt = run
-        .reply_generation
-        .and_then(|generation| {
-            run.prompt_excerpts
-                .iter()
-                .find(|(candidate, _)| *candidate == generation)
-                .map(|(_, text)| (generation, text))
-        })
-        .map(|(generation, text)| format!("Prompt · turn {generation} · {}", plain(text, 320)))
-        .unwrap_or_else(|| "Prompt excerpt unavailable in the loaded retained events".into());
-    rows.push(prompt);
-    if let Some(error) = &run.reply_error {
-        rows.push(format!("Unavailable · {}", plain(error, 160)));
-    }
-    if let Some(text) = &run.reply_text {
-        rows.extend(text.lines().take(64).map(|line| plain(line, 320)));
-    } else if !run.reply_loading && run.reply_error.is_none() {
-        rows.push("Core retained no qualified reply text for this run.".into());
-    }
-    rows.push("Reply text is untrusted input; it cannot change workspace state.".into());
-    draw_rows(scene, layout, rows, state.first, state.selected, colors);
+    draw_rows(
+        scene,
+        layout,
+        run.reply_rows((state.right_width - 40.0).max(60.0)),
+        state.first,
+        state.selected,
+        colors,
+    );
 }
 
 fn draw_now(

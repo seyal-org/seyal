@@ -692,14 +692,18 @@ impl App {
             }
             _ => "unavailable".into(),
         };
-        run.reply_text = result["text"].as_str().map(|text| {
-            let limit = 16 * 1024;
-            let mut end = text.len().min(limit);
+        run.reply_display_truncated = false;
+        if let Some(text) = result["text"].as_str() {
+            const LIMIT: usize = 64 * 1024;
+            run.reply_display_truncated = text.len() > LIMIT;
+            let mut end = text.len().min(LIMIT);
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
-            text[..end].to_owned()
-        });
+            run.reply_text = Some(text[..end].to_owned());
+        } else {
+            run.reply_text = None;
+        }
         run.reply_source = result["source"]
             .as_str()
             .map(|source| super::panels::plain(source, 32));
@@ -1020,6 +1024,7 @@ impl App {
             reply_provenance: None,
             reply_availability: "unknown".into(),
             reply_error: None,
+            reply_display_truncated: false,
             earlier_changes: first
                 .and_then(|w| w["earlier_changes"].as_str())
                 .map(str::to_owned),
