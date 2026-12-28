@@ -1074,7 +1074,10 @@ impl Runtime {
         {
             return Err(err("invalid_params", "agent name is invalid"));
         }
-        let previous = self.claim_resume(&args.run_id)?;
+        // Read and validate every local launch dependency before consuming the durable, one-use
+        // resume claim. A temporary name collision or a locally unavailable adapter can then be
+        // fixed and retried without losing the saved provider session.
+        let previous = self.run_call("run.get", &json!({"run_id":args.run_id}))?;
         let prior_run = previous["run_id"]
             .as_str()
             .ok_or_else(|| err("invalid_state", "saved run id is missing"))?;
@@ -1110,6 +1113,12 @@ impl Runtime {
                     "saved provider session is missing or invalid",
                 )
             })?;
+        if !safe_provider_session(provider_session) {
+            return Err(err(
+                "unsupported_capability",
+                "saved provider session is not a safe literal operand",
+            ));
+        }
         let profile = self
             .ext
             .inner
@@ -1127,6 +1136,14 @@ impl Runtime {
                     format!("kind {kind} has no ACP profile"),
                 )
             })?;
+        let saved_profile = previous["profile_sha256"].as_str().unwrap_or_default();
+        let active_profile = self.x_inner(|i| i.manifest.active.sha256.clone());
+        if saved_profile.is_empty() || saved_profile != active_profile {
+            return Err(err(
+                "conflict",
+                "the trusted ACP profile changed since the saved run",
+            ));
+        }
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
@@ -1157,6 +1174,26 @@ impl Runtime {
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut launch = profile.clone();
         launch.command[0] = self.resolve_program(&launch.command[0])?;
+        // Recheck the occupancy immediately before claiming. The durable claim also revalidates
+        // the run's stopped/settled state; no adapter process has been started at this point.
+        if self.agents.locked().contains_key(name) {
+            return Err(err("conflict", format!("agent {name} already exists")));
+        }
+        let claimed = self.claim_resume(&args.run_id)?;
+        if claimed["run_id"] != previous["run_id"]
+            || claimed["provider_session"] != previous["provider_session"]
+            || claimed["agent"] != previous["agent"]
+            || claimed["kind"] != previous["kind"]
+            || claimed["home"]["path"] != previous["home"]["path"]
+            || claimed["root_run_id"] != previous["root_run_id"]
+            || claimed["parent_run_id"] != previous["parent_run_id"]
+            || claimed["submission_generation"] != previous["submission_generation"]
+        {
+            return Err(err(
+                "conflict",
+                "saved ACP resume state changed during preflight",
+            ));
+        }
         let initial_git = self.prepare_run_git(&json!({"cwd":cwd_text}));
         let mut env = HashMap::new();
         if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
