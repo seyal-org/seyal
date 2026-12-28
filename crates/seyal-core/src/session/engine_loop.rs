@@ -9,6 +9,7 @@ pub(super) fn run(
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
     (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
+    input_control: &crate::pty_input::InputControl,
     (cols, rows): (u16, u16),
 ) {
     let mut done = false;
@@ -45,6 +46,8 @@ pub(super) fn run(
         let mut dirty = false;
         let mut input_echo = false;
         let mut eof = false;
+        let mut force_publish = false;
+        let mut handoff_reply = None;
         let mut msg = Some(first);
         let mut batch = 0;
         // Bound the batch so continuous output still publishes scrolling updates.
@@ -216,6 +219,14 @@ pub(super) fn run(
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }
+                Msg::HandoffBarrier(reply) => {
+                    input_echo = true;
+                    force_publish = true;
+                    let barrier = input_control
+                        .barrier(std::time::Instant::now() + std::time::Duration::from_secs(5))
+                        .map_err(|e| e.to_string());
+                    handoff_reply = Some((reply, barrier));
+                }
                 Msg::Stop => done = true,
             }
             if !done && !eof && batch < OUTPUT_QUEUE {
@@ -253,7 +264,8 @@ pub(super) fn run(
         } else if repaint_since.is_none() {
             repaint_since = Some(std::time::Instant::now());
         }
-        let forced = repainting && repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX);
+        let forced =
+            repainting && (force_publish || repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX));
         if dirty && repainting && !forced {
             carried = true;
         }
@@ -316,6 +328,9 @@ pub(super) fn run(
                 .0
                 .locked()
                 .retire_screen_updates(std::mem::take(&mut processed_screen_updates));
+        }
+        if let Some((reply, result)) = handoff_reply {
+            let _ = reply.send(result);
         }
     }
 }

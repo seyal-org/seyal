@@ -109,7 +109,10 @@ fn live_extension_is_discoverable_and_callable_over_cli_and_mcp() {
         server::serve_takeover(
             server_rt,
             &server_socket,
-            || ready_tx.send(()).unwrap(),
+            || {
+                ready_tx.send(()).unwrap();
+                Ok(())
+            },
             |_| {},
         )
         .unwrap()

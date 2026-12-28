@@ -192,6 +192,11 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
+    /// Pane grants cannot survive without the live ancestry that bounds their use.
+    pub(crate) fn blocks_live_handoff(&self) -> bool {
+        !self.pending.is_empty() || self.children.values().any(|child| !child.closed)
+    }
+
     fn ancestors<'a>(&'a self, session: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         std::iter::successors(Some(session), |id| {
             self.children.get(*id).map(|child| child.parent.as_str())
@@ -650,16 +655,28 @@ mod tests {
                 },
             );
         };
+        assert!(!tree.locked().blocks_live_handoff());
         tree.locked().reserve("root");
+        assert!(
+            tree.locked().blocks_live_handoff(),
+            "reservation alone blocks transfer"
+        );
         spawn("root", "first");
+        assert!(
+            tree.locked().blocks_live_handoff(),
+            "the surviving child needs ancestry"
+        );
         tree.locked().reserve("first");
         tree.locked().end("first");
         assert!(tree.locked().limited("root", 1, 2));
         spawn("first", "second");
-        let tree = tree.locked();
+        let mut tree = tree.locked();
         assert!(tree.owns("root", "second"));
         assert!(!tree.owns("first", "second"));
         assert!(tree.limited("second", 4, 2));
+        assert!(tree.blocks_live_handoff());
+        tree.end("second");
+        assert!(!tree.blocks_live_handoff());
     }
 
     #[test]

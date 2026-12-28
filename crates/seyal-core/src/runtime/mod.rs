@@ -414,6 +414,7 @@ impl Runtime {
             None,
             crate::device_policy::PolicySources::system(),
             false,
+            None,
         )
     }
 
@@ -424,14 +425,15 @@ impl Runtime {
         state_file: Option<std::path::PathBuf>,
         policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
-        Self::build_with_state(state_file, None, policy, false)
+        Self::build_with_state(state_file, None, policy, false, None)
     }
 
-    fn build_with_state(
+    pub(crate) fn build_with_state(
         state_file: Option<std::path::PathBuf>,
         claim: Option<crate::statelock::Claim>,
         policy: crate::device_policy::PolicySources,
         defer_handoff_cleanup: bool,
+        adoption_tokens: Option<crate::security::token::Tokens>,
     ) -> Arc<Runtime> {
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
@@ -529,6 +531,7 @@ impl Runtime {
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,
                 status,
+                adoption_tokens,
             ),
             state_file,
             sessions: crate::lockrank::Ranked::new(

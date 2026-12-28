@@ -27,11 +27,22 @@ impl Runtime {
             .and_then(|file| file.parent())
             .map(crate::statelock::acquire)
             .transpose()?;
+        let adoption_tokens = defer_handoff_cleanup
+            .then(|| {
+                crate::security::token::Tokens::load_tentative(
+                    state_file
+                        .as_ref()
+                        .and_then(|file| file.parent())
+                        .map(|dir| dir.join("ext").join("tokens.json")),
+                )
+            })
+            .transpose()?;
         Ok(Self::build_with_state(
             state_file,
             claim,
             crate::device_policy::PolicySources::system(),
             defer_handoff_cleanup,
+            adoption_tokens,
         ))
     }
 }

@@ -261,10 +261,34 @@ impl PackHooks for TeamworkPack {
         self.team.locked().unread_mail()
     }
 
-    /// A task in flight is carried by an agent session that survives a handoff, and its record is
-    /// on disk: nothing here blocks one.
+    /// Task history is durable, but live drivers, private mail and dispatch are process-owned.
     fn handoff_blockers(&self) -> Vec<String> {
-        Vec::new()
+        let state = self.team.locked();
+        let unfinished = state.tasks.values().any(|task| {
+            !(is_terminal(&task.status)
+                || matches!(task.status.as_str(), "closed" | "parent_closed")
+                || (task.kind != "task" && task.result.is_some()))
+        });
+        let live_fan = state.fans.values().any(|fan| {
+            fan.advancing
+                || fan.attempts.iter().any(|attempt| {
+                    attempt.status == "pending" || (attempt.status == "started" && !attempt.ended)
+                })
+        });
+        let unread = state.mail.values().flatten().any(|mail| !mail.seen);
+        if unfinished
+            || live_fan
+            || unread
+            || self.pump.load(Ordering::Acquire)
+            || self.dispatching.load(Ordering::Acquire)
+        {
+            vec![
+                "Teamwork has unfinished work or unread mail; reconcile it before handing off"
+                    .into(),
+            ]
+        } else {
+            Vec::new()
+        }
     }
 }
 

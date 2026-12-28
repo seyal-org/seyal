@@ -33,6 +33,8 @@ EMBEDDED = {
     "integrations::app_launch",
     "integrations::ensure_registered_from_projection",
     "integrations::mcp_stdio",
+    # The embedded service preflights live handoff compatibility before taking the state claim.
+    "daemon::preflight_adoption",
     # `seyal-term --service` caps the allocator's arenas first in main, as `seyald` does.
     "platform::limit_allocator_arenas",
     "runtime::ActionSpec",

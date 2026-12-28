@@ -625,8 +625,11 @@ impl Runtime {
         self.life.spawn("seyal-task", move |life| {
             loop {
                 let Some(rt) = weak.upgrade() else { return };
-                if rt.tick_task(&id, &results) {
-                    return;
+                if let Ok(admission) = life.admit() {
+                    let _scope = admission.enter();
+                    if rt.tick_task(&id, &results) {
+                        return;
+                    }
                 }
                 drop(rt);
                 if !life.sleep(Duration::from_millis(250)) {
