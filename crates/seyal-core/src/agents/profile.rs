@@ -198,6 +198,17 @@ const TOP: &[(&str, N)] = &[
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
                     ("opt_in_events", Leaf),
+                    (
+                        "correlation",
+                        T(&[
+                            ("submit_event", Leaf),
+                            ("stop_event", Leaf),
+                            ("session_field", Leaf),
+                            ("submit_key_field", Leaf),
+                            ("prompt_field", Leaf),
+                            ("reply_field", Leaf),
+                        ]),
+                    ),
                 ]),
             ),
             (

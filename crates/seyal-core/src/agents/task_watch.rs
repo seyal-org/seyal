@@ -257,6 +257,9 @@ impl Runtime {
         {
             return None;
         }
+        if self.hook_join_wait(child, session, generation) {
+            return None;
+        }
         let (text, source) = self.settled_evidence(child, session, generation, view);
         let found = Inferred {
             text: super::task::bounded(&text),
@@ -295,7 +298,22 @@ impl Runtime {
                 None => (None, None, String::new()),
             }
         };
-        if let Some(r) = reply.filter(|r| !r.trim().is_empty()) {
+        let correlated_profile = self.x_inner(|i| {
+            i.manifest
+                .active
+                .kind(&kind)
+                .and_then(|k| k.hooks.as_ref())
+                .and_then(|h| h.correlation.as_ref())
+                .is_some()
+        });
+        if correlated_profile
+            && let Some(r) = self
+                .take_hook_join_reply(child, session, generation)
+                .filter(|r| !r.trim().is_empty())
+        {
+            return (r, "hook");
+        }
+        if !correlated_profile && let Some(r) = reply.filter(|r| !r.trim().is_empty()) {
             return (r, "hook");
         }
         if let Some(named) = named

@@ -117,7 +117,7 @@
     "events": [
      {
       "event": "UserPromptSubmit",
-      "report": "working"
+      "report": "hook"
      },
      {
       "event": "Notification",
@@ -161,6 +161,12 @@
      }
     ],
     "rules": [
+     {
+      "event": "UserPromptSubmit",
+      "out": {
+       "state": "working"
+      }
+     },
      {
       "event": "Notification",
       "out": {
@@ -268,7 +274,15 @@
      ".claude",
      "settings.json"
     ],
-    "transcript_field": "transcript_path"
+    "transcript_field": "transcript_path",
+    "correlation": {
+     "submit_event": "UserPromptSubmit",
+     "stop_event": "Stop",
+     "session_field": "session_id",
+     "submit_key_field": "prompt_id",
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message"
+    }
    },
    "identify": [
     "claude"
@@ -439,7 +453,7 @@
     "events": [
      {
       "event": "UserPromptSubmit",
-      "report": "working"
+      "report": "hook"
      },
      {
       "event": "PermissionRequest",
@@ -463,6 +477,12 @@
      }
     ],
     "rules": [
+     {
+      "event": "UserPromptSubmit",
+      "out": {
+       "state": "working"
+      }
+     },
      {
       "event": "PostToolUse",
       "out": {
@@ -492,7 +512,8 @@
      {
       "event": "Stop",
       "out": {
-       "state": "idle"
+       "state": "idle",
+       "reply": "last_assistant_message"
       }
      }
     ],
@@ -500,7 +521,15 @@
      ".codex",
      "hooks.json"
     ],
-    "transcript_field": "transcript_path"
+    "transcript_field": "transcript_path",
+    "correlation": {
+     "submit_event": "UserPromptSubmit",
+     "stop_event": "Stop",
+     "session_field": "session_id",
+     "submit_key_field": "turn_id",
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message"
+    }
    },
    "identify": [
     "codex"

@@ -478,12 +478,21 @@ impl Runtime {
                         }
                         return;
                     }
-                    match rt.ext_prompt(
-                        json!({"agent": agent, "text": text}),
-                        Some(&session),
-                        true,
-                        grant.as_deref(),
-                    ) {
+                    let correlate_task = task.as_ref().filter(|t| {
+                        rt.x_team(|i| {
+                            i.tasks
+                                .get(*t)
+                                .and_then(|x| x.ext.as_ref())
+                                .is_some_and(|e| e.correlate_reply)
+                        })
+                    });
+                    let prompt = json!({"agent": agent, "text": text});
+                    let sent = if let Some(task_id) = correlate_task {
+                        rt.ext_task_prompt(prompt, Some(&session), true, grant.as_deref(), task_id)
+                    } else {
+                        rt.ext_prompt(prompt, Some(&session), true, grant.as_deref())
+                    };
+                    match sent {
                         Ok(sent) => {
                             if let Some(t) = &task {
                                 let generation = sent["submission"]["generation"].as_u64();

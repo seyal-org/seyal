@@ -161,6 +161,18 @@ pub struct HookRule {
     pub out: HookOut,
 }
 
+/// Data-only fields used to join a provider's submit and stop notifications to one Core task.
+/// The hook process hashes `prompt_field` before it crosses the Core boundary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookCorrelation {
+    pub submit_event: String,
+    pub stop_event: String,
+    pub session_field: String,
+    pub submit_key_field: String,
+    pub prompt_field: String,
+    pub reply_field: String,
+}
+
 /// How an agent kind reports through its own hooks: where its settings file is (path components
 /// under the home directory), which events get a hook, and how an event's JSON maps to a state.
 /// An event with no rule changes nothing. A kind with no profile has no hook installer.
@@ -178,6 +190,9 @@ pub struct HookProfile {
     /// call). `None` keeps the documented default, `OPT_IN_DEFAULT`; `[]` makes none opt-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_in_events: Option<Vec<String>>,
+    /// Optional provider-neutral, data-only submit/stop correlation declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation: Option<HookCorrelation>,
 }
 
 /// The opt-in events of a profile that names none.
@@ -680,6 +695,36 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
         return Some(format!(
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
+    }
+    if let Some(c) = &h.correlation {
+        let declared = |event: &str| {
+            h.events
+                .iter()
+                .any(|e| e.event == event && e.report == "hook")
+        };
+        let unique_fields: std::collections::HashSet<&str> = [
+            c.session_field.as_str(),
+            c.submit_key_field.as_str(),
+            c.prompt_field.as_str(),
+            c.reply_field.as_str(),
+        ]
+        .into_iter()
+        .collect();
+        if !plain(&c.submit_event, true)
+            || !plain(&c.stop_event, true)
+            || c.submit_event == c.stop_event
+            || !declared(&c.submit_event)
+            || !declared(&c.stop_event)
+            || [&c.session_field, &c.submit_key_field, &c.prompt_field, &c.reply_field]
+                .iter()
+                .any(|f| !field(f))
+            || unique_fields.len() != 4
+            || !h.rules.iter().any(|r| r.event == c.submit_event && matches!(r.out, HookOut::Working))
+            || !h.rules.iter().any(|r| r.event == c.stop_event
+                && matches!(&r.out, HookOut::Idle { reply: Some(field), .. } if field == &c.reply_field))
+        {
+            return Some(format!("{k}: hooks.correlation needs distinct declared hook events and plain field names"));
+        }
     }
     if let Some(list) = &h.opt_in_events
         && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !plain(e, true)))

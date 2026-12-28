@@ -64,6 +64,21 @@ const RECEIPT_FIELDS: &[&str] = &[
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     use super::HookOut::{Blocked, Failed, Idle, Working};
     let mut names: Vec<String> = profile.transcript_field.iter().cloned().collect();
+    if let Some(c) = &profile.correlation {
+        if event == c.submit_event {
+            names.extend([
+                c.session_field.clone(),
+                c.submit_key_field.clone(),
+                c.prompt_field.clone(),
+            ]);
+        } else if event == c.stop_event {
+            names.extend([
+                c.session_field.clone(),
+                c.submit_key_field.clone(),
+                c.reply_field.clone(),
+            ]);
+        }
+    }
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         names.extend(rule.when.iter().map(|w| w.field.clone()));
         match &rule.out {
@@ -108,6 +123,9 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "needs": fields_read(profile, event),
         "match": matched,
         "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
+        "digest": profile.correlation.as_ref()
+            .filter(|c| c.submit_event == event)
+            .map(|c| c.prompt_field.as_str()),
     })
 }
 
@@ -128,6 +146,9 @@ pub struct Needs {
     /// Seyal can refuse it if the profile changed before it arrived. `None` from an older daemon.
     #[serde(default)]
     pub revision: Option<String>,
+    /// Optional profile-declared field that must be SHA-256 digested before forwarding.
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -356,12 +377,30 @@ pub fn send_hook_report(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let report = hook_report(pane, kind, event, payload, || {
+        let answer =
             call(json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}}))
-                .ok()
-                .and_then(|v| serde_json::from_value(v).ok())
-        })
-        .map_err(SendFailure::NotReported)?;
+                .map_err(SendFailure::Call)?;
+        let needs: Needs = serde_json::from_value(answer)
+            .map_err(|_| SendFailure::NotReported(NotReported::NeedsUnknown))?;
+        let revision = needs.revision.clone();
+        let mut safe_payload = payload.clone();
+        if let Some(fields) = safe_payload.as_object_mut() {
+            // A declared correlation field is replaced before it crosses the hook boundary.
+            let digest_field = needs.digest.as_deref();
+            if let Some(field) = digest_field {
+                if let Some(Value::String(prompt)) = fields.get(field) {
+                    let digest = crate::work::sha256_hex(prompt.as_bytes());
+                    fields.insert(field.to_owned(), Value::String(digest));
+                } else {
+                    fields.remove(field);
+                }
+            }
+        }
+        let mut report = hook_report(pane, kind, event, &safe_payload, || Some(needs))
+            .map_err(SendFailure::NotReported)?;
+        if let Some(revision) = revision.filter(|r| r.len() <= 64) {
+            report["hook"]["revision"] = Value::String(revision);
+        }
         match call(report) {
             Err(ClientError::Service(e))
                 if e.code == PROFILE_CHANGED && attempt < PROFILE_ATTEMPTS && more_time() => {}
