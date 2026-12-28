@@ -11,6 +11,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::takeover_support::{safe_provider_session, takeover_receipt, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
 use crate::{
     agent::{Agent, Lifetime, State, TurnRecord, next_submission_generation},
@@ -1004,7 +1005,7 @@ impl Runtime {
     ) -> CallResult {
         let run_id = identity.id.as_str();
         let started = self.ext_start_made_with_run(
-            json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
+            json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv,"placement":"tab"}),
             Some(identity),
         );
         let started = match started {
@@ -1024,13 +1025,18 @@ impl Runtime {
                 ),
             );
         };
-        Ok(takeover_receipt(
-            name,
-            run_id,
-            session,
-            started["pane"].as_str(),
-            true,
-        ))
+        let Some(pane) = started["pane"].as_str() else {
+            return self.takeover_start_failed(
+                name,
+                run_id,
+                previous_session,
+                err(
+                    "invalid_state",
+                    "visible PTY continuation returned no pane identity",
+                ),
+            );
+        };
+        Ok(takeover_receipt(name, run_id, session, Some(pane), true))
     }
 
     fn takeover_start_failed(
@@ -1072,7 +1078,10 @@ impl Runtime {
         {
             return Err(err("invalid_params", "agent name is invalid"));
         }
-        let previous = self.claim_resume(&args.run_id)?;
+        // Read and validate every local launch dependency before consuming the durable, one-use
+        // resume claim. A temporary name collision or a locally unavailable adapter can then be
+        // fixed and retried without losing the saved provider session.
+        let previous = self.run_call("run.get", &json!({"run_id":args.run_id}))?;
         let prior_run = previous["run_id"]
             .as_str()
             .ok_or_else(|| err("invalid_state", "saved run id is missing"))?;
@@ -1108,6 +1117,12 @@ impl Runtime {
                     "saved provider session is missing or invalid",
                 )
             })?;
+        if !safe_provider_session(provider_session) {
+            return Err(err(
+                "unsupported_capability",
+                "saved provider session is not a safe literal operand",
+            ));
+        }
         let profile = self
             .ext
             .inner
@@ -1125,6 +1140,14 @@ impl Runtime {
                     format!("kind {kind} has no ACP profile"),
                 )
             })?;
+        let saved_profile = previous["profile_sha256"].as_str().unwrap_or_default();
+        let active_profile = self.x_inner(|i| i.manifest.active.sha256.clone());
+        if saved_profile.is_empty() || saved_profile != active_profile {
+            return Err(err(
+                "conflict",
+                "the trusted ACP profile changed since the saved run",
+            ));
+        }
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
@@ -1155,6 +1178,26 @@ impl Runtime {
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut launch = profile.clone();
         launch.command[0] = self.resolve_program(&launch.command[0])?;
+        // Recheck the occupancy immediately before claiming. The durable claim also revalidates
+        // the run's stopped/settled state; no adapter process has been started at this point.
+        if self.agents.locked().contains_key(name) {
+            return Err(err("conflict", format!("agent {name} already exists")));
+        }
+        let claimed = self.claim_resume(&args.run_id)?;
+        if claimed["run_id"] != previous["run_id"]
+            || claimed["provider_session"] != previous["provider_session"]
+            || claimed["agent"] != previous["agent"]
+            || claimed["kind"] != previous["kind"]
+            || claimed["home"]["path"] != previous["home"]["path"]
+            || claimed["root_run_id"] != previous["root_run_id"]
+            || claimed["parent_run_id"] != previous["parent_run_id"]
+            || claimed["submission_generation"] != previous["submission_generation"]
+        {
+            return Err(err(
+                "conflict",
+                "saved ACP resume state changed during preflight",
+            ));
+        }
         let initial_git = self.prepare_run_git(&json!({"cwd":cwd_text}));
         let mut env = HashMap::new();
         if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
@@ -1354,27 +1397,6 @@ impl Runtime {
     }
 }
 
-fn takeover_receipt(
-    name: &str,
-    run_id: &str,
-    session: &str,
-    pane: Option<&str>,
-    durable: bool,
-) -> Value {
-    json!({"agent":name,"run_id":run_id,"session":session,"pane":pane,
-        "driver":"pty","attached":true,"continuity_confirmed":false,
-        "receipt_state":if durable { "attached" } else { "uncertain" },
-        "reason":if durable { Value::Null } else { json!("attachment_persistence_unconfirmed") }})
-}
-
-fn safe_provider_session(session: &str) -> bool {
-    !session.is_empty()
-        && session.len() <= 1024
-        && !session.starts_with('-')
-        && session.trim() == session
-        && !session.chars().any(char::is_control)
-}
-
 fn driver_error(error: Error) -> crate::proto::ErrorBody {
     let (code, detail) = match &error {
         Error::Unsupported(detail) => ("unsupported_capability", detail.as_str()),
@@ -1440,46 +1462,5 @@ fn append_bounded(into: &mut String, text: &str, max: usize) {
             break;
         }
         into.push(ch);
-    }
-}
-
-fn validate_resolved_argv(argv: &[String]) -> Result<(), crate::proto::ErrorBody> {
-    let bytes = argv.iter().map(String::len).sum::<usize>();
-    if argv.is_empty()
-        || argv.len() > 128
-        || bytes > 16 * 1024
-        || argv
-            .iter()
-            .any(|part| part.is_empty() || part.len() > 4096 || part.contains('\0'))
-    {
-        return Err(err(
-            "invalid_profile",
-            "resolved ACP takeover command exceeds its argv limits",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod takeover_tests {
-    use super::{safe_provider_session, takeover_receipt};
-
-    #[test]
-    fn provider_session_is_a_single_safe_literal_operand() {
-        assert!(safe_provider_session("provider-session-42"));
-        assert!(!safe_provider_session(""));
-        assert!(!safe_provider_session("--resume"));
-        assert!(!safe_provider_session(" provider"));
-        assert!(!safe_provider_session("provider\n--other"));
-    }
-
-    #[test]
-    fn uncertain_takeover_receipt_keeps_concrete_pty_identity() {
-        let receipt = takeover_receipt("worker", "run-id", "pty-session", Some("pane-7"), false);
-        assert_eq!(receipt["attached"], true);
-        assert_eq!(receipt["receipt_state"], "uncertain");
-        assert_eq!(receipt["session"], "pty-session");
-        assert_eq!(receipt["pane"], "pane-7");
-        assert_eq!(receipt["continuity_confirmed"], false);
     }
 }

@@ -160,6 +160,9 @@ impl Runtime {
                 struct A {
                     query: String,
                     limit: Option<usize>,
+                    /// Omit terminal snapshots so callers can search retained pane metadata
+                    /// without reading output that may contain unrelated private text.
+                    metadata_only: Option<bool>,
                 }
                 let a: A = params(p)?;
                 let q = a.query.trim().to_lowercase();
@@ -167,6 +170,7 @@ impl Runtime {
                     return Err(err("invalid_params", "query must be 1..128 characters"));
                 }
                 let limit = a.limit.unwrap_or(25).clamp(1, MAX_RESULTS);
+                let metadata_only = a.metadata_only.unwrap_or(false);
                 let personal = crate::access::acts_for_person(&crate::access::current());
                 let hit = |s: &str| s.to_lowercase().contains(&q);
                 let sessions = self.sessions.locked();
@@ -193,46 +197,50 @@ impl Runtime {
                             let name = model.session_names.get(&pane.session);
                             let title = pane.title_override.as_deref().unwrap_or(&pane.title);
                             // What is on the pane now and where its shell says it is.
-                            let (preview, cwd) = live_sessions
-                                .get(&pane.session)
-                                .cloned()
-                                .map(|s| {
-                                    let screen = s.snapshot().screen;
-                                    let lines: Vec<String> = screen
-                                        .rows
-                                        .iter()
-                                        .map(|r| {
-                                            r.iter()
-                                                .map(|c| {
-                                                    if c.text.is_empty() {
-                                                        " "
-                                                    } else {
-                                                        c.text.as_str()
-                                                    }
-                                                })
-                                                .collect::<String>()
-                                                .trim_end()
-                                                .to_string()
-                                        })
-                                        .filter(|l| !l.is_empty())
-                                        .collect();
-                                    let tail = lines
-                                        .iter()
-                                        .rev()
-                                        .take(3)
-                                        .rev()
-                                        .cloned()
-                                        .collect::<Vec<_>>()
-                                        .join(" | ");
-                                    (
-                                        tail.chars()
-                                            .map(|c| if c.is_control() { ' ' } else { c })
-                                            .take(160)
-                                            .collect::<String>(),
-                                        screen.cwd.clone(),
-                                    )
-                                })
-                                .unwrap_or_default();
+                            let (preview, cwd) = if metadata_only {
+                                (String::new(), None)
+                            } else {
+                                live_sessions
+                                    .get(&pane.session)
+                                    .cloned()
+                                    .map(|s| {
+                                        let screen = s.snapshot().screen;
+                                        let lines: Vec<String> = screen
+                                            .rows
+                                            .iter()
+                                            .map(|r| {
+                                                r.iter()
+                                                    .map(|c| {
+                                                        if c.text.is_empty() {
+                                                            " "
+                                                        } else {
+                                                            c.text.as_str()
+                                                        }
+                                                    })
+                                                    .collect::<String>()
+                                                    .trim_end()
+                                                    .to_string()
+                                            })
+                                            .filter(|l| !l.is_empty())
+                                            .collect();
+                                        let tail = lines
+                                            .iter()
+                                            .rev()
+                                            .take(3)
+                                            .rev()
+                                            .cloned()
+                                            .collect::<Vec<_>>()
+                                            .join(" | ");
+                                        (
+                                            tail.chars()
+                                                .map(|c| if c.is_control() { ' ' } else { c })
+                                                .take(160)
+                                                .collect::<String>(),
+                                            screen.cwd.clone(),
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            };
                             // Where it runs; "unknown" when that is not known, never "local" (#431).
                             let host = meta.get(&pane.session).map_or_else(
                                 || "unknown".to_owned(),
@@ -265,7 +273,7 @@ impl Runtime {
                             ];
                             if fields.iter().any(|f| hit(f)) {
                                 seen_sessions.insert(pane.session.clone());
-                                out.push(json!({"kind": "pane", "pane": pane.id, "session": pane.session,
+                                let mut row = json!({"kind": "pane", "pane": pane.id, "session": pane.session,
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
@@ -273,7 +281,13 @@ impl Runtime {
                                     "objective_source": matched.map(|_|if assignment.is_some() { "assignment" } else { "manual" }),
                                     "objective_historical": assignment.is_none() && (!live.contains(&pane.session)
                                         || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored"))),
-                                    "host": host}));
+                                    "host": host});
+                                if metadata_only && let Some(fields) = row.as_object_mut() {
+                                    fields.remove("preview");
+                                    fields.remove("cwd");
+                                    fields.remove("note");
+                                }
+                                out.push(row);
                             }
                         }
                     }
@@ -398,6 +412,23 @@ mod tests {
             .find(|row| row["pane"] == pane)
             .unwrap();
         assert_eq!(result["objective_match"], text);
+
+        let metadata = rt
+            .call(
+                "session.search",
+                json!({"query":"wire format", "metadata_only":true}),
+            )
+            .unwrap();
+        let metadata_row = metadata["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane)
+            .unwrap();
+        assert_eq!(metadata_row["objective_match"], text);
+        assert!(metadata_row.get("preview").is_none());
+        assert!(metadata_row.get("cwd").is_none());
+        assert!(metadata_row.get("note").is_none());
 
         rt.call("pane.objective.clear", json!({"pane":pane}))
             .unwrap();

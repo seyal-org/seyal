@@ -263,12 +263,21 @@ impl Runtime {
                             e.request_id.as_deref() == Some(*request_id)
                                 && e.request_scope.as_deref() == Some(scope.as_str())
                         })
-                        .map(|e| (id.clone(), e.request_fingerprint.clone(), e.admission_pending))
+                        .map(|e| {
+                            (
+                                id.clone(),
+                                e.request_fingerprint.clone(),
+                                e.admission_pending,
+                            )
+                        })
                 })
             });
             if let Some((id, prior_fingerprint, pending)) = prior {
                 if pending {
-                    return Err(err("persistence_unavailable", format!("task {id} admission is still pending durable sync")));
+                    return Err(err(
+                        "persistence_unavailable",
+                        format!("task {id} admission is still pending durable sync"),
+                    ));
                 }
                 if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(err(
@@ -294,9 +303,7 @@ impl Runtime {
         let packs_more = shape != Shape::Delegate && ctx["recap"] == true
             || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
             || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-        if packs_more
-            && !cross_confirmed
-            && !crate::access::current().allows_action("context.pack")
+        if packs_more && !cross_confirmed && !crate::access::current().allows_action("context.pack")
         {
             return Err(err("denied", shape.no_pack_message()));
         }
@@ -714,7 +721,9 @@ impl Runtime {
                 });
                 return Err(err(
                     "persistence_unavailable",
-                    format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
+                    format!(
+                        "task {id} was not delivered because its complete intent could not be synced: {why}"
+                    ),
                 ));
             }
             if !waiting && !no_delivery {
@@ -1091,13 +1100,17 @@ impl Runtime {
         if let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
             && ext.reply == "turn"
         {
-            // No report came and the turn asked for none: what was seen is the reply, labelled.
-            self.x_team(|i| {
-                if let Some(t) = i.tasks.get_mut(id) {
-                    t.result = Some((bounded(&found.text), now_ms()));
-                }
-            });
-            self.complete(id, "done", found.source);
+            if found.source == "unavailable" {
+                // The execution settled, but Core has no turn-bounded reply to return.
+                self.complete(id, "done", "unavailable");
+            } else {
+                self.x_team(|i| {
+                    if let Some(t) = i.tasks.get_mut(id) {
+                        t.result = Some((bounded(&found.text), now_ms()));
+                    }
+                });
+                self.complete(id, "done", found.source);
+            }
         }
         false
     }
@@ -1359,7 +1372,7 @@ impl Runtime {
             "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
                 "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),
             "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
-                "note": "built from what Seyal saw when the turn settled; the agent did not report it"})),
+                "note": if x.source == "unavailable" { "reply text was unavailable; unbound transcript and screen text were not used" } else { "built from a provider reply joined to this exact settled turn; the agent did not report it" }})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
             "now": now, "changes": changes, "blocked": blocked,
             "placement": ext.placement, "driver_note": ext.driver_note, "cancel": ext.cancel, "close": ext.close_note,

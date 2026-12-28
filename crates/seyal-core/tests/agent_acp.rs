@@ -65,6 +65,23 @@ fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Value {
 fn service(dir: &Path) -> Arc<Runtime> {
     Runtime::try_with_state(Some(dir.join("state/layout.json"))).unwrap()
 }
+fn fixture_profile(dir: &Path, command: &str) -> String {
+    let adapter = dir.join("adapter.sh");
+    let takeover = dir.join("takeover.sh");
+    format!(
+        r#"id="fixture"
+version="1"
+engine=1
+[launch]
+command=["/bin/cat"]
+[drivers.acp]
+command=["{command}","{}"]
+takeover=["/bin/sh","{}","{{session}}"]
+"#,
+        adapter.display(),
+        takeover.display()
+    )
+}
 fn fixture() -> (Arc<Runtime>, PathBuf) {
     let dir = common::unique_dir("acp-service");
     let adapter = dir.join("adapter.sh");
@@ -75,19 +92,7 @@ fn fixture() -> (Arc<Runtime>, PathBuf) {
         "test \"$1\" = test-session || exit 17\necho takeover >> requests\nsleep 0.25\nexec /bin/cat\n",
     )
     .unwrap();
-    let profile = format!(
-        r#"id="fixture"
-version="1"
-engine=1
-[launch]
-command=["/bin/cat"]
-[drivers.acp]
-command=["/bin/sh","{}"]
-takeover=["/bin/sh","{}","{{session}}"]
-"#,
-        adapter.display(),
-        takeover.display()
-    );
+    let profile = fixture_profile(&dir, "/bin/sh");
     let rt = service(&dir);
     call(&rt, "agent.manifest_load", json!({"json":profile}));
     (rt, dir)
@@ -414,6 +419,55 @@ fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
 }
 
 #[test]
+fn occupied_resume_name_does_not_consume_the_saved_claim() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    submit(&rt, "one");
+    wait(&rt, "idle");
+    close(&rt);
+
+    let args = json!({"run_id":first["run_id"]});
+    let occupant = start(&rt, &dir);
+    assert_ne!(occupant["run_id"], first["run_id"]);
+    let denied = rt.call("run.resume", args.clone()).unwrap_err();
+    assert_eq!(denied.code, "conflict");
+
+    close(&rt);
+    let resumed = call(&rt, "run.resume", args);
+    assert_eq!(resumed["resumed_from"], first["run_id"]);
+    assert_eq!(count(&dir, "resume"), 1);
+    close(&rt);
+}
+
+#[test]
+fn changed_trusted_profile_does_not_consume_the_saved_resume_claim() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    submit(&rt, "one");
+    wait(&rt, "idle");
+    close(&rt);
+    let args = json!({"run_id":first["run_id"]});
+
+    call(
+        &rt,
+        "agent.manifest_load",
+        json!({"json":fixture_profile(&dir, "/bin/false")}),
+    );
+    let denied = rt.call("run.resume", args.clone()).unwrap_err();
+    assert_eq!(denied.code, "conflict");
+
+    call(
+        &rt,
+        "agent.manifest_load",
+        json!({"json":fixture_profile(&dir, "/bin/sh")}),
+    );
+    let resumed = call(&rt, "run.resume", args);
+    assert_eq!(resumed["resumed_from"], first["run_id"]);
+    assert_eq!(count(&dir, "resume"), 1);
+    close(&rt);
+}
+
+#[test]
 fn unresolved_git_journal_blocks_resume_after_restart() {
     let (rt, dir) = fixture();
     let git = |args: &[&str]| {
@@ -509,6 +563,8 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     assert_eq!(resumed["driver"], "pty");
     assert_eq!(resumed["run_id"], first["run_id"]);
     assert_ne!(resumed["session"], first["session"]);
+    assert!(resumed["pane"].is_string(), "{resumed}");
+    assert_eq!(resumed["attached"], true, "{resumed}");
     assert!(resumed["argv"].is_null());
     assert_eq!(count(&dir, "close"), 1);
     assert_eq!(count(&dir, "takeover"), 1);
@@ -516,6 +572,10 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     let saved = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
     assert_eq!(saved["driver"], "pty");
     assert_eq!(saved["session"], resumed["session"]);
+    let occupant = call(&rt, "agent.get", json!({"agent":"structured"}));
+    assert_eq!(occupant["run_id"], first["run_id"]);
+    assert_eq!(occupant["session"], resumed["session"]);
+    assert_eq!(occupant["pane"], resumed["pane"]);
     assert_eq!(saved["root_run_id"], first["root_run_id"]);
     assert_eq!(saved["parent_run_id"], first["parent_run_id"]);
     assert_eq!(saved["git_final"], false);

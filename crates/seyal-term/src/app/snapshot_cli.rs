@@ -438,6 +438,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.sync();
                 continue;
             }
+            if app.overlay == Overlay::Search {
+                app.query.push_str(step["text"].as_str().unwrap_or(""));
+                app.selected = 0;
+                app.refresh_search_results();
+                app.settle_palette();
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             if app.overlay == Overlay::Palette {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
@@ -593,15 +602,22 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.open_keymap();
             } else if key.eq_ignore_ascii_case("SearchPanes") {
                 app.open_pane_search();
+            } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Search {
+                app.handle_key(&KeyInput {
+                    logical: WinitKey::Named(NamedKey::Enter),
+                    bare: WinitKey::Named(NamedKey::Enter),
+                    text: None,
+                    repeat: false,
+                });
             } else if key.eq_ignore_ascii_case("Hints") {
                 app.open_hints();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {
+                app.set_overlay(Overlay::Palette);
                 app.query.clear();
                 app.reset_palette_items();
                 app.settle_palette();
-                app.set_overlay(Overlay::Palette);
             } else if key.eq_ignore_ascii_case("Cmd+Shift+S")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+S")
             {

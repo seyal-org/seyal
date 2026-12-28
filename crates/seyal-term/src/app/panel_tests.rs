@@ -358,7 +358,8 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         .unwrap();
     assert_eq!(tab["run"]["action"], "tab.activate");
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
-    // A query lists them next to Core's rows.
+    // A query lists them next to Core's rows while the palette is open.
+    app.set_overlay(Overlay::Palette);
     app.query = "go to tab".into();
     app.refilter_now();
     assert!(

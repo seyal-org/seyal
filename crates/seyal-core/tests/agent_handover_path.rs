@@ -168,10 +168,10 @@ fn a_turn_that_settles_without_a_report_returns_an_inferred_result() {
     assert_eq!(row["result"], Value::Null, "nothing was reported: {row}");
     let inferred = &row["inferred"];
     assert_eq!(inferred["inferred"], true, "{row}");
-    assert_eq!(inferred["source"], "screen");
-    assert!(
-        inferred["text"].as_str().unwrap().contains("got: Task"),
-        "{row}"
+    assert_eq!(inferred["source"], "unavailable");
+    assert_eq!(
+        inferred["text"], "",
+        "unbounded screen tails are not replies"
     );
     assert_ne!(
         row["status"], "done",
@@ -231,7 +231,7 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
 }
 
 #[test]
-fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
+fn an_unbound_hook_reply_is_not_inferred_as_a_task_reply() {
     let r = Runtime::new();
     ok(&r, "agent.start", tab("boss", STANDIN));
     ok(&r, "agent.start", generic("worker"));
@@ -246,9 +246,9 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
     delivered(&r, &t["task"]);
     end_turn(&r, "worker", Some("the hook's own words"));
     let row = await_first(&r, &t["task"]);
-    // The agent's own reply outranks the screen, which also shows text.
-    assert_eq!(row["inferred"]["source"], "hook", "{row}");
-    assert_eq!(row["inferred"]["text"], "the hook's own words");
+    // A generic hook reply is not tied to a provider session/turn key.
+    assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
+    assert_eq!(row["inferred"]["text"], "");
     // Another prompt typed afterwards starts a new turn: it is not this task's answer.
     let t2 = ok(
         &r,
@@ -264,7 +264,7 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
         json!({"tasks": [t["task"]], "timeout_ms": 100}),
     );
     let still = &again["done"][0];
-    assert_eq!(still["inferred"]["text"], "the hook's own words", "{again}");
+    assert_eq!(still["inferred"], row["inferred"], "{again}");
 }
 
 #[test]
