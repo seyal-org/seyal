@@ -672,6 +672,7 @@ impl Runtime {
                                     rt.persist_task(t);
                                     return;
                                 }
+                                let _ = rt.reconcile_pending_provider_stop(t);
                             }
                             mark(&rt, "running", "delivered");
                             initial_update(&rt, "delivered", "prompt_written");

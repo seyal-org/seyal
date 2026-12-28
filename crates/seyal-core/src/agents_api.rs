@@ -1188,12 +1188,29 @@ impl Runtime {
             "agent.close" => {
                 let a: One = params(p)?;
                 let sid = self.x_session(&a.agent)?;
-                let (ag, _) = self.finish_agent(&a.agent, &sid, "closed")?;
+                let (ag, report) = self.finish_agent(&a.agent, &sid, "closed")?;
+                let mut persistence_debt = report["persistence_debt"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
                 match ag.pane {
                     Some(p) => {
                         self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}))?;
                     }
                     None => self.end_session(&ag.session),
+                }
+                persistence_debt.extend(self.confirm_closed_agent_tasks_stopped(&ag.session));
+                if !persistence_debt.is_empty() {
+                    return Err(err(
+                        "persistence_unavailable",
+                        format!(
+                            "closed agent, but task receipts remain unsettled: {}",
+                            persistence_debt.join(", ")
+                        ),
+                    ));
                 }
                 Ok(Value::Null)
             }
