@@ -166,6 +166,8 @@ pub(crate) struct TeamState {
     pub fans: HashMap<String, Fan>,
     /// IDs being admitted by `fan.start`, before worktree creation begins.
     pub fan_starts: HashSet<String>,
+    /// Folders for which the lead/first-child shared-folder warning was already emitted.
+    pub writer_warnings: HashSet<String>,
 }
 
 impl TeamState {
@@ -178,12 +180,26 @@ impl TeamState {
                 continue;
             }
             if t.child_session == session {
-                t.status = if t.status == "suspended" { "orphaned" } else { "closed" }.into();
-                if let Some(e) = t.ext.as_mut() { e.finished = true; }
+                t.status = if t.status == "suspended" {
+                    "orphaned"
+                } else {
+                    "closed"
+                }
+                .into();
+                if let Some(e) = t.ext.as_mut() {
+                    e.finished = true;
+                }
                 out.as_child.push(json!({"task": id, "parent": t.parent}));
             } else if t.parent_session == session {
-                t.status = if t.status == "suspended" { "orphaned" } else { "parent_closed" }.into();
-                if let Some(e) = t.ext.as_mut() { e.finished = true; }
+                t.status = if t.status == "suspended" {
+                    "orphaned"
+                } else {
+                    "parent_closed"
+                }
+                .into();
+                if let Some(e) = t.ext.as_mut() {
+                    e.finished = true;
+                }
                 out.as_parent.push(json!({"task": id, "child": t.child}));
             }
         }

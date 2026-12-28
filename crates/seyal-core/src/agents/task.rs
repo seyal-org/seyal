@@ -1,8 +1,8 @@
 //! Orchestration tasks (AGT-060, AGT-063, AGT-070; approval routing AGT-069 is separate): `agent.task` sends work to an existing or new
 //! agent of any kind, `agent.await` waits for results, `agent.task_cancel` stops a subtree.
 //!
-//! Every kind goes through the same path: the task is delivered as a prompt when the agent is
-//! idle and nobody types there (the handover delivery), and its progress is read from the same
+//! Every kind uses the handover delivery path when the agent is idle and nobody types there, and
+//! its progress is read from the same
 //! observed state every other action uses. Nothing here names an agent. A task's result carries
 //! the source it came from (`result`: the child reported it; `screen`: inferred from the screen);
 //! `done` is never claimed without one of them. Tasks are written to `runs/tasks.jsonl` in the
@@ -13,27 +13,14 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{manifest::redact, now_ms, req_str, sanitize, task_shape::Shape};
+pub(crate) use super::task_model::{Attention, Inferred, TaskExt};
+use super::{
+    manifest::redact,
+    now_ms, req_str, sanitize,
+    task_scope::{task_request_fingerprint, task_request_scope},
+    task_shape::Shape,
+};
 use crate::runtime::{CallResult, Runtime, err};
-
-fn task_request_fingerprint(p: &Value) -> String {
-    let mut request = p.clone();
-    if let Some(object) = request.as_object_mut() {
-        object.remove("request_id");
-    }
-    let bytes = serde_json::to_vec(&request).unwrap_or_default();
-    use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn task_request_scope(from: &str, session: &str) -> String {
-    let caller = crate::access::current();
-    let authority = serde_json::to_vec(&caller).unwrap_or_default();
-    use sha2::{Digest, Sha256};
-    let mut bytes = authority;
-    bytes.extend_from_slice(format!("\0{from}\0{session}").as_bytes());
-    format!("{:x}", Sha256::digest(bytes))
-}
 
 /// Statuses after which a task never changes again.
 pub(crate) const TERMINAL: &[&str] = &[
@@ -55,81 +42,6 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
-
-/// What a task carries beyond the fields every delegation has.
-#[derive(Clone, Default)]
-pub(crate) struct TaskExt {
-    /// Stable execution identity returned by agent.start/get, when available.
-    pub run_id: Option<String>,
-    /// Optional client idempotency key, scoped to the caller authority below.
-    pub request_id: Option<String>,
-    /// Digest of the canonical request and caller scope; mismatched key reuse is refused.
-    pub request_fingerprint: Option<String>,
-    pub request_scope: Option<String>,
-    /// Bounded, metadata-only target intent retained to reconcile a partial launch after restart.
-    pub requested_target: Option<String>,
-    pub thread: Option<String>,
-    pub after: Vec<String>,
-    pub reply: String,
-    pub close: String,
-    pub deadline_ms: Option<u64>,
-    pub verify: Option<(String, u64)>,
-    /// Survives restart without retaining the command, so dependencies fail closed.
-    pub verify_required: bool,
-    /// The grant that created the task with `verify`: the command runs only while it stands.
-    pub verify_grant: Option<String>,
-    /// In-memory authority for the caller-chosen verification command; never persisted.
-    pub verify_caller: Option<crate::access::Caller>,
-    pub verified: Option<Value>,
-    pub text: String,
-    pub delivery_secs: u64,
-    pub source: String,
-    pub cwd: Option<String>,
-    pub wake: bool,
-    pub root: String,
-    pub cancel: Option<Value>,
-    pub cancel_in_progress: bool,
-    pub close_note: Option<Value>,
-    pub finished: bool,
-    pub placement: Value,
-    pub driver_note: Option<String>,
-    /// This task (or the thread it follows) started its agent, so it may close it.
-    pub created: bool,
-    /// Tasks whose results this one carries (named by `context.results`).
-    pub results: Vec<String>,
-    /// The error code that refused the text, when delivery ended `refused`.
-    pub delivery_note: Option<String>,
-    /// What ended the wait for the agent to be ready (`report`, `rule:<id>`, `settled`, or what
-    /// the agent last showed when the deadline ended it).
-    pub ready_evidence: Option<String>,
-    /// Why the child needs a person right now (a question, an approval, a rate limit).
-    pub attention: Option<Attention>,
-    /// The submission generation the text went in under: a result belongs to this turn only.
-    pub submission: Option<u64>,
-    /// Reports for this task that came after its one result and were ignored.
-    pub ignored_reports: u32,
-    /// What the system saw when the child's turn settled with no report (never a report).
-    pub inferred: Option<Inferred>,
-}
-
-/// A child that cannot go on without a person.
-#[derive(Clone)]
-pub(crate) struct Attention {
-    /// `approval`, `input` or `rate_limited`.
-    pub kind: &'static str,
-    pub reason: String,
-    pub since_ms: u64,
-}
-
-/// A result built from observation, kept apart from what the child reported.
-#[derive(Clone)]
-pub(crate) struct Inferred {
-    pub text: String,
-    /// `hook` (the agent's own end-of-turn reply), `transcript` or `screen`.
-    pub source: &'static str,
-    pub at_ms: u64,
-}
-
 /// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
 /// are core's (`Inner.approvals`), not here.
 #[derive(Default)]
@@ -143,63 +55,11 @@ pub(crate) fn is_terminal(status: &str) -> bool {
     TERMINAL.contains(&status)
 }
 
-/// Whether the text reached the agent, and if not why: `{delivered, reason}`. `delivered` means
-/// the text passed the same submission check as `agent.prompt` and was queued to the terminal.
-pub(super) fn delivered_report(
-    delivery: &str,
-    note: Option<&str>,
-    evidence: Option<&str>,
-) -> Value {
-    match delivery {
-        "delivered" => json!({"delivered": true, "reason": null, "ready_evidence": evidence}),
-        "refused" => json!({"delivered": false, "reason": note.unwrap_or("refused")}),
-        "timed_out" | "person_draft" => {
-            json!({"delivered": false, "reason": delivery, "ready_evidence": evidence})
-        }
-        other => json!({"delivered": false, "reason": other}),
-    }
-}
-
 pub(super) fn bounded(text: &str) -> String {
     sanitize(&redact(text).0, RESULT_MAX, true)
 }
 
 impl Runtime {
-    fn is_outside_run_folders(&self, from: &str, requested: &str) -> bool {
-        let Ok(target) = std::path::Path::new(requested).canonicalize() else {
-            return true;
-        };
-        let run_id = self.agents.locked().get(from).map(|a| a.run.id.clone());
-        let mut roots = run_id.map(|id| self.run_folders(&id)).unwrap_or_default();
-        if roots.is_empty()
-            && let Ok(session) = self.x_session(from)
-            && let Ok(agent) = self.get(&session)
-            && let Some(cwd) = agent.snapshot().screen.cwd.clone()
-        {
-            roots.push(cwd);
-        }
-        if roots.is_empty() {
-            let source_session = crate::pane_spawn::origin_session().or_else(|| {
-                let focused = {
-                    let model = self.model.locked();
-                    model.workspaces.get(model.active_workspace)
-                        .and_then(|w| w.tabs.get(w.active_tab))
-                        .and_then(|tab| tab.focus.clone())
-                };
-                focused.and_then(|pane| self.pane_session(&pane))
-            });
-            if let Some(session) = source_session
-                && let Ok(agent) = self.get(&session)
-                && let Some(cwd) = agent.snapshot().screen.cwd.clone()
-            {
-                roots.push(cwd);
-            }
-        }
-        roots.into_iter().all(|root| {
-            std::path::Path::new(&root).canonicalize().is_ok_and(|root| !target.starts_with(root))
-        })
-    }
-
     pub(crate) fn task_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.guide" => self.agent_guide(p),
@@ -416,42 +276,16 @@ impl Runtime {
                     "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
             }
         }
-        let mut cross_confirmed = false;
-        let agent_requested = self.caller_agent().is_some();
-        let canonical_target = p["new"]["cwd"].as_str().and_then(|cwd| {
-            std::path::Path::new(cwd).canonicalize().ok().map(|path| path.display().to_string())
-        });
-        if let Some(target_cwd) = p["new"]["cwd"].as_str()
-            && self.is_outside_run_folders(&from, target_cwd)
-        {
-            let enabled = self.settings.locked().get("agents.cross_workspace")
-                .and_then(|value| value.as_bool()).unwrap_or(true);
-            if !enabled {
-                return Err(err("cross_workspace_disabled", "agents.cross_workspace is off; this hand-off did not start an agent or send content"));
-            }
-            if agent_requested {
-                let mut approval_params = p.clone();
-                if let Some(canonical) = &canonical_target {
-                    approval_params["new"]["cwd"] = json!(canonical);
-                }
-                match self.pane_spawn_approval_id("agent.task", &approval_params)? {
-                    crate::approvals::SpawnApproval::Spent(_) => cross_confirmed = true,
-                    crate::approvals::SpawnApproval::Pending(request) => {
-                        let kind = p["new"]["kind"].as_str().unwrap_or("profiled agent");
-                        let selected = p["context"]["files"].as_array().map_or_else(
-                            || usize::from(p["context"]["files"].as_str().is_some_and(|s| !s.is_empty())),
-                            |files| files.len(),
-                        ) + usize::from(p["context"]["notes"].as_str().is_some_and(|s| !s.is_empty()))
-                            + usize::from(!p["context"]["git"].is_null())
-                            + usize::from(p["context"]["recap"] == true);
-                        return Err(err("approval_required", format!(
-                            "cross-folder hand-off needs the person's confirmation (request {request}): folder {}, kind {kind}, task text and {selected} explicitly selected content item(s); retry the exact request after approval",
-                            canonical_target.as_deref().unwrap_or(target_cwd)
-                        )));
-                    }
-                }
-            }
+        let scope = self.task_scope(&from, p)?;
+        if scope.separate_worktree && scope.repo.is_none() {
+            return Err(err(
+                "invalid_params",
+                "worktree:true requires an existing Git repository folder",
+            ));
         }
+        let cross_folder = self.check_cross_folder(&from, p)?;
+        let cross_confirmed = cross_folder.confirmed;
+        let canonical_target = cross_folder.canonical_target;
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -461,17 +295,18 @@ impl Runtime {
                 spent: None,
             },
         };
-        let (id, spent, replay) = match self.reserve_task(
-            &from,
-            &from_session,
-            shape == Shape::Task && (!person_or_client || creates),
+        let (id, spent, replay) = match self.reserve_task(super::task_limits::Reservation {
+            from: &from,
+            from_session: &from_session,
+            enforce: shape == Shape::Task && (!person_or_client || creates),
             creates,
             depth,
             p,
-            request
+            request: request
                 .as_ref()
                 .map(|(id, scope, fingerprint)| (*id, scope.as_str(), fingerprint.as_str())),
-        ) {
+            scope: &scope,
+        }) {
             Ok(r) => r,
             Err(e) => {
                 if let Some(yes) = &budget.spent {
@@ -487,6 +322,20 @@ impl Runtime {
             return Ok(json!({"task": id, "status": "existing", "replayed": true,
                 "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
         }
+        let (shared_writer, mixed_changes, writer_warning) = self.x_team(|i| {
+            i.tasks
+                .get(&id)
+                .and_then(|t| t.ext.as_ref())
+                .map(|e| (e.shared_writer, e.mixed_changes, e.writer_warning))
+                .unwrap_or_default()
+        });
+        if writer_warning {
+            self.emit(
+                "agent.shared_folder_warning",
+                json!({"task": id, "folder": scope.folder,
+                "warning": "the lead is still working in this folder; changes may be mixed"}),
+            );
+        }
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
@@ -494,7 +343,10 @@ impl Runtime {
             let packs_more = shape != Shape::Delegate && ctx["recap"] == true
                 || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
                 || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-            if packs_more && !cross_confirmed && !crate::access::current().allows_action("context.pack") {
+            if packs_more
+                && !cross_confirmed
+                && !crate::access::current().allows_action("context.pack")
+            {
                 return Err(err("denied", shape.no_pack_message()));
             }
             let git_dir = match &ctx["git"] {
@@ -558,7 +410,7 @@ impl Runtime {
                     cwd = self
                         .get(&s)
                         .ok()
-                        .and_then(|x| x.snapshot().screen.cwd.clone());
+                        .and_then(|x| crate::runtime::state::verified_cwd(&x));
                     (to.to_string(), s, false)
                 }
                 (None, None, true) => {
@@ -566,6 +418,9 @@ impl Runtime {
                     sp["driver"] = json!(driver.label());
                     if let Some(canonical) = &canonical_target {
                         sp["cwd"] = json!(canonical);
+                    }
+                    if scope.separate_worktree {
+                        sp["worktree"] = json!({"repo": scope.repo});
                     }
                     if !person_or_client {
                         sp["parent"] = json!(from);
@@ -596,6 +451,23 @@ impl Runtime {
                     ));
                 }
             };
+            if cwd.is_none() {
+                cwd = self
+                    .get(&to_session)
+                    .ok()
+                    .and_then(|session| crate::runtime::state::verified_cwd(&session));
+            }
+            let task_folder = cwd
+                .as_deref()
+                .and_then(|path| std::path::Path::new(path).canonicalize().ok())
+                .map(|path| {
+                    crate::vcs::root_of(&path)
+                        .ok()
+                        .unwrap_or(path)
+                        .display()
+                        .to_string()
+                })
+                .or_else(|| scope.folder.clone());
             let structured = self.is_acp(&to);
             let driver = if structured { "acp" } else { "pty" };
             let reply = if structured { "turn" } else { reply };
@@ -721,6 +593,7 @@ impl Runtime {
                     e.verify_caller = verify.as_ref().map(|_| crate::access::current());
                     e.delivery_secs = secs;
                     e.cwd = cwd.clone();
+                    e.folder = task_folder.clone();
                     e.wake = p["wake"] != false;
                     e.placement = placement.clone();
                     e.driver_note = driver_note.clone();
@@ -798,7 +671,10 @@ impl Runtime {
             "driver": driver, "driver_note": driver_note,
             "status": if waiting { "waiting" } else { "queued" }, "delivery": if waiting { "waiting" } else { "queued" },
             "placement": placement, "thread": thread_task, "after": after,
-            "run_id": run_id, "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
+            "run_id": run_id, "shared_writer": shared_writer, "mixed_changes": mixed_changes,
+            "warning": if mixed_changes { Some("this task shares a writable folder; results may contain mixed changes") }
+                else if writer_warning { Some("the lead is still working in this folder; changes may be mixed") } else { None },
+            "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
             )
         })();
         let res = res.map(|mut v| {
@@ -1437,7 +1313,7 @@ impl Runtime {
             "run_id": ext.run_id,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
-            "delivered": delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
+            "delivered": super::task_receipt::delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
             "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result" | "acp"), "untrusted": true, "at_ms": at,
                 "task": id, "submission": ext.submission.map(|g| json!({"run_id": ext.run_id, "session": child_session, "generation": g}))})),
             "result_pending_settlement":provisional,

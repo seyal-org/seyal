@@ -36,7 +36,7 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     let done = first
         .call(
             "agent.task",
-            json!({"from":"boss","new": tab("w1"), "task": "one"}),
+            json!({"from":"boss","new": tab("w1"), "task": "one", "access":"read"}),
         )
         .unwrap()["task"]
         .as_str()
@@ -45,7 +45,7 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     let flying = first
         .call(
             "agent.task",
-            json!({"from":"boss","new": tab("w2"), "task": "two"}),
+            json!({"from":"boss","new": tab("w2"), "task": "two", "access":"read"}),
         )
         .unwrap()["task"]
         .as_str()

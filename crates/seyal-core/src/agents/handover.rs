@@ -112,7 +112,8 @@ impl Runtime {
             return Err(err("busy", "too many delegation tasks"));
         }
         let mut req = json!({"task": p["task"], "from": from, "context": p["context"],
-            "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"]});
+            "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"],
+            "access": p["access"], "share": p["share"], "worktree": p["worktree"]});
         match (p["to"].as_str(), p["new"].is_object()) {
             (Some(to), false) => {
                 if to == from {
@@ -152,6 +153,7 @@ impl Runtime {
         Ok(
             json!({"task": r["task"], "from": from, "to": to, "created": created, "depth": r["depth"],
             "delivery": "queued",
+            "warning": r["warning"], "mixed_changes": r["mixed_changes"],
             "included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"],
             "next": "agent.handovers {task} shows delivery; agent.wait {agents:[to]} and agent.read {agent:to} follow the work; the result arrives as mail to the sender"}),
         )
@@ -242,13 +244,23 @@ impl Runtime {
             let same_run = |rt: &Runtime| match &task {
                 None => true,
                 Some(t) => {
-                    let expected = rt.x_team(|i| i.tasks.get(t).map(|x| {
-                        (x.child_session.clone(), x.ext.as_ref().and_then(|e| e.run_id.clone()))
-                    }));
-                    let current = rt.agents.locked().get(&agent).map(|a| (a.session.clone(), a.run.id.clone()));
+                    let expected = rt.x_team(|i| {
+                        i.tasks.get(t).map(|x| {
+                            (
+                                x.child_session.clone(),
+                                x.ext.as_ref().and_then(|e| e.run_id.clone()),
+                            )
+                        })
+                    });
+                    let current = rt
+                        .agents
+                        .locked()
+                        .get(&agent)
+                        .map(|a| (a.session.clone(), a.run.id.clone()));
                     expected.as_ref().is_some_and(|(expected_session, run)| {
                         current.as_ref().is_some_and(|(now_session, now_run)| {
-                            expected_session == now_session && *expected_session == session
+                            expected_session == now_session
+                                && *expected_session == session
                                 && run.as_ref().is_none_or(|id| id == now_run)
                         })
                     })
@@ -268,11 +280,15 @@ impl Runtime {
                     return;
                 }
                 if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
-                    if let Some(t) = &task { rt.suspend_task(t); }
+                    if let Some(t) = &task {
+                        rt.suspend_task(t);
+                    }
                     return;
                 }
                 if !same_run(&rt) {
-                    if task.is_some() { mark(&rt, "undelivered", "agent_gone"); }
+                    if task.is_some() {
+                        mark(&rt, "undelivered", "agent_gone");
+                    }
                     return;
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
@@ -330,22 +346,68 @@ impl Runtime {
                         return;
                     }
                     if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
-                        if let Some(t) = &task { rt.suspend_task(t); }
+                        if let Some(t) = &task {
+                            rt.suspend_task(t);
+                        }
                         return;
                     }
                     if !same_run(&rt) {
                         unclaim(&rt);
-                        if task.is_some() { mark(&rt, "undelivered", "agent_gone"); }
+                        if task.is_some() {
+                            mark(&rt, "undelivered", "agent_gone");
+                        }
                         return;
+                    }
+                    if let Some(t) = &task {
+                        let dependencies = rt.x_team(|i| {
+                            i.tasks
+                                .get(t)
+                                .and_then(|x| x.ext.as_ref())
+                                .map(|e| e.after.clone())
+                                .unwrap_or_default()
+                        });
+                        let moved = dependencies.iter().find_map(|dependency| {
+                            rt.dependency_evidence(dependency)
+                                .err()
+                                .map(|why| (dependency.clone(), why))
+                        });
+                        if let Some((dependency, why)) = moved {
+                            unclaim(&rt);
+                            let changed = rt.x_team(|i| {
+                                if let Some(x) = i.tasks.get_mut(t)
+                                    && x.status == "running"
+                                    && x.delivery == "delivering"
+                                {
+                                    x.status = "dependency_failed".into();
+                                    x.delivery = "not_sent".into();
+                                    if let Some(ext) = x.ext.as_mut() {
+                                        ext.delivery_note =
+                                            Some(format!("dependency {dependency}: {why}"));
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                            if changed {
+                                rt.persist_task(t);
+                            }
+                            return;
+                        }
                     }
                     if let Some(t) = &task
                         && rt.persist_task_checked(t).is_err()
                     {
-                        rt.x_team(|i| if let Some(x) = i.tasks.get_mut(t) {
-                            if x.status == "running" && x.delivery == "delivering" {
+                        rt.x_team(|i| {
+                            if let Some(x) = i.tasks.get_mut(t)
+                                && x.status == "running"
+                                && x.delivery == "delivering"
+                            {
                                 x.status = "undelivered".into();
                                 x.delivery = "persistence_unavailable".into();
-                                if let Some(ext) = x.ext.as_mut() { ext.delivery_note = Some("persistence_unavailable".into()); }
+                                if let Some(ext) = x.ext.as_mut() {
+                                    ext.delivery_note = Some("persistence_unavailable".into());
+                                }
                             }
                         });
                         rt.persist_task(t);
@@ -368,10 +430,16 @@ impl Runtime {
                                     }
                                 });
                                 if rt.persist_task_checked(t).is_err() {
-                                    rt.x_team(|i| if let Some(x) = i.tasks.get_mut(t) {
-                                        x.status = "uncertain".into();
-                                        x.delivery = "uncertain".into();
-                                        if let Some(ext) = x.ext.as_mut() { ext.delivery_note = Some("delivery receipt could not be synced".into()); }
+                                    rt.x_team(|i| {
+                                        if let Some(x) = i.tasks.get_mut(t) {
+                                            x.status = "uncertain".into();
+                                            x.delivery = "uncertain".into();
+                                            if let Some(ext) = x.ext.as_mut() {
+                                                ext.delivery_note = Some(
+                                                    "delivery receipt could not be synced".into(),
+                                                );
+                                            }
+                                        }
                                     });
                                     rt.persist_task(t);
                                     return;
@@ -460,7 +528,7 @@ impl Runtime {
                             "needs_attention": t.ext.as_ref().and_then(|e| e.attention.as_ref()).map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms})),
                             "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| t.result.is_none())
                                 .map(|x| json!({"text": super::task::bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms})),
-                            "delivered": super::task::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref()), t.ext.as_ref().and_then(|e| e.ready_evidence.as_deref())),
+                            "delivered": super::task_receipt::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref()), t.ext.as_ref().and_then(|e| e.ready_evidence.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
                             "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )

@@ -68,7 +68,7 @@ fn hand(r: &Arc<Runtime>, to: &str, task: &str) -> String {
     let h = ok(
         r,
         "agent.handover",
-        json!({"from": "lead", "to": to, "task": task}),
+        json!({"from": "lead", "to": to, "task": task, "access": "read"}),
     );
     let id = h["task"].as_str().unwrap().to_string();
     until("delivered", || {
@@ -139,6 +139,53 @@ fn concurrent_tasks_are_correlated_and_a_result_belongs_to_its_own_task() {
     );
     assert_eq!(v["done"].as_array().unwrap().len(), 2, "{v}");
     assert_eq!(row(&v, "done", &b).unwrap()["result"]["text"], "w2-finding");
+}
+
+#[test]
+fn writer_admission_blocks_second_writer_and_reports_explicit_sharing() {
+    let r = Runtime::new();
+    worker(&r, "lead", "echo \"got: $l\"");
+    worker(&r, "writer-one", "echo \"got: $l\"");
+    worker(&r, "writer-two", "echo \"got: $l\"");
+    worker(&r, "writer-three", "echo \"got: $l\"");
+
+    let first = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-one", "task":"inspect changes"}),
+    );
+    let denied = r
+        .call(
+            "agent.task",
+            json!({"from":"lead", "to":"writer-two", "task":"inspect changes"}),
+        )
+        .unwrap_err();
+    assert_eq!(denied.code, "shared_writer");
+    assert!(denied.message.contains("worktree:true"));
+
+    let reader = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-two", "task":"read the changes", "access":"read"}),
+    );
+    assert_ne!(reader["task"], first["task"]);
+    assert_eq!(
+        r.call(
+            "agent.task",
+            json!({"from":"lead", "to":"writer-three", "task":"inspect changes"})
+        )
+        .unwrap_err()
+        .code,
+        "shared_writer"
+    );
+
+    let shared = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-three", "task":"inspect changes", "share":true}),
+    );
+    assert_eq!(shared["mixed_changes"], true);
+    assert!(shared["warning"].as_str().unwrap().contains("mixed"));
 }
 
 #[test]
