@@ -9,6 +9,7 @@
 
 pub(crate) mod acp;
 pub(crate) mod hook_join;
+pub(crate) mod screen_reply;
 
 use crate::sync::LockExt;
 use std::{
@@ -63,6 +64,7 @@ mod task_shape;
 mod task_store;
 mod task_table;
 mod task_verify;
+mod task_view;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod transcript;
@@ -88,6 +90,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.list",
     "agent.wait",
     "agent.prompt",
+    "agent.screen_reply_challenge",
     "agent.interrupt",
     "agent.close",
     "agent.close_impact",
@@ -233,6 +236,9 @@ pub(crate) struct Meta {
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
     pub session: String,
+    /// Full launch-time manifest snapshot hash; cooperative frame qualification cannot be enabled
+    /// later by reloading a profile onto an already running process.
+    pub screen_reply_profile: Option<String>,
     pub child_pid: Option<u32>,
     pub alias: Option<String>,
     pub labels: BTreeMap<String, String>,
@@ -272,6 +278,7 @@ impl Per {
     fn new(session: &str) -> Per {
         Per {
             session: session.into(),
+            screen_reply_profile: None,
             child_pid: None,
             alias: None,
             labels: BTreeMap::new(),
@@ -487,7 +494,7 @@ impl Runtime {
         self.x_state_in_session(name, None)
     }
 
-    fn x_state_in_session(
+    pub(super) fn x_state_in_session(
         self: &Arc<Self>,
         name: &str,
         expected: Option<&str>,
@@ -826,11 +833,18 @@ impl Runtime {
             return Ok(r);
         }
         match m {
+            "agent.screen_reply_challenge" => return self.x_screen_reply_challenge(p),
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
                 self.poll_reports();
                 let name = p["agent"].as_str().unwrap_or("");
                 let mut v = self.x_view(name)?;
+                if let Some(session) = v["session"].as_str() {
+                    let places = self.scoped_agent_places(name, session);
+                    v["home"] = places["home"].clone();
+                    v["repos"] = places["repos"].clone();
+                    v["repos_more"] = places["repos_more"].clone();
+                }
                 self.guard_screen_text(name, &mut v);
                 return Ok(v);
             }
@@ -843,6 +857,14 @@ impl Runtime {
                         .iter()
                         .filter_map(|n| self.x_view(n).ok())
                         .map(|mut v| {
+                            if let Some(name) = v["agent"].as_str()
+                                && let Some(session) = v["session"].as_str()
+                            {
+                                let places = self.scoped_agent_places(name, session);
+                                v["home"] = places["home"].clone();
+                                v["repos"] = places["repos"].clone();
+                                v["repos_more"] = places["repos_more"].clone();
+                            }
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("text");
                                 if o.get("driver").and_then(Value::as_str) == Some("acp") {
@@ -934,7 +956,7 @@ impl Runtime {
 
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
-        mut p: Value,
+        p: Value,
         stable_identity: Option<&runs::Identity>,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
@@ -943,6 +965,7 @@ impl Runtime {
             .or_else(|| p["name"].as_str())
             .unwrap_or("")
             .to_string();
+        let prior_session = self.agents.locked().get(&name).map(|a| a.session.clone());
         // Validate the program before anything starts: it must exist and be runnable, and the
         // arguments must be sane. A kind's own command is checked the same way.
         let explicit = launch::explicit_argv(&p["argv"])?;
@@ -950,23 +973,28 @@ impl Runtime {
         // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
         // reports it; a resume request that cannot be resolved fails here, before anything runs.
         let kind_name = p["kind"].as_str().unwrap_or("").to_string();
+        let screen_reply_profile = if explicit.is_none() {
+            self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&kind_name)
+                    .and_then(crate::agents::screen_reply::profile_fingerprint)
+            })
+        } else {
+            None
+        };
         let resume = p["resume"].as_str().map(String::from);
         if !p["resume"].is_null() && resume.is_none() {
             return Err(err("invalid_params", "resume must be a string"));
         }
         let launch = match self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()) {
-            Ok(r) => Some(r.argv),
+            Ok(mut launch) => {
+                launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                Some(launch)
+            }
             Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
             Err(e) => return Err(e),
         };
-        if let Some(argv) = &launch {
-            let mut argv = argv.clone();
-            argv[0] = self.resolve_program(&argv[0])?;
-            p["argv"] = json!(argv);
-            if let Some(o) = p.as_object_mut() {
-                o.remove("resume");
-            }
-        }
         let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
         let ready_ms = p["ready_timeout_ms"]
             .as_u64()
@@ -1020,10 +1048,13 @@ impl Runtime {
             .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.agent_call("agent.start", p.clone())
+            self.start_agent_pty(p.clone(), launch)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();
+        if let Some(prior) = prior_session.filter(|prior| prior != &sid) {
+            self.discard_screen_reply(&prior, None);
+        }
         let (child, _) = self.get(&sid).map(|s| s.pids()).unwrap_or((None, None));
         let rp = path.clone();
         self.x_per(&name, &sid, |per| {
@@ -1031,6 +1062,7 @@ impl Runtime {
             per.report_path = Some(rp);
             per.control_path = Some(control);
             per.child_pid = child;
+            per.screen_reply_profile = screen_reply_profile;
         });
         self.note_agent_home(&name, &sid, &p);
         if let Some(initial) = initial {
@@ -1052,10 +1084,13 @@ impl Runtime {
         Ok(r)
     }
 
-    /// The program to run for `cmd`, searched on the user's own path (`agent_path`). A name found
-    /// on this process's own `PATH` stays as it was given; one found only on the login shell's or
-    /// the setting's path is returned as an absolute path, so what starts is what was found.
-    pub(crate) fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
+    /// Resolve a manifest program to the exact path checked, independently of the PTY's cwd and
+    /// PATH. Explicit argv keeps its existing lookup behavior.
+    pub(crate) fn resolve_program(
+        &self,
+        cmd: &str,
+        origin: launch::Origin,
+    ) -> Result<String, ErrorBody> {
         let setting = self.setting_str("agents.command_path");
         let refuse = |dirs: &[std::path::PathBuf]| {
             err(
@@ -1067,23 +1102,43 @@ impl Runtime {
                 ),
             )
         };
+        let resolved = |path: std::path::PathBuf| {
+            if origin == launch::Origin::Explicit {
+                return Ok(path.display().to_string());
+            }
+            std::path::absolute(path)
+                .map_err(|e| {
+                    err(
+                        "not_installed",
+                        format!("cannot resolve the agent program path: {e}"),
+                    )
+                })?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| {
+                    err(
+                        "not_installed",
+                        "the resolved agent program path is not UTF-8",
+                    )
+                })
+        };
         if cmd.contains('/') {
             return crate::agent_path::find_in(cmd, &[])
-                .map(|_| cmd.to_string())
-                .ok_or_else(|| refuse(&[]));
+                .ok_or_else(|| refuse(&[]))
+                .and_then(resolved);
         }
         let own = crate::agent_path::search_dirs(&setting, false);
         if let Some(path) = crate::agent_path::find_in(cmd, &own) {
-            return Ok(if setting.trim().is_empty() {
-                cmd.to_string()
+            return if origin == launch::Origin::Explicit && setting.trim().is_empty() {
+                Ok(cmd.to_string())
             } else {
-                path.display().to_string()
-            });
+                resolved(path)
+            };
         }
         let all = crate::agent_path::search_dirs(&setting, true);
         crate::agent_path::find_in(cmd, &all)
-            .map(|path| path.display().to_string())
             .ok_or_else(|| refuse(&all))
+            .and_then(resolved)
     }
 
     /// Waits for a quiet prompt or dialog, process exit, or timeout.

@@ -25,7 +25,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "ship.preview",
         description: "Preview shipping: branch, head, remote (credentials in a URL are never shown), changes, hooks; returns a plan. Each call records a plan (the 64 newest are kept), so it is a control action, not an observation",
         scope: "control",
-        params: "{path, remote?}",
+        params: "{path, remote?, run_id?}",
     },
     ActionSpec {
         name: "ship.commit",

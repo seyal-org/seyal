@@ -72,6 +72,7 @@ pub(super) fn spawn_pty_reader(
     control: Arc<ReaderControl>,
     out: SyncSender<Msg>,
     reader_tap: Arc<Mutex<Option<Tap>>>,
+    screen_reply_tap: Arc<Mutex<Option<Tap>>>,
     reader_state: Arc<(Mutex<Shared>, Condvar)>,
     reap_child: Arc<Mutex<Box<dyn crate::pty::Child + Send + Sync>>>,
     reap_closing: Arc<std::sync::atomic::AtomicBool>,
@@ -121,6 +122,12 @@ pub(super) fn spawn_pty_reader(
                         let received_at = reader_state.0.locked().register_output();
                         {
                             let mut guard = reader_tap.locked();
+                            if guard.as_mut().is_some_and(|tap| !tap(&buf[..n])) {
+                                *guard = None;
+                            }
+                        }
+                        {
+                            let mut guard = screen_reply_tap.locked();
                             if guard.as_mut().is_some_and(|tap| !tap(&buf[..n])) {
                                 *guard = None;
                             }

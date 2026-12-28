@@ -223,6 +223,8 @@ impl Runtime {
                     what: Vec<String>,
                     confirm: Option<String>,
                     run_digest: Option<String>,
+                    #[serde(default)]
+                    agent_tasks: bool,
                 }
                 let a: A = params(p)?;
                 if a.confirm.as_deref() != Some("delete") {
@@ -230,6 +232,54 @@ impl Runtime {
                         "confirm_required",
                         "this deletes stored data; repeat with confirm:\"delete\"",
                     ));
+                }
+                if a.agent_tasks {
+                    if !a.what.is_empty() || a.run_digest.is_some() {
+                        return Err(err(
+                            "invalid_params",
+                            "Teamwork task erasure requires what:[] and cannot be mixed with other data",
+                        ));
+                    }
+                    self.require_run_owner()?;
+                    let Some(problems) = self.packs.privacy_delete(self, "agent_tasks") else {
+                        return Err(err("unavailable", "Teamwork task erasure is unavailable"));
+                    };
+                    if !problems.is_empty() {
+                        return Ok(
+                            json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":problems}],"complete":false}),
+                        );
+                    }
+                    if let Some(dir) = &self.st.dir {
+                        let runs = dir.join("runs");
+                        match std::fs::symlink_metadata(&runs) {
+                            Ok(metadata)
+                                if metadata.is_dir() && !metadata.file_type().is_symlink() =>
+                            {
+                                if let Err(e) =
+                                    crate::private::remove_copies(&runs.join("tasks.jsonl"))
+                                {
+                                    return Ok(
+                                        json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be removed ({:?})", e.kind())]}],"complete":false}),
+                                    );
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Ok(_) => {
+                                return Ok(
+                                    json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":["task journal directory is not a private directory"]}],"complete":false}),
+                                );
+                            }
+                            Err(e) => {
+                                return Ok(
+                                    json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be checked ({:?})", e.kind())]}],"complete":false}),
+                                );
+                            }
+                        }
+                    }
+                    return Ok(
+                        json!({"deleted":["agent_tasks"],"failed":[],"complete":true,
+                        "retained":"opaque request replay receipts"}),
+                    );
                 }
                 // Refuse before deleting anything: a request that includes a step this caller may
                 // not take changes nothing, and the reply says why.

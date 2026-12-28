@@ -16,6 +16,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::launch::{Origin, Resolved};
 use crate::{
     agent::{Agent, valid_name},
     proto::ErrorBody,
@@ -122,9 +123,16 @@ impl Runtime {
     pub(crate) fn place_agent(
         self: &Arc<Self>,
         name: &str,
-        argv: &[String],
+        launch: &Resolved,
         pl: &Place,
     ) -> Result<Placed, ErrorBody> {
+        let argv = &launch.argv;
+        // The admitted agent.start also places a manifest command. Caller-provided argv
+        // still needs the direct layout action. Both paths keep the original caller's gate.
+        let place = |method, params| match launch.origin {
+            Origin::Kind | Origin::Resume => self.call_implied(method, params),
+            Origin::Explicit => self.call(method, params),
+        };
         if let Some(c) = &pl.cwd
             && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
         {
@@ -194,7 +202,7 @@ impl Runtime {
             if mode == "split" {
                 // `dir` was validated to be right or down on entry.
                 let dir = pl.dir.as_deref().unwrap_or("right");
-                self.call(
+                place(
                     "pane.split",
                     json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
                 )?
@@ -208,7 +216,7 @@ impl Runtime {
                 } else {
                     self.largest_pane(&pane).unwrap_or(pane)
                 };
-                self.call(
+                place(
                     "pane.split_auto",
                     json!({"pane": target, "argv": argv, "cwd": pl.cwd, "scheme": scheme}),
                 )?
@@ -238,7 +246,7 @@ impl Runtime {
                     Ok,
                 )?,
             };
-            self.call(
+            place(
                 "tab.create",
                 json!({"workspace": workspace, "name": name, "argv": argv, "cwd": pl.cwd}),
             )?
@@ -514,6 +522,9 @@ impl Runtime {
         self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
         drop(agents);
+        for task_id in &ended.persist_tasks {
+            self.persist_task(task_id);
+        }
         let report = json!({"agent": name, "session":expected, "run_id":ag.run.id, "reason": reason, "detached_children": detached,
             "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
         self.run_closed(&ag, reason);
@@ -630,6 +641,7 @@ impl Runtime {
                     "a headless session cannot be detached as a terminal",
                 ));
             }
+            self.discard_screen_reply(&sid, None);
             let closed = self.close_acp(p, Some(&sid))?;
             if let Some(id) = closed["run_id"].as_str() {
                 self.finish_run_git(id);
@@ -647,6 +659,7 @@ impl Runtime {
                 ),
             ));
         }
+        self.discard_screen_reply(&sid, None);
         let (ag, report) =
             self.finish_agent(&name, &sid, if detach { "detached" } else { "closed" })?;
         if !detach {

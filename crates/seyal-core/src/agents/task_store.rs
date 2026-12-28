@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use super::{
     task::{MAX_TASK_FILE, TaskExt, bounded, is_terminal},
+    task_model::{MAX_REQUEST_RECEIPTS, RequestReceipt},
+    task_scope::{task_legacy_request_key, task_request_key},
     team::Task,
 };
 use crate::{runs_io, runtime::Runtime};
@@ -33,7 +35,7 @@ fn record_holds_writer(record: &Value) -> bool {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum TaskStoreOperation {
+pub(crate) enum TaskStoreOperation {
     NotOwner,
     OwnershipChanged,
     CreateDirectory,
@@ -47,10 +49,11 @@ pub(super) enum TaskStoreOperation {
     SyncDirectory,
     OversizedRecord,
     OversizedStore,
+    EraseTaskBodies,
 }
 
 #[derive(Debug)]
-pub(super) struct TaskStoreError {
+pub(crate) struct TaskStoreError {
     pub operation: TaskStoreOperation,
     pub detail: Option<String>,
 }
@@ -75,6 +78,325 @@ impl std::fmt::Display for TaskStoreError {
 }
 
 impl Runtime {
+    pub(crate) fn erase_task_bodies_preserving_requests(&self) -> Result<(), TaskStoreError> {
+        if !self.task_store_required {
+            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
+        }
+        if !self.owns_state_dir() {
+            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
+        }
+        let Some(file) = self.tasks_file() else {
+            return Ok(());
+        };
+        runs_io::exclusive(|| {
+            if !self.owns_state_dir() {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::OwnershipChanged,
+                    None,
+                ));
+            }
+            let staged = self.x_team(|team| {
+                if team.task_erase_in_progress {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::EraseTaskBodies,
+                        Some("another task erasure is already in progress".into()),
+                    ));
+                }
+                if team.tasks.iter().any(|(id, task)| {
+                    !is_terminal(&task.status)
+                        || task.status == "suspended"
+                        || task.ext.as_ref().is_some_and(|ext| {
+                            ext.admission_pending || super::task_table::writer_held(id, task)
+                        })
+                }) {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::EraseTaskBodies,
+                        Some(
+                            "active or unresolved Teamwork tasks must settle before erasure".into(),
+                        ),
+                    ));
+                }
+                let mut receipts = team.request_receipts.clone();
+                for row in Self::request_tombstones(&file)?.into_values() {
+                    if let Some((key, receipt)) = Self::receipt_from_record(&row) {
+                        receipts.entry(key).or_insert(receipt);
+                    }
+                }
+                for receipt in receipts.values_mut() {
+                    receipt.erased = true;
+                }
+                if receipts.len() > MAX_REQUEST_RECEIPTS {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::OversizedStore,
+                        Some("task request receipt capacity exceeded".into()),
+                    ));
+                }
+                team.task_erase_in_progress = true;
+                Ok(receipts)
+            })?;
+            let receipts = staged;
+            let body = receipts
+                .iter()
+                .map(|(key, receipt)| {
+                    format!(
+                        "{}\n",
+                        json!({
+                            "kind":"request_tombstone",
+                            "key":key,
+                            "fingerprint":receipt.fingerprint,
+                            "task_id":receipt.task_id,
+                            "outcome":receipt.outcome,
+                            "erased":true
+                        })
+                    )
+                })
+                .collect::<String>();
+            let (write_result, keep_fence) =
+                match crate::private::write_durable(&file, body.as_bytes()) {
+                    Ok(()) => {
+                        let verify = (|| {
+                            let bytes = crate::private::read_bounded(&file, MAX_TASK_FILE)
+                                .map_err(|e| {
+                                    TaskStoreError::new(
+                                        TaskStoreOperation::EraseTaskBodies,
+                                        Some(e.to_string()),
+                                    )
+                                })?;
+                            let rows = String::from_utf8_lossy(&bytes)
+                                .lines()
+                                .map(serde_json::from_str::<Value>)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|e| {
+                                    TaskStoreError::new(
+                                        TaskStoreOperation::EraseTaskBodies,
+                                        Some(e.to_string()),
+                                    )
+                                })?;
+                            let recovered = rows
+                                .iter()
+                                .filter_map(Self::receipt_from_record)
+                                .collect::<std::collections::BTreeMap<_, _>>();
+                            if recovered.len() != receipts.len()
+                                || recovered.values().any(|receipt| !receipt.erased)
+                            {
+                                return Err(TaskStoreError::new(
+                                    TaskStoreOperation::EraseTaskBodies,
+                                    Some("durable tombstone verification failed".into()),
+                                ));
+                            }
+                            Ok(())
+                        })();
+                        (verify, true)
+                    }
+                    Err(error) => {
+                        let keep_fence = crate::private::written_not_durable(&error);
+                        (
+                            Err(TaskStoreError::new(
+                                TaskStoreOperation::EraseTaskBodies,
+                                Some(error.to_string()),
+                            )),
+                            keep_fence,
+                        )
+                    }
+                };
+            if let Err(error) = write_result {
+                if !keep_fence {
+                    self.x_team(|team| team.task_erase_in_progress = false);
+                }
+                return Err(error);
+            }
+            self.x_team(|team| {
+                team.request_receipts = receipts;
+                team.tasks.clear();
+                team.task_erase_in_progress = false;
+            });
+            Ok(())
+        })
+    }
+
+    fn task_request_tombstone(record: &Value) -> Option<Value> {
+        let request_id = record["request_id"].as_str()?;
+        let scope = record["request_scope"].as_str()?;
+        let fingerprint = record["request_fingerprint"].as_str()?;
+        let task_id = record["id"].as_str()?;
+        if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut tombstone = json!({
+            "kind":"request_tombstone",
+            "key":task_request_key(scope, request_id),
+            "fingerprint":fingerprint,
+            "task_id":task_id,
+            "outcome":"reserved"
+        });
+        if !scope.starts_with("v2:") {
+            tombstone["legacy_key"] = json!(task_legacy_request_key(request_id));
+        }
+        Some(tombstone)
+    }
+
+    fn insert_tombstone(
+        receipts: &mut std::collections::BTreeMap<String, Value>,
+        row: Value,
+    ) -> Result<(), TaskStoreError> {
+        let Some(key) = row["key"].as_str() else {
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("request receipt has no key".into()),
+            ));
+        };
+        if let Some(previous) = receipts.get(key)
+            && (previous["fingerprint"] != row["fingerprint"]
+                || previous["task_id"] != row["task_id"])
+        {
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("request receipt key has conflicting durable identities".into()),
+            ));
+        }
+        receipts.insert(key.to_owned(), row.clone());
+        if let Some(legacy_key) = row["legacy_key"].as_str().map(str::to_owned) {
+            if legacy_key.len() != 64 || !legacy_key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt key is malformed".into()),
+                ));
+            }
+            let mut alias = row;
+            alias["key"] = json!(&legacy_key);
+            let Some(alias_object) = alias.as_object_mut() else {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt is not an object".into()),
+                ));
+            };
+            alias_object.remove("legacy_key");
+            alias["legacy"] = json!(true);
+            if let Some(previous) = receipts.get(&legacy_key)
+                && (previous["fingerprint"] != alias["fingerprint"]
+                    || previous["task_id"] != alias["task_id"])
+            {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt key has conflicting durable identities".into()),
+                ));
+            }
+            receipts.insert(legacy_key, alias);
+        }
+        if receipts.len() > MAX_REQUEST_RECEIPTS {
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::OversizedStore,
+                Some("task request receipt capacity exceeded".into()),
+            ));
+        }
+        Ok(())
+    }
+
+    fn request_tombstones(
+        file: &std::path::Path,
+    ) -> Result<std::collections::BTreeMap<String, Value>, TaskStoreError> {
+        let bytes = match crate::private::read_bounded(file, MAX_TASK_FILE.saturating_mul(16)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Default::default());
+            }
+            Err(error) => {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(format!("could not read bounded task journal: {error}")),
+                ));
+            }
+        };
+        let text = String::from_utf8(bytes).map_err(|_| {
+            TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("task journal is not valid UTF-8".into()),
+            )
+        })?;
+        let mut receipts = std::collections::BTreeMap::new();
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let row = serde_json::from_str::<Value>(line).map_err(|error| {
+                TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(format!(
+                        "task journal line {} is malformed: {error}",
+                        index + 1
+                    )),
+                )
+            })?;
+            if row["kind"] == "request_tombstone" {
+                if row["key"].as_str().is_none_or(|key| {
+                    key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit())
+                }) || row["fingerprint"]
+                    .as_str()
+                    .is_none_or(|fp| fp.len() != 64 || !fp.bytes().all(|b| b.is_ascii_hexdigit()))
+                    || row["task_id"]
+                        .as_str()
+                        .is_none_or(|id| id.len() < 2 || !id.starts_with('t'))
+                    || row["outcome"].as_str().is_none()
+                {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(format!(
+                            "task journal line {} has an invalid request receipt",
+                            index + 1
+                        )),
+                    ));
+                }
+                Self::insert_tombstone(&mut receipts, row)?;
+            } else if row["request_id"].is_string() {
+                let tombstone = Self::task_request_tombstone(&row).ok_or_else(|| {
+                    TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(format!(
+                            "task journal line {} has incomplete replay metadata",
+                            index + 1
+                        )),
+                    )
+                })?;
+                Self::insert_tombstone(&mut receipts, tombstone)?;
+            }
+        }
+        Ok(receipts)
+    }
+
+    fn receipt_from_record(row: &Value) -> Option<(String, RequestReceipt)> {
+        Some((
+            row["key"].as_str()?.to_owned(),
+            RequestReceipt {
+                fingerprint: row["fingerprint"].as_str()?.to_owned(),
+                task_id: row["task_id"].as_str()?.to_owned(),
+                outcome: row["outcome"].as_str().unwrap_or("reserved").to_owned(),
+                erased: row["erased"] == true,
+            },
+        ))
+    }
+
+    fn mark_request_reserved(&self, record: &Value) {
+        if record["admission_pending"] != true {
+            return;
+        }
+        let Some(tombstone) = Self::task_request_tombstone(record) else {
+            return;
+        };
+        let Some((key, _)) = Self::receipt_from_record(&tombstone) else {
+            return;
+        };
+        let Some(id) = record["id"].as_str() else {
+            return;
+        };
+        self.x_team(|team| {
+            if let Some(receipt) = team.request_receipts.get_mut(&key)
+                && receipt.task_id == id
+            {
+                receipt.outcome = "reserved".into();
+            }
+        });
+    }
+
     fn task_record(&self, id: &str) -> Option<Value> {
         self.x_team(|i| {
             let t = i.tasks.get(id)?;
@@ -100,7 +422,7 @@ impl Runtime {
         })
     }
 
-    fn tasks_file(&self) -> Option<std::path::PathBuf> {
+    pub(super) fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
             .dir
             .as_ref()
@@ -119,6 +441,7 @@ impl Runtime {
         if !self.task_store_required {
             if let Some(record) = self.task_record(id) {
                 self.run_task_receipt(&record);
+                self.mark_request_reserved(&record);
             }
             return Ok(());
         }
@@ -129,6 +452,7 @@ impl Runtime {
         let Some(file) = self.tasks_file() else {
             if let Some(record) = self.task_record(id) {
                 self.run_task_receipt(&record);
+                self.mark_request_reserved(&record);
             }
             return Ok(());
         };
@@ -143,7 +467,7 @@ impl Runtime {
                 Some("task store has no parent directory".into()),
             ));
         };
-        runs_io::exclusive(|| -> Result<(), TaskStoreError> {
+        let result = runs_io::exclusive(|| -> Result<(), TaskStoreError> {
             // Ownership can change while this waits for the writer (a handoff took the directory).
             if !self.owns_state_dir() {
                 return Err(TaskStoreError::new(
@@ -169,11 +493,15 @@ impl Runtime {
             }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
-            let record = self.task_record(id);
-            let Some(record) = record else {
+            let Some(record) = self.task_record(id) else {
                 return Ok(());
             };
-            let line = format!("{record}\n");
+            let mut line = format!("{record}\n");
+            if record["admission_pending"] == true
+                && let Some(tombstone) = Self::task_request_tombstone(&record)
+            {
+                line.push_str(&format!("{tombstone}\n"));
+            }
             if line.len() as u64 > MAX_TASK_FILE / 4 {
                 return Err(TaskStoreError::new(
                     TaskStoreOperation::OversizedRecord,
@@ -226,7 +554,13 @@ impl Runtime {
             }
             self.run_task_receipt(&record);
             Ok(())
-        })
+        });
+        if result.is_ok()
+            && let Some(record) = self.task_record(id)
+        {
+            self.mark_request_reserved(&record);
+        }
+        result
     }
 
     /// Writes every task's current record (after the directory is ours again).
@@ -265,13 +599,25 @@ impl Runtime {
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let records = Self::read_task_records(file);
+        let tombstones = Self::request_tombstones(file)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        if tombstones.len() > MAX_REQUEST_RECEIPTS {
+            return Err(std::io::Error::other(
+                "task request receipt capacity exceeded",
+            ));
+        }
         let ended =
             |r: &Value| r["status"].as_str().is_some_and(is_terminal) && !record_holds_writer(r);
         let mut keep: Vec<(bool, String)> = records
             .iter()
             .map(|r| (ended(r), format!("{r}\n")))
             .collect();
-        let mut total: u64 = keep.iter().map(|(_, l)| l.len() as u64).sum();
+        let tombstone_body = tombstones
+            .into_values()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>();
+        let mut total: u64 =
+            keep.iter().map(|(_, l)| l.len() as u64).sum::<u64>() + tombstone_body.len() as u64;
         let mut kept_ended = keep.iter().filter(|(e, _)| *e).count();
         let mut idx = 0;
         while idx < keep.len() && (kept_ended > 128 || total > MAX_TASK_FILE / 2) {
@@ -283,7 +629,8 @@ impl Runtime {
                 idx += 1;
             }
         }
-        let body: String = keep.into_iter().map(|(_, l)| l).collect();
+        let mut body: String = keep.into_iter().map(|(_, l)| l).collect();
+        body.push_str(&tombstone_body);
         crate::private::write_durable(file, body.as_bytes())
     }
 
@@ -297,8 +644,24 @@ impl Runtime {
             return;
         };
         let records = Self::read_task_records(&file);
+        let tombstone_rows = match Self::request_tombstones(&file) {
+            Ok(rows) => rows.into_values().collect::<Vec<_>>(),
+            Err(_) => {
+                self.x_team(|team| team.request_store_untrusted = true);
+                Vec::new()
+            }
+        };
+        let tombstones = tombstone_rows
+            .iter()
+            .filter_map(Self::receipt_from_record)
+            .collect::<Vec<_>>();
         let mut revived = vec![];
         self.x_team(|i| {
+            for (key, receipt) in &tombstones {
+                i.request_receipts
+                    .entry(key.clone())
+                    .or_insert_with(|| receipt.clone());
+            }
             for r in &records {
                 let Some(id) = r["id"].as_str() else { continue };
                 if i.tasks.contains_key(id) {
@@ -441,7 +804,7 @@ mod tests {
     fn a_runtime_that_lost_the_directory_in_a_handoff_never_writes_tasks_and_a_retake_catches_up() {
         let dir = crate::test_support::unique_dir("tasks-lost");
         let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
         let file = dir.join("runs").join("tasks.jsonl");
         put_task(&rt, "t1", "running");
         rt.persist_task("t1");
@@ -532,6 +895,150 @@ mod tests {
             assert_eq!(receipt.as_ref().unwrap()["session"], "historical-session");
         });
         drop(settled);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn exact_child_close_persists_terminal_writer_settlement() {
+        let dir = crate::test_support::unique_dir("tasks-terminal-close");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        put_task(&rt, "t1", "cancelled");
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.delivery = "delivered".into();
+            task.child = "reused-worker".into();
+            task.child_session = "old-session".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.writer_held = Some(true);
+            ext.run_id = Some("0123456789abcdef0123456789abcdef".into());
+            ext.cancel = Some(json!({"confirmed":false,"submission":7}));
+        });
+        rt.persist_task("t1");
+        let ended = rt.x_team(|team| team.agent_closed("reused-worker", "old-session"));
+        assert!(ended.persist_tasks.iter().any(|id| id == "t1"));
+        for id in &ended.persist_tasks {
+            rt.persist_task(id);
+        }
+        drop(rt);
+
+        let restored = Runtime::try_with_state(Some(state)).unwrap();
+        restored.restore_tasks();
+        restored.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert!(!super::super::task_table::writer_held("t1", task));
+            assert_eq!(
+                task.ext.as_ref().unwrap().cancel.as_ref().unwrap()["confirmed"],
+                true
+            );
+            assert_eq!(task.child_session, "old-session");
+        });
+        drop(restored);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn request_tombstones_outlive_over_a_thousand_compacted_task_bodies() {
+        let dir = crate::test_support::unique_dir("request-tombstones");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        let file = dir.join("runs/tasks.jsonl");
+        let scope = format!("v2:{}", "a".repeat(64));
+        let fingerprint = "b".repeat(64);
+        let mut rows = String::new();
+        for n in 1..=1200 {
+            let record = json!({
+                "id":format!("t{n}"),
+                "status":"done",
+                "delivery":"delivered",
+                "request_id":format!("request-{n:04}"),
+                "request_scope":scope,
+                "request_fingerprint":fingerprint,
+                "summary":format!("task body {n}")
+            });
+            rows.push_str(&format!("{record}\n"));
+            rows.push_str(&format!(
+                "{}\n",
+                Runtime::task_request_tombstone(&record).unwrap()
+            ));
+        }
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, rows).unwrap();
+        Runtime::compact_tasks(&file).unwrap();
+        let compacted = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(Runtime::request_tombstones(&file).unwrap().len(), 1200);
+        assert!(!compacted.contains("request-0001"));
+        let _ = rt.shutdown(std::time::Duration::from_secs(2));
+        drop(rt);
+
+        let restarted = Runtime::try_with_state(Some(state)).unwrap();
+        restarted.restore_tasks();
+        restarted.x_team(|team| {
+            assert_eq!(team.request_receipts.len(), 1200);
+            let key = task_request_key(&scope, "request-0001");
+            assert_eq!(team.request_receipts[&key].task_id, "t1");
+            assert_eq!(team.request_receipts[&key].outcome, "reserved");
+            assert_eq!(team.tasks.len(), 128);
+        });
+        drop(restarted);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn privacy_erase_rewrites_task_journal_to_opaque_receipts() {
+        let dir = crate::test_support::unique_dir("task-erase");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        put_task(&rt, "t1", "done");
+        let key = "a".repeat(64);
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.summary = "private task body".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.request_id = Some("private request key".into());
+            ext.request_scope = Some(format!("v2:{}", "b".repeat(64)));
+            ext.request_fingerprint = Some("c".repeat(64));
+            team.request_receipts.insert(
+                key.clone(),
+                RequestReceipt {
+                    fingerprint: "c".repeat(64),
+                    task_id: "t1".into(),
+                    outcome: "reserved".into(),
+                    erased: false,
+                },
+            );
+        });
+        rt.persist_task("t1");
+        rt.erase_task_bodies_preserving_requests().unwrap();
+        let file = dir.join("runs/tasks.jsonl");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("\"erased\":true"));
+        assert!(!saved.contains("private task body"));
+        assert!(!saved.contains("private request key"));
+        drop(rt);
+        let restored = Runtime::try_with_state(Some(state)).unwrap();
+        restored.restore_tasks();
+        restored.x_team(|team| {
+            let receipt = team.request_receipts.get(&key).unwrap();
+            assert!(receipt.erased);
+            assert_eq!(receipt.task_id, "t1");
+            assert!(!team.tasks.contains_key("t1"));
+        });
+        drop(restored);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn damaged_task_journal_marks_request_store_untrusted() {
+        let dir = crate::test_support::unique_dir("task-journal-damaged");
+        let state = dir.join("state.json");
+        let tasks = dir.join("runs/tasks.jsonl");
+        std::fs::create_dir_all(tasks.parent().unwrap()).unwrap();
+        std::fs::write(&tasks, "{torn tail\n").unwrap();
+        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        rt.restore_tasks();
+        assert!(rt.x_team(|team| team.request_store_untrusted));
+        drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
 

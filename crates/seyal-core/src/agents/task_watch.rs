@@ -307,6 +307,7 @@ impl Runtime {
                 .take_hook_join_reply(child, session, generation)
                 .filter(|r| !r.trim().is_empty())
         {
+            self.discard_screen_reply(session, Some(generation));
             return (r, "hook");
         }
         if let Some((provider_session, provider_turn, cursor)) =
@@ -351,11 +352,24 @@ impl Runtime {
                                 cursor.clone(),
                             ));
                         if still_named && still_bound {
+                            self.discard_screen_reply(session, Some(generation));
                             return (text, "transcript");
                         }
                     }
                 }
             }
+        }
+        let run_id = self
+            .agents
+            .locked()
+            .get(child)
+            .filter(|a| a.session == session && a.submission_generation == generation)
+            .map(|a| a.run.id.clone());
+        if let Some(run_id) = run_id
+            && let Some(text) = self.take_screen_reply(task_id, child, &run_id, session, generation)
+            && !text.trim().is_empty()
+        {
+            return (text, "screen");
         }
         (String::new(), "unavailable")
     }

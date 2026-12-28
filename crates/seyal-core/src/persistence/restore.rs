@@ -670,7 +670,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     ),
                 ));
             };
-            rt.resolve_program(&argv[0])
+            rt.resolve_program(&argv[0], crate::agents::launch::Origin::Resume)
                 .map_err(|error| err("not_found", error.message))?;
             match rt.call(
                 "agent.start",

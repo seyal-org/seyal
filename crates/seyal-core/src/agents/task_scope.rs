@@ -35,11 +35,29 @@ pub(super) fn task_request_fingerprint(p: &Value) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-pub(super) fn task_request_scope(from: &str, session: &str) -> String {
-    let authority = serde_json::to_vec(&crate::access::current()).unwrap_or_default();
+pub(super) fn task_request_scope(_from: &str, _session: &str) -> String {
+    let caller = crate::access::current();
+    let authority = if let Some(grant) = caller.grant() {
+        format!("grant:{grant}")
+    } else if caller.unlimited() {
+        "person".to_owned()
+    } else {
+        let bytes = serde_json::to_vec(&caller).unwrap_or_default();
+        format!("restricted:{}", hash(&bytes))
+    };
+    format!("v2:{}", hash(authority.as_bytes()))
+}
+
+pub(super) fn task_request_key(scope: &str, request_id: &str) -> String {
+    hash(format!("{scope}\0{request_id}").as_bytes())
+}
+
+pub(super) fn task_legacy_request_key(request_id: &str) -> String {
+    hash(format!("legacy-request-id\0{request_id}").as_bytes())
+}
+
+fn hash(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    let mut bytes = authority;
-    bytes.extend_from_slice(format!("\0{from}\0{session}").as_bytes());
     format!("{:x}", Sha256::digest(bytes))
 }
 
@@ -294,5 +312,25 @@ impl Runtime {
             canonical_target,
             approved,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{Caller, with_caller};
+
+    #[test]
+    fn request_namespace_survives_mutable_grant_permissions() {
+        let mut first = Caller::full();
+        first.token = Some("stable-grant".into());
+        first.scopes = vec!["task".into()];
+        first.actions = Some(vec!["agent.task".into()]);
+        let mut changed = first.clone();
+        changed.scopes = vec!["control".into()];
+        changed.actions = Some(vec!["agent.task".into(), "agent.read".into()]);
+        let before = with_caller(Some(first), || task_request_scope("lead", "old-session"));
+        let after = with_caller(Some(changed), || task_request_scope("lead", "new-session"));
+        assert_eq!(before, after);
     }
 }

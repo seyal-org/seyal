@@ -16,7 +16,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Per, task};
+use super::{Per, task, task_model::RequestReceipts};
 use crate::{
     packs::{
         hooks::{AgentClosed, AgentFacts, CurrentTask, InboxEntry},
@@ -159,6 +159,12 @@ pub(crate) struct TeamState {
     pub mail: HashMap<String, VecDeque<Mail>>,
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
+    /// Permanent bounded request tombstones; task bodies can be evicted independently.
+    pub request_receipts: RequestReceipts,
+    /// Serializes privacy erasure with new task admissions.
+    pub task_erase_in_progress: bool,
+    /// A damaged journal might have lost request keys; never admit a fresh keyed effect then.
+    pub request_store_untrusted: bool,
     pub next_task: u64,
     /// Startup prompts and notices queued outside a managed task.
     pub bare_deliveries: usize,
@@ -192,6 +198,7 @@ impl TeamState {
                     receipt["submission"] = json!(e.submission);
                     e.cancel = Some(receipt);
                 }
+                out.persist_tasks.push(id.clone());
                 if live {
                     // The delivery worker stops observing a closed task immediately. Publish
                     // the pre-send outcome here, before this name can belong to someone else.
@@ -217,6 +224,22 @@ impl TeamState {
                 if let Some(e) = t.ext.as_mut() {
                     e.finished = true;
                 }
+                // A revoked parent must not leave a queued handover eligible for the delivery
+                // worker. Delivered or in-flight prompts remain uncertain and keep their holds.
+                if matches!(t.delivery.as_str(), "queued" | "waiting") {
+                    t.delivery = "refused".into();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.writer_held = Some(false);
+                        let mut receipt = e.cancel.take().unwrap_or_else(|| json!({}));
+                        receipt["confirmed"] = json!(true);
+                        receipt["why"] = json!("parent_closed_before_delivery");
+                        receipt["session"] = json!(session);
+                        receipt["run_id"] = json!(e.run_id);
+                        receipt["submission"] = json!(e.submission);
+                        e.cancel = Some(receipt);
+                    }
+                }
+                out.persist_tasks.push(id.clone());
                 out.as_parent.push(json!({"task": id, "child": t.child}));
             }
         }

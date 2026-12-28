@@ -331,7 +331,7 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
             problems.append("no first_shell_content within 30 s")
         elif not measured:
             problems.append("first_shell_content arrived too late for an idle measurement")
-        elif not alive_at_end or c1 < c0 or rss <= 0:
+        elif not alive_at_end or c0 is None or c1 is None or c1 < c0 or rss <= 0:
             problems.append("window process exited or could not be sampled during the idle period")
         try:
             # The trace cannot record its own write failure; the process says so on stderr.
@@ -530,15 +530,18 @@ def read_trace(path):
 
 
 def cpu_seconds(pid):
-    t = sh(["ps", "-o", "cputime=", "-p", str(pid)]).strip()
-    try:
-        parts = [float(x) for x in t.replace("-", ":").split(":")]
-    except ValueError:
-        return 0.0
-    sec = 0.0
-    for x in parts:
-        sec = sec * 60 + x
-    return sec
+    return parse_cpu_seconds(sh(["ps", "-o", "cputime=", "-p", str(pid)]))
+
+
+def parse_cpu_seconds(value):
+    """Cumulative process CPU from ps, with optional days, hours and fractional seconds."""
+    fields = re.fullmatch(r"(?:(?:(\d{1,9})-)?(\d{1,9}):)?(\d{1,9}):(\d{1,2}(?:\.\d+)?)", value.strip())
+    if fields is None:
+        return None
+    days, hours, minutes, seconds = fields.groups()
+    if (days and int(hours) >= 24) or (hours and int(minutes) >= 60) or float(seconds) >= 60:
+        return None
+    return int(days or 0) * 86400 + int(hours or 0) * 3600 + int(minutes) * 60 + float(seconds)
 
 
 def synthetic(ctx):
@@ -833,6 +836,10 @@ def selftest():
     def check(cond, what):
         if not cond:
             fails.append(what)
+    for raw, seconds in [(" 0:12.25", 12.25), ("75:00", 4500), ("1:03:02.5", 3782.5),
+                         ("2-04:03:02", 187382), ("", None), ("00:NaN", None), ("12:60", None),
+                         ("1-24:00:00", None), ("1-01:30", None), ("1:60:00", None)]:
+        check(parse_cpu_seconds(raw) == seconds, f"cumulative time {raw!r}")
     check(FIXTURE_BYTES == 200_000_000 and FIXTURE_BYTES != 200 * 1024 * 1024, "fixture is 200 MB decimal")
     s = list(range(1, 101))
     check((percentile(s, 50), percentile(s, 95), percentile(s, 99)) == (50, 95, 99), "nearest-rank percentiles")

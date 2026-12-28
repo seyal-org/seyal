@@ -310,6 +310,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "activity.remote_export",
         "48 KiB page of JSON Lines measured as escaped in the reply (EXPORT_PAGE, const-checked under the control frame); `next` pages the rest",
     ),
+    (
+        "session.search",
+        "control frame, up to 100 matches, 96-character objective excerpts and optional 160-character previews",
+    ),
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),
@@ -323,7 +327,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ),
     (
         "agent.guide",
-        "fixed guide text under 8 KiB plus a path and one command",
+        "fixed guide text under 8 KiB plus a path and one command, or at most 64 worker capability entries",
     ),
     ("request.create", "control frame"),
     ("task.draft_save", "control frame"),

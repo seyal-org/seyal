@@ -203,9 +203,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "privacy.delete",
-        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, tasks, artifacts, attachments (files too). Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
+        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, Review tasks, artifacts, attachments (files too). Teamwork task bodies can be erased separately with what:[] and agent_tasks:true; opaque replay receipts remain. Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
         "admin",
-        "{what:[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments], confirm:'delete', run_digest?:string}",
+        "{what:[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
     ),
     spec(
         "clipboard.write",
@@ -415,6 +415,28 @@ impl State {
 
 thread_local! {
     static CTX: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    static SOCKET_PEER: std::cell::Cell<Option<SocketPeer>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SocketPeer {
+    pub(crate) pid: u32,
+    pub(crate) start: (u64, u64),
+}
+
+pub(crate) fn with_socket_peer<T>(peer: Option<SocketPeer>, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<SocketPeer>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SOCKET_PEER.with(|slot| slot.set(self.0));
+        }
+    }
+    let _reset = Reset(SOCKET_PEER.with(|slot| slot.replace(peer)));
+    f()
+}
+
+pub(crate) fn socket_peer() -> Option<SocketPeer> {
+    SOCKET_PEER.with(std::cell::Cell::get)
 }
 
 /// Runs `f` with an action context ({client, origin}) that `emit` stamps on events (ACT-011).

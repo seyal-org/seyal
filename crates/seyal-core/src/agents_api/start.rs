@@ -2,7 +2,11 @@
 use super::*;
 
 impl Runtime {
-    pub(super) fn start_agent_pty(self: &Arc<Self>, p: Value) -> CallResult {
+    pub(crate) fn start_agent_pty(
+        self: &Arc<Self>,
+        p: Value,
+        launch: Option<crate::agents::launch::Resolved>,
+    ) -> CallResult {
         self.grant_work_admit()?;
         let a: Start = params(p)?;
         if !valid_name(&a.name) {
@@ -35,10 +39,18 @@ impl Runtime {
             .as_ref()
             .map(|identity| identity.id.clone())
             .map_or_else(crate::agents::runs::launching_id, Ok)?;
-        let argv = self
-            .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
-            .argv;
-        let placed = self.place_agent(&a.name, &argv, &a.place)?;
+        let launch = match launch {
+            Some(resolved) => resolved,
+            None => {
+                let mut resolved =
+                    self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?;
+                if resolved.origin != crate::agents::launch::Origin::Explicit {
+                    resolved.argv[0] = self.resolve_program(&resolved.argv[0], resolved.origin)?;
+                }
+                resolved
+            }
+        };
+        let placed = self.place_agent(&a.name, &launch, &a.place)?;
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);
         let (sid, pane) = (placed.session, placed.pane);

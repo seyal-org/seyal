@@ -14,7 +14,9 @@ pub(crate) use super::task_model::{Attention, Inferred, TaskExt};
 use super::{
     manifest::redact,
     now_ms, req_str, sanitize,
-    task_scope::{task_request_fingerprint, task_request_scope},
+    task_scope::{
+        task_legacy_request_key, task_request_fingerprint, task_request_key, task_request_scope,
+    },
     task_shape::Shape,
 };
 use crate::runtime::{CallResult, Runtime, err};
@@ -252,38 +254,53 @@ impl Runtime {
             })
             .flatten();
         if let Some((request_id, scope, fingerprint)) = &request {
+            let key = task_request_key(scope, request_id);
+            let legacy_key = task_legacy_request_key(request_id);
             let prior = self.x_team(|i| {
-                i.tasks.iter().find_map(|(id, t)| {
-                    t.ext
-                        .as_ref()
-                        .filter(|e| {
-                            e.request_id.as_deref() == Some(*request_id)
-                                && e.request_scope.as_deref() == Some(scope.as_str())
-                        })
-                        .map(|e| {
-                            (
-                                id.clone(),
-                                e.request_fingerprint.clone(),
-                                e.admission_pending,
-                            )
-                        })
-                })
+                i.request_receipts
+                    .get(&key)
+                    .or_else(|| i.request_receipts.get(&legacy_key))
+                    .map(|receipt| {
+                        (
+                            receipt.task_id.clone(),
+                            receipt.fingerprint.clone(),
+                            receipt.outcome == "pending",
+                            i.tasks.contains_key(&receipt.task_id),
+                            receipt.outcome.clone(),
+                        )
+                    })
             });
-            if let Some((id, prior_fingerprint, pending)) = prior {
+            if let Some((id, prior_fingerprint, pending, body_exists, outcome)) = prior {
                 if pending {
                     return Err(err(
                         "persistence_unavailable",
                         format!("task {id} admission is still pending durable sync"),
                     ));
                 }
-                if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                if prior_fingerprint != *fingerprint {
                     return Err(err(
                         "request_conflict",
                         format!("request_id {request_id} was already used for different arguments"),
                     ));
                 }
-                return Ok(json!({"task": id, "status": "existing", "replayed": true,
-                    "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+                return Ok(json!({
+                    "task":id,
+                    "status":if body_exists {"existing"} else {"archived"},
+                    "replayed":true,
+                    "outcome":outcome,
+                    "next":if body_exists {
+                        "agent.await {tasks:[task]} returns the existing task; no effect was repeated"
+                    } else {
+                        "the original task body was compacted or erased; no effect was repeated"
+                    }
+                }));
+            }
+            if self.x_team(|i| i.request_receipts.len()) >= super::task_model::MAX_REQUEST_RECEIPTS
+            {
+                return Err(err(
+                    "request_capacity",
+                    "durable task request receipt capacity is full; no keyed task was started",
+                ));
             }
         }
         let scope = self.task_scope(&from, &from_session, p)?;
@@ -350,8 +367,24 @@ impl Runtime {
             if let Some(yes) = &budget.spent {
                 self.pane_spawn_refund(yes);
             }
-            return Ok(json!({"task": id, "status": "existing", "replayed": true,
-                "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+            let receipt = self.x_team(|team| {
+                team.request_receipts
+                    .values()
+                    .find(|receipt| receipt.task_id == id)
+                    .cloned()
+            });
+            let body_exists = self.x_team(|team| team.tasks.contains_key(&id));
+            return Ok(json!({
+                "task":id,
+                "status":if body_exists {"existing"} else {"archived"},
+                "replayed":true,
+                "outcome":receipt.map(|receipt| receipt.outcome).unwrap_or_else(|| "reserved".into()),
+                "next":if body_exists {
+                    "agent.await {tasks:[task]} returns the existing task; no effect was repeated"
+                } else {
+                    "the original task body was compacted; no effect was repeated"
+                }
+            }));
         }
         if let Err(why) = self.persist_task_checked(&id) {
             if let Some(yes) = &budget.spent {
@@ -1306,83 +1339,6 @@ impl Runtime {
     }
 
     // ------------------------------------------------------------------ views and await
-
-    /// One task as an await and a task list show it.
-    fn task_view(self: &Arc<Self>, id: &str) -> Option<Value> {
-        let t = self.x_team(|i| {
-            i.tasks.get(id).map(|t| {
-                (
-                    t.parent.clone(),
-                    t.child.clone(),
-                    t.child_session.clone(),
-                    t.status.clone(),
-                    t.delivery.clone(),
-                    t.result.clone(),
-                    t.created_ms,
-                    t.summary.clone(),
-                    t.depth,
-                    t.ext.clone().unwrap_or_default(),
-                )
-            })
-        })?;
-        let (parent, child, child_session, status, delivery, result, created, summary, depth, ext) =
-            t;
-        let shown = self.shown_status(id).unwrap_or_else(|| status.clone());
-        let live = !child_session.is_empty();
-        let provisional = result.is_some() && shown != "done";
-        let result = result.filter(|_| !provisional);
-        let now = if (is_terminal(&status) && status != "done") || !live {
-            None
-        } else {
-            self.x_state_in_session(&child, Some(&child_session))
-                .ok()
-                .map(|(v, _)| json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]}))
-        };
-        let changes = ext.cwd.as_deref().and_then(|d| {
-            let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
-            if let Some(expected) = &ext.verify_source
-                && self
-                    .verification_source(d, std::time::Instant::now() + Duration::from_secs(30))?
-                    .stamp
-                    != *expected
-            {
-                return None;
-            }
-            super::git_out(&path, &["status", "--porcelain"])
-                .ok()
-                .map(|s| json!({"files": s.lines().count()}))
-        });
-        let blocked = (status == "blocked").then(|| {
-            let prompt = self
-                .x_state_in_session(&child, Some(&child_session))
-                .ok()
-                .map(|(v, _)| v["blocked_prompt"].clone());
-            json!({"prompt": prompt,
-                "note": "the person decides; an orchestrator cannot answer a child's prompt"})
-        });
-        let mut row = json!({
-            "task": id, "status": shown, "from": parent, "to": child, "run": child,
-            "run_id": ext.run_id,
-            "summary": summary, "depth": depth, "delivery": delivery,
-            "timed_out": delivery == "timed_out" || status == "deadline",
-            "delivered": super::task_receipt::delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
-            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result" | "acp"), "untrusted": true, "at_ms": at,
-                "task": id, "submission": ext.submission.map(|g| json!({"run_id": ext.run_id, "session": child_session, "generation": g}))})),
-            "result_pending_settlement":provisional,
-            "ignored_reports": ext.ignored_reports,
-            "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
-                "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),
-            "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
-                "note": if x.source == "unavailable" { "reply text was unavailable; unbound transcript and screen text were not used" } else { "built from a provider reply joined to this exact settled turn; the agent did not report it" }})),
-            "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
-            "now": now, "changes": changes, "blocked": blocked,
-            "placement": ext.placement, "driver_note": ext.driver_note, "cancel": ext.cancel, "close": ext.close_note,
-            "why": ext.close_note.as_ref().and_then(|n| n["why"].as_str().map(String::from)),
-            "age_ms": now_ms().saturating_sub(created),
-        });
-        self.borrowed_row(id, &mut row);
-        Some(row)
-    }
 
     /// Who is awaiting: the agent of the pane the call came from, which a caller cannot change;
     /// only a caller that is not in a pane (the person's client, an embedder) may name one.

@@ -28,6 +28,8 @@ Seyal records the handover and delivers it when the receiver is ready and a pers
 
 The receiving agent reports with `agent.result` from its own pane identity. Use the handover’s task ID to inspect its record. If the handover is queued or undelivered, check the receiver’s state before resending.
 
+An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
+
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check.
@@ -61,6 +63,8 @@ seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
 
+When a mailbox reaches 64 messages, Seyal can make room by removing the oldest message already acknowledged as seen. Unread messages are kept. If every message is unread, the send returns `mailbox_full`; no message ID is consumed and no wake is sent.
+
 (**Not in release 2026.12.16**: there, `agent.mail_read` marks what it returns as seen, and `agent.mail_ack` does not exist.) If you have a script or agent that relies on reading to clear its mail, change it before you upgrade past that release:
 
 - Call `agent.mail_ack` with the IDs you received after each read. Otherwise the same mail stays unread.
@@ -89,7 +93,7 @@ Use the `id` of each message in the first reply. Until you acknowledge a message
 
 ## Wait for results
 
-`agent.await` blocks until a handover's receiver has reported, instead of polling mail. **Not in release 2026.12.16.** Give it the task IDs, `mode` of `any` or `all` (default `all`) and a `timeout_ms` (default 60000, at most 600000). **Not in release 2026.12.16.**
+**Not in release 2026.12.16.** Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A call can also return early for a blocked worker or a task that needs attention. Check each row’s `status` before acting on it.
 
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
@@ -103,7 +107,9 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
  "pending": [], "timed_out": false}
 ```
 
-- `done` means the receiver reported a result, not that the work is right. The text is the receiver's claim, marked `untrusted`, and Seyal never types it into another pane. Each result is clipped to 2 KiB (`truncated`); the full text is in `agent.handovers`.
+- A row with `status: "done"` has settled. Check `verify` and the actual changes before relying on the result. A claim that arrives while the worker is still busy stays pending under `result_pending_settlement`.
+- For a handover or delegation, the receiver's claim appears as `source: "claimed"` with up to 2 KiB of text. If `truncated` is true, inspect the retained claim in `agent.handovers`.
+- A managed task can return up to 16 KiB of redacted text. Its source identifies an ACP reply, an explicit result, a correlated hook or a qualified transcript. Treat all replies as untrusted data. A task in turn mode can finish with no usable text. In that case `result` is null and `inferred.source` is `unavailable`.
 - `blocked` returns at once. The receiver is waiting on an approval or question that only a person answers; read it with `agent.blocked` and answer it with `agent.answer`.
 - `orphaned` means the receiver ended or was closed without a result, and `undelivered` means the prompt never reached it. Neither is reported as done.
 - At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.
@@ -145,11 +151,15 @@ seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
 
 A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
 
-The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
+The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree and format selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
+
+Checkpoint and ship actions can include `run_id` to add their resulting IDs and commit heads to a run. Core accepts that binding only for a live run’s verified worktree created for that run; a shared checkout is never attributed by path alone.
 
 ### Choose what to keep
 
 With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
+
+Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. `what:[]`, `confirm:"delete"`, and `agent_tasks:true` removes settled Teamwork task bodies while retaining opaque request receipts so old keyed calls cannot run again. Teamwork task erasure refuses while any task is active or has an unresolved writer hold. Approval records remain separate.
 
 Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seyal --ctl run.prune` to preview what falls outside the age, count or byte limits. The defaults are 30 days, 256 records and 32 MiB. Live and pinned runs count toward those limits but remain protected. The preview shows their count and size and whether the archive would still exceed a limit after cleanup. Use `{"run_id":"<run-id>"}` to preview a single run, or `{"all":true}` for all eligible history. To apply, repeat the same request with the returned `digest`. Review a new preview if the plan changes. Live and pinned runs, working directories and branches stay in place. For the privacy action, use `privacy.delete` with `what:[]`, `confirm:"delete"` and the all-runs preview’s `run_digest` set to its digest. Run history deletion cannot be combined with other data kinds.
 

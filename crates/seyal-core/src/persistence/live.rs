@@ -371,6 +371,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let meta = rt.st.meta.locked().clone();
     for (id, s) in &live {
+        rt.discard_screen_reply(id, None);
         let snap = s.snapshot();
         if snap.exited {
             continue;

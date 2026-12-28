@@ -145,6 +145,19 @@ turn_off = "Leave `runs.git_evidence` off to disable Git capture. Turn off `runs
 pack = "core"
 
 [[entry]]
+id = "git (task verification)"
+kind = "program"
+where = ["crates/seyal-core/src/agents/task_verify.rs"]
+finds = ["spawn:git-Read"]
+purpose = "Build a local candidate tree in a private Git index and check the files against it before recording verification"
+trigger = "user action"
+default = "off"
+data_sent = "The Git commands use local objects and files. Any separate verification command runs under its own policy"
+data_kept = "Local Git objects and a bounded verification record. The temporary index is removed after capture"
+turn_off = "Omit verification from the task or turn off the Teamwork pack (`packs.teamwork`)"
+pack = "teamwork"
+
+[[entry]]
 id = "git (local reads)"
 kind = "program"
 where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs"]

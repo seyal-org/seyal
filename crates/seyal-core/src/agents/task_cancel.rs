@@ -116,6 +116,7 @@ impl Runtime {
             if shared {
                 continue;
             }
+            self.discard_screen_reply(&session, child_generation);
             let generation = if is_child { child_generation } else { None };
             let r = self.x_cancel_in_session(
                 &json!({"agent": agent, "wait_ms": 1500}),

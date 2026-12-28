@@ -130,6 +130,56 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
 }
 
 #[test]
+fn active_agent_task_erasure_is_refused_and_request_retry_keeps_original_id() {
+    let dir = common::root().join("request-tombstone-erase");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state.json");
+    let request = json!({
+        "new": tab("once-only-child"),
+        "task":"opaque private task text",
+        "request_id":"privacy-erase-key-1"
+    });
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let created = first.call("agent.task", request.clone()).unwrap();
+    let original = created["task"].as_str().unwrap().to_owned();
+    first
+        .call(
+            "agent.close",
+            json!({"agent":"once-only-child","confirm":true}),
+        )
+        .unwrap();
+    let erased = first
+        .call(
+            "privacy.delete",
+            json!({"what":[],"confirm":"delete","agent_tasks":true}),
+        )
+        .unwrap();
+    assert_eq!(erased["complete"], false);
+    assert_eq!(erased["failed"][0]["what"], "agent_tasks");
+    let file = dir.join("runs/tasks.jsonl");
+    let stored = std::fs::read_to_string(&file).unwrap();
+    assert!(stored.contains("opaque private task text"));
+    let _ = first.shutdown(Duration::from_secs(2));
+    drop(first);
+
+    let second = Runtime::try_with_state(Some(state)).unwrap();
+    let replay = second.call("agent.task", request).unwrap();
+    assert_eq!(replay["task"], original);
+    assert_eq!(replay["status"], "existing");
+    assert_eq!(replay["replayed"], true);
+    assert!(
+        second
+            .call("agent.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["agent"] != "once-only-child")
+    );
+    let _ = second.shutdown(Duration::from_secs(2));
+}
+
+#[test]
 fn a_runtime_that_does_not_own_the_state_directory_neither_restores_nor_writes_tasks() {
     let dir = common::root().join("restart-nonowner");
     std::fs::create_dir_all(&dir).unwrap();

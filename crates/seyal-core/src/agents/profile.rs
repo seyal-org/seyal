@@ -15,7 +15,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
     GENERIC, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
-    Rule, TranscriptProfile,
+    Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -187,6 +187,7 @@ const TOP: &[(&str, N)] = &[
             ("config", Leaf),
             ("shape", Leaf),
             ("authority", Leaf),
+            ("screen_reply", T(&[("protocol", Leaf)])),
             ("min_version", Leaf),
             ("events", A(EVENT)),
             ("fields", T(FIELDS)),
@@ -409,6 +410,7 @@ struct Integration {
     fields: Option<Value>,
     hooks: Option<HookProfile>,
     legacy: Option<LegacyHooks>,
+    screen_reply: Option<ScreenReplyProfile>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -482,6 +484,7 @@ pub struct Named {
     pub hooks: bool,
     pub legacy_hooks: bool,
     pub transcript: bool,
+    pub screen_reply: bool,
 }
 
 /// One accepted profile.
@@ -682,6 +685,16 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             wait: r.wait,
         })
         .collect();
+    let screen_reply = integration.as_ref().and_then(|i| i.screen_reply.clone());
+    if screen_reply
+        .as_ref()
+        .is_some_and(|p| p.protocol != "seyal-frame-v1")
+    {
+        return Err(invalid(
+            "integration.screen_reply.protocol",
+            "must be seyal-frame-v1",
+        ));
+    }
     let (mut hooks, mut legacy, mut declared) = (None, None, None);
     if let Some(i) = integration {
         one_of("integration.mechanism", &i.mechanism, MECHANISMS)?;
@@ -706,7 +719,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         declared = Some(serde_json::json!({
             "mechanism": i.mechanism, "config": i.config, "shape": i.shape,
             "authority": i.authority, "min_version": i.min_version,
-            "events": i.events, "fields": i.fields,
+            "events": i.events, "fields": i.fields, "screen_reply": i.screen_reply,
         }));
         hooks = i.hooks;
         legacy = i.legacy;
@@ -718,6 +731,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         hooks: hooks.is_some(),
         legacy_hooks: legacy.is_some(),
         transcript: transcript.is_some(),
+        screen_reply: screen_reply.is_some(),
     };
     let kind = KindManifest {
         process_names: detect.process_names,
@@ -740,6 +754,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         default_permission: launch.default_permission,
         hooks,
         legacy_hooks: legacy,
+        screen_reply,
         transcript,
         instructions,
         input,

@@ -484,7 +484,7 @@ mod worker_availability_tests {
             dir.to_str().unwrap()
         ));
         assert!(launch_available(Some("acp-fixture"), dir.to_str().unwrap()));
-        let _ = std::fs::remove_dir_all(dir);
+        crate::test_support::remove_own(&dir).unwrap();
     }
 }
 

@@ -98,21 +98,23 @@ This is a dependency-driven completion queue under existing issues, not new issu
 
 ### Candidate evidence, 2026-12-28
 
-The provider-neutral branch adds explicit CWD coverage on a fresh service, protects task cancellation against unresolved approvals and later submissions, settles persistent workers only after witnessed work and recognized idle, and keeps incumbent authority intact on failed live handoff. The combined fictional-profile test covers launch, hook intake, MCP preview, delegation and handover.
+These results describe local development builds. Each row names the revision where a journey ran. The recording guide contains the [provider evidence](agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28). The [scale report](../performance.md#status-of-134-and-388) covers deterministic stand-ins separately.
 
-| Package | Evidence and remaining acceptance |
+| Package | Implemented behavior and evidence |
 |---|---|
-| O0 | Inspected the integrated branch and overlap with #672. The targeted run at `e0b7ebba` checks 16 binaries with no failures, one unavailable fish check and two opt-in ignores. `make check` passed there. |
-| O1 | At `dfd9a3b9`, 226 focused checks passed and four opt-in checks were skipped. Six live handoff tests covered successful credential and Seyal identity continuity, bracketed paste, refusal during active work and rollback. Older builds refused live transfer in both directions while preserving the incumbent socket, PTY, credential and report channel. [Two-turn PTY recordings](agent-recording.md#two-turn-pty-check-on-2026-12-28) verify Codex and Claude screen replies and hook intake. |
-| O2 | The existing PTY path and pack-off Core regression pass. The reliable task and recovery contract still depends on #388 and the Foundation handoff. |
-| O3 | At `e34c6f8f`, a 1280 × 720 offscreen Metal scene showed five synthetic tasks across tabs and split panes. Each wrote to its own worktree. The Changes panel showed the selected worker’s file in every captured view. Objective links, notification behavior and live window and accessibility checks remain open. |
-| O4 | The 100-agent synthetic liveness run passed at `e34c6f8f`, with a 4.9 ms worst sampled call. Linux-only CPU assertions were skipped on macOS. [Scoped mixed-provider delegation](agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) passed with Claude and Codex each leading Codex and Claude workers at `d0f7f9f8` and `09834a0a`. Full live qualification remains open. Bob Shell was unavailable. |
-| O5 | Explicit ACP remains unsupported in the task path. Capability and permission negotiation, cancellation and qualified resume remain open. |
-| O6 | Existing task snapshots remain the basis for recovery. Durable evidence, baseline retention and export remain open. |
+| O0 | Reconciled the merged plan, issue criteria, overlap with #672 and the existing tests. The initial 16-binary sweep and `make check` passed at `e0b7ebba`. One shell and two opt-in cases were unavailable. |
+| O1 | At `dfd9a3b9`, 226 focused checks passed with four opt-in skips. Six live handoff checks covered continuity, bracketed paste, busy refusal and rollback. The recorder verified two-turn PTY and hook intake for two profiles. The qualified reply path binds submission, run, session and turn. |
+| O2 | At `146a4c15`, each live lead submitted and awaited two tasks, then selected a worker result for a follow-up on the same run. At `e4893fea`, the ACP task check exercised duplicate admission, dependencies, immutable verification, isolated edits and cancellation. Core-only and default pack contracts passed at `390177f2`. |
+| O3 | At `f6fd7b78`, an offscreen Metal fixture switched between five independent tasks in tabs and splits. Each edit stayed in its own worktree. Changes followed the selected worker and Jump returned to the pane with the matching objective. At `cb8f4dee`, a 40-pane Metal scene included 39 agents, two children, one shell and a background job. The pending approval opened the exact worker pane. |
+| O4 | At `146a4c15`, both leads discovered eligible worker profiles through a real scoped MCP connection. A separate Claude-led trial read back the changed file and a fresh marker. A read-only Codex lead declined the write journey. At `cb8f4dee`, nine of ten alternating lead trials passed on the first attempt. The tenth passed on a fresh attempt. All five stand-in sizes passed through 240 workers. |
+| O5 | At `e4893fea`, an authenticated ACP adapter passed task execution, rejection and restart. At `f6ba39d5`, the experiment confirmed the previous writer stopped before a visible PTY took over the same run. Only the configured adapter and tested continuation command have this evidence. |
+| O6 | The run registry retains bounded, source-labelled events. Owner actions expose list, detail, timeline, export, pin and cleanup. Git evidence is opt-in. The 16 run tests passed at `8f14cf60` with snapshot-bound export paging and run-linked checkpoint and ship support. |
 
-The release suite at `ef013237` found a missing wait-census entry and three native golden-scene differences. The census passed 9/9 at `2cd14f66`. The three image differences reproduced at identical percentages on the local main baseline `f33d307b` at the same tolerance. The reference images remain as reviewed.
+At `8696f50c`, the local Git probe created two independent worker checkouts. Checkpoint and ship preview rejected the sibling’s run ID and the wrong checkout. A checkpoint, commit and push to a private disposable bare repository appeared on the right run and survived restart. Both actions rejected the closed run. JSON and Markdown exports each traversed eight pages and rejected a changed format, tree selection or out-of-range cursor. A subsequent probe found that a non-string ship preview run ID and a conflicting checkpoint agent could still be accepted.
 
-The recordings and synthetic captures remain local. #388 and #3 remain open.
+The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. Fourteen scenes exceeded the older reference tolerance on both revisions. The normal suite stops at the first discrepancy in each of three groups.
+
+Bob Shell and a third authenticated provider were unavailable. No provider installation, account or subscription was provisioned. The 300-session target exceeds the current cap. Keep the provider-specific, capacity and visual acceptance items open until directly verified. Raw session and screenshot evidence stays local.
 
 ## 7. Reproducible acceptance matrix
 
