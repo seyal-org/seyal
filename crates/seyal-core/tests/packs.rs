@@ -282,6 +282,8 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// typed or added after `fixtures/packs-baseline.json` was recorded. The recorded text is never
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
+    ("pane.focus", "{pane}", "{pane, expected_session?:string}"),
+    ("pane.reveal", "{pane}", "{pane, expected_session?:string}"),
     (
         "checkpoint.create",
         "agent?, force?",

@@ -81,7 +81,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "pane.reveal",
         description: "Show and focus a pane exactly: its workspace and tab and unzoomed if another pane hides it",
         scope: "control",
-        params: "{pane, expected_session?}",
+        params: "{pane, expected_session?:string}",
     },
     ActionSpec {
         name: "pane.icon",
