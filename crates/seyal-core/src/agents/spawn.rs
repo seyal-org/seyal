@@ -50,6 +50,7 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.handover"
             | "agent.task"
             | "agent.await"
+            | "agent.reply"
             | "agent.task_cancel"
             | "agent.guide"
             | "agent.handovers"
@@ -96,7 +97,7 @@ impl Runtime {
         };
         match method {
             "agent.guide" => Some(Ok(())),
-            "agent.await" | "agent.task_cancel" => {
+            "agent.await" | "agent.reply" | "agent.task_cancel" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]
                         .as_array()
@@ -106,6 +107,11 @@ impl Runtime {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    "agent.reply" => params["task"]
+                        .as_str()
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
                     _ => params["task"]
                         .as_str()
                         .map(String::from)

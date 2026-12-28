@@ -48,6 +48,9 @@ pub const OPEN: &[&str] = &[
     // projection to eligible live leads. Keeping the entry reachable lets that check run for a
     // pane caller instead of failing the generic no-target default deny.
     "agent.guide",
+    // The task reply handler checks the same exact task giver rule as agent.await. Its selector
+    // is an opaque task id, not a terminal target.
+    "agent.reply",
     "events.poll",
     // The action itself proves the target from kernel peer identity; its JSON cannot name one.
     "agent.screen_reply_challenge",

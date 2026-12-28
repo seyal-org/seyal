@@ -15,6 +15,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{run_id}",
     },
     ActionSpec {
+        name: "run.reply",
+        description: "Read one settled run reply by exact run identity and optional turn generation; retained excerpts may be incomplete",
+        scope: "read",
+        params: "{run_id, turn?:generation}",
+    },
+    ActionSpec {
         name: "run.changes",
         description: "Compare the recorded initial and latest Git trees of one linked checkout, including after close",
         scope: "read",

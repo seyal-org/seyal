@@ -54,6 +54,7 @@
     "agent.read": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.release": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.rename": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.reply": "scope=read effect=observe sens=content idem=safe cancel=none class=open targets=[] approvable=true schedulable=true family=-",
     "agent.report": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.result": "scope=input effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.rollup": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -426,6 +427,7 @@
     "run.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.pin": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.prune": "scope=control effect=destroy sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.reply": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.resume": "scope=control effect=execute sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "run.scan": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.takeover": "scope=control effect=execute sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
@@ -604,5 +606,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 28
+  "policy_revision": 29
 }
