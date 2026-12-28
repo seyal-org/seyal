@@ -930,24 +930,45 @@ impl Runtime {
     }
 
     pub(crate) fn finalize_pending_task_close(&self, id: &str) -> bool {
-        let session = self.x_team(|team| {
-            let ext = team.tasks.get(id)?.ext.as_ref()?;
-            ext.close_pending
-                .as_ref()
-                .and_then(|receipt| {
-                    close_items(receipt)
-                        .first()
-                        .and_then(|item| item["session"].as_str().map(str::to_owned))
-                })
-                .or_else(|| {
-                    ext.close_receipt.as_ref().and_then(|receipt| {
-                        close_items(receipt)
-                            .first()
-                            .and_then(|item| item["session"].as_str().map(str::to_owned))
-                    })
-                })
+        let staged = self.x_team(|team| {
+            let task = team.tasks.get(id)?;
+            let ext = task.ext.as_ref()?;
+            let intents = close_items(ext.close_pending.as_ref()?);
+            let mut sessions = Vec::new();
+            let mut malformed = false;
+            for intent in intents {
+                let role = intent["role"].as_str();
+                let session = intent["session"].as_str();
+                let valid = matches!((role, session), (Some("child"), Some(s)) if task.child_session == s)
+                    || matches!((role, session), (Some("parent"), Some(s)) if task.parent_session == s);
+                if valid {
+                    if let Some(session) = session && !sessions.iter().any(|seen| seen == session) {
+                        sessions.push(session.to_owned());
+                    }
+                } else {
+                    malformed = true;
+                }
+            }
+            Some((sessions, malformed))
         });
-        session.is_some_and(|session| self.finalize_agent_closed_task(id, &session))
+        let Some((sessions, malformed)) = staged else {
+            return true;
+        };
+        // Each task can stage at most its child and parent close. Try both independently so one
+        // failed append cannot hide or block the other exact receipt.
+        let mut all_written = true;
+        for session in sessions {
+            if !self.finalize_agent_closed_task(id, &session) {
+                all_written = false;
+            }
+        }
+        let remains = self.x_team(|team| {
+            team.tasks
+                .get(id)
+                .and_then(|task| task.ext.as_ref())
+                .is_some_and(|ext| ext.close_pending.is_some())
+        });
+        !remains || (malformed && all_written)
     }
 
     fn persist_task_projection_checked(

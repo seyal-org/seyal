@@ -721,9 +721,7 @@ fn overlapping_parent_and_child_closes_keep_both_intents_and_generic_close_keeps
         assert_eq!(intents.len(), 2);
     });
 
-    assert!(rt.finalize_agent_closed_task("t1", "worker-session"));
-    assert!(rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
-    assert!(rt.finalize_agent_closed_task("t1", "lead-session"));
+    assert!(rt.finalize_pending_task_close("t1"));
     rt.x_team(|team| {
         let task = &team.tasks["t1"];
         assert!(task.ext.as_ref().unwrap().close_pending.is_none());
@@ -733,6 +731,70 @@ fn overlapping_parent_and_child_closes_keep_both_intents_and_generic_close_keeps
             2
         );
     });
+}
+
+#[test]
+#[cfg(unix)]
+fn restore_drains_both_staged_closes_and_failed_dual_close_retries() {
+    let dir = crate::test_support::unique_dir("tasks-dual-close-restore");
+    let state = dir.join("state.json");
+    let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+    put_task(&rt, "t1", "running");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.parent = "lead".into();
+        task.parent_session = "lead-session".into();
+        task.child = "worker".into();
+        task.child_session = "worker-session".into();
+        task.delivery = "delivered".into();
+        team.agent_closed("worker", "worker-session");
+        team.agent_closed("lead", "lead-session");
+    });
+    rt.persist_task("t1");
+    let file = rt.tasks_file().unwrap();
+    let original = std::fs::read(&file).unwrap();
+    let blocker = dir.join("blocked.jsonl");
+    std::fs::write(&blocker, "").unwrap();
+    std::fs::remove_file(&file).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&blocker, &file).unwrap();
+    assert!(!rt.finalize_pending_task_close("t1"));
+    let pending = rt.x_team(|team| {
+        team.tasks["t1"]
+            .ext
+            .as_ref()
+            .unwrap()
+            .close_pending
+            .clone()
+            .unwrap()
+    });
+    assert_eq!(super::close_items(&pending).len(), 2);
+    drop(rt);
+    let _ = crate::test_support::remove_own(&file);
+    std::fs::write(&file, original).unwrap();
+
+    let restored = Runtime::try_with_state(Some(state)).unwrap();
+    restored.restore_tasks();
+    restored.x_team(|team| {
+        let task = &team.tasks["t1"];
+        assert!(task.ext.as_ref().unwrap().close_pending.is_none());
+        let receipts =
+            super::close_items(task.ext.as_ref().unwrap().close_receipt.as_ref().unwrap());
+        assert_eq!(receipts.len(), 2);
+        assert!(
+            receipts
+                .iter()
+                .any(|receipt| receipt["session"] == "lead-session")
+        );
+        assert!(
+            receipts
+                .iter()
+                .any(|receipt| receipt["session"] == "worker-session")
+        );
+        assert!(super::super::task_table::writer_held("t1", task));
+    });
+    drop(restored);
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 #[test]
