@@ -312,8 +312,9 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     ),
     (
         "agent.handover",
-        "task, context?",
-        "task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?",
+        // The schema now reports typed preview fields and normalizes scoped context to object.
+        "task, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?",
+        "task, preview_id?:string, holder?:string, access?:read|write, worktree?:boolean, share?:boolean, context?:object, delivery_timeout_secs?:integer",
     ),
     // Jump can match pane objectives without sampling the terminal buffer.
     (
