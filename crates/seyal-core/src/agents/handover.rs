@@ -210,11 +210,11 @@ impl Runtime {
         text: &str,
         secs: u64,
     ) {
-        self.set_initial_prompt_receipt(agent, session, run_id, "waiting", "awaiting_readiness");
+        self.seed_initial_prompt_receipt(agent, session, run_id, "waiting", "awaiting_readiness");
         self.deliver_when_ready_inner(agent, session, text, None, secs, Some(run_id.to_string()));
     }
 
-    fn set_initial_prompt_receipt(
+    fn seed_initial_prompt_receipt(
         &self,
         agent: &str,
         session: &str,
@@ -235,8 +235,39 @@ impl Runtime {
             .entry(agent.to_string())
             .or_insert_with(|| super::Per::new(session));
         if per.session != session {
-            *per = super::Per::new(session);
+            return;
         }
+        *per.slots.get_mut::<super::view::InitialPromptReceipt>() =
+            super::view::InitialPromptReceipt {
+                run_id: run_id.to_string(),
+                status: status.to_string(),
+                reason: reason.to_string(),
+            };
+    }
+
+    fn update_initial_prompt_receipt(
+        &self,
+        agent: &str,
+        session: &str,
+        run_id: &str,
+        status: &str,
+        reason: &str,
+    ) {
+        let agents = self.agents.locked();
+        let Some(current) = agents.get(agent) else {
+            return;
+        };
+        if current.session != session || current.run.id != run_id {
+            return;
+        }
+        let mut inner = self.ext.inner.locked();
+        let Some(per) = inner
+            .per
+            .get_mut(agent)
+            .filter(|per| per.session == session)
+        else {
+            return;
+        };
         *per.slots.get_mut::<super::view::InitialPromptReceipt>() =
             super::view::InitialPromptReceipt {
                 run_id: run_id.to_string(),
@@ -267,7 +298,7 @@ impl Runtime {
             let end = std::time::Instant::now() + Duration::from_secs(secs);
             let initial_update = |rt: &Arc<Runtime>, status: &str, reason: &str| {
                 if let Some(run_id) = &initial_prompt_run {
-                    rt.set_initial_prompt_receipt(&agent, &session, run_id, status, reason);
+                    rt.update_initial_prompt_receipt(&agent, &session, run_id, status, reason);
                 }
             };
             // A task that is cancelled, past its deadline or otherwise ended is never delivered:
