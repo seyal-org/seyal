@@ -20,6 +20,97 @@ use super::{
 };
 use crate::runtime::{CallResult, Runtime, err};
 
+fn compact_handover_text(row: &mut Value, text_budget: usize) -> bool {
+    let mut budget = text_budget;
+    let mut clipped = false;
+    if let Some(text) = row.get_mut("summary")
+        && super::task_await::clip_task_text(text, &mut budget)
+    {
+        clipped = true;
+    }
+    for key in ["result", "inferred"] {
+        if let Some(text) = row.get_mut(key).and_then(|v| v.get_mut("text"))
+            && super::task_await::clip_task_text(text, &mut budget)
+        {
+            row[key]["truncated"] = json!(true);
+            clipped = true;
+        }
+    }
+    if let Some(reason) = row
+        .get_mut("needs_attention")
+        .and_then(|v| v.get_mut("reason"))
+        && super::task_await::clip_task_text(reason, &mut budget)
+    {
+        clipped = true;
+    }
+    clipped
+}
+
+fn handover_core_row(row: &Value) -> Value {
+    let result = &row["result"];
+    let inferred = &row["inferred"];
+    let mut core = json!({
+        "task": row["task"], "from": row["from"], "to": row["to"],
+        "status": row["status"], "delivery": row["delivery"], "truncated": true
+    });
+    let Some(fields) = core.as_object_mut() else {
+        return Value::Null;
+    };
+    for key in ["summary", "timed_out", "result_pending_settlement"] {
+        if !row[key].is_null() && row[key] != false && row[key] != "" {
+            fields.insert(key.to_owned(), row[key].clone());
+        }
+    }
+    if !row["needs_attention"].is_null() {
+        fields.insert(
+            "needs_attention".into(),
+            json!({"kind": row["needs_attention"]["kind"],
+                "reason": row["needs_attention"]["reason"], "since_ms": row["needs_attention"]["since_ms"]}),
+        );
+    }
+    if !result.is_null() {
+        fields.insert(
+            "result".into(),
+            json!({"text": result["text"], "at_ms": result["at_ms"], "source": result["source"],
+                "untrusted": result["untrusted"], "truncated": true}),
+        );
+    }
+    if !inferred.is_null() {
+        fields.insert(
+            "inferred".into(),
+            json!({"text": inferred["text"], "inferred": inferred["inferred"],
+                "source": inferred["source"], "untrusted": inferred["untrusted"],
+                "at_ms": inferred["at_ms"], "truncated": true}),
+        );
+    }
+    core
+}
+
+fn bounded_handovers(mut rows: Vec<Value>) -> Option<Value> {
+    let mut result = Value::Array(rows.clone());
+    if super::task_await::task_response_fits(&result) {
+        return Some(result);
+    }
+    let per_row = 8192 / rows.len().max(1);
+    for row in &mut rows {
+        if compact_handover_text(row, per_row) {
+            row["truncated"] = json!(true);
+        }
+    }
+    result = Value::Array(rows.clone());
+    if super::task_await::task_response_fits(&result) {
+        return Some(result);
+    }
+    result = Value::Array(rows.iter().map(handover_core_row).collect());
+    if super::task_await::task_response_fits(&result) {
+        return Some(result);
+    }
+    for row in result.as_array_mut().into_iter().flatten() {
+        compact_handover_text(row, 0);
+    }
+    super::task_await::task_response_fits(&result).then_some(result)
+}
+
 struct BareDelivery(std::sync::Weak<Runtime>);
 
 impl Drop for BareDelivery {
@@ -802,7 +893,8 @@ impl Runtime {
                 .map(|r| r.1)
                 .ok_or_else(|| err("not_found", format!("no handover {w}")));
         }
-        Ok(json!(rows.into_iter().map(|r| r.1).collect::<Vec<_>>()))
+        bounded_handovers(rows.into_iter().map(|row| row.1).collect())
+            .ok_or_else(|| err("too_large", "handover identities exceed the control frame"))
     }
 
     /// `agent.result`: the receiver of a task reports back. Same as `agent.delegation_result`,
@@ -842,5 +934,85 @@ impl Runtime {
             "agent.delegation_result",
             json!({"task": id, "token": token, "result": text}),
         )
+    }
+}
+
+#[cfg(test)]
+mod handover_size_tests {
+    use super::bounded_handovers;
+    use serde_json::{Value, json};
+    use seyal_protocol::{Frame, Response, encode_frame, limits::CONTROL_FRAME_BYTES};
+
+    fn row(id: usize, text: &str) -> Value {
+        json!({
+            "task": format!("task-{id:03}-{}", "a".repeat(48)),
+            "from": format!("lead-{id}"), "to": format!("worker-{id}"),
+            "status": if id.is_multiple_of(2) { "running" } else { "done" },
+            "delivery": if id.is_multiple_of(2) { "delivered" } else { "settled" },
+            "summary": text,
+            "result": {"text": text, "at_ms": id as u64, "source": "claimed", "untrusted": true},
+            "inferred": null,
+            "result_pending_settlement": false,
+            "needs_attention": null,
+            "timed_out": false,
+            "age_ms": 100
+        })
+    }
+
+    fn encoded_len(value: Value) -> usize {
+        serde_json::to_vec(&Response::success(u64::MAX, value))
+            .unwrap()
+            .len()
+            + 4
+    }
+
+    #[test]
+    fn aggregate_quote_heavy_handovers_keep_all_rows_and_claim_provenance() {
+        let text = "\u{0001}\"\\🧪".repeat(1_200);
+        let original = (1..=16).map(|id| row(id, &text)).collect::<Vec<_>>();
+        let before = original.clone();
+        assert!(encoded_len(Value::Array(original.clone())) > CONTROL_FRAME_BYTES + 4);
+        let Value::Array(rows) = bounded_handovers(original).unwrap() else {
+            panic!("aggregate stays an array")
+        };
+        assert_eq!(rows.len(), 16);
+        assert_eq!(rows[0]["task"], before[0]["task"]);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["task"], before[index]["task"]);
+            assert_eq!(row["from"], before[index]["from"]);
+            assert_eq!(row["to"], before[index]["to"]);
+            assert_eq!(row["status"], before[index]["status"]);
+            assert_eq!(row["delivery"], before[index]["delivery"]);
+            assert_eq!(row["result"]["source"], "claimed");
+            assert_eq!(row["result"]["untrusted"], true);
+            assert_eq!(row["result"]["truncated"], true);
+            assert_eq!(row["truncated"], true);
+        }
+        assert!(
+            encode_frame(
+                &Frame::Response(Response::success(u64::MAX, Value::Array(rows))),
+                CONTROL_FRAME_BYTES
+            )
+            .is_ok()
+        );
+        assert_eq!(before[0]["summary"], text);
+    }
+
+    #[test]
+    fn empty_body_page_of_maximum_task_count_uses_recoverable_core_rows() {
+        let original = (0..256).map(|id| row(id, "")).collect::<Vec<_>>();
+        let before = original.clone();
+        let Value::Array(rows) = bounded_handovers(original).unwrap() else {
+            panic!("aggregate stays an array")
+        };
+        assert_eq!(rows.len(), 256);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["task"], before[index]["task"]);
+            assert_eq!(row["from"], before[index]["from"]);
+            assert_eq!(row["to"], before[index]["to"]);
+            assert_eq!(row["status"], before[index]["status"]);
+            assert_eq!(row["delivery"], before[index]["delivery"]);
+        }
+        assert!(encoded_len(Value::Array(rows)) <= CONTROL_FRAME_BYTES + 4);
     }
 }
