@@ -4,6 +4,7 @@
 crates/seyal-browser/src/launch.rs
 crates/seyal-core/src/persistence/live.rs
 crates/seyal-core/src/platform/process.rs
+crates/seyal-core/src/pty.rs
 crates/seyal-term/src/service.rs
 crates/seyal-term/src/latency_bench/mac/calibration.rs
 crates/seyal-term/src/latency_bench/mac/capture.rs +impl:FrameSink

@@ -140,8 +140,8 @@ impl Pty {
         let raw = self
             .raw_fd()
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotConnected))?;
-        // SAFETY: `raw` comes from `self.master`, which remains owned by the Session while its
-        // reader thread runs; `dup` creates an independently owned poll descriptor.
+        // SAFETY: the borrow of `self` keeps the master alive while its descriptor is cloned.
+        // The resulting owned poll descriptor has its own lifetime.
         let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
         borrowed.try_clone_to_owned()
     }
