@@ -31,14 +31,14 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
-        if let Some(session) = view["session"].as_str() {
-            if let Some(mail) = self.packs.mail_facts(self, name, session) {
-                view["mail"] = json!({
-                    "unread_count": mail.unread_count,
-                    "unwoken_count": mail.unwoken_count,
-                    "last_unwoken_reason": mail.last_unwoken_reason,
-                });
-            }
+        if let Some(session) = view["session"].as_str()
+            && let Some(mail) = self.packs.mail_facts(self, name, session)
+        {
+            view["mail"] = json!({
+                "unread_count": mail.unread_count,
+                "unwoken_count": mail.unwoken_count,
+                "last_unwoken_reason": mail.last_unwoken_reason,
+            });
         }
         if view["driver"] == "acp" {
             self.add_initial_prompt(&mut view);
