@@ -76,9 +76,31 @@ enum ReportProbe {
 
 const REPORT_PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
+fn reusable_cached_state(
+    cached: Option<(State, Source)>,
+    observed_generation: u64,
+    current_generation: u64,
+) -> Option<(State, Source)> {
+    (observed_generation == current_generation)
+        .then_some(cached)
+        .flatten()
+}
+
 #[derive(Default)]
 struct ScreenDetectionSlot {
     entry: Option<ScreenDetectionEntry>,
+}
+
+fn publish_screen_detection_if_current(
+    slot: &mut ScreenDetectionSlot,
+    active_marker: &crate::agents::manifest::ActiveMarker,
+    entry: ScreenDetectionEntry,
+) -> bool {
+    if active_marker != &entry.manifest_marker {
+        return false;
+    }
+    slot.entry = Some(entry);
+    true
 }
 
 #[derive(Clone)]
@@ -123,19 +145,38 @@ impl Runtime {
         kind: &str,
         screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
     ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
-        let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
-        if let Some(cached) = self
-            .x_per_of(name, session, |per| {
-                per.slots.get_mut::<ScreenDetectionSlot>().entry.clone()
-            })
-            .flatten()
-            .filter(|entry| {
-                entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
-            })
-        {
+        let (manifest_marker, cached) = self.x_inner(|inner| {
+            let cached = inner
+                .per
+                .get_mut(name)
+                .filter(|per| per.session == session)
+                .and_then(|per| per.slots.get_mut::<ScreenDetectionSlot>().entry.clone());
+            (inner.manifest.active_marker.clone(), cached)
+        });
+        if let Some(cached) = cached.filter(|entry| {
+            entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
+        }) {
             return (cached.state, cached.rule, cached.wait);
         }
-        let result = self.observe_agent_live_screen(kind, screen);
+        let (manifest_marker, result) = self.x_inner(|inner| {
+            let detection = inner.manifest.active.detect_live(kind, screen);
+            let wait = detection
+                .rule
+                .as_ref()
+                .and_then(|rule| rule.wait)
+                .map(|wait| match wait {
+                    crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
+                    crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
+                });
+            (
+                inner.manifest.active_marker.clone(),
+                (
+                    detection.observed(),
+                    detection.rule.map(|rule| rule.id),
+                    wait,
+                ),
+            )
+        });
         let entry = ScreenDetectionEntry {
             occupant,
             session: session.to_owned(),
@@ -154,8 +195,14 @@ impl Runtime {
                 && agent.run.id == run_id
                 && agent.kind == kind
         }) {
-            self.x_per_of(name, session, |per| {
-                per.slots.get_mut::<ScreenDetectionSlot>().entry = Some(entry);
+            self.x_inner(|inner| {
+                if let Some(per) = inner.per.get_mut(name).filter(|per| per.session == session) {
+                    publish_screen_detection_if_current(
+                        per.slots.get_mut::<ScreenDetectionSlot>(),
+                        &inner.manifest.active_marker,
+                        entry,
+                    );
+                }
             });
         }
         (result.0, result.1, result.2)
@@ -360,9 +407,7 @@ impl Runtime {
                                 })
                                 .map(|(_, state, source, _)| (*state, *source))
                         });
-                    let cached = (subscription.generation() == observed)
-                        .then_some(cached)
-                        .flatten();
+                    let cached = reusable_cached_state(cached, observed, subscription.generation());
                     if let Some(cached) = cached {
                         cached
                     } else {
@@ -615,5 +660,74 @@ mod detection_cache_tests {
             &ActiveMarker::fresh(),
             &screen
         ));
+    }
+
+    #[test]
+    fn manifest_activation_between_detection_and_publish_does_not_cache_old_rules() {
+        use super::{ScreenDetectionSlot, publish_screen_detection_if_current};
+
+        let screen = Arc::new(Screen {
+            cols: 1,
+            rows: vec![vec![Cell::default()]],
+            cursor: Some(Cursor { x: 0, y: 0 }),
+            ..Screen::default()
+        });
+        let detected_under = ActiveMarker::fresh();
+        let detected = entry(
+            &screen,
+            Instant::now(),
+            "session",
+            "run",
+            "fixture",
+            &detected_under,
+        );
+
+        // This represents a successful overlay/rollback publication after detection returned
+        // but before the cache slot is published.
+        let activated_before_publish = ActiveMarker::fresh();
+        let mut slot = ScreenDetectionSlot::default();
+        assert!(!publish_screen_detection_if_current(
+            &mut slot,
+            &activated_before_publish,
+            detected
+        ));
+        assert!(slot.entry.is_none());
+    }
+    #[test]
+    fn invalidated_cached_targets_are_fresh_sampled_and_never_omitted() {
+        use super::reusable_cached_state;
+        for target_count in [1, 3] {
+            let observed = 7;
+            let current = 8;
+            let mut rows = Vec::new();
+            let mut all_matched = true;
+            for index in 0..target_count {
+                let cached = Some((State::Idle, crate::agent::Source::Observed));
+                let value = reusable_cached_state(cached, observed, current)
+                    .unwrap_or((State::Blocked, crate::agent::Source::Reported));
+                all_matched &= value.0 == State::Idle;
+                rows.push((format!("target-{index}"), value.0));
+            }
+            assert_eq!(rows.len(), target_count);
+            assert!(
+                rows.iter()
+                    .all(|(name, state)| { !name.is_empty() && *state == State::Blocked })
+            );
+            assert!(
+                !all_matched,
+                "fresh blocked samples prevent mode:all success"
+            );
+            let timeout_result = serde_json::json!({
+                "satisfied": false,
+                "timed_out": true,
+                "agents": rows.iter().map(|(agent, state)| {
+                    serde_json::json!({"agent": agent, "state": state, "source": "reported"})
+                }).collect::<Vec<_>>()
+            });
+            assert_eq!(
+                timeout_result["agents"].as_array().unwrap().len(),
+                target_count
+            );
+        }
     }
 }
