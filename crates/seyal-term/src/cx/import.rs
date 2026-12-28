@@ -219,7 +219,7 @@ pub(super) fn stops(app: &App) -> Vec<Ctl> {
                 }
             }
             out.push(Ctl::Cancel);
-            if app.ssh_import_page_picked() > 0 {
+            if app.ssh_import_page_picked() > 0 || app.ssh_import_page_refused() {
                 out.push(Ctl::SaveHosts);
             }
             out

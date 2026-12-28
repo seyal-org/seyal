@@ -1004,11 +1004,16 @@ fn focus_on(app: &App, focus: Focus) {
     state.suggesting = None;
 }
 
-/// The namespace to use, when the field holds one; else the rule shows and nothing is asked.
-fn checked_namespace(app: &App, context: &Context) -> Option<String> {
+/// The namespace to use, when the field holds one; else the rule shows and is said, the field
+/// has the keyboard and nothing is asked.
+fn checked_namespace(app: &mut App, context: &Context) -> Option<String> {
     let value = namespace(app, context);
     let ok = pods::namespace_ok(&value);
     app.cx.kube.0.borrow_mut().error = (!ok).then_some(NAMESPACE_RULE);
+    if !ok {
+        focus_on(app, Focus::Namespace);
+        app.announce(NAMESPACE_RULE.to_owned());
+    }
     ok.then_some(value)
 }
 

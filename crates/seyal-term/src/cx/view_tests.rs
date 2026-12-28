@@ -1359,3 +1359,7 @@ mod reuse;
 
 #[path = "view_pages_tests.rs"]
 mod pages_listed;
+
+/// Each host a change was refused for is named.
+#[path = "view_refused_tests.rs"]
+mod refused_hosts;

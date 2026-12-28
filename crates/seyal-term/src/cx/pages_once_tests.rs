@@ -19,3 +19,52 @@ fn a_switch_pressed_twice_opens_once() {
         assert_eq!(count(&app, asked), 1, "{host}");
     }
 }
+
+/// A refused forward says why at the field it is about, else over the buttons.
+#[test]
+fn a_refused_forward_says_why_where_it_belongs() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let added = app.call(
+        "host.add",
+        json!({"label": "db", "host": "db.example", "user": "ops"}),
+    );
+    let id = added["host_id"].as_str().expect("host").to_owned();
+    app.call(
+        "forward.rule_add",
+        json!({"host_id": id, "kind": "local", "listen_port": 8080, "target_port": 80}),
+    );
+    let form = |host: &str, listen: &str, to: &str| {
+        let mut form = forward_form::new_form(host, "db");
+        for field in &mut form.fields {
+            match field.key.as_str() {
+                "listen_port" => field.text = listen.into(),
+                "target_port" => field.text = "80".into(),
+                "target_host" => field.text = to.into(),
+                _ => {}
+            }
+        }
+        form
+    };
+    for (to, listen, key) in [
+        ("", "8080", "listen_port"),
+        ("no good", "8081", "target_host"),
+    ] {
+        submit(&mut app, form(&id, listen, to));
+        let shown = app.form.take().expect("the form stays");
+        let at = &shown.fields[shown.focus];
+        assert_eq!(at.key, key, "{to} {listen}");
+        let why = at.error.clone().expect("why");
+        assert_eq!(app.announcement_now(), why);
+    }
+    submit(&mut app, form("h999", "8082", ""));
+    let shown = app.form.take().expect("the form stays");
+    assert!(shown.fields.iter().all(|f| f.error.is_none()));
+    let why = forward_form::refusal(&shown).expect("over the buttons");
+    assert_eq!(app.announcement_now(), why);
+}
+
+/// As Return on the form's button does: the form stays up while it is run.
+fn submit(app: &mut App, form: crate::app::form::Form) {
+    app.form = Some(form.clone());
+    app.forward_form_run(form);
+}

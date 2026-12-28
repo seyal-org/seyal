@@ -483,7 +483,13 @@ pub(super) fn accessibility_tree(
             // Sentences drawn on their own: the description before the fields, and the line
             // under a forward's sentence after them.
             let under = crate::app::cx::forward_form::line_under(form);
-            for (first, words) in [(true, form.description.clone()), (false, under)] {
+            let refusal = crate::app::cx::forward_form::refusal(form);
+            let lines = [
+                (true, form.description.clone()),
+                (false, under),
+                (false, refusal),
+            ];
+            for (first, words) in lines {
                 let Some(words) = words else {
                     continue;
                 };

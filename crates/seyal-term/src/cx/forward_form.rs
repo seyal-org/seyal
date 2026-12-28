@@ -30,6 +30,8 @@ pub(in crate::app) struct Sheet {
     exposed: bool,
     /// The other machine a reverse rule reaches; Save keeps it.
     beyond: Option<String>,
+    /// Core's refusal that no field is the place for; it stands over the buttons.
+    refusal: Option<String>,
     /// Save was pressed, not Save and Turn On.
     pub plain: bool,
     /// Fields the chosen kind does not show, kept so that going back to it finds them.
@@ -219,6 +221,7 @@ fn sheet(host: &str, editing: Option<String>) -> Box<Sheet> {
         editing,
         exposed: false,
         beyond: None,
+        refusal: None,
         plain: false,
         stash: Vec::new(),
         was: None,
@@ -317,6 +320,9 @@ pub(in crate::app) fn named(mut form: Form, host: &str) -> Form {
 
 /// A field changed: another kind has other fields, and a low port gets its note.
 pub(in crate::app) fn changed(form: &mut Form, at: usize) {
+    if let Kind::Forward(sheet) = &mut form.kind {
+        sheet.refusal = None;
+    }
     if form.fields.get(at).is_some_and(|f| f.key == "kind") {
         arrange(form);
     } else {
@@ -389,12 +395,21 @@ impl App {
             // The form stays, with what was typed and Core's words.
             Err(error) => {
                 let why = crate::app::panels::plain(&error.message, 200);
-                if let Some(shown) = self.form.as_mut()
-                    && let Some(at) = shown.fields.iter().position(|f| f.key == "listen_port")
-                {
-                    shown.fields[at].error = Some(why);
-                    shown.focus = at;
+                if let Some(shown) = self.form.as_mut() {
+                    let at = field_of(&why)
+                        .and_then(|key| shown.fields.iter().position(|f| f.key == key));
+                    for field in &mut shown.fields {
+                        field.error = None;
+                    }
+                    if let Kind::Forward(sheet) = &mut shown.kind {
+                        sheet.refusal = at.is_none().then(|| why.clone());
+                    }
+                    if let Some(at) = at {
+                        shown.fields[at].error = Some(why.clone());
+                        shown.focus = at;
+                    }
                 }
+                self.announce(why);
             }
         }
         self.force_dirty = true;
@@ -501,6 +516,25 @@ fn exposed_help(kind: &str, host: &str) -> String {
     }
 }
 
+/// Core's refusal shown over the buttons.
+pub(in crate::app) fn refusal(form: &Form) -> Option<String> {
+    match &form.kind {
+        Kind::Forward(sheet) => sheet.refusal.clone(),
+        _ => None,
+    }
+}
+
+/// The field Core's words are about.
+fn field_of(why: &str) -> Option<&'static str> {
+    ["target_port", "target_host", "label"]
+        .into_iter()
+        .find(|key| why.contains(key))
+        .or_else(|| {
+            let port = why.contains("listens on") || why.contains("ports must");
+            port.then_some("listen_port")
+        })
+}
+
 /// The line under a forward's sentence, as drawn: `None` for another kind of form.
 pub(in crate::app) fn line_under(form: &Form) -> Option<String> {
     let Kind::Forward(sheet) = &form.kind else {
@@ -522,6 +556,7 @@ fn notes(form: &Form) -> Vec<(String, bool)> {
             out.push((error.clone(), true));
         }
     }
+    out.extend(refusal(form).map(|why| (why, true)));
     out.dedup();
     if out.is_empty() {
         out.extend(

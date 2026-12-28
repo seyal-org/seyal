@@ -232,6 +232,8 @@ fn page_list(area: UiRect) -> UiRect {
     ]
 }
 
+const BACK_TO_LIST: &str = "Back to the List";
+
 /// What the page says in place of a list: a title and what goes under it.
 fn message(view: &ImportView) -> Option<(String, String)> {
     let plain = |why: &str| super::super::panels::plain(why, 300);
@@ -303,6 +305,17 @@ fn draw_in(
             ButtonKind::Secondary,
             false,
         );
+        if matches!(view.phase, Phase::NotSaved(_)) {
+            let back = kit::button_width(BACK_TO_LIST, None, false);
+            let at = left + inner - wide - 8.0 - back;
+            pen.button(
+                Ctl::SaveHosts,
+                [at, lowest, back, 32.0],
+                BACK_TO_LIST,
+                ButtonKind::Primary,
+                false,
+            );
+        }
         return;
     }
     let capacity = ((room / IMPORT_ROW).floor() as usize).max(1);
@@ -503,7 +516,16 @@ impl App {
             .map_or(0, |v| v.picked().len())
     }
 
+    /// Core refused the save: the list can be gone back to.
+    pub(in crate::app) fn ssh_import_page_refused(&self) -> bool {
+        let phase = self.conn.import.as_ref().map(|v| &v.phase);
+        matches!(phase, Some(Phase::NotSaved(_)))
+    }
+
     pub(in crate::app) fn ssh_import_page_save_label(&self) -> String {
+        if self.ssh_import_page_refused() {
+            return BACK_TO_LIST.to_owned();
+        }
         save_label(self.ssh_import_page_picked())
     }
 
@@ -522,6 +544,11 @@ impl App {
     /// The confirmed import of the ticked aliases; the page shows it is running.
     pub(in crate::app) fn ssh_import_page_request(&mut self, group: &str) -> Option<Value> {
         let view = self.conn.import.as_mut()?;
+        // After a refused save the button goes back to the list, ticks as they were.
+        if matches!(view.phase, Phase::NotSaved(_)) {
+            view.phase = Phase::Choose;
+            return None;
+        }
         let select = view.picked();
         if select.is_empty() || view.phase != Phase::Choose {
             return None;

@@ -158,3 +158,23 @@ fn a_compact_row_that_cannot_be_saved_does_not_say_ssh_could_not_read_it() {
     assert_eq!(said[1], "its user name is too long");
     assert_eq!(said[2], UNREADABLE);
 }
+
+#[test]
+fn a_refused_save_goes_back_to_the_list_with_its_ticks() {
+    let mut v = view();
+    v.rows[1].picked = false;
+    let mut app = app_with(v);
+    assert!(app.ssh_import_page_request("Lab").is_some());
+    app.ssh_import_answered(&json!({"error": {"code": "limit", "message": "too many"}}));
+    assert!(app.ssh_import_page_refused());
+    assert_eq!(app.ssh_import_page_save_label(), "Back to the List");
+    assert_eq!(app.ssh_import_page_request("Lab"), None);
+    assert!(app.ssh_import_page_choosing());
+    assert_eq!(
+        app.ssh_import_page_picked(),
+        1,
+        "the ticks are as they were"
+    );
+    let again = app.ssh_import_page_request("Lab").expect("saved again");
+    assert_eq!(again["select"], json!(["build"]));
+}

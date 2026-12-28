@@ -855,3 +855,15 @@ fn open_shell_is_asked_once_until_it_is_answered() {
     press(&mut app, NamedKey::Enter);
     assert_eq!(launched(&app).len(), 2);
 }
+
+#[test]
+fn a_refused_namespace_takes_the_keyboard_to_the_field_and_is_said() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    text_in_namespace(&mut app, "Web_1");
+    focus_on(&app, Focus::Open);
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty());
+    assert_eq!(app.cx.kube.0.borrow().focus, Focus::Namespace);
+    assert_eq!(app.announcement_now(), NAMESPACE_RULE);
+}

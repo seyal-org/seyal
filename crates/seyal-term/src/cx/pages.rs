@@ -403,10 +403,6 @@ fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult
     app.rt.call(name, params)
 }
 
-fn launch(app: &mut App, name: &str, params: Value) {
-    launch_asked(app, name, params, Value::Null);
-}
-
 fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.pages.0.borrow_mut().stub.as_mut() {

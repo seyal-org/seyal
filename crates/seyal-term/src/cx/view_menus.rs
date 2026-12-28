@@ -3,6 +3,7 @@
 //! own menu is the panel's (`panel_menu.rs`).
 
 use serde_json::{Value, json};
+use seyal_protocol::ErrorBody;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::super::hosts::Host;
@@ -689,20 +690,36 @@ fn ask_to_unprotect(app: &mut App, count: usize, label: &str, action: &str, para
 
 /// `host.edit` for each host; the first refusal is shown.
 fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
-    let mut failed = None;
+    // Every refusal names its host.
+    let mut failed: Vec<(String, ErrorBody)> = Vec::new();
     for id in ids {
         let mut params = json!({"host_id": id});
         params[key] = value.clone();
         if let Err(e) = call(app, "host.edit", params) {
-            failed.get_or_insert(e);
+            failed.push((id.clone(), e));
         }
     }
     read_hosts(app);
     read_labels(app);
     app.cx.view.error = None;
-    if let Some(e) = failed {
-        refused(app, &e);
+    if failed.is_empty() {
+        return;
     }
+    let hosts = &app.cx.view.data.hosts;
+    let name = |id: &str| {
+        let host = hosts.iter().find(|h| h.id == id);
+        host.map_or_else(|| id.to_owned(), |h| h.label.clone())
+    };
+    let why: Vec<String> = failed
+        .iter()
+        .map(|(id, e)| {
+            let said = crate::app::panels::plain(&e.message, 200);
+            format!("{}: {said}", name(id))
+        })
+        .collect();
+    let why = why.join("; ");
+    app.announce(why.clone());
+    app.cx.view.error = Some(why);
 }
 
 /// What a form or card of this view submitted, and what a row menu launched over it.
