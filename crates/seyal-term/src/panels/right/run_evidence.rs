@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "run_evidence_tests.rs"]
+mod context_tests;
+
 pub(super) fn draw(
     scene: &mut UiScene,
     layout: &RightLayout,
@@ -10,69 +14,25 @@ pub(super) fn draw(
     pointer: Point,
     colors: ChromeColors,
 ) {
-    let title = match run.view {
-        RunView::Now if !run.agent.is_empty() => format!("Now · {}", plain(&run.agent, 20)),
-        RunView::Now => "Run now".into(),
-        RunView::Timeline => "Run timeline".into(),
-        RunView::Reply => "Run reply".into(),
-        RunView::Changes => "Run changes".into(),
-        RunView::Tasks => "Run tasks and approvals".into(),
+    let title: String = match run.view {
+        RunView::Now => "Now".into(),
+        RunView::Timeline => "Timeline".into(),
+        RunView::Reply => "Reply".into(),
+        RunView::Changes => "Changes".into(),
+        RunView::Tasks => "Tasks".into(),
     };
-    let id = run.run_id.chars().take(12).collect::<String>();
-    let hint = match run.view {
-        RunView::Now => format!("#{id} · V reply · T timeline · K tasks"),
-        RunView::Reply => format!("Run {id} · V now"),
-        RunView::Timeline => format!(
-            "Run {id} · T changes · V reply{}{}{}{}",
+    let hint: String = match run.view {
+        RunView::Now => "T timeline · K tasks".into(),
+        RunView::Reply => "V now".into(),
+        RunView::Timeline => {
             if run.timeline_more {
-                " · PageDown more"
+                "PgDn more".into()
             } else {
-                ""
-            },
-            if run.timeline_gap {
-                " · earlier events omitted"
-            } else {
-                ""
-            },
-            if run.timeline_text_available {
-                " · retained excerpts"
-            } else {
-                " · metadata only; no conversation text retained"
-            },
-            if run.timeline_new_activity {
-                " · new activity"
-            } else {
-                ""
-            },
-        ),
-        RunView::Changes => format!("Run {id} · R refresh · V reply"),
-        RunView::Tasks => format!(
-            "Run {id} · Enter opens exact task or approval · V reply{}",
-            if run.tasks_truncated {
-                if run.unresolved_tasks_included > 0 {
-                    format!(
-                        " · newest 8 + {} unresolved{}",
-                        run.unresolved_tasks_included,
-                        if run.unresolved_tasks_omitted > 0 {
-                            format!(
-                                " · {} older unresolved hidden",
-                                run.unresolved_tasks_omitted
-                            )
-                        } else {
-                            String::new()
-                        }
-                    )
-                } else {
-                    format!(
-                        " · newest {} of {} task receipts",
-                        run.tasks.len(),
-                        run.task_count.unwrap_or(run.tasks.len())
-                    )
-                }
-            } else {
-                String::new()
+                "T changes".into()
             }
-        ),
+        }
+        RunView::Changes => "R refresh".into(),
+        RunView::Tasks => "Enter · K review".into(),
     };
     kit::section_header(
         scene,
@@ -92,12 +52,118 @@ pub(super) fn draw(
         kit::HeaderStyle::Group,
         colors,
     );
+    draw_run_context(scene, layout, run, colors);
     match run.view {
         RunView::Now => draw_now(scene, layout, state, run, colors),
         RunView::Timeline => draw_timeline(scene, layout, state, run, pointer, colors),
         RunView::Reply => draw_reply(scene, layout, state, run, colors),
         RunView::Tasks => draw_tasks(scene, layout, state, run, colors),
         RunView::Changes => draw_unloaded_changes(scene, layout, run, colors),
+    }
+}
+
+fn draw_run_context(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    run: &RunEvidence,
+    colors: ChromeColors,
+) {
+    let top = layout.list[1] - 75.0;
+    let agent = if run.agent.is_empty() {
+        "Run".into()
+    } else {
+        plain(&run.agent, 24)
+    };
+    let identity = format!(
+        "{agent} · {}",
+        run.run_id.chars().take(12).collect::<String>()
+    );
+    text(
+        scene,
+        [layout.list[0] + 2.0, top, layout.list[2] - 4.0, 15.0],
+        &identity,
+        11.0,
+        colors.muted,
+        TextStyle {
+            middle: true,
+            ..TextStyle::default()
+        },
+    );
+    let keys = match run.view {
+        RunView::Now => "T timeline · K tasks",
+        RunView::Timeline => "T changes · V reply",
+        RunView::Tasks => "Enter task · K approval",
+        RunView::Changes => "R refresh",
+        RunView::Reply => "V now",
+    };
+    text(
+        scene,
+        [layout.list[0] + 2.0, top + 15.0, layout.list[2] - 4.0, 15.0],
+        keys,
+        10.5,
+        colors.muted,
+        TextStyle {
+            middle: true,
+            ..TextStyle::default()
+        },
+    );
+    let notes = match run.view {
+        RunView::Timeline => {
+            let mut notes = Vec::new();
+            if run.timeline_error.is_some() {
+                notes.push("Timeline unavailable".to_string());
+            } else if run.timeline_gap {
+                notes.push("Earlier events omitted".to_string());
+            }
+            let policy = if run.timeline_text_available {
+                "Retained excerpts"
+            } else {
+                "Metadata only"
+            };
+            notes.push(policy.into());
+            if run.timeline_new_activity {
+                notes.push("New activity".into());
+            }
+            notes
+        }
+        RunView::Tasks => {
+            let mut notes = vec![format!(
+                "Showing {} of {} task receipts",
+                run.tasks.len(),
+                run.task_count.unwrap_or(run.tasks.len())
+            )];
+            if run.unresolved_tasks_omitted > 0 {
+                notes.push(format!(
+                    "{} older unresolved hidden",
+                    run.unresolved_tasks_omitted
+                ));
+            } else if run.tasks_truncated {
+                notes.push("Older task receipts hidden".into());
+            }
+            if run.approvals_error.is_some() {
+                notes.push("Approvals unavailable".into());
+            }
+            notes
+        }
+        _ => Vec::new(),
+    };
+    for (index, note) in notes.iter().take(3).enumerate() {
+        text(
+            scene,
+            [
+                layout.list[0] + 2.0,
+                top + 30.0 + index as f32 * 15.0,
+                layout.list[2] - 4.0,
+                15.0,
+            ],
+            note,
+            10.5,
+            colors.muted,
+            TextStyle {
+                middle: true,
+                ..TextStyle::default()
+            },
+        );
     }
 }
 
@@ -180,7 +246,7 @@ fn draw_now(
     }
     if run.worktrees_known {
         if run.worktrees == 0 {
-            rows.push("Git evidence not recorded".into());
+            rows.push("No Git repository recorded for this run".into());
         } else {
             let path = std::path::Path::new(&run.path)
                 .file_name()
@@ -280,9 +346,6 @@ fn draw_now(
             approval.title, approval.kind, approval.id
         ));
     }
-    rows.push(
-        "Conversation excerpts appear in Timeline only when retained by Core's text policy.".into(),
-    );
     draw_rows(scene, layout, rows, state.first, state.selected, colors);
 }
 
