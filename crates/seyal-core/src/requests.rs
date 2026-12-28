@@ -11,19 +11,17 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const ACP_PERMISSION_TTL_MS: u64 = 60_000;
-
 use crate::runtime::{CallResult, Runtime, err, params};
 
 const MAX_PENDING: usize = 256;
 const DEFAULT_TTL: Duration = Duration::from_secs(600);
-const MAX_ITEMS: usize = 200;
+pub(crate) const MAX_ITEMS: usize = 200;
 /// Longest a request may stay open: seven days. A larger `timeout_ms` is clamped to it.
 const MAX_TIMEOUT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-const MAX_TITLE: usize = 200;
+pub(crate) const MAX_TITLE: usize = 200;
 /// Room for a plugin approval to list every hook, action and pane (see `plugins::approval_detail`).
 pub(crate) const MAX_DETAIL: usize = 16_000;
-const MAX_ID: usize = 64;
+pub(crate) const MAX_ID: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -154,7 +152,7 @@ fn clean(text: &str, max: usize) -> String {
 }
 
 /// A title or requester: one plain line, as an approval shows other people's text (AGT-06).
-fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     crate::approval_review::plain(text)
         .chars()
         .take(max)
@@ -325,135 +323,6 @@ fn parse_items(options: &[Value]) -> Result<Vec<Item>, crate::proto::ErrorBody> 
 }
 
 impl Runtime {
-    /// Routes one exact ACP permission request to the existing Core request queue. The provider
-    /// option ids are the pick ids, so a person’s answer can only return an option ACP offered.
-    /// The caller has no grant/policy shortcut here; qualification must add one explicitly.
-    pub(crate) fn request_acp_permission(
-        self: &Arc<Self>,
-        request: &crate::agents::acp::PermissionRequest,
-    ) -> Result<Option<crate::agents::acp::PermissionDecision>, crate::agents::acp::PermissionError> {
-        use crate::agents::acp::PermissionError;
-        if request.options.is_empty() || request.options.len() > MAX_ITEMS {
-            return Err(PermissionError::CoreUnavailable);
-        }
-        let mut options = Vec::with_capacity(request.options.len());
-        for option in &request.options {
-            if option.option_id.is_empty()
-                || option.option_id.len() > MAX_ID
-                || option.option_id.chars().any(char::is_control)
-            {
-                return Err(PermissionError::CoreUnavailable);
-            }
-            let label = if option.kind.is_empty() {
-                option.name.clone()
-            } else {
-                format!("{} ({})", option.name, option.kind)
-            };
-            options.push(json!({"id":option.option_id,"label":label}));
-        }
-        let title = request
-            .tool_call
-            .get("title")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|s| format!("ACP permission: {}", one_line(s, MAX_TITLE / 2)))
-            .unwrap_or_else(|| "ACP permission request".into());
-        let detail = request
-            .tool_call
-            .get("kind")
-            .and_then(Value::as_str)
-            .map(|kind| format!("The ACP agent requests permission for tool kind: {}", one_line(kind, MAX_TITLE)))
-            .unwrap_or_else(|| "Review the agent’s tool request and choose one of its advertised options.".into());
-        let review = json!({
-            "kind":"acp_permission",
-            "run_id":request.binding.run_id,
-            "connection_id":request.binding.connection_id,
-            "session":request.binding.session,
-            "generation":request.binding.generation,
-            "request_id":request.request_id,
-            "tool_kind":request.tool_call.get("kind"),
-            "tool_title":request.tool_call.get("title"),
-            "options":request.options.iter().map(|option| json!({"option_id":option.option_id,"name":option.name,"kind":option.kind})).collect::<Vec<_>>(),
-            "effect":"The chosen option id is returned to this exact ACP request. ACP mediates agent permission but does not sandbox the process."
-        });
-        let created = self
-            .request_create_reviewed(
-                json!({
-                    "kind":"pick",
-                    "title":title,
-                    "detail":detail,
-                    "agent":request.binding.run_id,
-                    "options":options,
-                    "timeout_ms":ACP_PERMISSION_TTL_MS
-                }),
-                review,
-            )
-            .map_err(|_| PermissionError::CoreUnavailable)?;
-        let id = created["id"].as_str().ok_or(PermissionError::CoreUnavailable)?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ACP_PERMISSION_TTL_MS);
-        let waited = loop {
-            let still_bound = {
-                let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                registry.by_run.get(&request.binding.run_id).is_some_and(|run| {
-                    run.connection_id == request.binding.connection_id
-                        && run.session == request.binding.session
-                        && run.generation == request.binding.generation
-                })
-            };
-            if !still_bound {
-                self.withdraw_request(id, "acp_run_ended");
-                return Err(PermissionError::RunEnded);
-            }
-            let cancelled = {
-                let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                registry.by_run.get(&request.binding.run_id)
-                    .is_some_and(|run| run.status == crate::agents::acp::managed::Status::CancelRequested)
-            };
-            if cancelled {
-                self.withdraw_request(id, "acp_turn_cancelled");
-                return Ok(None);
-            }
-            let waiting = self
-                .request_call("request.wait", json!({"id":id,"timeout_ms":250}))
-                .map_err(|_| PermissionError::CoreUnavailable)?;
-            if waiting["status"] != "pending" || std::time::Instant::now() >= deadline {
-                break waiting;
-            }
-            let cancelled = {
-                let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                registry.by_run.get(&request.binding.run_id)
-                    .is_some_and(|run| run.status == crate::agents::acp::managed::Status::CancelRequested)
-            };
-            if cancelled {
-                self.withdraw_request(id, "acp_turn_cancelled");
-                return Ok(None);
-            }
-        };
-        let cancelled = {
-            let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-            registry.by_run.get(&request.binding.run_id)
-                .is_some_and(|run| run.status == crate::agents::acp::managed::Status::CancelRequested)
-        };
-        if cancelled {
-            self.withdraw_request(id, "acp_turn_cancelled");
-            return Ok(None);
-        }
-        if waited["status"] != "answered" {
-            if waited["status"] == "pending" {
-                self.withdraw_request(id, "acp_permission_expired");
-            }
-            return Ok(None);
-        }
-        let Some(option_id) = waited["answer"].as_str().map(str::to_owned) else {
-            return Ok(None);
-        };
-        let decision = request.decision(Some(option_id));
-        if request.accepted_option(&decision).is_none() {
-            return Ok(None);
-        }
-        Ok(Some(decision))
-    }
-
     /// Creates a request. `review` is Core's own description of what an approval authorizes; no
     /// client can supply it through `request.create`.
     pub(crate) fn create_request(self: &Arc<Self>, a: Create, review: Option<Value>) -> CallResult {
@@ -748,6 +617,18 @@ impl Runtime {
                     .items
                     .get_mut(&a.id)
                     .ok_or_else(|| err("not_found", format!("no request {}", a.id)))?;
+                if r.review
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "acp_permission")
+                    && (!crate::access::acts_for_person(&crate::access::current())
+                        || crate::access::ambient()
+                            .is_some_and(|c| !crate::access::acts_for_person(&c)))
+                {
+                    return Err(err(
+                        "denied",
+                        "only a person can decide a structured agent permission",
+                    ));
+                }
                 // A routed agent prompt is answered by a person; an agent must not be able to
                 // dismiss it so that nobody is asked.
                 if a.cancel

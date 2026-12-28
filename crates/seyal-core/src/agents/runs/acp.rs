@@ -161,7 +161,7 @@ impl Runtime {
         self.update_run(id,|row|{
             if row.driver!="acp" || row.submission_generation!=Some(generation)||row.submission_settled{return;}
             row.state=match stop_reason{
-                "end_turn"|"cancelled"=>State::Idle,
+                "end_turn"|"cancelled"|"max_tokens"|"max_turn_requests"=>State::Idle,
                 "adapter_error"=>State::Unknown,
                 _=>State::Failed,
             };

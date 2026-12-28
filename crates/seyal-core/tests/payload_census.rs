@@ -529,6 +529,7 @@ const FITS_CONTROL: &[&str] = &[
     "agent.delegation",
     "agent.children",
     "agent.inbox",
+    "pane.objective.get",
     "task.draft_get",
     "task.get",
     "task.next",
@@ -1208,6 +1209,11 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
                 .map(|i| s[i + 8..].split('"').next().unwrap().to_string())
         })
         .unwrap_or_default();
+    call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":"x".repeat(1024)}),
+    )
+    .unwrap();
     let allagents: Vec<Value> = agents.iter().map(|a| json!(a)).collect();
     let cases: Vec<(&str, Value)> = vec![
         ("core.info", json!({})),
@@ -1241,6 +1247,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("agent.delegation", json!({"task": task0})),
         ("agent.children", json!({"agent": a0})),
         ("agent.inbox", json!({})),
+        ("pane.objective.get", json!({"pane": pane})),
         ("task.draft_get", json!({"key": "d0"})),
         ("task.get", json!({"id": task0})),
         ("task.next", json!({})),

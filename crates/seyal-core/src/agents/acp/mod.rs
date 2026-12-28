@@ -5,6 +5,7 @@
 //! `agentclientprotocol/agent-client-protocol@ab8f3f9691c6f31a79acd98ac5163244b5553f7b`.
 
 pub(crate) mod managed;
+mod permissions;
 
 use std::{
     collections::HashMap,
@@ -313,11 +314,14 @@ impl Driver {
     }
 
     pub(crate) fn initialize(&self) -> Result<Capabilities, Error> {
-        let response = self.call("initialize", json!({
-            "protocolVersion": 1,
-            "clientInfo": {"name":"Seyal","version":env!("CARGO_PKG_VERSION")},
-            "clientCapabilities": {}
-        }))?;
+        let response = self.call(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientInfo": {"name":"Seyal","version":env!("CARGO_PKG_VERSION")},
+                "clientCapabilities": {}
+            }),
+        )?;
         if response["protocolVersion"].as_u64() != Some(1) {
             return Err(Error::Protocol("agent did not negotiate ACP v1".into()));
         }
