@@ -121,11 +121,12 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             SetObjective,
             ViewObjective,
             ClearObjective,
+            HandoffAgent,
             ClearStatus,
             SnoozeStatus
         ]
     );
-    app.finish_workspace_menu(Some(1));
+    app.finish_workspace_menu(Some(5));
     assert!(core(&app).is_object(), "cleared in Core");
     assert_eq!(
         open(&mut app),
@@ -134,10 +135,11 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             SetObjective,
             ViewObjective,
             ClearObjective,
+            HandoffAgent,
             RestoreStatus
         ]
     );
-    app.finish_workspace_menu(Some(1));
+    app.finish_workspace_menu(Some(5));
     assert!(core(&app).is_null(), "shown again");
     assert_eq!(
         open(&mut app),
@@ -146,11 +148,12 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             SetObjective,
             ViewObjective,
             ClearObjective,
+            HandoffAgent,
             ClearStatus,
             SnoozeStatus
         ]
     );
-    app.finish_workspace_menu(Some(2));
+    app.finish_workspace_menu(Some(6));
     assert!(core(&app)["until_ms"].as_u64().is_some(), "snoozed");
 }
 
@@ -190,4 +193,219 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
     app.finish_workspace_menu(Some(3));
     assert!(app.call("pane.objective.get", json!({"pane":pane}))["objective"].is_null());
+}
+
+#[test]
+fn cross_folder_handoff_prefills_editable_reply_and_reviews_only_selected_content() {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    let started = app.call("agent.start", json!({"name":"handoff-source","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}));
+    let pane = started["pane"].as_str().unwrap();
+    let agent = started["agent"].as_str().unwrap();
+    app.call(
+        "agent.report",
+        json!({"agent":agent,"state":"done","message":"Please inspect the deployment notes."}),
+    );
+    app.open_cross_folder_handoff(agent, pane);
+    let mut form = app.form.clone().expect("handoff form");
+    assert_eq!(form.kind, form::Kind::Handover);
+    assert_eq!(
+        form.fields
+            .iter()
+            .find(|field| field.key == "task")
+            .unwrap()
+            .text,
+        "Please inspect the deployment notes."
+    );
+    assert!(matches!(
+        form.fields
+            .iter()
+            .find(|field| field.key == "cwd")
+            .unwrap()
+            .control,
+        form::Control::Folder
+    ));
+    let source_cwd = form
+        .preset
+        .get("source_cwd")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    assert!(!source_cwd.is_empty());
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "cwd")
+        .unwrap()
+        .text = source_cwd;
+    app.review_handover(&form);
+    assert!(
+        app.confirm.is_none(),
+        "same-folder handoff is refused before review"
+    );
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "cwd")
+        .unwrap()
+        .text = "/tmp/review-target".into();
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "cwd")
+        .unwrap()
+        .text = "/tmp/review-target".into();
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "notes")
+        .unwrap()
+        .text = "Only this selected note".into();
+    app.review_handover(&form);
+    let card = app.confirm.as_ref().expect("explicit review");
+    assert_eq!(card.action, "agent.handover");
+    assert_eq!(card.params["new"]["cwd"], "/tmp/review-target");
+    assert_eq!(card.params["context"]["notes"], "Only this selected note");
+    assert_eq!(card.confirm_value, None);
+}
+
+#[test]
+fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
+    use std::process::Command;
+    let repo = crate::test_support::unique_dir("term-run-changes");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("tracked.txt"), "before\n").unwrap();
+    git(&["add", "tracked.txt"]);
+    git(&[
+        "-c",
+        "user.name=Seyal Test",
+        "-c",
+        "user.email=test@invalid",
+        "commit",
+        "-qm",
+        "initial",
+    ]);
+    let work = repo.parent().unwrap().join("term-run-worktree");
+    let out = Command::new("git")
+        .args([
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "run-ui",
+            work.to_str().unwrap(),
+        ])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let state = crate::test_support::unique_dir("term-run-evidence-state").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    let mut app = App::with_runtime(None, rt);
+    let workspace = app.call("workspace.create", json!({"name":"Run evidence"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":workspace,"argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.refresh_layout();
+    app.call(
+        "settings.set",
+        json!({"key":"runs.git_evidence","value":true}),
+    );
+    let started = app.call("agent.start", json!({"name":"run-changes-ui","kind":"generic","argv":["/bin/cat"],"placement":"split","cwd":work}));
+    assert!(started.get("error").is_none(), "{started}");
+    std::fs::write(work.join("tracked.txt"), "after\n").unwrap();
+    let list = app.call("run.list", json!({"limit":20}));
+    let run_id = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent"] == "run-changes-ui")
+        .unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.panels.activity.runs = panels::parse_runs(&list);
+    app.open_run_changes(&run_id);
+    assert_eq!(app.panels.mode, panels::RightMode::Changes);
+    assert!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .is_some_and(|run| run.run_id == run_id && !run.stale)
+    );
+    assert!(
+        app.panels
+            .changes
+            .files
+            .iter()
+            .any(|file| file.path == "tracked.txt")
+    );
+}
+
+#[test]
+fn selected_run_prune_shows_the_core_preview_and_waits_for_confirmation() {
+    let state = crate::test_support::unique_dir("term-run-prune-state").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    let mut app = App::with_runtime(None, rt);
+    let workspace = app.call("workspace.create", json!({"name":"Run prune"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":workspace,"argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    let started = app.call(
+        "agent.start",
+        json!({"name":"prune-ui","kind":"generic","argv":["/bin/cat"],"placement":"split"}),
+    );
+    let run_id = started["run_id"].as_str().unwrap().to_owned();
+    app.call("agent.close", json!({"agent":"prune-ui","confirm":true}));
+    let list = app.call("run.list", json!({"limit":20}));
+    app.panels.activity.runs = panels::parse_runs(&list);
+    app.panels.act_sel = app
+        .panels
+        .act_rows()
+        .iter()
+        .position(|row| row.run_id.as_deref() == Some(&run_id))
+        .unwrap();
+    app.toggle_selected_run_pin();
+    assert_eq!(
+        app.call("run.get", json!({"run_id":run_id}))["pinned"],
+        true
+    );
+    app.toggle_selected_run_pin();
+    assert_eq!(
+        app.call("run.get", json!({"run_id":run_id}))["pinned"],
+        false
+    );
+    let preview = app.call("run.prune", json!({"run_id":run_id}));
+    assert!(!preview["applied"].as_bool().unwrap_or(false));
+    app.preview_selected_run_prune();
+    let card = app.confirm.as_ref().expect("second confirmation");
+    assert_eq!(card.action, "run.prune");
+    assert_eq!(card.params["digest"], preview["digest"]);
+    assert!(
+        app.call("run.get", json!({"run_id":run_id}))
+            .get("error")
+            .is_none(),
+        "preview must not prune"
+    );
 }

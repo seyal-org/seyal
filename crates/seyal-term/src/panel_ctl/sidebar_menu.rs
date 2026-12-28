@@ -128,6 +128,13 @@ impl App {
             ],
             NavigationTarget::Pane(id) => {
                 let mut actions = vec![RenamePane, SetObjective, ViewObjective, ClearObjective];
+                if self
+                    .panels
+                    .pane_metadata(id)
+                    .is_some_and(|row| row.agent.is_some())
+                {
+                    actions.push(HandoffAgent);
+                }
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
                 }
@@ -356,6 +363,15 @@ impl App {
                         self.confirm("Objective cleared");
                     } else {
                         self.note_action_result("pane.objective.clear", &result);
+                    }
+                }
+                (HandoffAgent, NavigationTarget::Pane(id)) => {
+                    if let Some(agent) = self
+                        .panels
+                        .pane_metadata(&id)
+                        .and_then(|row| row.agent.as_ref().map(|a| a.name.clone()))
+                    {
+                        self.open_cross_folder_handoff(&agent, &id);
                     }
                 }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),

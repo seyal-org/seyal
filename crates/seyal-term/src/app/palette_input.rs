@@ -716,6 +716,9 @@ impl App {
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
     pub(super) fn run_form(&mut self, form: form::Form) {
+        if form.kind == form::Kind::Handover {
+            return self.review_handover(&form);
+        }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }
@@ -768,6 +771,142 @@ impl App {
         self.set_overlay(Overlay::None);
         self.launch_action(name, params);
         self.force_dirty = true;
+    }
+
+    /// Turns the handoff form into a review card; no target-folder write occurs in this client.
+    pub(super) fn review_handover(&mut self, form: &form::Form) {
+        let values = form.values();
+        let kind = values
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let cwd = values
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let task = values.get("task").and_then(Value::as_str).unwrap_or("");
+        let task = handoff_text(task, 4096);
+        let notes = values.get("notes").and_then(Value::as_str).unwrap_or("");
+        let notes = handoff_text(notes, 4096);
+        if kind.is_empty() || cwd.is_empty() || task.trim().is_empty() {
+            return;
+        }
+        let from = form
+            .preset
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let source_cwd = form
+            .preset
+            .get("source_cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !source_cwd.is_empty() && cwd == source_cwd {
+            self.failed(
+                "Choose another folder",
+                "The destination must differ from the source pane’s folder.",
+            );
+            return;
+        }
+        let mut params = json!({"from":from,"new":{"kind":kind,"placement":"tab","cwd":cwd,"worktree":false},"task":task,"reply":"result"});
+        if !notes.trim().is_empty() {
+            params["context"] = json!({"notes":notes});
+        }
+        let clean_task = super::text_safe::clean(&task);
+        let clean_notes = super::text_safe::clean(&notes);
+        let mut rows = vec![
+            ("Folder".into(), cwd.clone()),
+            ("Agent kind".into(), kind.clone()),
+            ("Task brief".into(), clean_task),
+        ];
+        rows.push((
+            "Selected content".into(),
+            if clean_notes.is_empty() {
+                "None".into()
+            } else {
+                clean_notes
+            },
+        ));
+        self.form = None;
+        self.confirm = Some(super::confirm::Confirm {
+            title: "Hand off work to another folder?".into(),
+            subject: cwd,
+            detail: "Review the destination, kind, brief and selected content before creating the task.".into(),
+            agents: None,
+            action: "agent.handover".into(),
+            params,
+            label: "Hand Off".into(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: None,
+            rich: Some(super::confirm::Rich { lead: "This starts a new agent in the selected folder. The folder is not modified by this form.".into(), rows, note: Some("Only the text in Selected content is attached. Nothing is copied unless you entered it here.".into()), typed: None }),
+        });
+        self.set_overlay(Overlay::Confirm);
+    }
+
+    /// Opens a bounded, person-editable brief from the agent's last reply.
+    pub(super) fn open_cross_folder_handoff(&mut self, from: &str, pane: &str) {
+        let answer = self.call("agent.get", json!({"agent":from}));
+        let reply = answer["reported_message"]
+            .as_str()
+            .or_else(|| answer["message"].as_str())
+            .unwrap_or("");
+        let presets = self.call("agent.presets", json!({}));
+        let choices = presets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|preset| {
+                let kind = preset["kind"].as_str()?;
+                let mut choice = form::Choice::new(kind, kind);
+                choice.disabled = preset["installed"] != true;
+                Some(choice)
+            })
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            self.failed("Couldn’t hand off work", "No agent kinds are available.");
+            return;
+        }
+        let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
+        agent.help = Some("Uses the enabled agent profile for this kind.".into());
+        let mut folder = form::Field::new("cwd", "Destination folder", form::Control::Folder);
+        folder.optional = false;
+        folder.placeholder = Some("Choose the other folder".into());
+        folder.help = Some(
+            "The receiving agent runs in this folder; nothing is written here by the form.".into(),
+        );
+        let mut task = form::Field::new("task", "Brief", form::Control::Text);
+        task.text = super::text_safe::clean(reply).chars().take(4096).collect();
+        task.help = Some("Prefilled from the last reply. Edit before sending.".into());
+        let mut notes = form::Field::new("notes", "Selected content", form::Control::Text);
+        notes.optional = true;
+        notes.help = Some(
+            "Optional. Only content entered here is attached, bounded to 4096 characters.".into(),
+        );
+        let mut form = form::Form::new(
+            "agent.handover",
+            "Hand Off Work",
+            "Review Handoff",
+            vec![agent, folder, task, notes],
+        );
+        form.kind = form::Kind::Handover;
+        form.preset.insert("from".into(), json!(from));
+        let panel = self.call("panel.state", json!({"processes":false}));
+        if let Some(cwd) = panel["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["pane"] == pane)
+            .and_then(|row| row["cwd"].as_str())
+        {
+            form.preset.insert("source_cwd".into(), json!(cwd));
+        }
+        self.form = Some(form);
+        self.set_overlay(Overlay::Palette);
     }
 
     fn submit_form(&mut self) {
@@ -1092,4 +1231,16 @@ impl App {
         self.force_dirty = true;
         true
     }
+}
+
+fn handoff_text(value: &str, max_bytes: usize) -> String {
+    let clean = super::text_safe::clean(value);
+    let mut out = String::new();
+    for ch in clean.chars() {
+        if out.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }

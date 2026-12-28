@@ -811,7 +811,7 @@ fn act_items_for(agents: usize, background: usize) -> Vec<right::ActItem> {
 fn recent_runs_are_bounded_and_keep_attention_source() {
     let value = serde_json::json!({"items":[
         {"run_id":"run-a","agent":"worker","state":"working","disposition":"live","source":"observed","activity":"Waiting","wait":{"kind":"approval"},"pinned":true},
-        {"run_id":"run-b","state":"done","disposition":"closed","source":"claimed"}
+        {"run_id":"run-b","state":"done","disposition":"closed","source":"claimed","parent_run_id":"run-a","root_run_id":"run-a"}
     ]});
     let runs = super::activity::parse_runs(&value);
     assert_eq!(runs.len(), 2);
@@ -819,6 +819,7 @@ fn recent_runs_are_bounded_and_keep_attention_source() {
     assert!(runs[0].needs_attention);
     assert!(runs[0].pinned);
     assert_eq!(runs[1].source, "claimed");
+    assert_eq!(runs[1].depth, 1);
 }
 
 #[test]

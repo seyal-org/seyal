@@ -457,7 +457,12 @@ impl PanelsState {
             ActRow {
                 key: None,
                 run_id: Some(run.run_id.clone()),
-                name: format!("{} · {}", run.agent, run.disposition),
+                name: format!(
+                    "{}{} · {}",
+                    "  ".repeat(run.depth),
+                    run.agent,
+                    run.disposition
+                ),
                 tile: Some("agent".into()),
                 chip: Some((
                     if run.needs_attention {

@@ -37,7 +37,7 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
 }
 
 impl App {
-    pub(super) fn toggle_selected_run_pin(&mut self) {
+    pub(in crate::app) fn toggle_selected_run_pin(&mut self) {
         let Some(run_id) = self
             .panels
             .act_rows()
@@ -73,7 +73,7 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn preview_selected_run_prune(&mut self) {
+    pub(in crate::app) fn preview_selected_run_prune(&mut self) {
         let Some(run_id) = self
             .panels
             .act_rows()
@@ -96,14 +96,14 @@ impl App {
     }
 
     /// Opens retained run evidence in the existing Changes panel.
-    pub(super) fn open_run_changes(&mut self, run_id: &str) {
+    pub(in crate::app) fn open_run_changes(&mut self, run_id: &str) {
         let live = self
             .panels
             .activity
             .runs
             .iter()
             .any(|run| run.run_id == run_id && run.disposition == "live");
-        let scan = live && self.action_accepts_param("run.scan", "run_id");
+        let scan = live;
         let mut fresh = false;
         if scan {
             let value = self.call("run.scan", json!({"run_id":run_id}));

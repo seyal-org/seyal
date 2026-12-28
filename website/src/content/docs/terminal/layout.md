@@ -11,6 +11,8 @@ Click **Jump to anything** when shown in the title bar or press **Cmd+Shift+P** 
 
 **Not in release 2026.12.16.** Keep a short objective with a pane using **Set Pane Objective…** in the action palette or a pane’s menu. **View Objective** reads it and **Clear Objective** removes it. Objectives stay with their pane through layout changes and remain available after scrollback is gone. Setting an objective saves up to 1,024 UTF-8 bytes locally, with configured secrets masked. Broad layout and privacy exports omit it. A grant needs both the specific pane and the objective action. The local operator’s Jump search uses the retained text and shows a short excerpt with the matching pane. After a cold restore the objective is marked historical. A pane’s objective is separate from its title and does not change what runs in the terminal. When Core can link one unambiguous managed task to the pane, its task ID and reported attention are included in the accessible pane description. Parentage is shown separately.
 
+From a managed agent’s pane menu, choose **Hand off to another folder** to prepare a new agent in a different folder. The form starts with the agent’s last reply as an editable brief. Add only the selected notes you want to pass along. Review the destination, agent kind, brief and notes on the confirmation card before creating the handoff. The target folder must be enabled for the handoff action. (**Not in release 2026.12.16**)
+
 ## Switch the sidebar view
 
 Open the action palette with **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux. Search for **Sidebar** and choose a view. These are the views in release 2026.12.16; the development branch replaces them with the three in [Place the tabs](#place-the-tabs-not-in-release-20261216).
