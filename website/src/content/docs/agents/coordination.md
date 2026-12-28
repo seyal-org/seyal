@@ -259,12 +259,14 @@ In **Activity**, open a live or retained run. Check the agent name and short run
 | **N** | Show current state, driver and task context. |
 | **V** | Show the latest available reply. Press again to return to current state. |
 | **T** | Show the timeline. **Page Down** loads another page when available. Press **T** again for changes. |
-| **K** | Show task receipts and pending approvals. Use ↑ and ↓ to select a row. **Enter** inspects it. Opening an approval leaves the decision pending. |
+| **K** | Show task receipts and pending approvals. Select a row with ↑ or ↓. **Enter** expands or collapses a task receipt. Opening an approval leaves the decision pending. |
 | **C** | Show recorded Git changes. Use ← and → to switch between recorded worktrees. |
 | **R** | Refresh Git evidence. A live run scans first. An ended run uses its saved snapshot. |
 | **Space** | Pin or unpin this run. |
 | **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. |
 | **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. |
+
+An expanded receipt shows the task ID, delivery status, reply source and verification outcome. It also shows the submission number and worker run ID when available and relevant. `verified unknown` means the receipt has no recorded pass or failure. Check the selected task ID after a refresh. If that task leaves the list, select another row before pressing **Enter**.
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
 
