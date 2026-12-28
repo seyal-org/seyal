@@ -13,6 +13,7 @@ pub(crate) struct RequestReceipt {
     pub fingerprint: String,
     pub task_id: String,
     pub outcome: String,
+    pub erased: bool,
 }
 
 pub(crate) type RequestReceipts = BTreeMap<String, RequestReceipt>;
@@ -27,6 +28,8 @@ pub(crate) struct TaskExt {
     /// Digest of the canonical request and caller scope; mismatched key reuse is refused.
     pub request_fingerprint: Option<String>,
     pub request_scope: Option<String>,
+    /// True after privacy deletion; prevents a late lifecycle write from restoring task text.
+    pub body_erased: bool,
     /// Bounded, metadata-only target intent retained to reconcile a partial launch after restart.
     pub requested_target: Option<String>,
     pub thread: Option<String>,

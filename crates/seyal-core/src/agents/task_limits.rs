@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::task_scope::TaskScope;
+use super::task_scope::{TaskScope, task_legacy_request_key, task_request_key};
 use super::{now_ms, task::TaskExt, team::Task};
 use crate::runtime::{Runtime, err};
 
@@ -202,6 +202,9 @@ impl Runtime {
          -> Result<(String, bool), String> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
+                if i.task_erase_in_progress {
+                    return Err("persistence_unavailable: task history is being erased".into());
+                }
                 let mut current_live: Vec<(String, String, String, u64)> = agents
                     .values()
                     .filter(|agent| {
@@ -249,17 +252,25 @@ impl Runtime {
                             .to_string(),
                     );
                 }
-                if let Some((request_id, scope, fingerprint)) = request
-                    && let Some((id, t)) = i.tasks.iter().find(|(_, t)| t.ext.as_ref().is_some_and(|e| {
-                        e.request_id.as_deref() == Some(request_id) && e.request_scope.as_deref() == Some(scope)
-                    })) {
-                        if t.ext.as_ref().is_some_and(|e| e.admission_pending) {
-                            return Err(format!("request_id {request_id} admission is still pending durable sync"));
-                        }
-                        let matches = t.ext.as_ref().and_then(|e| e.request_fingerprint.as_deref()) == Some(fingerprint);
-                        return if matches { Ok((id.clone(), true)) } else {
-                            Err(format!("request_id {request_id} was already used for different arguments"))
+                if let Some((request_id, scope, fingerprint)) = request {
+                    let key = task_request_key(scope, request_id);
+                    let legacy_key = task_legacy_request_key(request_id);
+                    if let Some(receipt) = i
+                        .request_receipts
+                        .get(&key)
+                        .or_else(|| i.request_receipts.get(&legacy_key))
+                    {
+                        return if receipt.outcome == "pending" {
+                            Err(format!("request_pending: request_id {request_id} admission is still pending durable sync"))
+                        } else if receipt.fingerprint == fingerprint {
+                            Ok((receipt.task_id.clone(), true))
+                        } else {
+                            Err(format!("request_conflict: request_id {request_id} was already used for different arguments"))
                         };
+                    }
+                    if i.request_receipts.len() >= super::task_model::MAX_REQUEST_RECEIPTS {
+                        return Err("request_capacity: durable task request receipt capacity is full".to_string());
+                    }
                 }
                 if i.tasks.len() >= super::orch::MAX_TASKS {
                     super::task_table::evict_finished(i);
@@ -339,6 +350,17 @@ impl Runtime {
                 }
                 i.next_task += 1;
                 let id = format!("t{}", i.next_task);
+                if let Some((request_id, scope, fingerprint)) = request {
+                    i.request_receipts.insert(
+                        task_request_key(scope, request_id),
+                        super::task_model::RequestReceipt {
+                            fingerprint: fingerprint.to_owned(),
+                            task_id: id.clone(),
+                            outcome: "pending".into(),
+                            erased: false,
+                        },
+                    );
+                }
                 let writer_warning_key = candidate_identity
                     .map(|(dev, ino)| format!("physical:{dev}:{ino}"))
                     .or_else(|| scope.folder.clone())
@@ -395,7 +417,9 @@ impl Runtime {
             Ok((id, replay)) => Ok((id, None, replay)),
             Err(why) if why.starts_with("shared_writer:") => Err(err("shared_writer", why.trim_start_matches("shared_writer: ").to_string())),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
-            Err(why) if why.starts_with("request_id ") => Err(err("request_conflict", why)),
+            Err(why) if why.starts_with("request_capacity:") => Err(err("request_capacity", why.trim_start_matches("request_capacity: ").to_string())),
+            Err(why) if why.starts_with("request_pending:") => Err(err("persistence_unavailable", why.trim_start_matches("request_pending: ").to_string())),
+            Err(why) if why.starts_with("request_conflict:") => Err(err("request_conflict", why.trim_start_matches("request_conflict: ").to_string())),
             Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
                 crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
                     Ok((id, replay)) => Ok((id, Some(yes), replay)),
@@ -415,7 +439,17 @@ impl Runtime {
         }.and_then(|(id, spent, replay)| {
             if replay { return Ok((id, spent, true)); }
             if let Err(why) = self.persist_task_checked(&id) {
-                self.x_team(|i| { i.tasks.remove(&id); });
+                self.x_team(|i| {
+                    i.tasks.remove(&id);
+                    if let Some((request_id, scope, _)) = request {
+                        let key = task_request_key(scope, request_id);
+                        if i.request_receipts.get(&key).is_some_and(|receipt| {
+                            receipt.task_id == id && receipt.outcome == "pending"
+                        }) {
+                            i.request_receipts.remove(&key);
+                        }
+                    }
+                });
                 if let Some(yes) = &spent { self.pane_spawn_refund(yes); }
                 return Err(err("persistence_unavailable", format!("task was not admitted because durable intent could not be synced: {why}")));
             }
@@ -526,6 +560,80 @@ mod tests {
         };
         let (id, _, _) = call(&shared).unwrap();
         assert!(rt.x_team(|i| i.tasks[&id].ext.as_ref().unwrap().mixed_changes));
+    }
+
+    #[test]
+    fn same_key_reserves_once_and_returns_its_receipt_after_sync() {
+        let rt = Runtime::new();
+        let scope = TaskScope {
+            read_only: true,
+            ..Default::default()
+        };
+        let request = ("same-key", "stable-scope", "a".repeat(64));
+        let reserve = || {
+            rt.reserve_task(Reservation {
+                from: "lead",
+                from_session: "",
+                enforce: false,
+                creates: true,
+                depth: 1,
+                p: &json!({}),
+                request: Some((&request.0, &request.1, &request.2)),
+                scope: &scope,
+            })
+        };
+        let (original, _, replay) = reserve().unwrap();
+        assert!(!replay);
+        rt.x_team(|team| {
+            let key = task_request_key(request.1, request.0);
+            team.request_receipts.get_mut(&key).unwrap().outcome = "pending".into();
+        });
+        assert_eq!(reserve().unwrap_err().code, "persistence_unavailable");
+        rt.x_team(|team| {
+            let key = task_request_key(request.1, request.0);
+            team.request_receipts.get_mut(&key).unwrap().outcome = "reserved".into();
+        });
+        let (retry, _, replay) = reserve().unwrap();
+        assert_eq!(retry, original);
+        assert!(replay);
+        assert_eq!(rt.x_team(|team| team.tasks.len()), 1);
+    }
+
+    #[test]
+    fn request_receipt_capacity_fails_before_a_task_is_reserved() {
+        let rt = Runtime::new();
+        rt.x_team(|team| {
+            for n in 0..super::super::task_model::MAX_REQUEST_RECEIPTS {
+                team.request_receipts.insert(
+                    format!("{n:064x}"),
+                    super::super::task_model::RequestReceipt {
+                        fingerprint: "a".repeat(64),
+                        task_id: format!("t{n}"),
+                        outcome: "reserved".into(),
+                        erased: false,
+                    },
+                );
+            }
+        });
+        let scope = TaskScope {
+            read_only: true,
+            ..Default::default()
+        };
+        let fingerprint = "b".repeat(64);
+        let denied = rt
+            .reserve_task(Reservation {
+                from: "lead",
+                from_session: "",
+                enforce: false,
+                creates: true,
+                depth: 1,
+                p: &json!({}),
+                request: Some(("new-key", "stable-scope", &fingerprint)),
+                scope: &scope,
+            })
+            .unwrap_err();
+        assert_eq!(denied.code, "request_capacity");
+        assert_eq!(rt.x_team(|team| team.tasks.len()), 0);
     }
 
     #[test]

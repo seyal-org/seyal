@@ -17,7 +17,9 @@ pub(crate) use super::task_model::{Attention, Inferred, TaskExt};
 use super::{
     manifest::redact,
     now_ms, req_str, sanitize,
-    task_scope::{task_request_fingerprint, task_request_scope},
+    task_scope::{
+        task_legacy_request_key, task_request_fingerprint, task_request_key, task_request_scope,
+    },
     task_shape::Shape,
 };
 use crate::runtime::{CallResult, Runtime, err};
@@ -255,38 +257,49 @@ impl Runtime {
             })
             .flatten();
         if let Some((request_id, scope, fingerprint)) = &request {
+            let key = task_request_key(scope, request_id);
+            let legacy_key = task_legacy_request_key(request_id);
             let prior = self.x_team(|i| {
-                i.tasks.iter().find_map(|(id, t)| {
-                    t.ext
-                        .as_ref()
-                        .filter(|e| {
-                            e.request_id.as_deref() == Some(*request_id)
-                                && e.request_scope.as_deref() == Some(scope.as_str())
-                        })
-                        .map(|e| {
-                            (
-                                id.clone(),
-                                e.request_fingerprint.clone(),
-                                e.admission_pending,
-                            )
-                        })
+                i.request_receipts.get(&key).or_else(|| i.request_receipts.get(&legacy_key)).map(|receipt| {
+                    (
+                        receipt.task_id.clone(),
+                        receipt.fingerprint.clone(),
+                        receipt.outcome == "pending",
+                        i.tasks.contains_key(&receipt.task_id),
+                        receipt.outcome.clone(),
+                    )
                 })
             });
-            if let Some((id, prior_fingerprint, pending)) = prior {
+            if let Some((id, prior_fingerprint, pending, body_exists, outcome)) = prior {
                 if pending {
                     return Err(err(
                         "persistence_unavailable",
                         format!("task {id} admission is still pending durable sync"),
                     ));
                 }
-                if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                if prior_fingerprint != *fingerprint {
                     return Err(err(
                         "request_conflict",
                         format!("request_id {request_id} was already used for different arguments"),
                     ));
                 }
-                return Ok(json!({"task": id, "status": "existing", "replayed": true,
-                    "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+                return Ok(json!({
+                    "task":id,
+                    "status":if body_exists {"existing"} else {"archived"},
+                    "replayed":true,
+                    "outcome":outcome,
+                    "next":if body_exists {
+                        "agent.await {tasks:[task]} returns the existing task; no effect was repeated"
+                    } else {
+                        "the original task body was compacted or erased; no effect was repeated"
+                    }
+                }));
+            }
+            if self.x_team(|i| i.request_receipts.len()) >= super::task_model::MAX_REQUEST_RECEIPTS {
+                return Err(err(
+                    "request_capacity",
+                    "durable task request receipt capacity is full; no keyed task was started",
+                ));
             }
         }
         let scope = self.task_scope(&from, &from_session, p)?;
@@ -353,8 +366,21 @@ impl Runtime {
             if let Some(yes) = &budget.spent {
                 self.pane_spawn_refund(yes);
             }
-            return Ok(json!({"task": id, "status": "existing", "replayed": true,
-                "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
+            let receipt = self.x_team(|team| {
+                team.request_receipts.values().find(|receipt| receipt.task_id == id).cloned()
+            });
+            let body_exists = self.x_team(|team| team.tasks.contains_key(&id));
+            return Ok(json!({
+                "task":id,
+                "status":if body_exists {"existing"} else {"archived"},
+                "replayed":true,
+                "outcome":receipt.map(|receipt| receipt.outcome).unwrap_or_else(|| "reserved".into()),
+                "next":if body_exists {
+                    "agent.await {tasks:[task]} returns the existing task; no effect was repeated"
+                } else {
+                    "the original task body was compacted; no effect was repeated"
+                }
+            }));
         }
         if let Err(why) = self.persist_task_checked(&id) {
             if let Some(yes) = &budget.spent {

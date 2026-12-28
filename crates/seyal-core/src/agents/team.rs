@@ -161,8 +161,8 @@ pub(crate) struct TeamState {
     pub tasks: HashMap<String, Task>,
     /// Permanent bounded request tombstones; task bodies can be evicted independently.
     pub request_receipts: RequestReceipts,
-    /// Task bodies explicitly removed by the user, retained only to fence stale writers.
-    pub erased_task_ids: std::collections::BTreeSet<String>,
+    /// Serializes privacy erasure with new task admissions.
+    pub task_erase_in_progress: bool,
     pub next_task: u64,
     /// Startup prompts and notices queued outside a managed task.
     pub bare_deliveries: usize,
