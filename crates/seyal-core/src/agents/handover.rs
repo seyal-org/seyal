@@ -198,6 +198,13 @@ impl Runtime {
                             // Worker lifetime is independent of the assignment. A deadline
                             // or refused prompt remains terminal even for a live delegate.
                             x.status = status.into();
+                            if status == "undelivered"
+                                && let Some(ext) = x.ext.as_mut()
+                            {
+                                // Every call to this branch is before `ext_prompt`; these
+                                // outcomes prove that no prompt was sent.
+                                ext.writer_held = Some(false);
+                            }
                         }
                         x.delivery = delivery.into();
                     });
@@ -234,7 +241,7 @@ impl Runtime {
                         i.tasks
                             .get(t)
                             .and_then(|x| x.ext.as_ref())
-                            .and_then(|e| e.folder_identity)
+                            .and_then(|e| e.directory_identity)
                     });
                     let actual = super::task_scope::target_cwd(rt, &agent, &session)
                         .and_then(|cwd| super::task_scope::physical_identity(&cwd));
@@ -530,13 +537,21 @@ impl Runtime {
                         Err(e) => {
                             if let Some(t) = &task {
                                 rt.x_team(|i| {
-                                    if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
-                                    {
-                                        x.delivery_note = Some(e.code.clone());
+                                    if let Some(x) = i.tasks.get_mut(t) {
+                                        x.status = "uncertain".into();
+                                        x.delivery = "uncertain".into();
+                                        if let Some(ext) = x.ext.as_mut() {
+                                            ext.delivery_note = Some(e.code.clone());
+                                            ext.writer_held = Some(true);
+                                        }
                                     }
                                 });
+                                rt.persist_task(t);
                             }
-                            mark(&rt, "undelivered", "refused");
+                            rt.emit(
+                                "agent.handover_uncertain",
+                                json!({"task": task, "agent": agent, "code": e.code}),
+                            );
                             return;
                         }
                     }

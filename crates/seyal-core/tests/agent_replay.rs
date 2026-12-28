@@ -297,13 +297,39 @@ struct Summary {
 }
 
 fn replay(file: &str, rec: &Recording) -> Summary {
+    replay_session(file, rec, false)
+}
+
+fn replay_session(file: &str, rec: &Recording, stamped: bool) -> Summary {
     let sock = common::unique_socket(&format!("r{:x}", std::process::id()));
     let rt = Runtime::new();
     let (r, s) = (rt.clone(), sock.clone());
     thread::spawn(move || server::serve(r, &s).unwrap());
     common::wait_ready(&sock);
 
-    // A stand-in: a quiet shell under the recorded kind, so Core uses that kind's hook mapping.
+    // The recorded terminal text is never executed. A deterministic work/ready transition
+    // supplies the independent PTY evidence needed for managed turns. The replay qualifies
+    // hook delivery and generation correlation only, not the provider's screen rules.
+    let gates = common::unique_dir("replay-gates");
+    let argv = if stamped {
+        json!([
+            "/bin/sh",
+            "-c",
+            r#"stty -echo
+i=0
+printf 'standin-ready\r\n> '
+while IFS= read -r line; do
+  i=$((i+1))
+  printf '\033[2J\033[Hesc to interrupt\r\n'
+  while [ ! -f "$1/$i" ]; do sleep 0.05; done
+  printf '\033[2J\033[Hstandin-ready\r\n> '
+done"#,
+            "fixture",
+            gates
+        ])
+    } else {
+        json!(["/bin/sh", "-c", STANDIN])
+    };
     let ws = rt
         .call("workspace.create", json!({"name": "replay"}))
         .unwrap()["workspace"]
@@ -313,7 +339,7 @@ fn replay(file: &str, rec: &Recording) -> Summary {
     let started = rt
         .call(
             "agent.start",
-            json!({"name": "replay", "kind": rec.kind, "argv": ["/bin/sh", "-c", STANDIN],
+            json!({"name": "replay", "kind": rec.kind, "argv": argv,
                    "placement": "tab", "workspace": ws}),
         )
         .unwrap_or_else(|e| panic!("{file}: agent.start: {} {}", e.code, e.message));
@@ -344,6 +370,9 @@ fn replay(file: &str, rec: &Recording) -> Summary {
         screens_not_fed: 0,
     };
     let mut last_source_seq = 0;
+    let mut pending: Option<(Value, Value)> = None;
+    let mut finished = BTreeSet::new();
+    let mut hook_count = 0;
     for (i, ev) in rec.events.iter().enumerate() {
         assert!(
             ev.seq > last_source_seq,
@@ -352,8 +381,88 @@ fn replay(file: &str, rec: &Recording) -> Summary {
         );
         last_source_seq = ev.seq;
         match ev.source.as_str() {
+            // The screen sampler and hook spool are separate event streams. Their first
+            // adjacent state can be a transient redraw. A captured prompt receipt and
+            // turn_finished event, in contrast, share Core's exact submission stamp.
+            "daemon" if stamped && ev.name == "agent.prompt.result" => {
+                assert!(pending.is_none(), "overlapping recorded prompts");
+                assert_eq!(ev.data["exit"], 0);
+                let original = ev.data["result"]["submission"].clone();
+                assert!(original["session"].is_string() && original["generation"].is_u64());
+                assert!(
+                    !finished.contains(&original.to_string()),
+                    "repeated submission"
+                );
+                let sent = rt
+                    .call(
+                        "agent.prompt",
+                        json!({"agent":"replay","text":"local replay fixture"}),
+                    )
+                    .unwrap();
+                let current = sent["submission"].clone();
+                assert!(current["generation"].is_u64());
+                until(
+                    "the stand-in is independently working on this submission",
+                    || {
+                        let g = rt
+                            .call("agent.get", json!({"agent":"replay"}))
+                            .map_err(|e| e.message)?;
+                        if g["submission"] == current
+                            && g["lifecycle_state"] == "working"
+                            && g["text"]
+                                .as_str()
+                                .is_some_and(|text| text.contains("esc to interrupt"))
+                        {
+                            Ok(())
+                        } else {
+                            Err("no observed work yet".to_owned())
+                        }
+                    },
+                );
+                pending = Some((original, current));
+                hook_count = 0;
+            }
+            "daemon" if stamped && ev.name == "agent.state" && ev.data["turn_finished"] == true => {
+                let (original, current) = pending.take().expect("turn ended without a prompt");
+                assert_eq!(ev.data["submission"], original, "stale turn completion");
+                assert_eq!(ev.data["session"], original["session"]);
+                assert!(finished.insert(original.to_string()));
+                assert!(hook_count > 0, "no hook in this turn");
+                let before = rt.call("agent.get", json!({"agent":"replay"})).unwrap();
+                assert_ne!(
+                    before["submission_settled"], true,
+                    "unbound hooks cannot settle independently"
+                );
+                std::fs::write(gates.join(finished.len().to_string()), b"ready").unwrap();
+                let want = normalise_state(ev.data["state"].as_str().unwrap());
+                assert!(
+                    matches!(want.as_str(), "idle" | "done" | "failed"),
+                    "unfinished state marked complete"
+                );
+                until(
+                    &format!("{file}: terminal state of submission at seq {}", ev.seq),
+                    || {
+                        let g = rt
+                            .call("agent.get", json!({"agent":"replay"}))
+                            .map_err(|e| e.message)?;
+                        if g["submission"] == current
+                            && g["submission_settled"] == true
+                            && g["state"] == want
+                        {
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "have {}, settled {}, expected {want}",
+                                g["state"], g["submission_settled"]
+                            ))
+                        }
+                    },
+                );
+                sum.states_checked += 1;
+            }
             "hook" => {
                 sum.hooks += 1;
+                hook_count += 1;
                 let argv: Vec<&str> = ev.data["argv"]
                     .as_array()
                     .unwrap()
@@ -386,7 +495,19 @@ fn replay(file: &str, rec: &Recording) -> Summary {
                     "{file}: seq {}: hook {} failed: {text}",
                     ev.seq, ev.name
                 );
-                // The next recorded state, before the next hook: what the daemon made of it.
+                if stamped {
+                    // Direct working reports are checked here even if the original event
+                    // pump observed the transition before the hook spool was drained.
+                    if verb[0] == "report" && verb[1] == "working" {
+                        until("reported work", || {
+                            let got = state(&rt);
+                            (got == "working").then_some(()).ok_or(got)
+                        });
+                        sum.states_checked += 1;
+                    }
+                    continue;
+                }
+                // Historical unstamped fixtures record the expected state after each hook.
                 let expected = rec.events[i + 1..]
                     .iter()
                     .take_while(|e| e.source != "hook")
@@ -411,6 +532,10 @@ fn replay(file: &str, rec: &Recording) -> Summary {
             // process, input, daemon and marker events: order and shape only (checked above).
             _ => {}
         }
+    }
+    if stamped {
+        assert!(pending.is_none(), "a recorded prompt never completed");
+        assert!(finished.len() >= 2, "need consecutive submissions");
     }
     sum
 }
@@ -445,6 +570,53 @@ fn every_recording_replays_against_the_current_runtime() {
         );
     }
     eprintln!("live recordings replayed: {live}");
+}
+
+/// Exercise a locally recorded hook sequence without adding private recordings to the
+/// repository. The recorder's masked output carries its own kind and scenario metadata.
+#[test]
+#[ignore = "requires SEYAL_TEST_AGENT_RECORDING pointing at a local masked recording"]
+fn replay_a_masked_provider_session() {
+    let path = PathBuf::from(std::env::var_os("SEYAL_TEST_AGENT_RECORDING").unwrap());
+    assert!(path.is_absolute() && path.symlink_metadata().unwrap().is_file());
+    assert!(
+        path.metadata().unwrap().len() <= 32 << 20,
+        "representative capture only"
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let footer: Value = serde_json::from_str(text.lines().next_back().unwrap()).unwrap();
+    assert_eq!(header["synthetic"], false);
+    assert_eq!(header["masked"], true);
+    assert_eq!(footer["result"], "completed");
+    for note in footer["notes"].as_array().into_iter().flatten() {
+        let note = note.as_str().unwrap_or_default();
+        assert!(
+            !note.contains("timed out") && !note.contains("never went quiet"),
+            "a required recorder wait was not met"
+        );
+    }
+    let kind = header["agent"]["kind"].as_str().unwrap();
+    let scenario = header["scenario"].as_str().unwrap();
+    for label in [kind, scenario] {
+        assert!(
+            !label.is_empty()
+                && label.len() <= 128
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        );
+    }
+    let rec = parse(&format!("{scenario}.jsonl"), kind, &text).unwrap();
+    let sum = replay_session(&format!("{kind}/{scenario}"), &rec, true);
+    assert!(
+        sum.hooks > 0 && sum.states_checked > 0,
+        "no matched hook evidence"
+    );
+    eprintln!(
+        "replayed {kind}/{scenario}: hooks={} states_checked={} screens_not_fed={}",
+        sum.hooks, sum.states_checked, sum.screens_not_fed
+    );
 }
 
 #[test]

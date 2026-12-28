@@ -914,12 +914,12 @@ class Runner:
                 cur["s"] = g.get("state") if rc == 0 and isinstance(g, dict) else None
                 return cur["s"] in states
             if not self.wait_for(ok, self.seconds(st.get("timeout", "state")), every=1.0):
-                self.notes.append(f"step {i}: wait_state {states} timed out (last state {cur.get('s')})")
+                raise Blocked(f"step {i}: wait_state {states} timed out (last state {cur.get('s')})")
         elif verb == "wait_text":
             pat = st["field"] if "field" in st else st["regex"]
-            if not self.wait_for(lambda: self.matches(pat), self.seconds(st.get("timeout", "turn"))) and not st.get("optional"):
-                self.notes.append(f"step {i}: wait_text {pat!r} timed out")
-            elif not self.matches(pat):
+            if not self.wait_for(lambda: self.matches(pat), self.seconds(st.get("timeout", "turn"))):
+                if not st.get("optional"):
+                    raise Blocked(f"step {i}: wait_text {pat!r} timed out")
                 self.notes.append(f"step {i}: {pat!r} never appeared (optional)")
         elif verb == "wait_quiet":
             secs, cap = self.seconds(st.get("secs", "settle")), self.seconds(st.get("max", 120))
@@ -930,7 +930,7 @@ class Runner:
                 elif time.monotonic() - quiet_since >= secs:
                     return
                 time.sleep(0.25)
-            self.notes.append(f"step {i}: screen never went quiet for {secs}s within {cap}s")
+            raise Blocked(f"step {i}: screen never went quiet for {secs}s within {cap}s")
         elif verb == "answer":
             rc, b = self.d.ctl("agent.blocked", {"agent": self.name})
             fp = b.get("fingerprint") if isinstance(b, dict) else None
@@ -1225,7 +1225,15 @@ def cmd_run(args):
     print(f"\nRecordings are in {run_dir}\nNext: python3 -I scripts/agent-recorder.py mask {run_dir}   (then read REVIEW.md before sharing anything)")
     if error:
         raise error
-    return 130 if interrupted else (3 if warnings else 0)
+    return run_exit_code(interrupted, warnings, summary)
+
+
+def run_exit_code(interrupted, warnings, summary):
+    if interrupted:
+        return 130
+    if warnings:
+        return 3
+    return 0 if summary and all(row[2] == "completed" for row in summary) else 1
 
 
 def cmd_mask(args):
@@ -1455,6 +1463,31 @@ def _selftest(tmp, check):
         recorded = f.read()
     check(result == "blocked" and "exit 4" in why and "unreachable" not in recorded,
           "a refused prompt must stop the scenario after recording the refusal")
+
+    # A required wait gates the *next* input. Only optional observations may be missed.
+    stalled = argparse.Namespace(spool=spool, ctl=lambda *a, **kw: (0, {"state": "working"}))
+    for index, wait in enumerate([
+        {"verb": "wait_text", "regex": "absent", "timeout": 0},
+        {"verb": "wait_state", "states": ["idle"], "timeout": 0},
+        {"verb": "wait_quiet", "secs": 1, "max": 0},
+        {"verb": "wait_text", "regex": "absent", "optional": True, "timeout": 0},
+    ]):
+        p = os.path.join(tmp, f"wait-{index}.jsonl")
+        recording = Recording(p, make_header("short", "kind-a", "1", "c"))
+        runner = Runner(stalled, agents["standin"], {"steps": [
+            wait, {"verb": "marker", "label": "next step"},
+        ]}, recording, tmp, "standin", False)
+        result, why = runner.run()
+        recording.close(result, runner.notes + ([why] if why else []))
+        with open(p, encoding="utf-8") as f:
+            recorded = f.read()
+        optional = bool(wait.get("optional"))
+        check(result == ("completed" if optional else "blocked") and ("next step" in recorded) == optional,
+              f"only an optional wait can continue without a match: {wait}")
+        rows = [("s", "k", result)]
+        check(run_exit_code(False, [], rows) == (0 if optional else 1), "unmet required waits fail the run")
+        check(run_exit_code(True, ["w"], rows) == 130 and run_exit_code(False, ["w"], rows) == 3,
+              "interrupt and cleanup codes take precedence")
 
     # masking additions (S4)
     mk = Masker([], [], ["Jane Q Public"])

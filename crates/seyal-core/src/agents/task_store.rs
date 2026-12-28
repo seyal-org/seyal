@@ -11,6 +11,24 @@ use super::{
 };
 use crate::{runs_io, runtime::Runtime};
 
+fn record_holds_writer(record: &Value) -> bool {
+    record["writer_held"].as_bool().unwrap_or_else(|| {
+        record["access_read"] != true
+            && record["delivery"] != "not_sent"
+            && !matches!(record["status"].as_str(), Some("done" | "dependency_failed"))
+            && record["cancel"]["confirmed"] != true
+            && !record["cancel"]["order"].as_array().is_some_and(|order| {
+                order.iter().any(|item| {
+                    item["agent"] == record["child"]
+                        && item["confirmed"] == true
+                        && item["tasks"]
+                            .as_array()
+                            .is_some_and(|tasks| tasks.iter().any(|task| task == &record["id"]))
+                })
+            })
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum TaskStoreOperation {
     NotOwner,
@@ -64,8 +82,11 @@ impl Runtime {
                 "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
                 "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
                 "cwd": e.cwd, "folder": e.folder,
+                "directory_identity": e.directory_identity.map(|(dev, ino)| json!([dev, ino])),
                 "folder_identity": e.folder_identity.map(|(dev, ino)| json!([dev, ino])),
                 "access_read": e.access_read,
+                "writer_held": super::task_table::writer_held(id, t),
+                "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,
                 "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
                 "request_scope": e.request_scope, "requested_target": e.requested_target,
@@ -241,7 +262,8 @@ impl Runtime {
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let records = Self::read_task_records(file);
-        let ended = |r: &Value| r["status"].as_str().is_some_and(is_terminal);
+        let ended =
+            |r: &Value| r["status"].as_str().is_some_and(is_terminal) && !record_holds_writer(r);
         let mut keep: Vec<(bool, String)> = records
             .iter()
             .map(|r| (ended(r), format!("{r}\n")))
@@ -265,7 +287,8 @@ impl Runtime {
     /// Reads earlier tasks at start, before any task id is handed out. What ended stays as it
     /// was; what was in flight cannot be resumed (the agent's session is gone) and reads
     /// `orphaned`. A restored task has no owning session: the person's client and embedders read
-    /// it, a pane token does not (its pane belongs to the run that ended).
+    /// it, a pane token does not (its pane belongs to the run that ended). The saved child
+    /// session is retained only as correlation evidence, never as live-session authority.
     pub(crate) fn restore_tasks(self: &Arc<Self>) {
         let Some(file) = self.tasks_file() else {
             return;
@@ -288,8 +311,11 @@ impl Runtime {
                     source: r["source"].as_str().unwrap_or("").into(),
                     cwd: r["cwd"].as_str().map(String::from),
                     folder: r["folder"].as_str().map(String::from),
+                    directory_identity: r["directory_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     folder_identity: r["folder_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     access_read: r["access_read"] == true,
+                    writer_held: Some(record_holds_writer(r)),
+                    cancel: r["cancel"].as_object().map(|_| r["cancel"].clone()),
                     root: r["root"].as_str().unwrap_or("").into(),
                     run_id: r["run_id"].as_str().map(String::from),
                     request_id: r["request_id"].as_str().map(String::from),
@@ -312,7 +338,7 @@ impl Runtime {
                         parent: r["parent"].as_str().unwrap_or("").into(),
                         child: r["child"].as_str().unwrap_or("").into(),
                         parent_session: String::new(),
-                        child_session: String::new(),
+                        child_session: r["child_session"].as_str().unwrap_or("").into(),
                         depth: r["depth"].as_u64().unwrap_or(1) as usize,
                         status: status.into(),
                         result: r["result"]["text"].as_str().map(|t| (t.to_string(), r["result"]["at_ms"].as_u64().unwrap_or(0))),
@@ -354,6 +380,14 @@ mod tests {
             "{}\n",
             json!({"id": "t3", "status": "running", "summary": "newer"})
         ));
+        body.push_str(&format!(
+            "{}\n",
+            json!({"id":"t301", "status":"cancelled", "delivery":"delivered", "writer_held":true, "cancel":{"confirmed":false}, "result":{"text":big,"at_ms":1}})
+        ));
+        body.push_str(&format!(
+            "{}\n",
+            json!({"id":"t302", "status":"cancelled", "delivery":"delivered", "result":{"text":big,"at_ms":1}})
+        ));
         std::fs::write(&file, body).unwrap();
         Runtime::compact_tasks(&file).unwrap();
         let kept = Runtime::read_task_records(&file);
@@ -363,6 +397,14 @@ mod tests {
             "unfinished records are never dropped: {ids:?}"
         );
         assert!(ids.contains(&"t300"), "the newest finished is kept");
+        assert!(
+            ids.contains(&"t301"),
+            "an unresolved terminal writer is kept"
+        );
+        assert!(
+            ids.contains(&"t302"),
+            "legacy terminal writer state is unknown and kept"
+        );
         assert!(!ids.contains(&"t1"), "the oldest finished went");
         assert!(std::fs::metadata(&file).unwrap().len() <= MAX_TASK_FILE / 2 + 16 * 1024);
         assert_eq!(kept.iter().filter(|r| r["id"] == "t3").count(), 1);
@@ -427,6 +469,65 @@ mod tests {
             ids.contains(&"t1".into()) && ids.contains(&"t2".into()),
             "{ids:?}"
         );
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn restart_preserves_unconfirmed_writer_hold_and_cancel_receipt() {
+        let dir = crate::test_support::unique_dir("tasks-writer-restore");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        put_task(&rt, "t1", "cancelled");
+        rt.x_team(|i| {
+            let task = i.tasks.get_mut("t1").unwrap();
+            task.delivery = "delivered".into();
+            task.child_session = "historical-session".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.writer_held = Some(true);
+            ext.cancel = Some(json!({"confirmed":false,"submission":4}));
+            ext.run_id = Some("0123456789abcdef0123456789abcdef".into());
+            ext.submission = Some(4);
+            ext.directory_identity = Some((12, 34));
+            ext.folder_identity = Some((12, 56));
+        });
+        rt.persist_task("t1");
+        drop(rt);
+
+        let restored = Runtime::try_with_state(Some(state.clone())).unwrap();
+        restored.restore_tasks();
+        restored.x_team(|i| {
+            let task = &i.tasks["t1"];
+            let ext = task.ext.as_ref().unwrap();
+            assert!(super::super::task_table::writer_held("t1", task));
+            assert_eq!(ext.cancel.as_ref().unwrap()["confirmed"], false);
+            assert_eq!(
+                ext.run_id.as_deref(),
+                Some("0123456789abcdef0123456789abcdef")
+            );
+            assert_eq!(ext.submission, Some(4));
+            assert_eq!(task.child_session, "historical-session");
+            assert_eq!(ext.directory_identity, Some((12, 34)));
+            assert_eq!(ext.folder_identity, Some((12, 56)));
+            assert!(ext.finished, "restore may finish notification work only");
+        });
+        drop(restored);
+
+        let stopped = Runtime::try_with_state(Some(state.clone())).unwrap();
+        stopped.restore_tasks();
+        stopped.x_team(|i| i.agent_cancelled("historical-session", "t1", true));
+        stopped.persist_task("t1");
+        drop(stopped);
+
+        let settled = Runtime::try_with_state(Some(state)).unwrap();
+        settled.restore_tasks();
+        settled.x_team(|i| {
+            let task = &i.tasks["t1"];
+            assert!(!super::super::task_table::writer_held("t1", task));
+            let receipt = &task.ext.as_ref().unwrap().cancel;
+            assert_eq!(receipt.as_ref().unwrap()["confirmed"], true);
+            assert_eq!(receipt.as_ref().unwrap()["session"], "historical-session");
+        });
+        drop(settled);
         let _ = crate::test_support::remove_own(&dir);
     }
 }

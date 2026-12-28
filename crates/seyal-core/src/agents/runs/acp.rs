@@ -196,6 +196,58 @@ impl Runtime {
         Ok(row.view(0))
     }
 
+    pub(crate) fn finish_failed_acp_takeover(&self, id: &str) -> CallResult {
+        {
+            let mut book = self.runs.locked();
+            let row = book
+                .rows
+                .get_mut(id)
+                .ok_or_else(|| err("conflict", "takeover run disappeared after launch failure"))?;
+            if row.driver != "acp"
+                || !row.is_live()
+                || !row
+                    .acp
+                    .as_ref()
+                    .is_some_and(|session| session.claimed && session.stopped)
+            {
+                return Err(err(
+                    "conflict",
+                    "takeover launch failure no longer matches its consumed claim",
+                ));
+            }
+            if row.pending_git.is_some() {
+                return Err(err(
+                    "persistence_unavailable",
+                    "takeover launch failed while Git evidence is unresolved",
+                ));
+            }
+            row.state = State::Unknown;
+            row.git_final = false;
+            row.adapter_health = Some("takeover_launch_failed".into());
+            row.finish(Disposition::Closed, "takeover_launch_failed");
+            row.append(
+                Source::Seyal,
+                "takeover_failed",
+                json!({"effect":"no_pty_attached"}),
+            );
+        }
+        self.flush_run(id);
+        let row = self.run_record(id)?;
+        if row.is_live() {
+            return Err(err(
+                "persistence_unavailable",
+                "takeover launch failure could not be saved",
+            ));
+        }
+        Ok(row.view(0))
+    }
+
+    pub(crate) fn acp_takeover_receipt_persisted(&self, id: &str, session: &str) -> bool {
+        self.run_record(id).is_ok_and(|row| {
+            row.driver == "pty" && row.session == session && !row.dirty && row.problem.is_none()
+        })
+    }
+
     pub(crate) fn bind_acp_home(&self, id: &str, cwd: &Path) {
         let Some(dir) = directory(cwd) else { return };
         let Some(path) = cwd.to_str().filter(|p| self.scrub_text(p) == *p) else {
@@ -443,5 +495,95 @@ impl Runtime {
             ));
         }
         Ok(snapshot.view(0))
+    }
+}
+
+#[cfg(test)]
+mod takeover_failure_tests {
+    use super::*;
+    use crate::{
+        agent::{Agent, Lifetime, State, TurnRecord},
+        agents::runs::{Identity, record::Record},
+        sync::LockExt,
+    };
+    use std::time::Instant;
+
+    fn runtime_with_claimed_run() -> (std::sync::Arc<Runtime>, String) {
+        let runtime = Runtime::try_with_state(None).unwrap();
+        let id = "f".repeat(32);
+        let now = Instant::now();
+        let agent = Agent {
+            run: Identity::new(id.clone(), None),
+            name: "fixture".into(),
+            kind: "fixture".into(),
+            pane: None,
+            session: "acp-session".into(),
+            discovered_pgid: None,
+            parent: None,
+            role: None,
+            lifetime: Lifetime::Persistent,
+            report: None,
+            approval_guard: None,
+            submission_generation: 0,
+            report_generation: 0,
+            submission_report: None,
+            submission_seq: 0,
+            awaiting_reported_idle: false,
+            reported_work: None,
+            completion_emitted: false,
+            turn_record: TurnRecord::default(),
+            conversation: Default::default(),
+            provider_session: Some("provider-session".into()),
+            transcript: None,
+            created: now,
+            state_since: now,
+            observed_work_ended: None,
+            last_state: State::Idle,
+            last_display_state: State::Idle,
+            last_wait: None,
+            wait_since: now,
+        };
+        let mut row = Record::new(&agent, "acp", "fixture-profile".into(), false);
+        row.acp = Some(Session {
+            dir: (1, 2),
+            stopped: true,
+            claimed: true,
+        });
+        row.provider_session = agent.provider_session;
+        row.home = json!({"path":"/fixture"});
+        runtime.runs.locked().rows.insert(id.clone(), row);
+        (runtime, id)
+    }
+
+    #[test]
+    fn no_effect_takeover_failure_closes_the_claimed_run_and_keeps_git_scan_open() {
+        let (runtime, id) = runtime_with_claimed_run();
+        let result = runtime.finish_failed_acp_takeover(&id).unwrap();
+        assert_eq!(result["disposition"], "closed");
+        let row = runtime.runs.locked().rows.get(&id).unwrap().clone();
+        assert_eq!(row.driver, "acp");
+        assert_eq!(row.disposition, Disposition::Closed);
+        assert!(row.acp.as_ref().unwrap().claimed);
+        assert!(!row.git_final);
+        assert!(
+            row.events
+                .iter()
+                .any(|event| event.kind == "takeover_failed")
+        );
+    }
+
+    #[test]
+    fn attached_receipt_is_confirmed_only_when_the_exact_pty_row_is_clean() {
+        let (runtime, id) = runtime_with_claimed_run();
+        {
+            let mut book = runtime.runs.locked();
+            let row = book.rows.get_mut(&id).unwrap();
+            row.driver = "pty".into();
+            row.session = "pty-session".into();
+        }
+        assert!(runtime.acp_takeover_receipt_persisted(&id, "pty-session"));
+        runtime.runs.locked().rows.get_mut(&id).unwrap().dirty = true;
+        assert!(!runtime.acp_takeover_receipt_persisted(&id, "pty-session"));
+        assert!(!runtime.acp_takeover_receipt_persisted(&id, "other-session"));
     }
 }
