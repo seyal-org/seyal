@@ -29,7 +29,7 @@ Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
 
-The development window checks the running service's `workspace.create` schema. If the schema requires an explicit name, the window requests a live handoff before connecting. Both services must support the same live-handoff protocol. When they do, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Eligible idle agents keep their identity and pane credentials. Scrollback and mouse mode still need a fresh window session.
+The development window checks the running service's `workspace.create` schema. If the schema requires an explicit name, the window requests a live handoff before connecting. Both services must support the same live-handoff protocol. When they do, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Eligible idle agents keep their Seyal identity and pane credentials. Scrollback and mouse mode still need a fresh window session.
 
 Active jobs, pending approvals, drafts, unsupported terminals and unfinished orchestration work can delay a live handoff. If the service refuses an update, it keeps the existing terminals running and the window reports the reason. Stop the service manually only when ending its shells is acceptable. (**Not in release 2026.12.16**.)
 
