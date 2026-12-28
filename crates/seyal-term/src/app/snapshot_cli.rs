@@ -794,6 +794,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             let actual = app.panels.run_evidence.as_ref().map(|run| match run.view {
                 RunView::Now => "now",
                 RunView::Timeline => "timeline",
+                RunView::Reply => "reply",
                 RunView::Changes => "changes",
                 RunView::Tasks => "tasks",
             });

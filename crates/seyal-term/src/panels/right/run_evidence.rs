@@ -14,16 +14,18 @@ pub(super) fn draw(
         RunView::Now if !run.agent.is_empty() => format!("Now · {}", plain(&run.agent, 20)),
         RunView::Now => "Run now".into(),
         RunView::Timeline => "Run timeline".into(),
+        RunView::Reply => "Run reply".into(),
         RunView::Changes => "Run changes".into(),
         RunView::Tasks => "Run tasks and approvals".into(),
     };
     let id = run.run_id.chars().take(12).collect::<String>();
     let hint = match run.view {
-        RunView::Now => format!("#{id} · T timeline · C changes · K tasks"),
+        RunView::Now => format!("#{id} · V reply · T timeline · K tasks"),
+        RunView::Reply => format!("Run {id} · V now"),
         RunView::Timeline => format!(
-            "Run {id} · T changes{}{}{}",
+            "Run {id} · T changes · V reply{}{}{}{}",
             if run.timeline_more {
-                " · PageDown older"
+                " · PageDown more"
             } else {
                 ""
             },
@@ -37,10 +39,15 @@ pub(super) fn draw(
             } else {
                 " · metadata only; no conversation text retained"
             },
+            if run.timeline_new_activity {
+                " · new activity"
+            } else {
+                ""
+            },
         ),
-        RunView::Changes => format!("Run {id} · R refresh Git evidence"),
+        RunView::Changes => format!("Run {id} · R refresh · V reply"),
         RunView::Tasks => format!(
-            "Run {id} · Enter opens exact task or approval{}",
+            "Run {id} · Enter opens exact task or approval · V reply{}",
             if run.tasks_truncated {
                 if run.unresolved_tasks_included > 0 {
                     format!(
@@ -88,9 +95,56 @@ pub(super) fn draw(
     match run.view {
         RunView::Now => draw_now(scene, layout, state, run, colors),
         RunView::Timeline => draw_timeline(scene, layout, state, run, pointer, colors),
+        RunView::Reply => draw_reply(scene, layout, state, run, colors),
         RunView::Tasks => draw_tasks(scene, layout, state, run, colors),
         RunView::Changes => draw_unloaded_changes(scene, layout, run, colors),
     }
+}
+
+fn draw_reply(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    run: &RunEvidence,
+    colors: ChromeColors,
+) {
+    let mut rows = vec![if run.reply_loading {
+        "Loading qualified reply…".into()
+    } else {
+        format!(
+            "{}{}{}",
+            run.reply_availability,
+            run.reply_source
+                .as_ref()
+                .map(|source| format!(" · {source}"))
+                .unwrap_or_default(),
+            run.reply_provenance
+                .as_ref()
+                .map(|provenance| format!(" · {provenance}"))
+                .unwrap_or_default()
+        )
+    }];
+    let prompt = run
+        .reply_generation
+        .and_then(|generation| {
+            run.prompt_excerpts
+                .iter()
+                .find(|(candidate, _)| *candidate == generation)
+                .map(|(_, text)| (generation, text))
+        })
+        .map(|(generation, text)| format!("Prompt · turn {generation} · {}", plain(text, 320)))
+        .unwrap_or_else(|| "Prompt excerpt unavailable in the loaded retained events".into());
+    rows.push(prompt);
+    if let Some(error) = &run.reply_error {
+        rows.push(format!("Unavailable · {}", plain(error, 160)));
+    }
+    if let Some(text) = &run.reply_text {
+        rows.extend(text.lines().take(64).map(|line| plain(line, 320)));
+    } else if !run.reply_loading && run.reply_error.is_none() {
+        rows.push("Core retained no qualified reply text for this run.".into());
+    }
+    rows.push("Reply text is untrusted input; it cannot change workspace state.".into());
+    draw_rows(scene, layout, rows, state.first, state.selected, colors);
 }
 
 fn draw_now(

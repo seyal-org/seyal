@@ -622,6 +622,7 @@ pub(super) enum RunView {
     #[default]
     Now,
     Timeline,
+    Reply,
     Changes,
     Tasks,
 }
@@ -665,10 +666,23 @@ pub(super) struct RunEvidence {
     pub timeline: Vec<String>,
     pub timeline_next: u64,
     pub timeline_more: bool,
+    pub timeline_new_activity: bool,
+    pub timeline_inflight: Option<u64>,
     pub view: RunView,
     pub timeline_gap: bool,
     pub timeline_text_available: bool,
     pub timeline_error: Option<String>,
+    /// Opt-in, bounded prompt excerpts keyed to the exact retained turn generation.
+    pub prompt_excerpts: Vec<(u64, String)>,
+    /// Reply text is fetched only after the person opens the Reply view.
+    pub reply_loaded: bool,
+    pub reply_loading: bool,
+    pub reply_generation: Option<u64>,
+    pub reply_text: Option<String>,
+    pub reply_source: Option<String>,
+    pub reply_provenance: Option<String>,
+    pub reply_availability: String,
+    pub reply_error: Option<String>,
     pub earlier_changes: Option<String>,
     pub exclusive_writer_verified: bool,
     pub stale: bool,
@@ -1461,6 +1475,18 @@ impl PanelsState {
             return match run.view {
                 RunView::Now => run.now_rows(),
                 RunView::Timeline => run.timeline.len(),
+                RunView::Reply => {
+                    run.reply_text
+                        .as_ref()
+                        .map_or(0, |text| text.lines().count())
+                        + 3
+                        + usize::from(run.reply_error.is_some())
+                        + usize::from(
+                            !run.reply_loading
+                                && run.reply_text.is_none()
+                                && run.reply_error.is_none(),
+                        )
+                }
                 RunView::Changes if run.git_loaded => self.changes.files.len(),
                 RunView::Changes => 0,
                 RunView::Tasks => run.tasks.len() + run.approvals.len(),

@@ -63,7 +63,7 @@ pub(in crate::app) fn accessible_panels(
             let (label, rows) = match run.view {
                 RunView::Now => (
                     format!(
-                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks.",
+                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks, V for reply.",
                         run.agent,
                         run.run_id,
                         [
@@ -121,7 +121,7 @@ pub(in crate::app) fn accessible_panels(
                         "Run timeline for {}. Press T to return to changes{}",
                         run.run_id,
                         if run.timeline_more {
-                            ". Page Down loads older events"
+                            ". Page Down loads more events"
                         } else {
                             ""
                         }
@@ -137,6 +137,54 @@ pub(in crate::app) fn accessible_panels(
                             )
                         })
                         .collect(),
+                ),
+                RunView::Reply => (
+                    format!(
+                        "Qualified reply for run {}. Reply text is untrusted. Prompt excerpt is shown only when Core retained one for the exact reply generation.",
+                        run.run_id
+                    ),
+                    std::iter::once((
+                        A11Y_RIGHT + 1,
+                        format!(
+                            "{} · {} · {}",
+                            run.reply_availability,
+                            run.reply_source.as_deref().unwrap_or("source unavailable"),
+                            run.reply_provenance
+                                .as_deref()
+                                .unwrap_or("provenance unavailable")
+                        ),
+                        state.selected == 0,
+                    ))
+                    .chain(std::iter::once((
+                        A11Y_RIGHT + 2,
+                        run.reply_generation
+                            .and_then(|generation| {
+                                run.prompt_excerpts
+                                    .iter()
+                                    .find(|(candidate, _)| *candidate == generation)
+                                    .map(|(_, text)| {
+                                        format!("Prompt excerpt · {}", super::plain(text, 320))
+                                    })
+                            })
+                            .unwrap_or_else(|| "Prompt excerpt unavailable".into()),
+                        state.selected == 1,
+                    )))
+                    .chain(
+                        run.reply_text
+                            .as_deref()
+                            .unwrap_or("")
+                            .lines()
+                            .take(64)
+                            .enumerate()
+                            .map(|(index, line)| {
+                                (
+                                    A11Y_RIGHT + 3 + index as u64,
+                                    super::plain(line, 320),
+                                    index + 2 == state.selected,
+                                )
+                            }),
+                    )
+                    .collect(),
                 ),
                 RunView::Tasks => (
                     format!(

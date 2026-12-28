@@ -7,6 +7,7 @@ pub(in crate::app) enum RunIoOperation {
     Open { live: bool },
     Update,
     Timeline { after: u64 },
+    Reply,
     Refresh { worktree: usize },
     Changes { worktree: usize },
     Pin { pinned: bool },
@@ -92,6 +93,7 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
             "run.timeline",
             json!({"run_id":run_id,"after":after,"limit":64}),
         ),
+        RunIoOperation::Reply => call(&mut conn, "run.reply", json!({"run_id":run_id})),
         RunIoOperation::Refresh { worktree } => {
             let run = call(&mut conn, "run.scan", json!({"run_id":run_id}));
             if run.get("error").is_some() {
