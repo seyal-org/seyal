@@ -671,6 +671,13 @@ fn run_command(app: &mut App, name: &str) {
     app.start_palette_action(name.to_owned(), &row, false);
 }
 
+/// Launches `action` for `target`, unless it was asked and is not answered yet.
+fn ask_once(app: &mut App, action: &str, target: &str, params: Value) {
+    if let Some(asked) = app.cx.once.begin(action, target, Value::Null) {
+        super::launch_asked(app, action, params, asked);
+    }
+}
+
 fn toggle_forward(app: &mut App, rule_id: &str) {
     let Some(Level::ForwardPort { host_id, .. }) = app.scopes.pills.level().cloned() else {
         return;
@@ -682,12 +689,15 @@ fn toggle_forward(app: &mut App, rule_id: &str) {
     if !rule.open && !crate::app::cx::panel::settle(app, &host_id) {
         return;
     }
+    // A rule's id is its host's own: the target names both, as the Forwards page does.
+    let target = format!("{host_id} {}", rule.id);
     match (rule.open, rule.forward_id) {
-        (true, Some(id)) => launch(app, "forward.close", json!({"forward_id": id})),
+        (true, Some(id)) => ask_once(app, "forward.close", &target, json!({"forward_id": id})),
         (true, None) => {}
-        (false, _) => launch(
+        (false, _) => ask_once(
             app,
             "forward.open",
+            &target,
             json!({"host_id": host_id, "rule_id": rule.id}),
         ),
     }
@@ -1050,6 +1060,9 @@ fn is_details_key(app: &App, key: &WinitKey) -> bool {
 fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     if app.pick.is_some() || app.form_prep.is_some() {
         return false;
+    }
+    if !app.cx.quick.moved.key(key, app.modifiers) {
+        return true;
     }
     if !app.scopes.pilled()
         && (space(key) || matches!(key, WinitKey::Named(NamedKey::Tab)))

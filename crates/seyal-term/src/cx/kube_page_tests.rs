@@ -867,3 +867,15 @@ fn a_refused_namespace_takes_the_keyboard_to_the_field_and_is_said() {
     assert_eq!(app.cx.kube.0.borrow().focus, Focus::Namespace);
     assert_eq!(app.announcement_now(), NAMESPACE_RULE);
 }
+
+#[test]
+fn part_of_a_name_is_a_search_whose_first_match_is_lit() {
+    let mut app = app();
+    // `dev-local` is the default and `staging-eu` was chosen: a search is a newer choice.
+    pick_context(&mut app, "staging-eu");
+    app.cx.view.query = "eu".into();
+    follow_search(&app);
+    assert_eq!(selected(&app).unwrap().name, "prod-eu");
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(launched(&app)[0].1["context"], "prod-eu");
+}

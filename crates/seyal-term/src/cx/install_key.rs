@@ -166,11 +166,17 @@ fn run(app: &mut App) {
     let (Some(preview), Some(file)) = (ready(install), install.file.clone()) else {
         return;
     };
+    let host = install.host_id.clone();
+    let fingerprint = preview.fingerprint.clone();
+    // Saved first, or the key goes nowhere: the address on screen may be half changed.
+    if !crate::app::cx::panel::settle(app, &host) {
+        return;
+    }
     let params = json!({
-        "host_id": install.host_id,
+        "host_id": host,
         "public_key_file": file,
         "confirm": true,
-        "fingerprint": preview.fingerprint,
+        "fingerprint": fingerprint,
         "pane": app.focused,
         "placement": "split",
         "dir": "down",

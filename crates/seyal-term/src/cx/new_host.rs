@@ -682,7 +682,9 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
             let mut chars: Vec<char> = value(add, ctl).chars().collect();
             let mut caret = add.caret.min(chars.len());
             if ctl == Ctl::Tags && chars.is_empty() && *named == NamedKey::Backspace {
-                app.cx.sheets.add.draft.tags.pop();
+                if !app.cx.held_key {
+                    app.cx.sheets.add.draft.tags.pop();
+                }
                 return;
             }
             if *named == NamedKey::Backspace {

@@ -378,10 +378,16 @@ pub(in crate::app) fn context_items(
     let Some(contexts) = contexts else {
         return vec![Item::Message("Reading your kubeconfig\u{2026}".into())];
     };
-    let mut out: Vec<Item> = contexts
+    let typed = crate::app::form::trim_spaces(query);
+    let mut matching: Vec<&Context> = contexts
         .iter()
         .filter(|c| c.unusable.is_none())
         .filter(|c| has_words(&format!("{} {}", c.name, c.namespace), query))
+        .collect();
+    // A context typed exactly is first, whatever else holds it.
+    matching.sort_by_key(|c| c.name != typed);
+    let mut out: Vec<Item> = matching
+        .into_iter()
         .map(|c| {
             let mut row = Row::new(
                 Target::Context(c.name.clone()),
@@ -455,14 +461,20 @@ pub(in crate::app) fn namespace_items(
         }
     }
     let typed = crate::app::form::trim_spaces(query);
-    let mut out: Vec<Item> = known
+    let mut matching: Vec<_> = known
         .iter()
         .filter(|(name, _)| has_words(name, typed))
+        .collect();
+    // A namespace typed exactly is first. One that is not known here leads as typed, never a
+    // longer name that only holds it.
+    matching.sort_by_key(|(name, _)| *name != typed);
+    let mut out: Vec<Item> = matching
+        .into_iter()
         .map(|(name, words)| item(open(name, (*name).to_owned(), words.clone())))
         .collect();
     if crate::app::connections_pods::namespace_ok(typed) && !known.iter().any(|k| k.0 == typed) {
         let title = format!("Open Shell in \u{201c}{typed}\u{201d}");
-        out.push(item(open(typed, title, String::new())));
+        out.insert(0, item(open(typed, title, String::new())));
     }
     let mut pods = Row::new(
         Target::Pods(context.to_owned()),

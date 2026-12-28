@@ -24,22 +24,6 @@ pub(super) fn shown(app: &App) -> Vec<Context> {
     out
 }
 
-/// The context of `contexts` the search names: exactly, else the only one that does but for
-/// upper and lower case.
-pub(super) fn named<'a>(app: &App, contexts: &'a [Context]) -> Option<&'a Context> {
-    let typed = crate::app::form::trim_spaces(app.cx_view_query());
-    if typed.is_empty() {
-        return None;
-    }
-    let folded = crate::app::form::fold(typed);
-    contexts.iter().find(|c| c.name == typed).or_else(|| {
-        let mut close = contexts
-            .iter()
-            .filter(|c| crate::app::form::fold(&c.name) == folded);
-        close.next().filter(|_| close.next().is_none())
-    })
-}
-
 /// The chosen context no longer exists: nothing else is taken for it.
 pub(super) fn chosen_is_gone(state: &Inner) -> bool {
     let contexts = state.contexts.iter().flatten();
@@ -59,8 +43,9 @@ pub(super) fn own_namespace(context: &Context) -> &str {
         .unwrap_or("default")
 }
 
-/// The context the panel is about: the one chosen, else the one `connections.show` named, else
-/// the current one, else the first.
+/// The context the panel is about: the one chosen; under a search, the first match, which is an
+/// exact name where there is one; else the one `connections.show` named, the current one, the
+/// first.
 pub(super) fn selected(app: &App) -> Option<Context> {
     if chosen_is_gone(&app.cx.kube.0.borrow()) {
         return None;
@@ -71,10 +56,12 @@ pub(super) fn selected(app: &App) -> Option<Context> {
         .filter(|c| c.unusable.is_none())
         .collect();
     let kept = app.cx.kube.0.borrow().selected.clone();
+    let searched = !crate::app::form::trim_spaces(app.cx_view_query()).is_empty();
     let asked = app
         .cx
         .request
         .as_ref()
+        .filter(|_| !searched)
         .into_iter()
         .flat_map(|r| [r.group.as_deref(), r.text.as_deref()])
         .flatten()
@@ -96,7 +83,7 @@ pub(super) fn selected(app: &App) -> Option<Context> {
             })
         });
     found
-        .or_else(|| named(app, &shown))
+        .or_else(|| shown.first().filter(|_| searched))
         .or_else(|| shown.iter().find(|c| c.current))
         .or_else(|| shown.first())
         .cloned()

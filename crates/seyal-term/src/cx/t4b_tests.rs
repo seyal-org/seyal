@@ -392,6 +392,8 @@ fn a_passed_test_shows_four_steps_and_recorded_in_activity() {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(text.contains("Ran one read-only command there: uname,"));
+    // The keyboard moved to Connect as the answer arrived: it waits a moment.
+    app.cx.sheets.moved.age();
     named(&mut app, NamedKey::Enter);
     assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
     assert_eq!(app.overlay, Overlay::None);
@@ -1124,4 +1126,44 @@ fn a_saved_host_is_listed_and_chosen_from_every_page() {
 
 fn page_says(app: &App, word: &str) -> bool {
     drawn(app).iter().any(|t| t == word)
+}
+
+#[path = "rules_cards_tests.rs"]
+mod rules_cards;
+
+#[test]
+fn a_held_backspace_removes_no_tag_of_a_new_host() {
+    let mut app = typed(stub(), "web.example.com");
+    press(&mut app, Ctl::More);
+    press(&mut app, Ctl::Tags);
+    app.cx_text("web,");
+    let tagged = |app: &App| spoken_rows(app).iter().any(|w| w == "Tag web");
+    assert!(tagged(&app), "{:?}", spoken_rows(&app));
+    let key = winit::keyboard::Key::Named(NamedKey::Backspace);
+    app.handle_key(&crate::app::keyboard::KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: true,
+    });
+    assert!(tagged(&app), "the tag stays");
+}
+
+#[test]
+fn an_import_that_is_out_is_not_asked_again() {
+    let mut app = opened_with(stub());
+    let import = "host.import_ssh_config";
+    let dry_run = json!({"path": "/c", "dry_run": true, "candidates": [{"alias": "a",
+        "status": "new", "effective": {"hostname": "a.example", "user": "me", "port": 22}}]});
+    for _ in 0..2 {
+        crate::app::cx::cards::import::open_import(&mut app);
+        app.cx_answered(import, &dry_run);
+        press(&mut app, Ctl::SaveHosts);
+        named(&mut app, NamedKey::Escape);
+    }
+    let asked = launched(&app);
+    let saves = asked
+        .iter()
+        .filter(|(n, p)| n == import && p["confirm"] == true);
+    assert_eq!(saves.count(), 1, "{asked:?}");
 }

@@ -104,6 +104,8 @@ pub(in crate::app) struct State {
     pub(super) picker: Option<Picker>,
     /// The control of a card or page that has the keyboard.
     pub(super) focus: Option<Ctl>,
+    /// Whether the focused button changed by itself (`rules`).
+    pub(in crate::app) moved: crate::app::rules::Moved,
 }
 
 impl App {
@@ -116,6 +118,10 @@ impl App {
             if self.overlay != Overlay::ConnectionsView {
                 return;
             }
+        }
+        // What is typed for the host is saved first, or nothing is started or asked.
+        if !super::panel::settle(self, &host_id) {
+            return;
         }
         super::pages::close_popup(self);
         self.cx.card = Some(card.clone());
@@ -331,6 +337,9 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> Option<b
     app.force_dirty = true;
     if app.cx.sheets.picker.is_some() {
         picker_key(app, key);
+        return Some(true);
+    }
+    if on != Surface::Form && !app.cx.sheets.moved.key(key, app.modifiers) {
         return Some(true);
     }
     let chorded = app.modifiers.control_key() || app.modifiers.super_key();

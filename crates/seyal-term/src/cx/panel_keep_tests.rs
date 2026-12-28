@@ -189,3 +189,32 @@ fn esc_leaves_connect_through_as_it_was() {
     assert!(edits(&app).is_empty(), "{:?}", edits(&app));
     assert!(app.cx.panel.drafts.fields_of("h1").is_empty());
 }
+
+/// A Backspace held down to empty a field goes no further: the jump hosts and tags stay.
+#[test]
+fn a_held_backspace_removes_no_tag_and_no_jump_host() {
+    use crate::app::keyboard::KeyInput;
+    for field in [Field::Tags, Field::Through] {
+        let mut app = on(stub(), "h1");
+        press(&mut app, Stop::Field(field));
+        // Connect through opens its list on a press.
+        if field == Field::Through {
+            named(&mut app, NamedKey::Escape);
+        }
+        let key = winit::keyboard::Key::Named(NamedKey::Backspace);
+        app.handle_key(&KeyInput {
+            logical: key.clone(),
+            bare: key.clone(),
+            text: None,
+            repeat: true,
+        });
+        assert!(edits(&app).is_empty(), "{field:?}: {:?}", edits(&app));
+        app.handle_key(&KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: None,
+            repeat: false,
+        });
+        assert_eq!(edits(&app).len(), 1, "{field:?}: the person's own press");
+    }
+}

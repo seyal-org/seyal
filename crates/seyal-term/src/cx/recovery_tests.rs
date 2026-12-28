@@ -55,6 +55,15 @@ fn ended_on(app: &mut App, pane: &str, host: &str, reason: &str) {
     );
 }
 
+/// A frame shows the focused pane's card, and it has been there long enough for a key.
+fn on_screen(app: &mut App) {
+    let pane = app.focused.clone();
+    app.recovery_draw(&mut UiScene::default(), &pane, [0.0, 0.0, 1280.0, 720.0]);
+    app.cx.recovery.drawn.age();
+    app.typed_before = None;
+    app.last_typed_at = None;
+}
+
 fn card(app: &App) -> Option<Card> {
     app.recovery_card(&app.focused)
 }
@@ -206,7 +215,7 @@ fn no_card_while_the_program_runs_even_if_core_sent_ended() {
         json!({"host": "me@gpu-box.example", "saved_host": {"id": host, "label": "gpu-box"}}),
     );
     assert_eq!(card(&app), None, "a running ssh has no card");
-    assert!(!app.recovery_takes(&WinitKey::Named(NamedKey::Enter)));
+    assert!(!app.recovery_takes(&WinitKey::Named(NamedKey::Enter), false));
 
     ended(&mut app, &host, "no_answer");
     app.recovery_refresh();
@@ -370,6 +379,7 @@ fn return_runs_the_primary_button_only_when_the_pane_is_focused_and_ended() {
 
     app.action("pane.focus", json!({"pane": other}));
     ended_on(&mut app, &other, &host, "no_answer");
+    on_screen(&mut app);
     enter(&mut app);
     assert_eq!(
         asked(&app),
@@ -666,6 +676,7 @@ fn tab_moves_between_the_cards_buttons_and_return_or_space_presses_the_one_with_
     };
     let (mut app, host) = window();
     ended(&mut app, &host, "refused");
+    on_screen(&mut app);
     let acts = card(&app).expect("card").words.acts;
     assert!(acts.len() > 1, "{acts:?}");
     let first = format!("{}, button", acts[0].label());
@@ -682,6 +693,7 @@ fn tab_moves_between_the_cards_buttons_and_return_or_space_presses_the_one_with_
     for press_key in [NamedKey::Space, NamedKey::Enter] {
         let (mut app, host) = window();
         ended(&mut app, &host, "refused");
+        on_screen(&mut app);
         key(&mut app, WinitKey::Named(NamedKey::Tab), None);
         key(&mut app, WinitKey::Named(press_key), Some(" "));
         assert!(
@@ -1006,3 +1018,6 @@ fn on_a_full_screen_the_card_goes_to_the_top_of_the_pane() {
 
 #[path = "prompt_tests.rs"]
 mod prompt;
+
+#[path = "rules_recovery_tests.rs"]
+mod rules_recovery;

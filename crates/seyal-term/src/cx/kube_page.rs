@@ -33,7 +33,7 @@ mod env_labels;
 mod layout;
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
-use choice::{chosen_is_gone, named, own_namespace, selected, shown};
+use choice::{chosen_is_gone, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
@@ -952,30 +952,20 @@ fn redraw(app: &mut App) {
     }
 }
 
-/// A search moves the list to its top and lets the first match be chosen; a context it names
-/// is chosen.
+/// A search moves the list to its top and lets the first match be chosen.
 fn follow_search(app: &App) {
     let query = app.cx_view_query().to_owned();
-    if app.cx.kube.0.borrow().query == query {
+    let mut state = app.cx.kube.0.borrow_mut();
+    if state.query == query {
         return;
     }
-    let contexts: Vec<Context> = shown(app)
-        .into_iter()
-        .filter(|c| c.unusable.is_none())
-        .collect();
-    let exact = named(app, &contexts).map(|c| c.name.clone());
-    if let Some(name) = &exact {
-        choose(app, name);
-    }
-    let mut state = app.cx.kube.0.borrow_mut();
-    if chosen_is_gone(&state) {
+    // A search is a newer choice than the context chosen before it.
+    if !crate::app::form::trim_spaces(&query).is_empty() || chosen_is_gone(&state) {
         state.selected = None;
     }
-    if state.query != query {
-        state.query = query;
-        state.list_first = 0.0;
-        state.focus = Focus::List;
-    }
+    state.query = query;
+    state.list_first = 0.0;
+    state.focus = Focus::List;
 }
 
 fn choose(app: &App, name: &str) {

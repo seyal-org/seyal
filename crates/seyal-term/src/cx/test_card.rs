@@ -61,6 +61,17 @@ pub(in crate::app) struct Test {
 
 /// The press: the card opens and the one run starts.
 pub(super) fn start(app: &mut App, host_id: String) {
+    // One test of a host at a time: its answer is the one to wait for.
+    let same = app
+        .cx
+        .sheets
+        .test
+        .as_ref()
+        .is_some_and(|t| t.host_id == host_id);
+    if same && running(app) {
+        app.cx.sheets.focus = Some(Ctl::Done);
+        return;
+    }
     let label = view::hosts(app)
         .into_iter()
         .find(|h| h.id == host_id)
@@ -122,11 +133,15 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         ),
     };
     app.announce(said);
-    app.cx.sheets.focus = Some(if passed(&steps) {
+    let next = if passed(&steps) {
         Ctl::Connect
     } else {
         Ctl::Done
-    });
+    };
+    // The button the keyboard is on changes as the answer arrives: it waits (`rules`).
+    let before = app.cx.sheets.focus;
+    app.cx.sheets.moved.by_itself(before, Some(next));
+    app.cx.sheets.focus = Some(next);
     app.force_dirty = true;
     true
 }
