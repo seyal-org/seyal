@@ -337,9 +337,12 @@ impl App {
         let active_run = active_run || selected_reply_detail;
         let focus_matches = (reply.ticket.tab == self.tab && reply.ticket.pane == self.focused)
             || selected_reply_detail;
+        let history_selection_changed =
+            reply.ticket.operation == RunIoOperation::ReplyHistory && selected_reply_detail;
         if reply.ticket.connection_epoch != self.rt.restarts()
             || !focus_matches
-            || reply.ticket.view_generation != self.panels.run_view_generation
+            || (!history_selection_changed
+                && reply.ticket.view_generation != self.panels.run_view_generation)
             || !active_run
             || (!reply.ticket.checkout.is_empty()
                 && self
@@ -603,6 +606,8 @@ impl App {
         run.pinned = row["pinned"] == true;
         run.pinned_known = row.get("pinned").is_some();
         run.turns = row["turns"].as_u64();
+        run.submission_generation = row["submission_generation"].as_u64();
+        run.submission_settled = row["submission_settled"].as_bool();
         run.tools = row["tools"].as_u64();
         run.task_count = row["task_count"].as_u64().map(|n| n as usize);
         run.repo_count = row["repo_count"].as_u64().map(|n| n as usize);
@@ -671,7 +676,9 @@ impl App {
         let refresh_reply_history = run.view == RunView::Reply
             && !run.reply_follow_latest
             && run.reply_selected_turn.is_some()
-            && before.turns != run.turns;
+            && (before.turns != run.turns
+                || before.submission_generation != run.submission_generation
+                || before.submission_settled != run.submission_settled);
         let reply_run_id = run.run_id.clone();
         let reply_path = run.path.clone();
         let _ = run;
@@ -1066,6 +1073,8 @@ impl App {
             usage: value_summary(&run["usage"], 120),
             adapter_health: value_summary(&run["adapter_health"], 96),
             turns: run["turns"].as_u64(),
+            submission_generation: run["submission_generation"].as_u64(),
+            submission_settled: run["submission_settled"].as_bool(),
             tools: run["tools"].as_u64(),
             task_count,
             repo_count,

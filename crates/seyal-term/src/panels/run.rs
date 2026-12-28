@@ -163,6 +163,8 @@ pub(in crate::app) struct RunEvidence {
     pub usage: Option<String>,
     pub adapter_health: Option<String>,
     pub turns: Option<u64>,
+    pub submission_generation: Option<u64>,
+    pub submission_settled: Option<bool>,
     pub tools: Option<u64>,
     pub task_count: Option<usize>,
     pub repo_count: Option<usize>,

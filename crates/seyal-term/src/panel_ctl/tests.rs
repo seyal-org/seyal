@@ -928,3 +928,6 @@ fn an_accessible_activity_process_opens_its_pane_after_reordering() {
 
 #[path = "tests/run.rs"]
 mod run;
+
+#[path = "tests/run_timing.rs"]
+mod run_timing;
