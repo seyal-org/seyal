@@ -208,6 +208,8 @@ fn quick_connect_changes_nothing_saved_but_the_favorite_and_a_remembered_entry()
         primary,
         primary | ModifiersState::SHIFT,
         ModifiersState::ALT,
+        // The shipped favorite key uses Ctrl on every system.
+        ModifiersState::CONTROL,
     ];
     let mut changed: BTreeSet<String> = BTreeSet::new();
     let note = |app: &App, changed: &mut BTreeSet<String>| {
