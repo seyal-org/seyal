@@ -242,8 +242,8 @@ fn a_replaced_fan_worktree_is_refused_before_start_and_prompt() {
     let rt = Runtime::new();
     let path = std::env::temp_dir().join(format!("sy-fan-identity-{}", std::process::id()));
     let moved = path.with_extension("original");
-    let _ = std::fs::remove_dir_all(&path);
-    let _ = std::fs::remove_dir_all(&moved);
+    let _ = crate::test_support::remove_own(&path);
+    let _ = crate::test_support::remove_own(&moved);
     std::fs::create_dir(&path).unwrap();
     let identity = physical_dir_identity(&path).unwrap();
     let mut fan = fan(1, "pending", "replacement-0");
@@ -270,6 +270,6 @@ fn a_replaced_fan_worktree_is_refused_before_start_and_prompt() {
     );
     assert!(!path.join("should-not-run").exists());
 
-    let _ = std::fs::remove_dir_all(path);
-    let _ = std::fs::remove_dir_all(moved);
+    let _ = crate::test_support::remove_own(&path);
+    let _ = crate::test_support::remove_own(&moved);
 }

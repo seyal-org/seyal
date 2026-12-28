@@ -32,24 +32,98 @@ pub struct Resolved {
 }
 
 thread_local! {
-    static START_OVERRIDE: RefCell<Option<Resolved>> = const { RefCell::new(None) };
+    static START_OVERRIDE: RefCell<Option<BoundOverride>> = const { RefCell::new(None) };
+}
+
+struct BoundOverride {
+    runtime: usize,
+    name: Option<String>,
+    kind: String,
+    explicit_argv: Option<Vec<String>>,
+    profile_sha256: Option<String>,
+    launch: Resolved,
 }
 
 /// Carry an already checked, typed launch through a synchronous composed `agent.start` call.
-pub(crate) fn with_resolved<T>(launch: Resolved, f: impl FnOnce() -> T) -> T {
-    struct Reset(Option<Resolved>);
+pub(crate) fn with_resolved<T>(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: Option<&str>,
+    kind: &str,
+    explicit_argv: Option<&[String]>,
+    profile_sha256: Option<String>,
+    launch: Resolved,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<BoundOverride>);
     impl Drop for Reset {
         fn drop(&mut self) {
             START_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
         }
     }
-    let previous = START_OVERRIDE.with(|slot| slot.replace(Some(launch)));
+    let previous = START_OVERRIDE.with(|slot| {
+        slot.replace(Some(BoundOverride {
+            runtime: std::sync::Arc::as_ptr(runtime) as usize,
+            name: name.map(str::to_owned),
+            kind: kind.to_owned(),
+            explicit_argv: explicit_argv.map(<[String]>::to_vec),
+            profile_sha256,
+            launch,
+        }))
+    });
     let _reset = Reset(previous);
     f()
 }
 
-pub(crate) fn take_resolved() -> Option<Resolved> {
-    START_OVERRIDE.with(|slot| slot.borrow_mut().take())
+pub(crate) fn take_resolved(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: &str,
+    kind: &str,
+    explicit_argv: Option<&[String]>,
+    profile_sha256: &str,
+) -> Result<Option<Resolved>, ErrorBody> {
+    let Some(bound) = START_OVERRIDE.with(|slot| slot.borrow_mut().take()) else {
+        return Ok(None);
+    };
+    if bound.runtime != std::sync::Arc::as_ptr(runtime) as usize
+        || bound.name.as_deref() != Some(name)
+        || bound.kind != kind
+        || bound.explicit_argv.as_deref() != explicit_argv
+    {
+        return Err(err(
+            "stale",
+            "the composed launch no longer matches its admitted agent, kind or argv",
+        ));
+    }
+    if bound
+        .profile_sha256
+        .as_deref()
+        .is_some_and(|expected| expected != profile_sha256)
+    {
+        return Err(err(
+            "stale",
+            "the launch profile changed after admission",
+        ));
+    }
+    Ok(Some(bound.launch))
+}
+
+pub(crate) fn bind_name(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: &str,
+) -> Result<(), ErrorBody> {
+    START_OVERRIDE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(bound) = slot.as_mut() else {
+            return Ok(());
+        };
+        if bound.runtime != std::sync::Arc::as_ptr(runtime) as usize
+            || bound.name.as_deref().is_some_and(|expected| expected != name)
+        {
+            return Err(err("stale", "the composed launch name changed after admission"));
+        }
+        bound.name = Some(name.to_owned());
+        Ok(())
+    })
 }
 
 /// A conversation id is passed as one argument and must never read as an option.
@@ -282,5 +356,40 @@ mod tests {
         assert!(l.resolve_launch("zeta", Some(&nul), None).is_err());
         let many: Vec<String> = (0..65).map(|i| i.to_string()).collect();
         assert!(l.resolve_launch("zeta", Some(&many), None).is_err());
+    }
+
+    #[test]
+    fn composed_launch_override_is_bound_to_identity_and_profile_revision() {
+        let rt = std::sync::Arc::new(crate::runtime::Runtime::new());
+        let argv = s(&["/bin/sh", "-c", "true"]);
+        let mismatch = with_resolved(
+            &rt,
+            Some("expected"),
+            "fixture",
+            Some(&argv),
+            Some("profile-a".into()),
+            Resolved {
+                argv: argv.clone(),
+                origin: Origin::Kind,
+            },
+            || take_resolved(&rt, "other", "fixture", Some(&argv), "profile-a"),
+        )
+        .unwrap_err();
+        assert_eq!(mismatch.code, "stale");
+
+        let drift = with_resolved(
+            &rt,
+            Some("expected"),
+            "fixture",
+            Some(&argv),
+            Some("profile-a".into()),
+            Resolved {
+                argv: argv.clone(),
+                origin: Origin::Kind,
+            },
+            || take_resolved(&rt, "expected", "fixture", Some(&argv), "profile-b"),
+        )
+        .unwrap_err();
+        assert_eq!(drift.code, "stale");
     }
 }

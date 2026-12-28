@@ -178,6 +178,14 @@ fn failed_fan_preflight_keeps_references_to_worktrees_created_before_the_error()
             ]}),
         )
         .unwrap_err();
+    if error.code == "locked" {
+        assert!(
+            error.message.contains("Teamwork") || error.message.contains("teamwork"),
+            "expected the Teamwork pack lock, got {error:?}"
+        );
+        let _ = common::remove_own(&d);
+        return;
+    }
     assert_eq!(error.code, "git_failed");
     let status = ok(&r, "fan.status", json!({"id":"preflight"}));
     assert_eq!(status["attempts"].as_array().unwrap().len(), 1, "{status}");

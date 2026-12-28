@@ -148,43 +148,6 @@ fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
     Ok(json!({"agent": agent, "repos": repos, "repos_more": view["repos_more"]}))
 }
 
-#[cfg(test)]
-mod checkpoint_run_tests {
-    use super::require_agent_run;
-    use serde_json::json;
-    use std::sync::Arc;
-
-    #[test]
-    fn named_checkpoint_run_must_match_the_current_agent_incarnation() {
-        let rt = Arc::new(crate::runtime::Runtime::new());
-        for name in ["first", "replacement"] {
-            rt.call(
-                "agent.start",
-                json!({"name":name,"kind":"standin","argv":["/bin/sh","-c","sleep 60"]}),
-            )
-            .expect("start fixture agent");
-        }
-        let original = rt
-            .call("agent.get", json!({"agent":"first"}))
-            .expect("first agent")["run_id"]
-            .as_str()
-            .expect("Core run id")
-            .to_owned();
-        let current = rt
-            .call("agent.get", json!({"agent":"replacement"}))
-            .expect("replacement agent")["run_id"]
-            .as_str()
-            .expect("Core run id")
-            .to_owned();
-        assert_ne!(original, current);
-        assert_eq!(
-            require_agent_run(&rt, "replacement", &original)
-                .expect_err("alias points to another run")
-                .code,
-            "stale"
-        );
-    }
-}
 
 pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
     match method {
@@ -343,5 +306,43 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             )
         }
         other => Err(err("unknown_method", format!("no action {other}"))),
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_run_tests {
+    use super::require_agent_run;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    fn named_checkpoint_run_must_match_the_current_agent_incarnation() {
+        let rt = Arc::new(crate::runtime::Runtime::new());
+        for name in ["first", "replacement"] {
+            rt.call(
+                "agent.start",
+                json!({"name":name,"kind":"standin","argv":["/bin/sh","-c","sleep 60"]}),
+            )
+            .expect("start fixture agent");
+        }
+        let original = rt
+            .call("agent.get", json!({"agent":"first"}))
+            .expect("first agent")["run_id"]
+            .as_str()
+            .expect("Core run id")
+            .to_owned();
+        let current = rt
+            .call("agent.get", json!({"agent":"replacement"}))
+            .expect("replacement agent")["run_id"]
+            .as_str()
+            .expect("Core run id")
+            .to_owned();
+        assert_ne!(original, current);
+        assert_eq!(
+            require_agent_run(&rt, "replacement", &original)
+                .expect_err("alias points to another run")
+                .code,
+            "stale"
+        );
     }
 }

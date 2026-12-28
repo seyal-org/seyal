@@ -1244,6 +1244,27 @@ fn agent_cross_workspace_request_is_bound_to_the_exact_handoff() {
 }
 
 #[test]
+fn a_changed_confirmed_task_directory_is_refused_before_start() {
+    let rt = Runtime::new();
+    let cwd = common::unique_dir("task-confirmed-cwd");
+    let error = rt
+        .call(
+            "agent.task",
+            json!({"task":"must not start", "new":{"name":"confirmed-target","kind":"fake",
+                "argv":["/bin/sh","-c","touch should-not-run"], "cwd":cwd},
+                "expected_target_identity":[0,0]}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "target_changed", "{error:?}");
+    assert!(
+        rt.call("agent.get", json!({"agent":"confirmed-target"}))
+            .is_err()
+    );
+    assert!(!cwd.join("should-not-run").exists());
+    let _ = common::remove_own(&cwd);
+}
+
+#[test]
 fn a_pane_token_cannot_use_a_task_to_run_a_verify_command() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
