@@ -481,6 +481,22 @@ impl Runtime {
                     subject: String,
                 }
                 let a: A = params(p)?;
+                let mut grant_ids = self
+                    .tokens()
+                    .items
+                    .iter()
+                    .filter(|grant| a.subject == "*" || grant.subject == a.subject)
+                    .map(|grant| grant.id.clone())
+                    .collect::<Vec<_>>();
+                grant_ids.sort();
+                let gates = grant_ids
+                    .iter()
+                    .map(|id| self.tokens().effect_gate(id))
+                    .collect::<Vec<_>>();
+                let _guards = gates
+                    .iter()
+                    .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                    .collect::<Vec<_>>();
                 let (ids, persisted) = {
                     let mut t = self.tokens();
                     t.refuse_if_handed_off()?;
@@ -490,6 +506,7 @@ impl Runtime {
                     }
                     (ids, t.durable())
                 };
+                drop(_guards);
                 let stopped = self.stop_work_of(&ids);
                 let n = ids.len();
                 self.emit(

@@ -177,6 +177,22 @@ pub struct Tokens {
     pub(crate) remote: super::held::Held,
     /// Fault seam for the table's writes (tests only; `None` writes normally).
     pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
+    /// Per-grant effect gates are process-local and never written to the token store.
+    pub(crate) effect_gates:
+        std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<()>>>,
+}
+
+impl Tokens {
+    pub(crate) fn effect_gate(&mut self, id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+        if let Some(gate) = self.effect_gates.get(id).and_then(std::sync::Weak::upgrade) {
+            return gate;
+        }
+        self.effect_gates.retain(|_, gate| gate.strong_count() > 0);
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        self.effect_gates
+            .insert(id.to_owned(), std::sync::Arc::downgrade(&gate));
+        gate
+    }
 }
 
 /// On-disk schema of tokens.json (0 was the bare array; 3 added `kube_contexts` and `families`,
