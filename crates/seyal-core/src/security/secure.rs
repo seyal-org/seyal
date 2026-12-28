@@ -254,6 +254,18 @@ fn sandbox_profile(write: &[String], network: bool) -> String {
     p
 }
 
+/// A write-fenced command prefix for task verification. The only writable host path is a
+/// caller-independent private scratch directory; candidate and source trees remain read-only.
+pub(crate) fn verification_sandbox(scratch: &str) -> Option<(String, String)> {
+    if !cfg!(target_os = "macos") || sandbox_status()["supported"] != true {
+        return None;
+    }
+    Some((
+        "/usr/bin/sandbox-exec".into(),
+        sandbox_profile(&[scratch.to_owned()], false),
+    ))
+}
+
 /// Is a container runtime reachable? Probed by asking it, never assumed.
 fn container_probe() -> Value {
     let ok = run_bounded(
