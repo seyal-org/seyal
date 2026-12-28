@@ -69,43 +69,16 @@ fn show(r: &Arc<Runtime>, name: &str, kind: &str, file: &str, extra: Value) -> V
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/screens")
         .join(file);
-    let contents = screen(file);
     let (target_row, col) = match kind {
-        "claude" if file.ends_with("idle.txt") => (
-            contents
-                .lines()
-                .position(|line| line.trim() == "❯")
-                .unwrap_or(0)
-                + 1,
-            2,
-        ),
-        "codex" => (
-            contents
-                .lines()
-                .position(|line| line.contains("› Ask Codex"))
-                .unwrap_or(0)
-                + 1,
-            2,
-        ),
-        "opencode" => (
-            contents
-                .lines()
-                .position(|line| line.contains("┃"))
-                .unwrap_or(0)
-                + 1,
-            4,
-        ),
+        "claude" if file.ends_with("idle.txt") => (21, 2),
+        "codex" => (19, 2),
+        "opencode" => (18, 4),
         _ => (0, 0),
     };
-    let up = contents
-        .lines()
-        .count()
-        .saturating_add(1)
-        .saturating_sub(target_row);
     let reposition = if target_row > 0 {
-        format!("printf '\\033[{}A\\033[{}G'", up, col)
+        format!("printf '\\033[{};{}H'", target_row, col)
     } else {
-        String::new()
+        ":".into()
     };
     let mut p = json!({"name": name, "kind": kind, "argv": ["sh", "-c", format!("cat '{}'; {}; sleep 60", path.display(), reposition)]});
     for (k, v) in extra.as_object().into_iter().flatten() {

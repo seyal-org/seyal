@@ -535,6 +535,11 @@
    "identify": [
     "codex"
    ],
+   "input": {
+    "borders": [],
+    "marks": ["›"],
+    "placeholders": ["Ask Codex to do anything"]
+   },
    "instructions": {
     "mode": "managed_block",
     "path": [
@@ -1351,6 +1356,11 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": true,
+   "input": {
+    "borders": ["│", "|"],
+    "marks": ["┃"],
+    "placeholders": []
+   },
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -1379,7 +1389,8 @@
      "confidence": "medium",
      "contains": [
       "ctrl+p commands",
-      "╹▀▀▀"
+      "╹▀▀▀",
+      "┃"
      ],
      "deny_keys": [],
      "id": "composer-idle",

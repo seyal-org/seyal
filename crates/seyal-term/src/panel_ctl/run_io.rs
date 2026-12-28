@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RunIoOperation {
     Open { live: bool },
+    Update,
     Timeline { after: u64 },
     Refresh { worktree: usize },
     Changes { worktree: usize },
@@ -65,6 +66,16 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                     json!({"status":"pending","limit":128}),
                 );
                 json!({"run":run,"timeline":timeline,"agent":agent,"requests":requests})
+            }
+        }
+        RunIoOperation::Update => {
+            let run = call(&mut conn, "run.get", json!({"run_id":run_id}));
+            if run.get("error").is_some() {
+                json!({"run":run})
+            } else {
+                let agent = call(&mut conn, "agent.get", json!({"agent":run["agent"]}));
+                let exact = agent["run_id"] == run["run_id"] && agent["session"] == run["session"];
+                json!({"run":run,"agent":if exact { agent } else { Value::Null }})
             }
         }
         RunIoOperation::Timeline { after } => call(

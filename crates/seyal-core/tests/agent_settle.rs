@@ -120,7 +120,13 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
         "session.scroll",
         json!({"session":agent["session"],"to":"top"}),
     );
-    let historical = get();
+    let historical = until("scrollback to show the old prompt", || {
+        let view = get();
+        view["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('>'))
+            .then_some(view)
+    });
     assert!(
         historical["text"]
             .as_str()

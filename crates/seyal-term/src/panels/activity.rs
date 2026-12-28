@@ -59,6 +59,7 @@ pub(in crate::app) struct BgItem {
 pub(in crate::app) enum RunState {
     Starting,
     Running,
+    Idle,
     Waiting,
     Completed,
     Failed,
@@ -71,7 +72,8 @@ impl RunState {
     fn parse(value: &str) -> Self {
         match value {
             "starting" | "queued" => Self::Starting,
-            "running" | "active" => Self::Running,
+            "running" | "active" | "working" => Self::Running,
+            "idle" => Self::Idle,
             "waiting" | "blocked" => Self::Waiting,
             "completed" | "done" => Self::Completed,
             "failed" | "error" => Self::Failed,
@@ -84,6 +86,7 @@ impl RunState {
         match self {
             Self::Starting => "starting",
             Self::Running => "running",
+            Self::Idle => "idle",
             Self::Waiting => "waiting",
             Self::Completed => "completed",
             Self::Failed => "failed",

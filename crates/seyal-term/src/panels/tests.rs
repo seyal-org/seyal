@@ -818,8 +818,14 @@ fn recent_runs_are_bounded_and_keep_attention_source() {
     assert_eq!(runs[0].run_id, "run-a");
     assert!(runs[0].needs_attention);
     assert!(runs[0].pinned);
+    assert_eq!(runs[0].state, super::activity::RunState::Running);
     assert_eq!(runs[1].source, "claimed");
     assert_eq!(runs[1].depth, 1);
+
+    let idle = super::activity::parse_runs(&serde_json::json!({"items":[
+        {"run_id":"run-idle","state":"idle","disposition":"live"}
+    ]}));
+    assert_eq!(idle[0].state, super::activity::RunState::Idle);
 }
 
 #[test]

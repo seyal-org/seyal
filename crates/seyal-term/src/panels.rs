@@ -1166,6 +1166,8 @@ pub(super) struct PanelsState {
     pub run_view_generation: u64,
     pub run_io_next_ticket: u64,
     pub run_io_tickets: std::collections::HashSet<u64>,
+    pub run_update_inflight: bool,
+    pub run_update_pending: bool,
     /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
     pub act_agents: Vec<ActRow>,
     /// First item of the Activity list shown, and the selected row (agents, then background).
@@ -1247,6 +1249,8 @@ impl PanelsState {
             run_view_generation: 0,
             run_io_next_ticket: 0,
             run_io_tickets: Default::default(),
+            run_update_inflight: false,
+            run_update_pending: false,
             act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,

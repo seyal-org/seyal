@@ -422,6 +422,15 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                     })
                 });
+                if let Some(items) = events.as_array() {
+                    for event in items {
+                        if event["kind"] == "run.updated"
+                            && let Some(run_id) = event["data"]["run_id"].as_str()
+                        {
+                            self.run_updated_event(run_id);
+                        }
+                    }
+                }
                 self.apply_events(events);
                 if requests_changed {
                     self.reload_pending(false);
