@@ -110,7 +110,9 @@ impl crate::runtime::Runtime {
         root_session: &str,
     ) -> Vec<(String, String)> {
         let a = self.agents.locked();
-        if a.get(root).is_none_or(|agent| agent.session != root_session) {
+        if a.get(root)
+            .is_none_or(|agent| agent.session != root_session)
+        {
             return Vec::new();
         }
         let mut out = Vec::new();

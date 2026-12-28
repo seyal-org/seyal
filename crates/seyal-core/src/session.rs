@@ -859,7 +859,8 @@ impl Session {
         if !self.input_gauge.has_room(1) {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
         }
-        let leaves_draft = matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
+        let leaves_draft =
+            matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
@@ -1085,10 +1086,15 @@ impl Session {
         send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<T, crate::proto::ErrorBody> {
         let shared = self.shared.0.locked();
-        if shared.generation != expected || shared.exited || !shared.screen_ready_for_input()
+        if shared.generation != expected
+            || shared.exited
+            || !shared.screen_ready_for_input()
             || shared.screen.scroll.offset != 0
         {
-            return Err(crate::runtime::err("screen_changed", "terminal changed before cancellation"));
+            return Err(crate::runtime::err(
+                "screen_changed",
+                "terminal changed before cancellation",
+            ));
         }
         send()
     }

@@ -28,8 +28,13 @@ impl Runtime {
     /// per agent (requested versus confirmed) and what was left alone.
     pub(super) fn stop_work(self: &Arc<Self>, id: &str, tree: bool) -> (Vec<Value>, Vec<Value>) {
         let Some((child, child_session, child_generation)) = self.x_team(|i| {
-            i.tasks.get(id).map(|t| (
-                t.child.clone(), t.child_session.clone(), t.ext.as_ref().and_then(|e| e.submission)))
+            i.tasks.get(id).map(|t| {
+                (
+                    t.child.clone(),
+                    t.child_session.clone(),
+                    t.ext.as_ref().and_then(|e| e.submission),
+                )
+            })
         }) else {
             return (vec![], vec![]);
         };
@@ -38,8 +43,11 @@ impl Runtime {
         } else {
             vec![]
         };
-        let subtree: HashSet<String> = agents.iter().map(|(_, session)| session.clone())
-            .chain(std::iter::once(child_session.clone())).collect();
+        let subtree: HashSet<String> = agents
+            .iter()
+            .map(|(_, session)| session.clone())
+            .chain(std::iter::once(child_session.clone()))
+            .collect();
         agents.push((child, child_session.clone()));
         let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
         for (agent, session) in agents {
@@ -54,7 +62,8 @@ impl Runtime {
                     if k == id || (!is_child && subtree.contains(&t.parent_session)) {
                         m.push(k.clone());
                     } else {
-                        let occupies_worker = !matches!(t.status.as_str(), "queued" | "waiting" | "reserving");
+                        let occupies_worker =
+                            !matches!(t.status.as_str(), "queued" | "waiting" | "reserving");
                         o.push((k.clone(), t.parent.clone(), occupies_worker));
                     }
                 }
@@ -73,7 +82,11 @@ impl Runtime {
                 continue;
             }
             let generation = if is_child { child_generation } else { None };
-            let r = self.x_cancel_in_session(&json!({"agent": agent, "wait_ms": 1500}), Some(&session), generation);
+            let r = self.x_cancel_in_session(
+                &json!({"agent": agent, "wait_ms": 1500}),
+                Some(&session),
+                generation,
+            );
             match r {
                 Ok(v) => {
                     let confirmed = v["confirmed"] == true;
@@ -168,17 +181,21 @@ impl Runtime {
             }
             Was::Delivering => return Err(err("busy", "task delivery is still in progress")),
             Was::Cancelling => return Err(err("busy", "task cancellation is still in progress")),
-            Was::Requested => return Ok(json!({"task": id, "status": "cancel_requested",
+            Was::Requested => {
+                return Ok(json!({"task": id, "status": "cancel_requested",
                 "changed": false, "order": [], "left_alone": [],
-                "note": "the agent has already been asked to stop"})),
+                "note": "the agent has already been asked to stop"}));
+            }
             Was::Delivered => {}
         }
         let claim = CancelClaim(self, id);
         let (order, left) = self.stop_work(id, tree);
         drop(claim);
         let changed = order.iter().any(|outcome| outcome["requested"] == true);
-        Ok(json!({"task": id, "order": order, "left_alone": left, "changed": changed,
+        Ok(
+            json!({"task": id, "order": order, "left_alone": left, "changed": changed,
             "status": self.shown_status(id),
-            "note": "requested means the agent was asked to stop; confirmed means the same agent became idle or ended"}))
+            "note": "requested means the agent was asked to stop; confirmed means the same agent became idle or ended"}),
+        )
     }
 }

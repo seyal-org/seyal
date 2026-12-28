@@ -16,7 +16,10 @@ const MAX_KEYS: usize = 64;
 
 pub(super) fn cancel_finished(view: &Value) -> bool {
     view["process"]["exited"] == true
-        || matches!(view["lifecycle_state"].as_str(), Some("idle" | "done" | "failed"))
+        || matches!(
+            view["lifecycle_state"].as_str(),
+            Some("idle" | "done" | "failed")
+        )
 }
 
 fn open_cancel_channel(path: &std::path::Path) -> Result<std::fs::File, crate::proto::ErrorBody> {
@@ -30,7 +33,9 @@ fn open_cancel_channel(path: &std::path::Path) -> Result<std::fs::File, crate::p
         .open(path)
         .and_then(|file| {
             let m = file.metadata()?;
-            if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid()
+            if m.is_file()
+                && m.nlink() == 1
+                && m.uid() == crate::platform::sys::uid()
                 && m.mode() & 0o077 == 0
             {
                 Ok(file)
@@ -471,16 +476,23 @@ impl Runtime {
         let holder = p["holder"].as_str();
         let (v, sid, evidence) = self.x_guard_with_evidence(name, holder, task_session)?;
         if task_generation.is_some_and(|generation| generation != evidence.generation) {
-            return Err(err("turn_replaced", "the worker has a different submission now"));
+            return Err(err(
+                "turn_replaced",
+                "the worker has a different submission now",
+            ));
         }
         let hard = p["hard"] == true;
         let was_working = v["lifecycle_state"] == "working";
         let caller = crate::access::current();
         let protected = task_session.is_some() || !caller.unlimited();
-        if protected && (evidence.approval_guard.is_some()
-            || (v["lifecycle_state"] == "blocked" && v["wait"]["kind"] != "input"))
+        if protected
+            && (evidence.approval_guard.is_some()
+                || (v["lifecycle_state"] == "blocked" && v["wait"]["kind"] != "input"))
         {
-            return Err(err("blocked", "the agent is waiting for a person's approval"));
+            return Err(err(
+                "blocked",
+                "the agent is waiting for a person's approval",
+            ));
         }
         // An agent that negotiated `cancel` is asked through its control file and is not sent a
         // signal; any other agent is interrupted from the terminal.
@@ -489,30 +501,42 @@ impl Runtime {
                 .as_array()
                 .is_some_and(|l| l.iter().any(|c| c["capability"] == "cancel"))
         });
-        let path = adapter_cancel.then(|| {
-            self.x_inner(|i| {
-                i.per.get(name).filter(|per| per.session == sid)?.control_path.clone()
+        let path = adapter_cancel
+            .then(|| {
+                self.x_inner(|i| {
+                    i.per
+                        .get(name)
+                        .filter(|per| per.session == sid)?
+                        .control_path
+                        .clone()
+                })
             })
-        }).flatten();
+            .flatten();
         // Opening and checking a private file may involve filesystem work. Do that before
         // taking the guards, then perform the single bounded append under them.
         let mut control = path.as_deref().map(open_cancel_channel).transpose()?;
         let session = protected.then(|| self.get(&sid)).transpose()?;
         let mut adapter_turn = None;
         let mut send_control = || -> Result<bool, crate::proto::ErrorBody> {
-            let Some(file) = control.as_mut() else { return Ok(false) };
+            let Some(file) = control.as_mut() else {
+                return Ok(false);
+            };
             self.x_inner(|i| {
-                let per = i.per.get_mut(name).filter(|per| {
-                    per.session == sid && per.control_path == path
-                }).ok_or_else(|| err("agent_replaced", "agent control channel changed"))?;
+                let per = i
+                    .per
+                    .get_mut(name)
+                    .filter(|per| per.session == sid && per.control_path == path)
+                    .ok_or_else(|| err("agent_replaced", "agent control channel changed"))?;
                 let seq = per.control_seq + 1;
                 let line = json!({"op": "cancel", "id": seq, "turn": per.turn}).to_string();
                 use std::io::Write;
-                let mut send = || file.write_all(format!("{line}\n").as_bytes())
-                    .map_err(|e| err("io", format!("control channel: {e}")));
+                let mut send = || {
+                    file.write_all(format!("{line}\n").as_bytes())
+                        .map_err(|e| err("io", format!("control channel: {e}")))
+                };
                 match &session {
                     Some(session) => session.with_current_screen(evidence.screen_generation, send),
-                    None => send()
+                    None => send(),
                 }?;
                 per.cancel_acked = false;
                 per.control_seq = seq;
@@ -522,21 +546,32 @@ impl Runtime {
         };
         let via_adapter = if let Some(session) = &session {
             let agents = self.agents.locked();
-            let agent = agents.get(name).ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+            let agent = agents
+                .get(name)
+                .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             self.check_agent_session(name, &agent.session, Some(&sid))?;
             self.x_check_holder(name, &sid, holder)?;
             evidence.check_agent(agent)?;
-            if evidence.discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
+            if evidence
+                .discovered_pgid
+                .is_some_and(|pgid| session.pids().1 != Some(pgid))
+            {
                 return Err(err("foreground_changed", "discovered foreground changed"));
             }
             if path.is_some() {
                 send_control()?
             } else {
-                session.try_submit_interrupt(KeyPress {
-                    key: if hard { Key::Char('c') } else { Key::Escape },
-                    mods: Mods { ctrl: hard, ..Default::default() },
-                    text: None,
-                }, evidence.screen_generation)?;
+                session.try_submit_interrupt(
+                    KeyPress {
+                        key: if hard { Key::Char('c') } else { Key::Escape },
+                        mods: Mods {
+                            ctrl: hard,
+                            ..Default::default()
+                        },
+                        text: None,
+                    },
+                    evidence.screen_generation,
+                )?;
                 false
             }
         } else {
@@ -552,11 +587,12 @@ impl Runtime {
         let (mut state, mut source) = (v["state"].clone(), v["source"].clone());
         let mut confirmed = false;
         let adapter_ack = || {
-            via_adapter && self.x_inner(|i| {
-                i.per.get(name).is_some_and(|per| {
-                    per.session == sid && per.cancel_acked && per.turn == adapter_turn
+            via_adapter
+                && self.x_inner(|i| {
+                    i.per.get(name).is_some_and(|per| {
+                        per.session == sid && per.cancel_acked && per.turn == adapter_turn
+                    })
                 })
-            })
         };
         while was_working && std::time::Instant::now() < end {
             self.poll_reports();

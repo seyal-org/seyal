@@ -697,7 +697,9 @@ impl Runtime {
                     return None;
                 }
                 // A cancel already asked for is not overwritten by a deadline, nor stopped twice.
-                if t.status == "cancel_requested" || t.ext.as_ref().is_some_and(|e| e.cancel_in_progress) {
+                if t.status == "cancel_requested"
+                    || t.ext.as_ref().is_some_and(|e| e.cancel_in_progress)
+                {
                     return None;
                 }
                 Some(match t.status.as_str() {
@@ -708,7 +710,9 @@ impl Runtime {
                     }
                     "running" if t.delivery == "delivering" => Due::Wait,
                     _ => {
-                        t.ext.get_or_insert_with(Default::default).cancel_in_progress = true;
+                        t.ext
+                            .get_or_insert_with(Default::default)
+                            .cancel_in_progress = true;
                         Due::Delivered
                     }
                 })
@@ -816,7 +820,8 @@ impl Runtime {
                 .and_then(|c| c["requested_ms"].as_u64())
                 .unwrap_or(now);
             let same_submission = ext.cancel.as_ref().is_some_and(|c| {
-                c.get("submission").is_some_and(|s| *s == view["submission"])
+                c.get("submission")
+                    .is_some_and(|s| *s == view["submission"])
             });
             if same_submission && super::ops::cancel_finished(&view) {
                 self.set_cancel(id, true);
