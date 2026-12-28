@@ -586,6 +586,15 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
     );
     assert_eq!(count(&dir, "close"), 0);
     assert_eq!(count(&dir, "takeover"), 0);
+    call(
+        &rt,
+        "agent.close",
+        json!({"agent":"pane_acp_child","confirm":true}),
+    );
+    wait_saved(&rt, &child["run_id"]);
+    let recovered = call(&rt, "run.takeover", json!({"run_id":child["run_id"]}));
+    assert_eq!(recovered["driver"], "pty", "{recovered}");
+    assert_eq!(recovered["run_id"], child["run_id"], "{recovered}");
     let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
     assert!(
         revoked["stopped"].to_string().contains("pane_acp_child"),

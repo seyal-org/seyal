@@ -448,6 +448,20 @@ impl Runtime {
         })
     }
 
+    pub(crate) fn pane_token_ids(&self, sessions: &[String]) -> Vec<String> {
+        let mut ids = self
+            .tokens()
+            .items
+            .iter()
+            .filter(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
+            })
+            .map(|grant| grant.id.clone())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+
     fn with_pane_token_effect_gates<T>(
         &self,
         sessions: &[String],
@@ -459,9 +473,7 @@ impl Runtime {
                 .items
                 .iter()
                 .filter(|grant| {
-                    grant.sessions.as_ref().is_some_and(|targets| {
-                        targets.iter().any(|session| sessions.contains(session))
-                    })
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
                 })
                 .map(|grant| grant.id.clone())
                 .collect::<Vec<_>>();
@@ -477,10 +489,8 @@ impl Runtime {
             let mut tokens = self.tokens();
             let gated = ids.iter().collect::<std::collections::HashSet<_>>();
             let changed = tokens.items.iter().any(|grant| {
-                grant.sessions.as_ref().is_some_and(|targets| {
-                    targets.iter().any(|session| sessions.contains(session))
-                        && !gated.contains(&grant.id)
-                })
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
+                    && !gated.contains(&grant.id)
             });
             if changed {
                 drop(tokens);
@@ -516,9 +526,12 @@ impl Runtime {
             .tokens()
             .items
             .iter()
-            .flat_map(|grant| grant.sessions.iter().flatten())
-            .filter(|session| !live.contains(*session))
-            .cloned()
+            .filter_map(|grant| match &grant.origin {
+                Some(crate::security::token::Origin::Pane(owner)) if !live.contains(owner) => {
+                    Some(owner.clone())
+                }
+                _ => None,
+            })
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();

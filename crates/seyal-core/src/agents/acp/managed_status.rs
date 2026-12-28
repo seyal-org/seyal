@@ -10,8 +10,10 @@ pub(crate) enum Status {
     Blocked,
     Settled,
     CancelRequested,
+    StoppedCancelled,
     Revoking,
     TakingOver,
+    StopUnconfirmed,
     Cancelled,
     Refused,
     AdapterError,
@@ -24,6 +26,7 @@ impl Status {
             self,
             Self::Settled
                 | Self::Cancelled
+                | Self::StoppedCancelled
                 | Self::Refused
                 | Self::AdapterError
                 | Self::PromptFailed
@@ -33,7 +36,11 @@ impl Status {
     pub(crate) fn submission_settled(self) -> bool {
         matches!(
             self,
-            Self::Settled | Self::Cancelled | Self::Refused | Self::PromptFailed
+            Self::Settled
+                | Self::Cancelled
+                | Self::StoppedCancelled
+                | Self::Refused
+                | Self::PromptFailed
         )
     }
 
@@ -47,7 +54,8 @@ impl Status {
     pub(crate) fn projected(self) -> &'static str {
         match self {
             Self::Working | Self::CancelRequested | Self::Revoking | Self::TakingOver => "working",
-            Self::Idle | Self::Settled | Self::Cancelled => "idle",
+            Self::StopUnconfirmed => "unknown",
+            Self::Idle | Self::Settled | Self::Cancelled | Self::StoppedCancelled => "idle",
             Self::Blocked => "blocked",
             Self::Refused | Self::PromptFailed => "failed",
             Self::AdapterError => "unknown",

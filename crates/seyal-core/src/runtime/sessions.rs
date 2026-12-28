@@ -576,6 +576,20 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
+        let pane_token_ids = self.pane_token_ids(&[id.to_owned()]);
+        let pane_effect_gates = pane_token_ids
+            .iter()
+            .map(|token_id| self.tokens().effect_gate(token_id))
+            .collect::<Vec<_>>();
+        let _pane_effect_guards = pane_effect_gates
+            .iter()
+            .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect::<Vec<_>>();
+        #[cfg(test)]
+        self.checkpoint_session_start(
+            crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
+            s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
+        );
         let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
         let layout_gate = edits_layout.then(|| {
             self.st
@@ -628,6 +642,28 @@ impl Runtime {
         }
         let live: std::collections::HashSet<String> = m.keys().cloned().collect();
         let mut tokens = self.tokens();
+        let current_pane_token_ids = tokens
+            .items
+            .iter()
+            .filter(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+            })
+            .map(|grant| grant.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        if current_pane_token_ids != pane_token_ids.into_iter().collect() {
+            drop(tokens);
+            drop(m);
+            drop(layout_gate);
+            drop(_pane_effect_guards);
+            if incumbent.is_none() {
+                self.cleanup_unpublished_session(id, pane_token.as_deref());
+            }
+            rejected_permit.dispose(s);
+            return Err(err(
+                "conflict",
+                "pane credentials changed while the session was being published",
+            ));
+        }
         let newly_reserved = match self.admit_session_publication(&mut tokens, &live, id) {
             Ok(newly_reserved) => newly_reserved,
             Err(error) => {

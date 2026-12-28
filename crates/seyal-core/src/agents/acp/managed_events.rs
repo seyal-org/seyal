@@ -43,6 +43,11 @@ impl Runtime {
                 );
             }
         }
+        let settled_status = if stop_writer {
+            Status::StoppedCancelled
+        } else {
+            Status::Cancelled
+        };
         let settled = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
             let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
@@ -54,7 +59,7 @@ impl Runtime {
             }) else {
                 return true;
             };
-            managed.status = Status::Cancelled;
+            managed.status = settled_status;
             managed.stop_reason = Some("cancelled".into());
             managed.reply.clear();
             managed.reply_truncated = false;
@@ -65,7 +70,7 @@ impl Runtime {
         };
         if settled {
             self.record_acp_stop(&binding.run_id, binding.generation, "cancelled", "");
-            self.set_agent_state_if(name, binding, Status::Cancelled, State::Idle, None);
+            self.set_agent_state_if(name, binding, settled_status, State::Idle, None);
         }
         true
     }
@@ -91,7 +96,10 @@ impl Runtime {
                         .ok_or(PermissionError::RunEnded)?;
                     if matches!(
                         m.status,
-                        Status::CancelRequested | Status::Revoking | Status::TakingOver
+                        Status::CancelRequested
+                            | Status::Revoking
+                            | Status::TakingOver
+                            | Status::StopUnconfirmed
                     ) {
                         return Ok(None);
                     }
@@ -312,10 +320,15 @@ impl Runtime {
             .get_mut(run_id)
             .filter(|m| m.generation == generation)
         {
+            if m.status == Status::TakingOver {
+                m.status = Status::StopUnconfirmed;
+                m.updated_ms = crate::agents::now_ms();
+                return true;
+            }
             if m.status.terminal()
                 || matches!(
                     m.status,
-                    Status::CancelRequested | Status::Revoking | Status::TakingOver
+                    Status::CancelRequested | Status::Revoking | Status::StopUnconfirmed
                 )
             {
                 return false;
@@ -357,7 +370,10 @@ impl Runtime {
                 && managed.generation == binding.generation
                 && !matches!(
                     managed.status,
-                    Status::CancelRequested | Status::Revoking | Status::TakingOver
+                    Status::CancelRequested
+                        | Status::Revoking
+                        | Status::TakingOver
+                        | Status::StopUnconfirmed
                 )
                 && !managed.status.terminal()
         }) else {
