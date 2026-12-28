@@ -924,6 +924,119 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
 }
 
 #[test]
+fn revoked_takeover_does_not_remove_a_same_name_replacement() {
+    let (rt, dir) = fixture();
+    let adapter = dir.join("adapter.sh");
+    let script = ADAPTER.replace(
+        "*'\"method\":\"session/close\"'*) echo close >> requests; if [ \"$fail_close\" = 1 ]; then exit 13; fi; reply '{}' ;;",
+        "*'\"method\":\"session/close\"'*) echo close >> requests; touch close-started; while [ ! -e release-close ]; do sleep 0.01; done; reply '{}' ;;",
+    );
+    assert_ne!(script, ADAPTER, "the fixture close branch must be replaced");
+    fs::write(adapter, script).unwrap();
+
+    let parent = call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"takeover-parent", "kind":"fixture", "cwd":dir,
+            "argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 60"],
+            "placement":"tab", "focus":false
+        }),
+    );
+    let parent_session = parent["session"].as_str().unwrap();
+    let token_end = Instant::now() + Duration::from_secs(5);
+    let token = loop {
+        let view = call(&rt, "session.read", json!({"session":parent_session}));
+        if let Some(token) = view["text"]
+            .as_str()
+            .and_then(|text| text.split("TOK=").nth(1))
+            .and_then(|text| text.split_whitespace().next())
+            .filter(|token| token.starts_with("syt_"))
+        {
+            break token.to_owned();
+        }
+        assert!(
+            Instant::now() < token_end,
+            "pane token did not appear: {view}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let socket = dir.join("takeover-revoke.sock");
+    let (server_rt, server_socket) = (rt.clone(), socket.clone());
+    std::thread::spawn(move || server::serve_with(server_rt, &server_socket, &[]).unwrap());
+    common::wait_ready(&socket);
+    let mut pane = Client::connect(&socket).unwrap();
+    let auth = pane.call("core.auth", json!({"token":token})).unwrap();
+    let task = pane
+        .call(
+            "agent.task",
+            json!({
+                "from":"takeover-parent",
+                "new":{"name":"revoked-takeover-child","kind":"fixture","cwd":dir,"driver":"acp"},
+                "task":"settle before takeover", "request_id":"takeover-revoke-race"
+            }),
+        )
+        .unwrap();
+    let awaited = pane
+        .call(
+            "agent.await",
+            json!({"tasks":[task["task"]],"timeout_ms":5000}),
+        )
+        .unwrap();
+    assert_eq!(awaited["done"][0]["status"], "done", "{awaited}");
+    let child = call(&rt, "agent.get", json!({"agent":"revoked-takeover-child"}));
+    let run_id = child["run_id"].as_str().unwrap().to_owned();
+    wait_saved(&rt, &child["run_id"]);
+
+    let takeover_rt = rt.clone();
+    let takeover_run = run_id.clone();
+    let takeover = std::thread::spawn(move || {
+        takeover_rt.call(
+            "run.takeover",
+            json!({
+                "run_id":takeover_run, "agent":"revoked-takeover-child"
+            }),
+        )
+    });
+    let close_started = dir.join("close-started");
+    let stop_end = Instant::now() + Duration::from_secs(5);
+    while !close_started.exists() {
+        assert!(
+            Instant::now() < stop_end,
+            "takeover did not reach the stop barrier"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
+    assert!(
+        revoked["stopped"]
+            .to_string()
+            .contains("revoked-takeover-child"),
+        "{revoked}"
+    );
+    let replacement = call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"revoked-takeover-child", "kind":"fixture", "cwd":dir,
+            "driver":"acp", "wait_ready":true
+        }),
+    );
+    let replacement_run = replacement["run_id"].as_str().unwrap().to_owned();
+    assert_ne!(replacement_run, run_id);
+    fs::write(dir.join("release-close"), "go").unwrap();
+    let outcome = takeover.join().unwrap().unwrap_err();
+    assert!(
+        matches!(outcome.code.as_str(), "agent_replaced" | "conflict"),
+        "{outcome}"
+    );
+    let current = call(&rt, "agent.get", json!({"agent":"revoked-takeover-child"}));
+    assert_eq!(current["run_id"], replacement_run, "{current}");
+    close_named(&rt, "revoked-takeover-child");
+    rt.shutdown(Duration::from_secs(2));
+}
+
+#[test]
 fn takeover_uses_confirmed_group_stop_when_session_close_fails() {
     let (rt, dir) = fixture();
     let first = start(&rt, &dir);
