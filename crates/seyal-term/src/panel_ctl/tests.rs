@@ -934,3 +934,106 @@ fn run_prune_uses_the_exact_preview_digest_only_after_a_second_confirmation() {
     assert_eq!(card.confirm_value, None);
     assert_eq!(card.rich.as_ref().unwrap().typed, None);
 }
+
+#[test]
+fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
+    let mut app = sidebar_app();
+    app.panels.run_view_generation = 8;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-b".into(),
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 1,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-a".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 7,
+        cursor: None,
+        operation: super::RunIoOperation::Open { live: false },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{"run_id":"run-a"}}),
+    });
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.as_str()),
+        Some("run-b")
+    );
+}
+
+#[test]
+fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.activity.runs = (0..20)
+        .map(|index| crate::app::panels::RunItem {
+            run_id: format!("run-{index:02}"),
+            agent: "worker".into(),
+            state: crate::app::panels::RunState::Running,
+            disposition: "live".into(),
+            source: "observed".into(),
+            activity: String::new(),
+            pinned: false,
+            needs_attention: false,
+            root_run_id: Some("run-root".into()),
+            parent_run_id: if index == 0 {
+                Some("run-not-loaded".into())
+            } else {
+                None
+            },
+            depth: 0,
+        })
+        .collect();
+    let cursor = json!({"started_ms":1,"run_id":"run-19"});
+    let as_of = json!({"started_ms":100,"run_id":"run-19"});
+    app.panels.activity.runs_cursor = Some(cursor.clone());
+    app.panels.activity.runs_as_of = Some(as_of.clone());
+    app.panels.activity.runs_more = true;
+    app.panels.activity_runs_ticket = 7;
+    app.panels.act_sel = 19;
+    let reply = super::ActivityRunsReply {
+        ticket: 7,
+        connection_epoch: app.rt.restarts(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        cursor: Some(cursor),
+        as_of: Some(as_of.clone()),
+        result: json!({
+            "items":(20..25).map(|index| json!({
+                "run_id":format!("run-{index:02}"),"agent":"worker","state":"running",
+                "disposition":"live","source":"observed","root_run_id":"run-root",
+                "parent_run_id":"run-19"
+            })).collect::<Vec<_>>(),
+            "cursor":null,"as_of":as_of,"more":false
+        }),
+    };
+    let mut stale = reply.clone();
+    stale.connection_epoch = stale.connection_epoch.wrapping_add(1);
+    app.activity_runs_finished(stale);
+    assert_eq!(
+        app.panels.activity.runs.len(),
+        20,
+        "late page from an old connection is dropped"
+    );
+    app.activity_runs_finished(reply);
+    assert_eq!(app.panels.activity.runs.len(), 25);
+    assert_eq!(
+        app.panels.activity.runs[0].depth, 0,
+        "missing parent stays explicit and unindented"
+    );
+    assert_eq!(app.panels.activity.runs[20].depth, 1);
+    assert_eq!(app.panels.activity.runs[19].run_id, "run-19");
+    assert_eq!(
+        app.panels.act_rows()[app.panels.act_sel].run_id.as_deref(),
+        Some("run-19")
+    );
+    assert!(!app.panels.activity.runs_more);
+}

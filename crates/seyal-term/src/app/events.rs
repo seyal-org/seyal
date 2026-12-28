@@ -538,6 +538,14 @@ impl ApplicationHandler<UserEvent> for App {
                 self.panel_state_finished(state);
                 self.sync();
             }
+            UserEvent::RunIo(reply) => {
+                self.run_io_finished(reply);
+                self.sync();
+            }
+            UserEvent::ActivityRuns(reply) => {
+                self.activity_runs_finished(reply);
+                self.sync();
+            }
             UserEvent::SettingsReady => {
                 self.settings_poll();
                 self.force_dirty = true;

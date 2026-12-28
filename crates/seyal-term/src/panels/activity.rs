@@ -130,6 +130,11 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             })
         })
         .collect::<Vec<_>>();
+    recompute_run_depths(&mut runs);
+    runs
+}
+
+pub(in crate::app) fn recompute_run_depths(runs: &mut [RunItem]) {
     let positions: std::collections::HashMap<String, usize> = runs
         .iter()
         .enumerate()
@@ -148,7 +153,6 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
         }
         runs[at].depth = depth;
     }
-    runs
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,6 +163,11 @@ pub(in crate::app) struct Activity {
     /// of them).
     pub background: Vec<BgItem>,
     pub runs: Vec<RunItem>,
+    /// Stable Core cursor pair for the next recent run page.
+    pub runs_cursor: Option<Value>,
+    pub runs_as_of: Option<Value>,
+    pub runs_more: bool,
+    pub runs_loading: bool,
     /// Bounded status when retained run history is unavailable; previous rows remain visible.
     pub runs_notice: Option<String>,
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
@@ -262,6 +271,10 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         agents,
         background,
         runs: Vec::new(),
+        runs_cursor: None,
+        runs_as_of: None,
+        runs_more: false,
+        runs_loading: false,
         runs_notice: None,
         tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),

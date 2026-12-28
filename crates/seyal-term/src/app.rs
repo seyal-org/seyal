@@ -457,6 +457,10 @@ enum UserEvent {
     /// The changes of a repository, read off the UI thread.
     PanelChanges(u64, String, Value),
     PanelState(Value),
+    /// Bounded run detail, timeline, and maintenance work returned by the service worker.
+    RunIo(panel_ctl::RunIoReply),
+    /// One stable-cursor page of run history, fetched from the service worker.
+    ActivityRuns(panel_ctl::ActivityRunsReply),
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),

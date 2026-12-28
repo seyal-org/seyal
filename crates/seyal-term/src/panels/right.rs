@@ -482,9 +482,19 @@ impl PanelsState {
                 age: None,
                 sub: [
                     (!run.activity.is_empty()).then(|| run.activity.clone()),
-                    run.parent_run_id
-                        .as_ref()
-                        .map(|id| format!("child of {}", id.chars().take(12).collect::<String>())),
+                    run.parent_run_id.as_ref().map(|id| {
+                        let shown = id.chars().take(12).collect::<String>();
+                        if self
+                            .activity
+                            .runs
+                            .iter()
+                            .any(|candidate| &candidate.run_id == id)
+                        {
+                            format!("child of {shown}")
+                        } else {
+                            format!("parent not loaded {shown}")
+                        }
+                    }),
                     run.root_run_id
                         .as_ref()
                         .map(|id| format!("root {}", id.chars().take(12).collect::<String>())),
@@ -515,6 +525,26 @@ impl PanelsState {
                 place: None,
             });
         }
+        if self.activity.runs_loading || self.activity.runs_more {
+            rows.push(ActRow {
+                key: Some("activity:more-runs".into()),
+                run_id: None,
+                name: if self.activity.runs_loading {
+                    "Loading more runs…".into()
+                } else {
+                    "More run history".into()
+                },
+                tile: Some("agent".into()),
+                chip: None,
+                age: None,
+                sub: if self.activity.runs_loading {
+                    "Please wait".into()
+                } else {
+                    "Load the next stable page".into()
+                },
+                place: None,
+            });
+        }
         rows
     }
 
@@ -523,7 +553,8 @@ impl PanelsState {
             self.act_agents.len(),
             self.activity.background.len(),
             self.activity.runs.len()
-                + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some()),
+                + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
+                + usize::from(self.activity.runs_loading || self.activity.runs_more),
         )
     }
 }
@@ -933,10 +964,20 @@ fn draw_changes(
         empty(
             scene,
             layout,
-            "Run details loaded",
-            run.git_error
-                .as_deref()
-                .unwrap_or("Git evidence loads on request. Press R to refresh; this run may have no Git baseline."),
+            if run.details_loading {
+                "Loading run details"
+            } else {
+                "Run details loaded"
+            },
+            if run.details_loading {
+                "Run history and timeline are loading."
+            } else {
+                run.git_error.as_deref().unwrap_or_else(|| {
+                    run.timeline_error.as_deref().unwrap_or(
+                        "Git evidence loads on request. Press R to refresh; this run may have no Git baseline.",
+                    )
+                })
+            },
             colors,
         );
         return;

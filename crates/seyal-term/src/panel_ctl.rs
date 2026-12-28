@@ -20,6 +20,17 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
+#[derive(Clone, Debug)]
+pub(super) struct ActivityRunsReply {
+    ticket: u64,
+    connection_epoch: u64,
+    tab: String,
+    pane: String,
+    cursor: Option<Value>,
+    as_of: Option<Value>,
+    result: Value,
+}
+
 /// How often the panels look again while the window is in use (a hidden right panel waits
 /// longer: it only needs to notice that there is something to show).
 const REFRESH_SHOWN: Duration = Duration::from_secs(3);
@@ -50,6 +61,9 @@ pub(super) struct SidebarDrag {
 mod agent_changes;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
+#[path = "panel_ctl/run_io.rs"]
+mod run_io;
+pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/right_resize.rs"]
@@ -339,11 +353,21 @@ impl App {
         }
         self.panels.refreshing = true;
         let rt = self.rt.clone();
+        let activity_epoch = rt.restarts();
+        if self.panels.activity_runs_epoch != activity_epoch {
+            self.panels.activity_runs_epoch = activity_epoch;
+            self.panels.activity_runs_supported = None;
+            self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+            self.panels.activity.runs_loading = false;
+            self.panels.activity.runs_notice =
+                Some("Run history refreshing after reconnect".into());
+        }
         let load_runs = self.panels.mode == RightMode::Activity
             && self.panels.right_shown()
             && self.panels.activity_runs_supported != Some(false);
         let runs_ticket = if load_runs {
             self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+            self.panels.activity.runs_loading = false;
             self.panels.activity_runs_ticket
         } else {
             0
@@ -360,6 +384,7 @@ impl App {
                     Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
                 };
                 state["_activity_ticket"] = json!(runs_ticket);
+                state["_activity_epoch"] = json!(activity_epoch);
             }
             let _ = proxy.send_event(UserEvent::PanelState(state));
         });
@@ -383,22 +408,150 @@ impl App {
         }
     }
 
+    pub(super) fn load_more_activity_runs(&mut self) {
+        if self.panels.mode != RightMode::Activity || self.panels.activity.runs_loading {
+            return;
+        }
+        let Some(cursor) = self.panels.activity.runs_cursor.clone() else {
+            return;
+        };
+        let Some(as_of) = self.panels.activity.runs_as_of.clone() else {
+            return;
+        };
+        self.panels.activity.runs_loading = true;
+        self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+        let ticket = self.panels.activity_runs_ticket;
+        let connection_epoch = self.rt.restarts();
+        let tab = self.tab.clone();
+        let pane = self.focused.clone();
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let mut conn = None;
+                let result = rt
+                    .call_background_with(
+                        &mut conn,
+                        "run.list",
+                        json!({"limit":20,"cursor":cursor,"as_of":as_of}),
+                    )
+                    .unwrap_or_else(
+                        |error| json!({"error":{"code":error.code,"message":error.message}}),
+                    );
+                let _ = proxy.send_event(UserEvent::ActivityRuns(ActivityRunsReply {
+                    ticket,
+                    connection_epoch,
+                    tab,
+                    pane,
+                    cursor: Some(cursor),
+                    as_of: Some(as_of),
+                    result,
+                }));
+            });
+        } else {
+            let result = self.call(
+                "run.list",
+                json!({"limit":20,"cursor":cursor,"as_of":as_of}),
+            );
+            self.activity_runs_finished(ActivityRunsReply {
+                ticket,
+                connection_epoch,
+                tab,
+                pane,
+                cursor: Some(cursor),
+                as_of: Some(as_of),
+                result,
+            });
+        }
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn activity_runs_finished(&mut self, reply: ActivityRunsReply) {
+        if reply.ticket != self.panels.activity_runs_ticket
+            || reply.connection_epoch != self.rt.restarts()
+            || reply.tab != self.tab
+            || reply.pane != self.focused
+            || self.panels.mode != RightMode::Activity
+            || self.panels.activity.runs_cursor != reply.cursor
+            || self.panels.activity.runs_as_of != reply.as_of
+        {
+            return;
+        }
+        self.panels.activity.runs_loading = false;
+        if reply.result.get("error").is_some() {
+            let code = reply.result["error"]["code"].as_str().unwrap_or("");
+            self.panels.activity_runs_supported = (code == "unknown_method").then_some(false);
+            self.panels.activity.runs_notice = Some(if code == "unknown_method" {
+                "Run history is unavailable on this service".into()
+            } else {
+                "Run history unavailable · select More run history to retry".into()
+            });
+            self.force_dirty = true;
+            return;
+        }
+        let existing = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .map(|run| run.run_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let mut page = super::panels::parse_runs(&reply.result);
+        page.retain(|run| !existing.contains(&run.run_id));
+        self.panels.activity.runs.extend(page);
+        super::panels::recompute_run_depths(&mut self.panels.activity.runs);
+        self.panels.activity.runs_cursor = reply
+            .result
+            .get("cursor")
+            .filter(|value| !value.is_null())
+            .cloned();
+        self.panels.activity.runs_as_of = reply
+            .result
+            .get("as_of")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .or(reply.as_of);
+        self.panels.activity.runs_more = reply.result["more"] == true;
+        self.panels.activity.runs_notice = None;
+        self.force_dirty = true;
+    }
+
     fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
+        let selected_run = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone());
         if state["rows"].is_array() {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
             let mut activity = parse_activity(&state);
             activity.runs.clone_from(&self.panels.activity.runs);
             activity
+                .runs_cursor
+                .clone_from(&self.panels.activity.runs_cursor);
+            activity
+                .runs_as_of
+                .clone_from(&self.panels.activity.runs_as_of);
+            activity.runs_more = self.panels.activity.runs_more;
+            activity
                 .runs_notice
                 .clone_from(&self.panels.activity.runs_notice);
             if let Some(reply) = state.get("_activity_runs")
                 && self.panels.mode == RightMode::Activity
                 && state["_activity_ticket"].as_u64() == Some(self.panels.activity_runs_ticket)
+                && state["_activity_epoch"].as_u64() == Some(self.rt.restarts())
             {
                 if let Some(value) = reply.get("ok") {
                     activity.runs = super::panels::parse_runs(value);
+                    activity.runs_cursor = value
+                        .get("cursor")
+                        .filter(|cursor| !cursor.is_null())
+                        .cloned();
+                    activity.runs_as_of =
+                        value.get("as_of").filter(|as_of| !as_of.is_null()).cloned();
+                    activity.runs_more = value["more"] == true;
+                    activity.runs_loading = false;
                     activity.runs_notice = None;
                     self.panels.activity_runs_supported = Some(true);
                 } else {
@@ -420,6 +573,15 @@ impl App {
             }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
+                if let Some(run_id) = selected_run.as_deref()
+                    && let Some(index) = self
+                        .panels
+                        .act_rows()
+                        .iter()
+                        .position(|row| row.run_id.as_deref() == Some(run_id))
+                {
+                    self.panels.act_sel = index;
+                }
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
