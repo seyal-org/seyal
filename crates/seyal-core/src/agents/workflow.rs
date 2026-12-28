@@ -938,10 +938,12 @@ impl Runtime {
                     snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
                 let mut sample = std::collections::HashMap::new();
                 for (idx, agent, session, status) in &list {
-                    if status != "started" || session.is_none() {
+                    if status != "started" {
                         continue;
                     }
-                    let expected = session.as_deref().unwrap();
+                    let Some(expected) = session.as_deref() else {
+                        continue;
+                    };
                     let state = self.x_state(agent);
                     let (live, durable_end) = match state {
                         Ok((view, actual)) if actual == expected => (
