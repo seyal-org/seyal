@@ -793,20 +793,14 @@ impl Runtime {
                 let mut result = json!(
                     names
                         .iter()
-                        .filter_map(|n| self.x_view(n).ok())
+                        .filter_map(|n| self.x_view_for_list(n).ok())
                         .map(|mut v| {
-                            if let Some(name) = v["agent"].as_str()
-                                && let Some(session) = v["session"].as_str()
-                            {
-                                let places = self.scoped_agent_places_cached(
-                                    name,
-                                    session,
-                                    &mut places_cache,
-                                );
-                                v["home"] = places["home"].clone();
-                                v["repos"] = places["repos"].clone();
-                                v["repos_more"] = places["repos_more"].clone();
-                            }
+                            let places = self.scoped_agent_list_places(
+                                v["agent"].as_str(),
+                                v["session"].as_str(),
+                                &mut places_cache,
+                            );
+                            Self::set_scoped_agent_list_places(&mut v, places);
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("text");
                                 if o.get("driver").and_then(Value::as_str) == Some("acp") {
@@ -818,7 +812,7 @@ impl Runtime {
                         })
                         .collect::<Vec<_>>()
                 );
-                if !places_cache.still_current()
+                if !places_cache.validate_and_commit(self)
                     && let Some(rows) = result.as_array_mut()
                 {
                     for row in rows {

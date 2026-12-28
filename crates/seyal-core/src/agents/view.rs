@@ -13,14 +13,30 @@ impl Runtime {
     /// The existing `agent.get` view (state, source, text); no ext hooks.
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        let mut view = match self.agent_json(name, true, None) {
+        self.x_view_projection(name, true)
+    }
+
+    pub(crate) fn x_view_for_list(self: &Arc<Self>, name: &str) -> CallResult {
+        self.x_view_projection(name, false)
+    }
+
+    fn x_view_projection(self: &Arc<Self>, name: &str, include_places: bool) -> CallResult {
+        let mut view = match if include_places {
+            self.agent_json(name, true, None)
+        } else {
+            self.agent_json_for_list(name, None)
+        } {
             Ok(view) => view,
             Err(error) if error.code == "foreground_changed" => {
                 let agents = self.agents.locked();
                 let agent = agents
                     .get(name)
                     .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-                let mut view = self.agent_view_identity(agent);
+                let mut view = if include_places {
+                    self.agent_view_identity(agent)
+                } else {
+                    self.agent_view_identity_for_list(agent)
+                };
                 view["text"] = json!("");
                 view["state"] = json!(State::Unknown);
                 view["source"] = json!(Source::Observed);

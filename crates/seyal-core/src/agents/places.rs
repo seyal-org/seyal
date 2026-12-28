@@ -42,6 +42,7 @@ pub(crate) struct PlacesRequestCache {
     entries: std::collections::HashMap<String, RepoCache>,
     identities: std::collections::HashMap<String, Option<(u64, u64)>>,
     markers: std::collections::HashMap<String, Option<GitMarkerEvidence>>,
+    staged: Vec<(String, String, RepoCache)>,
 }
 
 impl PlacesRequestCache {
@@ -86,6 +87,17 @@ impl PlacesRequestCache {
                 });
                 current == *expected
             })
+    }
+
+    pub(crate) fn validate_and_commit(&mut self, rt: &Runtime) -> bool {
+        if !self.still_current() {
+            self.staged.clear();
+            return false;
+        }
+        for (name, session, evidence) in self.staged.drain(..) {
+            rt.cache_checkout_root(&name, &session, evidence);
+        }
+        true
     }
 }
 
@@ -182,6 +194,43 @@ impl Places {
 }
 
 impl Runtime {
+    pub(crate) fn scoped_agent_list_places(
+        &self,
+        name: Option<&str>,
+        session: Option<&str>,
+        request_cache: &mut PlacesRequestCache,
+    ) -> Value {
+        let empty = Places::default().view();
+        let (Some(name), Some(session)) = (name, session) else {
+            return empty;
+        };
+        if self.x_session(name).ok().as_deref() != Some(session) {
+            return empty;
+        }
+        self.scoped_agent_places_cached(name, session, request_cache)
+    }
+
+    pub(crate) fn set_scoped_agent_list_places(view: &mut Value, places: Value) {
+        let Some(object) = view.as_object_mut() else {
+            return;
+        };
+        object.insert(
+            "home".into(),
+            places.get("home").cloned().unwrap_or(Value::Null),
+        );
+        object.insert(
+            "repos".into(),
+            places.get("repos").cloned().unwrap_or_else(|| json!([])),
+        );
+        object.insert(
+            "repos_more".into(),
+            places
+                .get("repos_more")
+                .cloned()
+                .unwrap_or_else(|| json!(0)),
+        );
+    }
+
     /// Finds the nearest checkout using only bounded `.git` metadata. Callers must authorize the
     /// exact directory before invoking this; the returned root is authorized again before it is
     /// exposed or passed to a Git reader.
@@ -273,38 +322,25 @@ impl Runtime {
         Some(root)
     }
 
-    fn cache_checkout_root(&self, name: &str, session: &str, directory: &str, root: &str) {
-        let (Some(directory_identity), Some(root_identity)) = (
-            super::task_scope::physical_identity(directory),
-            super::task_scope::physical_identity(root),
-        ) else {
-            return;
-        };
+    fn cache_checkout_root(&self, name: &str, session: &str, evidence: RepoCache) {
         self.x_per_of(name, session, |per| {
             let cache = &mut per.places.repo_cache;
             let unchanged = cache.iter().any(|entry| {
-                entry.directory == directory
-                    && entry.directory_identity == directory_identity
-                    && entry.root == root
-                    && entry.root_identity == root_identity
+                entry.directory == evidence.directory
+                    && entry.directory_identity == evidence.directory_identity
+                    && entry.root == evidence.root
+                    && entry.root_identity == evidence.root_identity
             });
             if unchanged {
                 return;
             }
-            if let Some(previous) = cache.iter_mut().find(|entry| entry.directory == directory) {
-                *previous = RepoCache {
-                    directory: directory.to_owned(),
-                    directory_identity,
-                    root: root.to_owned(),
-                    root_identity,
-                };
+            if let Some(previous) = cache
+                .iter_mut()
+                .find(|entry| entry.directory == evidence.directory)
+            {
+                *previous = evidence;
             } else if cache.len() < MAX_REPOS {
-                cache.push(RepoCache {
-                    directory: directory.to_owned(),
-                    directory_identity,
-                    root: root.to_owned(),
-                    root_identity,
-                });
+                cache.push(evidence);
             }
         });
     }
@@ -336,7 +372,7 @@ impl Runtime {
     pub(crate) fn scoped_agent_places(&self, name: &str, session: &str) -> Value {
         let mut request_cache = PlacesRequestCache::new();
         let view = self.scoped_agent_places_cached(name, session, &mut request_cache);
-        if request_cache.still_current() {
+        if request_cache.validate_and_commit(self) {
             view
         } else {
             Places::default().view()
@@ -367,6 +403,7 @@ impl Runtime {
             return Places::default().view();
         };
         if let Some(saved) = &mut home {
+            request_cache.identity(&saved.path);
             if self.authorize_repo(Path::new(&saved.path)).is_err() {
                 home = None;
             } else {
@@ -392,7 +429,11 @@ impl Runtime {
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
-                self.cache_checkout_root(name, session, &dir, &root);
+                if let Some(evidence) = request_cache.entries.get(&dir).cloned() {
+                    request_cache
+                        .staged
+                        .push((name.to_owned(), session.to_owned(), evidence));
+                }
             }
         }
         // A current OS-qualified directory can be shown to this caller after exact session
@@ -405,7 +446,11 @@ impl Runtime {
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
-                self.cache_checkout_root(name, session, &dir, &root);
+                if let Some(evidence) = request_cache.entries.get(&dir).cloned() {
+                    request_cache
+                        .staged
+                        .push((name.to_owned(), session.to_owned(), evidence));
+                }
             }
         }
         let caller = crate::access::current();
@@ -666,6 +711,45 @@ mod tests {
             "agent.close",
             json!({"agent":"scope-target","confirm":true}),
         );
+        let _ = crate::test_support::remove_own(&allowed);
+        let _ = crate::test_support::remove_own(&foreign);
+    }
+
+    #[test]
+    fn core_and_teamwork_lists_use_only_the_scoped_place_projection() {
+        let allowed = scoped_repo("list-allowed");
+        let foreign = scoped_repo("list-foreign");
+        let rt = Runtime::new();
+        let caller_session = start(&rt, "list-caller", &allowed);
+        let _target_session = start(&rt, "list-target", &foreign);
+        let mut caller = crate::access::Caller::full();
+        caller.sessions = Some(vec![caller_session]);
+        let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7});
+        let empty = rt.scoped_agent_list_places(None, None, &mut PlacesRequestCache::new());
+        Runtime::set_scoped_agent_list_places(&mut malformed, empty);
+        assert!(malformed["home"].is_null());
+        assert_eq!(malformed["repos"], json!([]));
+        assert_eq!(malformed["repos_more"], 0);
+        for view in [
+            crate::access::with_caller(Some(caller.clone()), || {
+                rt.ext_call("agent.list", json!({})).unwrap()
+            }),
+            crate::access::with_caller(Some(caller), || {
+                rt.agent_call("agent.list", json!({})).unwrap()
+            }),
+        ] {
+            let target = view
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["agent"] == "list-target")
+                .unwrap();
+            assert!(target["home"].is_null(), "foreign home leaked: {target}");
+            assert_eq!(target["repos"], json!([]), "foreign repo leaked: {target}");
+            assert_eq!(target["repos_more"], 0, "foreign count leaked: {target}");
+        }
+        let _ = rt.call("agent.close", json!({"agent":"list-caller","confirm":true}));
+        let _ = rt.call("agent.close", json!({"agent":"list-target","confirm":true}));
         let _ = crate::test_support::remove_own(&allowed);
         let _ = crate::test_support::remove_own(&foreign);
     }

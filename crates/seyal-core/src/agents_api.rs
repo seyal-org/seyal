@@ -727,6 +727,16 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
+        self.agent_json_with_evidence_projection(name, with_text, expected, true)
+    }
+
+    pub(crate) fn agent_json_with_evidence_projection(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+        include_places: bool,
+    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
         let AgentStateView {
             state: st,
             source: src,
@@ -758,7 +768,11 @@ impl Runtime {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         evidence.check_agent(ag)?;
-        let mut v = self.agent_view_identity(ag);
+        let mut v = if include_places {
+            self.agent_view_identity(ag)
+        } else {
+            self.agent_view_identity_for_list(ag)
+        };
         v["person_draft"] = json!(person_draft);
         v["state"] = json!(st);
         v["source"] = json!(src);
@@ -1111,13 +1125,29 @@ impl Runtime {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
-                crate::paging::listing(
-                    names
-                        .iter()
-                        .filter_map(|n| self.agent_json(n, false, None).ok())
-                        .collect(),
-                    page,
-                )
+                let mut places_cache = crate::agents::places::PlacesRequestCache::new();
+                let mut rows = names
+                    .iter()
+                    .filter_map(|name| self.agent_json_for_list(name, None).ok())
+                    .map(|mut view| {
+                        let places = self.scoped_agent_list_places(
+                            view["agent"].as_str(),
+                            view["session"].as_str(),
+                            &mut places_cache,
+                        );
+                        Self::set_scoped_agent_list_places(&mut view, places);
+                        view
+                    })
+                    .collect::<Vec<_>>();
+                if !places_cache.validate_and_commit(self) {
+                    for view in &mut rows {
+                        Self::set_scoped_agent_list_places(
+                            view,
+                            crate::agents::places::Places::default().view(),
+                        );
+                    }
+                }
+                crate::paging::listing(rows, page)
             }
             "agent.get" => {
                 let a: One = params(p)?;
