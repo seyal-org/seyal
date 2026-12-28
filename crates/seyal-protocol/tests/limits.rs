@@ -311,3 +311,9 @@ fn the_diagnostics_bundle_is_read_under_the_metadata_class() {
     assert_eq!(reply_class("diagnostics.bundle"), FrameClass::Metadata);
     assert_eq!(reply_class("app.diagnostics"), FrameClass::Metadata);
 }
+
+#[test]
+fn mcp_tool_calls_can_return_bounded_metadata_content() {
+    use seyal_protocol::limits::{FrameClass, reply_class};
+    assert_eq!(reply_class("tools/call"), FrameClass::Metadata);
+}
