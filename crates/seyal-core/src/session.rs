@@ -120,7 +120,7 @@ enum Msg {
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
     /// The whole text and which screen it is, of one moment.
     Shown(mpsc::Sender<Option<Shown>>),
-    HistoryReplay(mpsc::Sender<Result<Option<String>, EngineTimeout>>),
+    HistoryReplay(mpsc::Sender<Result<crate::engine::vt::history::Replay, EngineTimeout>>),
     Stop,
 }
 
@@ -1021,12 +1021,15 @@ impl Session {
         Ok(self.ask(ENGINE_REPLY_TIMEOUT, Msg::Shown)?.flatten())
     }
 
-    pub(crate) fn history_replay(&self) -> Result<Option<String>, EngineTimeout> {
+    pub(crate) fn history_replay(
+        &self,
+    ) -> Result<Option<crate::engine::vt::history::Replay>, EngineTimeout> {
         if !self.has_history.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(None);
         }
         self.ask(ENGINE_REPLY_TIMEOUT, Msg::HistoryReplay)?
             .ok_or(EngineTimeout)?
+            .map(Some)
     }
 
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.

@@ -32,7 +32,8 @@ impl VtEngine {
             false,
         );
         let format = if styled { Format::Vt } else { Format::Plain };
-        let text = formatted(&self.terminal, sel, format, unwrap)?;
+        let extras = if raw { Extras::NONE } else { Extras::DEFAULT };
+        let text = formatted(&self.terminal, sel, format, unwrap, extras)?;
         let text = if styled && !raw {
             text_and_styles(&text)
         } else {
@@ -816,7 +817,7 @@ fn format_text(
     format: Format,
     unwrap: bool,
 ) -> Result<String> {
-    let text = formatted(terminal, selection, format, unwrap)?;
+    let text = formatted(terminal, selection, format, unwrap, Extras::DEFAULT)?;
     Ok(match format {
         Format::Vt => text_and_styles(&text),
         _ => text,
@@ -828,11 +829,12 @@ fn formatted(
     selection: Selection<'_>,
     format: Format,
     unwrap: bool,
+    extras: Extras,
 ) -> Result<String> {
     let mut formatter = Formatter::new(terminal)?;
     formatter
         .set_format(format)?
-        .set_extras(Extras::DEFAULT)?
+        .set_extras(extras)?
         .set_unwrap(unwrap)?
         .set_trim(true)?
         .set_selection(Some(selection))?;

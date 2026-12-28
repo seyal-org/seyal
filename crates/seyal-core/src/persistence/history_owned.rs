@@ -4,6 +4,27 @@ use crate::{engine::vt::history::Span, redact};
 
 pub(super) type Lines = Vec<Vec<Span>>;
 
+/// Source zero is reserved for display rules, which never enter saved or carried text.
+pub(super) const PRESENTATION: u64 = 0;
+
+/// Give unmarked text in an inherited block its best established owner. An exact cell
+/// owner stays authoritative even if it lies in a row located by a legacy boundary.
+pub(super) fn mark_legacy(
+    lines: &mut Lines,
+    plain: &[String],
+    block: &super::history_blocks::Block,
+    screen: &super::history_blocks::Screen,
+    source: u64,
+) -> bool {
+    let Some(range) = block.range(plain, screen) else {
+        return false;
+    };
+    for span in lines[range].iter_mut().flatten() {
+        span.source.get_or_insert(source);
+    }
+    true
+}
+
 /// Omit displayed spans for a save, or only the cleared sources for Reconnect. Keep a space
 /// between surviving runs if a removed run separated them on the screen.
 pub(super) fn keep(lines: Lines, mut remove: impl FnMut(u64) -> bool) -> Lines {

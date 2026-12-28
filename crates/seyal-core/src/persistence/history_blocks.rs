@@ -105,13 +105,22 @@ pub(crate) fn line_of(text: &str) -> u64 {
 impl Block {
     /// Takes the block out of `text`, the lines of `screen`. False when nothing of it is there.
     pub(crate) fn cut(&self, text: &mut Vec<String>, screen: &Screen) -> bool {
+        let Some(range) = self.range(text, screen) else {
+            return false;
+        };
+        text.drain(range);
+        true
+    }
+
+    /// The rows that still belong to this block in the inherited screen.
+    pub(crate) fn range(&self, text: &[String], screen: &Screen) -> Option<std::ops::Range<usize>> {
         let full = screen.whole && (screen.full || self.trimmed);
         match &self.mark {
             Mark::Restored(tag) => {
-                self.cut_between(text, &head(tag), &foot(tag), full, screen.scrolled)
+                self.between(text, &head(tag), &foot(tag), full, screen.scrolled)
             }
             // Its line had scrolled off the screen handed over, and all above it with it.
-            Mark::Above(None) => false,
+            Mark::Above(None) => None,
             Mark::Above(Some(line)) => {
                 let at = text
                     .iter()
@@ -119,24 +128,27 @@ impl Block {
                     // One further down than the block can reach is a program's.
                     .filter(|at| *at <= self.count);
                 if let Some(at) = at {
-                    text.drain(..=at);
-                    return true;
+                    return Some(0..at + 1);
                 }
                 // Its line is wiped. A wipe of the screen takes all of the block that had not
                 // scrolled off, so only with scrolled lines is anything of it left, at the top.
-                (screen.scrolled || full) && self.cut_top(text, 1, screen.scrolled)
+                if screen.scrolled || full {
+                    self.top_range(text, 1, screen.scrolled)
+                } else {
+                    None
+                }
             }
         }
     }
 
-    fn cut_between(
+    fn between(
         &self,
-        text: &mut Vec<String>,
+        text: &[String],
         head: &str,
         foot: &str,
         full: bool,
         scrolled: bool,
-    ) -> bool {
+    ) -> Option<std::ops::Range<usize>> {
         let above = text.iter().position(|l| l.starts_with(head));
         if let Some(below) = text.iter().position(|l| l.starts_with(foot)) {
             // With the line above gone, the block's rest is the top of the text.
@@ -146,25 +158,20 @@ impl Block {
                 None => below <= self.count + MARK_ROWS,
             };
             if reaches {
-                text.drain(from.unwrap_or(0)..=below);
-                return true;
+                return Some(from.unwrap_or(0)..below + 1);
             }
         }
-        match above {
-            Some(above) => {
-                text.remove(above);
-                let run = self.run(text, above, Some(0));
-                text.drain(above..above + run);
-                true
-            }
-            // Both marks gone: what reads like the block's lines is the session's own, unless
-            // the oldest lines were pushed out.
-            // Handed over, only the lines the screen showed are held, so even one of them at the
-            // top, once something has scrolled off, is the block's.
-            None => {
-                let least = if self.trimmed && scrolled { 1 } else { RUN };
-                full && self.cut_top(text, least, scrolled)
-            }
+        if let Some(above) = above {
+            let first = above + 1;
+            return Some(above..first + self.run(text, first, Some(0)));
+        }
+        // If both marks are gone, only use a matching run when older screen rows dropped out.
+        // A handoff already trimmed the rows above the block.
+        let least = if self.trimmed && scrolled { 1 } else { RUN };
+        if full {
+            self.top_range(text, least, scrolled)
+        } else {
+            None
         }
     }
 
@@ -180,7 +187,12 @@ impl Block {
 
     /// Takes a run of at least `least` of the block's lines at the very top, where the first
     /// line may be what is left of a wrapped one cut in two.
-    fn cut_top(&self, text: &mut Vec<String>, least: usize, scrolled: bool) -> bool {
+    fn top_range(
+        &self,
+        text: &[String],
+        least: usize,
+        scrolled: bool,
+    ) -> Option<std::ops::Range<usize>> {
         let longest = |from: usize| {
             let top = text.get(from).map(|l| line_of(l));
             (0..self.lines.len())
@@ -197,8 +209,7 @@ impl Block {
         } else {
             0
         };
-        text.drain(..end);
-        end > 0
+        (end > 0).then_some(0..end)
     }
 }
 

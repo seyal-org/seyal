@@ -45,7 +45,7 @@ impl Runtime {
         let shown = self.get(&session).map_or(0, |new| {
             // However this ends, a panic included, the program's output is read.
             let _release = ReleaseOnDrop(&new);
-            show_old_lines(self, &session, &new, old_text, &line)
+            show_old_lines(self, &new, old_text, &line)
         });
         Ok((session, shown))
     }
@@ -768,6 +768,20 @@ mod tests {
             assert!(!text.contains(SECRET), "{text}");
         }
 
+        fn imported_lines(r: &Arc<Runtime>, session: &str, from: &str) -> usize {
+            let source = from.strip_prefix('s').unwrap().parse().unwrap();
+            r.get(session)
+                .unwrap()
+                .shown()
+                .unwrap()
+                .unwrap()
+                .owned
+                .unwrap()
+                .iter()
+                .filter(|row| row.iter().any(|span| span.source == Some(source)))
+                .count()
+        }
+
         /// After a handoff, a block whose lines are wiped is still forgotten.
         #[test]
         fn a_handed_block_is_forgotten_once_it_is_gone() {
@@ -784,7 +798,7 @@ mod tests {
             ok(&e.r, "session.send_key", p);
             screen_with(&e.r, &other, "wiped");
             e.save(&other);
-            assert_eq!(e.r.history.blocks_len(), 0);
+            assert_eq!(imported_lines(&e.r, &other, &first), 0);
         }
 
         /// Once nothing of restored lines is left on the screen, they are forgotten.
@@ -810,12 +824,12 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             e.save(&other);
-            assert_eq!(e.r.history.blocks_len(), 3);
+            assert_eq!(imported_lines(&e.r, &other, &first), 3);
             let p = json!({"session": other, "key": "d", "ctrl": true});
             ok(&e.r, "session.send_key", p);
             screen_with(&e.r, &other, "wiped");
             e.save(&other);
-            assert_eq!(e.r.history.blocks_len(), 0);
+            assert_eq!(imported_lines(&e.r, &other, &first), 0);
         }
 
         #[test]
@@ -981,17 +995,16 @@ mod tests {
         /// lines off; an explicit save still works.
         #[test]
         fn a_handoff_that_says_too_little_saves_nothing_on_its_own() {
-            type Damage = fn(Value) -> Value;
+            type Damage = fn(Value, &str) -> Value;
             let damages: [(&str, Damage); 3] = [
-                ("null", |_| Value::Null),
-                ("no-cleared", |mut w| {
+                ("null", |_, _| Value::Null),
+                ("no-cleared", |mut w, _| {
                     w.as_object_mut().unwrap().remove("cleared");
                     w
                 }),
-                ("bad-entry", |mut w| {
-                    for entry in w["others"].as_object_mut().unwrap().values_mut() {
-                        *entry = json!(7);
-                    }
+                ("bad-entry", |mut w, session| {
+                    // A malformed record from a predecessor that used legacy block metadata.
+                    w["others"][session] = json!(7);
                     w
                 }),
             ];
@@ -999,7 +1012,8 @@ mod tests {
                 let mut e = ended(&format!("damaged-{case}"), "echo zebra-a");
                 e.history_on();
                 e.reopen();
-                e.hand_off(damage);
+                let session = e.session.clone();
+                e.hand_off(|w| damage(w, &session));
                 crate::persistence::restore::save_all(&e.r);
                 let file = e.d.join(format!("more/history/{}.json", e.session));
                 assert!(!file.exists(), "{case}");
@@ -1014,17 +1028,26 @@ mod tests {
             let e = ended("handoff-size", "echo first");
             e.history_on();
             let long = "i=0; while [ $i -lt 2000 ]; do echo line-$i-0123456789012345678901234567890123456789; i=$((i+1)); done";
+            let mut replays = Vec::new();
             for _ in 0..20 {
                 let old = e.running(long);
                 e.settle(&old);
                 let argv = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned);
                 let pane = e.pane_of(&old);
-                e.r.reopen_in_pane(&pane, &old, &argv, SessMeta::default())
-                    .unwrap();
+                let (id, shown) =
+                    e.r.reopen_in_pane(&pane, &old, &argv, SessMeta::default())
+                        .unwrap();
+                assert_eq!(shown, 1000);
+                let frame = e.r.get(&id).unwrap().history_replay().unwrap().unwrap();
+                assert!(frame.marked);
+                assert!(frame.text.contains("line-1999-"));
+                assert!(!frame.text.contains("line-1900-"));
+                replays.push(frame.text);
             }
             let wire = crate::persistence::restore::history_to_wire(&e.r);
-            assert_eq!(wire["others"].as_object().unwrap().len(), 20);
-            let bytes = wire.to_string().len();
+            assert!(wire["others"].as_object().unwrap().is_empty());
+            assert_eq!(replays.len(), 20);
+            let bytes = wire.to_string().len() + serde_json::to_string(&replays).unwrap().len();
             assert!(bytes < 1 << 20, "{bytes}");
         }
 
@@ -1112,6 +1135,13 @@ mod tests {
                     let case = format!("{case}, restart {n}");
                     assert_eq!(screen.contains("marker-own"), !gone, "{case}: {screen}");
                     assert_eq!(got.contains("marker-own"), !gone, "{case}: {got}");
+                    if !gone {
+                        ok(&r, "history.save", json!({"session": session}));
+                        let resaved =
+                            ok(&r, "history.get", json!({"session": session})).to_string();
+                        assert!(resaved.contains("marker-own"), "{case}: {resaved}");
+                        assert!(!resaved.contains("restored history"), "{case}: {resaved}");
+                    }
                     // Another session's lines: the pane's saved history does not hold them.
                     assert!(!screen.contains("marker-old") && !got.contains("marker-old"));
                 }

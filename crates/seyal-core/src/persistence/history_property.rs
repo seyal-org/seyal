@@ -352,7 +352,7 @@ fn wrapped_sources_keep_their_identity_after_resize_reconnect_and_clear() {
         "second",
         Some(2),
     ));
-    vt.feed(b"\x1b[H\x1b[2Knew program output\x1b[24;1H\x1b[2Kkeep another row");
+    vt.feed(b"\x1b[H\x1b[2Knew program output\x1b[31;1H\x1b[2Kkeep another row");
     vt.resize(23, 30).expect("resize");
     let lines = owned(&mut vt);
     assert!(lines.iter().flatten().any(|span| span.source == Some(1)));
@@ -391,35 +391,96 @@ fn joined(lines: &Lines) -> String {
 
 #[test]
 fn an_own_duplicate_stays_at_the_scrollback_limit_and_after_handoff() {
-    let mut vt = VtEngine::with_scrollback(24, 25, 8_192).expect("engine");
-    let imported = (0..1200)
+    let mut vt = VtEngine::with_scrollback(24, 25, 100_000).expect("engine");
+    let imported = (0..12_000)
         .map(|n| format!("same line {n:04}"))
         .collect::<Vec<_>>();
     vt.feed_history(&restored_text(&imported, &json!(1), "scroll", Some(1)));
-    vt.feed(b"same line 1199\r\nnew session line\r\n");
+    vt.feed(b"same line 11999\r\nnew session line\r\n");
     let all = owned(&mut vt);
     assert!(!joined(&all).contains("restored history: #scroll"));
     assert!(
         all.iter()
             .flatten()
-            .any(|span| span.source == Some(1) && span.text.contains("1199"))
+            .any(|span| span.source == Some(1) && span.text.contains("11999"))
     );
     assert_eq!(vt.hyperlink_at(0, 0).expect("link"), None);
 
-    let replay = vt
-        .history_replay()
-        .expect("handoff")
-        .expect("has imported glyphs");
-    let mut next = VtEngine::with_scrollback(24, 25, 8_192).expect("engine");
-    next.feed_history(cell_history::adopt(&replay).expect("adopt").as_bytes());
+    let replay = vt.history_replay().expect("handoff");
+    assert!(replay.marked);
+    let mut next = VtEngine::with_scrollback(24, 25, 100_000).expect("engine");
+    next.feed_history(cell_history::adopt(&replay.text).expect("adopt").as_bytes());
     let mut history = HistoryWrites::default();
     history.remember_cleared(1);
     for screen in [all, owned(&mut next)] {
         assert_eq!(
             joined(&owned_to_carry(&history, 2, 0, screen)),
-            "same line 1199\nnew session line"
+            "same line 11999\nnew session line"
         );
     }
+}
+
+#[test]
+fn reconnect_history_respects_new_owners_alongside_an_inherited_block() {
+    let dir = crate::test_support::unique_dir("mixed-history-ownership");
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    let pane = rt
+        .call("pane.new", json!({"argv": ["/bin/cat"]}))
+        .expect("pane");
+    let id = pane["session"].as_str().unwrap();
+    let session = rt.get(id).expect("session");
+    let legacy = vec!["legacy-output".to_owned()];
+    session.inject_output(restored_text(&legacy, &json!(1), "legacy", None));
+    {
+        let mut history = rt.history.gate.locked();
+        put(&mut history, id, restored_block("s8", &legacy, "legacy"));
+        history.remember_cleared(9);
+    }
+    for (source, content) in [(9, "cleared-output"), (10, "available-output")] {
+        session.inject_history(restored_text(
+            &[content.into()],
+            &json!(1),
+            &format!("owner-{source}"),
+            Some(source),
+        ));
+    }
+    session.inject_output(b"own-output\r\n".to_vec());
+    rt.call(
+        "session.wait",
+        json!({
+            "session": id, "contains": "own-output", "timeout_ms": 20_000
+        }),
+    )
+    .expect("own output");
+
+    let got = joined(&old_lines(&rt, id, &session).lines);
+    assert!(!got.contains("cleared-output"), "{got}");
+    for text in ["legacy-output", "available-output", "own-output"] {
+        assert!(got.contains(text), "{got}");
+    }
+    rt.history.gate.locked().others.get_mut(id).unwrap()[0]
+        .from
+        .push("s11".to_owned());
+    let ambiguous = joined(&old_lines(&rt, id, &session).lines);
+    assert!(!ambiguous.contains("legacy-output") && !ambiguous.contains("cleared-output"));
+    assert!(ambiguous.contains("available-output") && ambiguous.contains("own-output"));
+    rt.shutdown(std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn erased_history_still_produces_a_fresh_handoff_frame() {
+    let mut vt = engine();
+    let block = ["old-import".to_owned()];
+    vt.feed_history(&restored_text(&block, &json!(1), "erased", Some(1)));
+    let previous = vt.screen().expect("before erase");
+    assert!(crate::runtime::screen_text(&previous).contains("old-import"));
+    vt.feed(b"\x1b[H\x1b[2J\x1b[3Jfresh-own-output");
+    let replay = vt
+        .history_replay()
+        .expect("fresh frame after imports are erased");
+    assert!(!replay.marked);
+    assert!(replay.text.contains("fresh-own-output"), "{}", replay.text);
+    assert!(!replay.text.contains("old-import"), "{}", replay.text);
 }
 
 #[test]

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::history_blocks::{self, Block, Mark};
-use super::history_owned::{self, Lines};
+use super::history_owned::{self, Lines, PRESENTATION};
 use crate::engine::vt::history::{self as cell_history, Span};
 use crate::platform::clip;
 use crate::platform::now_ms;
@@ -246,10 +246,6 @@ struct HistoryWrites {
 /// The most cleared sessions remembered one by one; past it, all up to the oldest count as
 /// cleared.
 const MAX_CLEARED: usize = 4096;
-/// The most blocks noted at once. A session that would pass it counts as cleared: the safe
-/// reading of a screen whose lines can no longer be told apart.
-const MAX_BLOCKS: usize = 4096;
-
 impl HistoryWrites {
     /// Whether the history of `session` was cleared or deleted.
     fn is_gone(&self, session: &str, deleted_through: u64) -> bool {
@@ -269,8 +265,17 @@ impl HistoryWrites {
             screen,
             owned,
         } = text;
-        if let Some(owned) = owned {
-            lines = history_owned::keep(owned, |_| true)
+        if let Some(mut owned) = owned {
+            if let Some(blocks) = self.others.get_mut(session) {
+                let plain = owned_text(&owned);
+                blocks.retain(|block| {
+                    history_owned::mark_legacy(&mut owned, &plain, block, &screen, PRESENTATION)
+                        || !screen.whole
+                        || block.seq > read
+                });
+            }
+            let current = session_number(session);
+            return history_owned::keep(owned, |source| Some(source) != current)
                 .iter()
                 .map(|line| history_owned::text(line))
                 .collect();
@@ -285,6 +290,7 @@ impl HistoryWrites {
 
     /// What of `screen` a Reconnect of `session` shows again, and whose lines those are: of a
     /// session whose history was cleared since, none, and every other line stays.
+    #[cfg(test)]
     fn carried(
         &self,
         session: &str,
@@ -315,26 +321,6 @@ impl HistoryWrites {
                 self.cleared_through = self.cleared_through.max(oldest);
             }
         }
-    }
-
-    /// Notes lines of others on the screen of `session`, and forgets sessions no longer there.
-    fn put(&mut self, rt: &Runtime, session: &str, mut block: Block) {
-        let live = rt.sessions.locked();
-        self.others.retain(|id, _| live.contains_key(id));
-        drop(live);
-        if self.others.values().map(Vec::len).sum::<usize>() >= MAX_BLOCKS {
-            if let Some(n) = session_number(session) {
-                self.remember_cleared(n);
-            }
-            return;
-        }
-        self.put += 1;
-        block.seq = self.put;
-        self.others
-            .entry(session.to_owned())
-            .or_default()
-            .push(block);
-        history_blocks::bound(self.others.values_mut().flatten());
     }
 }
 
@@ -401,15 +387,6 @@ fn sanitize(line: &str) -> String {
 /// A line as saved history keeps it: at most `MAX_LINE` characters.
 fn bounded(line: &str) -> String {
     clip(line, MAX_LINE)
-}
-
-/// A line as a reconnect shows it: all of it, over as many lines of `MAX_LINE` as it takes.
-fn folded(line: String) -> Vec<String> {
-    if line.chars().count() <= MAX_LINE {
-        return vec![line];
-    }
-    let chars: Vec<char> = line.chars().collect();
-    chars.chunks(MAX_LINE).map(|c| c.iter().collect()).collect()
 }
 
 /// The one masking of a line that is kept or shown again: the built-in secret shapes and the
@@ -511,6 +488,7 @@ pub(crate) fn history_from_wire(rt: &Runtime, message: &Value, adopted: &[String
             }
         }
     }
+    history_blocks::bound(history.others.values_mut().flatten());
 }
 
 /// The newest `max` of `lines`.
@@ -530,6 +508,13 @@ struct ScreenText {
     lines: Vec<String>,
     screen: history_blocks::Screen,
     owned: Option<Lines>,
+}
+
+fn owned_text(lines: &Lines) -> Vec<String> {
+    lines
+        .iter()
+        .map(|row| shown(&history_owned::text(row)))
+        .collect()
 }
 
 /// Bytes of history limit for one cell at which the history counts as at its limit: the engine
@@ -591,13 +576,7 @@ pub(crate) struct OldLines {
     current: u64,
     epoch: u64,
     literals: Vec<String>,
-    lines: Carried,
-}
-
-enum Carried {
-    Owned(Lines),
-    /// Compatibility with a live predecessor that did not keep per-cell ownership.
-    Legacy(Vec<String>, Vec<String>),
+    lines: Lines,
 }
 
 fn owned_to_carry(history: &HistoryWrites, current: u64, through: u64, lines: Lines) -> Lines {
@@ -621,7 +600,7 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         .max_lines
         .clamp(1, 20_000);
     let literals = rt.redactions();
-    let mut all = raw_lines(rt, session)
+    let all = raw_lines(rt, session)
         .ok()
         .flatten()
         .unwrap_or_else(|| screen_text_of("", 0, (0, 0), usize::MAX, false));
@@ -630,28 +609,32 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         let history = rt.history.gate.locked();
         // What cannot be established counts as deleted.
         let through = deleted_through(rt).unwrap_or(u64::MAX);
-        let lines = if history
-            .others
-            .get(id)
-            .is_some_and(|blocks| !blocks.is_empty())
-        {
-            let (lines, from) = history.carried(id, all, through);
-            let lines = masked_all(lines, &literals).into_iter().flat_map(folded);
-            Carried::Legacy(
-                newest(lines.map(|l| history_blocks::unmarked(&l)).collect(), max),
-                from,
-            )
-        } else {
-            let owned = all.owned.take().unwrap_or_else(|| {
-                all.lines
-                    .into_iter()
-                    .map(|text| vec![Span { source: None, text }])
-                    .collect()
-            });
-            let kept = owned_to_carry(&history, current, through, owned);
-            Carried::Owned(history_owned::prepare(kept, current, &literals, max))
-        };
-        (history.epoch, lines)
+        let mut owned = all.owned.unwrap_or_else(|| {
+            all.lines
+                .into_iter()
+                .map(|text| vec![Span { source: None, text }])
+                .collect()
+        });
+        if let Some(blocks) = history.others.get(id).filter(|blocks| !blocks.is_empty()) {
+            let plain = owned_text(&owned);
+            for block in blocks {
+                let mut from = block.from.iter().map(|id| session_number(id));
+                let source = from.next().flatten();
+                // Older reconnects kept all block sources together. With no exact source,
+                // omit inherited cells without discarding text whose cell owner is known.
+                let source = if from.all(|other| other == source) {
+                    source.unwrap_or(PRESENTATION)
+                } else {
+                    PRESENTATION
+                };
+                history_owned::mark_legacy(&mut owned, &plain, block, &all.screen, source);
+            }
+        }
+        let kept = owned_to_carry(&history, current, through, owned);
+        (
+            history.epoch,
+            history_owned::prepare(kept, current, &literals, max),
+        )
     };
     OldLines {
         current,
@@ -688,11 +671,12 @@ fn reconnect_owned(lines: &Lines, line: &str, current: u64) -> Vec<u8> {
         out.push_str("\x1b[0m\r\n");
     }
     out.push_str("\x1b[7m");
-    cell_history::push(&mut out, line, current);
+    cell_history::push(&mut out, line, PRESENTATION);
     out.push_str("\x1b[0m\r\n");
     out.into_bytes()
 }
 
+#[cfg(test)]
 fn reconnect_block(from: Vec<String>, lines: &[String], line: &str) -> Block {
     Block {
         from,
@@ -712,33 +696,21 @@ fn reconnect_block(from: Vec<String>, lines: &[String], line: &str) -> Block {
 /// were read. Returns how many are shown.
 pub(crate) fn show_old_lines(
     rt: &Runtime,
-    id: &str,
     session: &crate::session::Session,
     old: OldLines,
     line: &str,
 ) -> usize {
     // Under the gate: no deletion comes between the look and the lines entering the terminal.
-    let mut history = rt.history.gate.locked();
+    let history = rt.history.gate.locked();
     let unchanged = history.epoch == old.epoch && rt.redactions() == old.literals;
-    match old.lines {
-        Carried::Owned(lines) if cell_history::ready() => {
-            let lines = if unchanged { lines } else { Vec::new() };
-            session.inject_history(reconnect_owned(&lines, line, old.current));
-            session.release(Vec::new());
-            lines.len()
-        }
-        Carried::Legacy(lines, from) if unchanged => {
-            if !lines.is_empty() {
-                history.put(rt, id, reconnect_block(from, &lines, line));
-            }
-            session.release(reconnect_text(&lines, line));
-            lines.len()
-        }
-        _ => {
-            session.release(reconnect_text(&[], line));
-            0
-        }
+    if !cell_history::ready() {
+        session.release(reconnect_text(&[], line));
+        return 0;
     }
+    let lines = if unchanged { old.lines } else { Lines::new() };
+    session.inject_history(reconnect_owned(&lines, line, old.current));
+    session.release(Vec::new());
+    lines.len()
 }
 
 const SUPPRESSED: &str =
@@ -816,25 +788,26 @@ fn load(file: &Path) -> Option<Value> {
 /// What a restore puts on a screen: the lines, dim, between two marks.
 fn restored_text(lines: &[String], saved_at_ms: &Value, tag: &str, source: Option<u64>) -> Vec<u8> {
     let mut out = "\r\n\x1b[7m".to_owned();
-    let put = |out: &mut String, text: &str| match source {
-        Some(source) => cell_history::push(out, text, source),
+    let put = |out: &mut String, text: &str, owner| match owner {
+        Some(owner) => cell_history::push(out, text, owner),
         None => out.push_str(text),
     };
+    let presentation = source.map(|_| PRESENTATION);
     let title = format!(
         "{} {} lines saved at {saved_at_ms} ms (read-only; nothing here is run) ──",
         history_blocks::head(tag),
         lines.len(),
     );
-    put(&mut out, &title);
+    put(&mut out, &title, presentation);
     out.push_str("\x1b[0m\r\n");
     for l in lines {
         out.push_str("\x1b[2m");
-        put(&mut out, l);
+        put(&mut out, l, source);
         out.push_str("\x1b[0m\r\n");
     }
     out.push_str("\x1b[7m");
     let end = format!("{} new shell output below ──", history_blocks::foot(tag));
-    put(&mut out, &end);
+    put(&mut out, &end, presentation);
     out.push_str("\x1b[0m\r\n");
     out.into_bytes()
 }
@@ -1464,10 +1437,6 @@ mod tests;
 impl History {
     pub(crate) fn cleared_len(&self) -> usize {
         self.gate.locked().cleared.len()
-    }
-
-    pub(crate) fn blocks_len(&self) -> usize {
-        self.gate.locked().others.values().map(Vec::len).sum()
     }
 
     /// As a successor process starts: nothing remembered.

@@ -28,7 +28,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    engine::api::{BOLD, Cell, ITALIC, STRIKE, Screen, UNDERLINE, WIDE},
+    engine::{api::Screen, vt::history},
     proto::ErrorBody,
     runtime::state::SessMeta,
     runtime::{CallResult, Runtime, err},
@@ -50,80 +50,7 @@ pub fn set_socket(path: &Path) {
 
 /// VT text that redraws `s` on a blank terminal of the same size.
 pub fn replay(s: &Screen) -> String {
-    replay_owned(s, |_, _| None)
-}
-
-pub(crate) fn replay_owned(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
-    use crate::engine::vt::history;
-    let mut o = String::from("\x1b[0m");
-    if s.alt_screen {
-        o.push_str("\x1b[?1049h");
-    }
-    o.push_str("\x1b[2J\x1b[H");
-    let clean: String = s
-        .title
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(200)
-        .collect();
-    if !clean.is_empty() {
-        o.push_str(&format!("\x1b]2;{clean}\x07"));
-    }
-    let blank = |c: &Cell| {
-        (c.text.is_empty() || c.text == " ") && c.bg == s.background && c.flags & UNDERLINE == 0
-    };
-    let mut last: Option<(crate::engine::api::Rgb, crate::engine::api::Rgb, u8)> = None;
-    let mut owner = None;
-    for (i, row) in s.rows.iter().enumerate() {
-        if i > 0 {
-            o.push_str("\r\n");
-        }
-        let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
-        let mut skip = false;
-        for (x, c) in row[..end].iter().enumerate() {
-            if std::mem::take(&mut skip) && c.text.is_empty() {
-                continue;
-            }
-            let key = (c.fg, c.bg, c.flags & (BOLD | ITALIC | UNDERLINE | STRIKE));
-            if last != Some(key) {
-                o.push_str(&format!(
-                    "\x1b[0{}{}{}{};38;2;{};{};{};48;2;{};{};{}m",
-                    if key.2 & BOLD != 0 { ";1" } else { "" },
-                    if key.2 & ITALIC != 0 { ";3" } else { "" },
-                    if key.2 & UNDERLINE != 0 { ";4" } else { "" },
-                    if key.2 & STRIKE != 0 { ";9" } else { "" },
-                    c.fg.0,
-                    c.fg.1,
-                    c.fg.2,
-                    c.bg.0,
-                    c.bg.1,
-                    c.bg.2
-                ));
-                last = Some(key);
-            }
-            let source = source_at(x, i);
-            if source != owner {
-                if owner.is_some() {
-                    history::close(&mut o);
-                }
-                if let Some(source) = source {
-                    history::handoff_open(&mut o, source);
-                }
-                owner = source;
-            }
-            o.push_str(if c.text.is_empty() { " " } else { &c.text });
-            skip = c.flags & WIDE != 0;
-        }
-    }
-    if owner.is_some() {
-        history::close(&mut o);
-    }
-    o.push_str("\x1b[0m");
-    match s.cursor {
-        Some(c) => o.push_str(&format!("\x1b[{};{}H", c.y + 1, c.x + 1)),
-        None => o.push_str("\x1b[?25l"),
-    }
-    o
+    history::replay_screen(s, |_, _| None)
 }
 
 fn send_with_fds(
@@ -334,14 +261,14 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         };
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "login_shell": s.is_login_shell(),
-            "replay": replay(&snap.screen)});
-        if let Some(owned) = s
+            "generation": s.generation(), "login_shell": s.is_login_shell()});
+        match s
             .history_replay()
             .map_err(|_| bad("could not read the history of a live session"))?
         {
-            session["history_replay"] = json!(owned);
-            session["replay"] = Value::Null;
+            Some(current) if current.marked => session["history_replay"] = json!(current.text),
+            Some(current) => session["replay"] = json!(current.text),
+            None => session["replay"] = json!(replay(&snap.screen)),
         }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);

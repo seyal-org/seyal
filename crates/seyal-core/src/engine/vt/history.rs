@@ -1,7 +1,9 @@
 //! Private cell ownership for text displayed by History and Reconnect.
 
 use super::{Coordinate, GridRef, Point, Terminal, VtEngine};
-use crate::engine::api::{Engine, Result};
+use crate::engine::api::{
+    BOLD, Cell, Engine, ITALIC, Result, Rgb, STRIKE, Screen, UNDERLINE, WIDE,
+};
 use std::sync::OnceLock;
 
 const PREFIX: &str = "seyal-history:";
@@ -12,6 +14,12 @@ const TEMPLATE: &str = "\x1b]8;;seyal-history:handoff/";
 pub(crate) struct Span {
     pub source: Option<u64>,
     pub text: String,
+}
+
+/// Replay from one screen read, with process-neutral owner tags only when it needs them.
+pub(crate) struct Replay {
+    pub text: String,
+    pub marked: bool,
 }
 
 fn key() -> Option<&'static str> {
@@ -33,16 +41,20 @@ fn source(uri: &str) -> Option<u64> {
 pub(crate) fn push(out: &mut String, text: &str, owner: u64) {
     use std::fmt::Write;
     if let Some(key) = key() {
-        let _ = write!(out, "\x1b]8;;{PREFIX}{key}/{owner}\x1b\\{text}{CLOSE}");
+        // Repeated runs from one source share a link identity within each terminal page.
+        let _ = write!(
+            out,
+            "\x1b]8;id=history-{owner};{PREFIX}{key}/{owner}\x1b\\{text}{CLOSE}"
+        );
     }
 }
 
-pub(crate) fn handoff_open(out: &mut String, owner: u64) {
+fn handoff_open(out: &mut String, owner: u64) {
     use std::fmt::Write;
     let _ = write!(out, "{TEMPLATE}{owner}\x1b\\");
 }
 
-pub(crate) fn close(out: &mut String) {
+fn close(out: &mut String) {
     out.push_str(CLOSE);
 }
 
@@ -95,12 +107,9 @@ impl VtEngine {
     }
 
     /// Build the handoff replay while the screen and its cell owners still describe one frame.
-    pub(crate) fn history_replay(&mut self) -> Result<Option<String>> {
-        if !self.history_links {
-            return Ok(None);
-        }
+    pub(crate) fn history_replay(&mut self) -> Result<Replay> {
         let screen = self.screen()?;
-        let replay = crate::persistence::live::replay_owned(&screen, |x, y| {
+        let replay = replay_screen(&screen, |x, y| {
             let at = Point::Viewport(Coordinate {
                 x: x as u16,
                 y: y as u32,
@@ -108,8 +117,84 @@ impl VtEngine {
             let cell = self.terminal.grid_ref(at).ok()?;
             with_cell_link(&cell, source).flatten()
         });
-        Ok(replay.contains(TEMPLATE).then_some(replay))
+        Ok(Replay {
+            marked: replay.contains(TEMPLATE),
+            text: replay,
+        })
     }
+}
+
+/// VT that redraws a screen of the same size, with optional process-neutral source tags.
+pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
+    let mut o = String::from("\x1b[0m");
+    if s.alt_screen {
+        o.push_str("\x1b[?1049h");
+    }
+    o.push_str("\x1b[2J\x1b[H");
+    let clean: String = s
+        .title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    if !clean.is_empty() {
+        o.push_str(&format!("\x1b]2;{clean}\x07"));
+    }
+    let blank = |c: &Cell| {
+        (c.text.is_empty() || c.text == " ") && c.bg == s.background && c.flags & UNDERLINE == 0
+    };
+    let mut last: Option<(Rgb, Rgb, u8)> = None;
+    let mut owner = None;
+    for (i, row) in s.rows.iter().enumerate() {
+        if i > 0 {
+            o.push_str("\r\n");
+        }
+        let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
+        let mut skip = false;
+        for (x, c) in row[..end].iter().enumerate() {
+            if std::mem::take(&mut skip) && c.text.is_empty() {
+                continue;
+            }
+            let key = (c.fg, c.bg, c.flags & (BOLD | ITALIC | UNDERLINE | STRIKE));
+            if last != Some(key) {
+                o.push_str(&format!(
+                    "\x1b[0{}{}{}{};38;2;{};{};{};48;2;{};{};{}m",
+                    if key.2 & BOLD != 0 { ";1" } else { "" },
+                    if key.2 & ITALIC != 0 { ";3" } else { "" },
+                    if key.2 & UNDERLINE != 0 { ";4" } else { "" },
+                    if key.2 & STRIKE != 0 { ";9" } else { "" },
+                    c.fg.0,
+                    c.fg.1,
+                    c.fg.2,
+                    c.bg.0,
+                    c.bg.1,
+                    c.bg.2
+                ));
+                last = Some(key);
+            }
+            let source = source_at(x, i);
+            if source != owner {
+                if owner.is_some() {
+                    close(&mut o);
+                }
+                if let Some(source) = source {
+                    handoff_open(&mut o, source);
+                }
+                owner = source;
+            }
+            o.push_str(if c.text.is_empty() { " " } else { &c.text });
+            skip = c.flags & WIDE != 0;
+        }
+    }
+    if owner.is_some() {
+        close(&mut o);
+    }
+    o.push_str("\x1b[0m");
+    match s.cursor {
+        Some(c) => o.push_str(&format!("\x1b[{};{}H", c.y + 1, c.x + 1)),
+        None => o.push_str("\x1b[?25l"),
+    }
+    o
 }
 
 fn spans(vt: &str) -> Vec<Vec<Span>> {
@@ -135,12 +220,18 @@ fn spans(vt: &str) -> Vec<Vec<Span>> {
             put(line, owner, &rest[..end]);
         }
         rest = &rest[end..];
-        if let Some(osc) = rest.strip_prefix("\x1b]8;") {
-            let Some((link, tail)) = osc.split_once("\x1b\\") else {
+        if let Some(osc) = rest.strip_prefix("\x1b]") {
+            let Some(end) = osc.find(['\x1b', '\x07']) else {
                 break;
             };
-            owner = link.split_once(';').and_then(|(_, uri)| source(uri));
-            rest = tail;
+            let (body, tail) = osc.split_at(end);
+            if let Some(link) = body.strip_prefix("8;") {
+                owner = link.split_once(';').and_then(|(_, uri)| source(uri));
+            }
+            rest = tail
+                .strip_prefix("\x1b\\")
+                .or_else(|| tail.strip_prefix('\x07'))
+                .unwrap_or(tail);
         } else if let Some(csi) = rest.strip_prefix("\x1b[") {
             let Some(end) = csi.bytes().position(|b| (0x40..=0x7e).contains(&b)) else {
                 break;
