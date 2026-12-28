@@ -2,6 +2,7 @@
 """SBOM, third-party notices and build provenance for seyal-core, from the exact dependency
 graph cargo resolved (Cargo.lock). Offline. Usage:
   supply-chain.py --out DIR [--bin PATH]... [--check]
+  supply-chain.py --desktop --release-version VERSION --out DIR   desktop dependency inventory
   supply-chain.py --engine-notices FILE     only the licence texts of the terminal engine
 Writes DIR/SBOM.cdx.json (CycloneDX 1.5), DIR/THIRD_PARTY_NOTICES.txt, DIR/PROVENANCE.json.
 --check exits 1 when a component has no declared license or only a copyleft one (needs review).
@@ -40,7 +41,7 @@ def target():
     return None
 
 
-def closure():
+def closure(root_dir=HERE, names=("seyal-core",)):
     # Only the dependencies of the platform being packaged: what its binaries contain, and what a
     # build for it has already put in the registry cache (another platform's crates are not there,
     # so the whole graph would need the network).
@@ -50,17 +51,28 @@ def closure():
         base += ["--filter-platform", t]
     try:
         # Offline first: the sources of a built tree are already in the registry cache.
-        out = subprocess.check_output(base + ["--offline"], cwd=HERE, stderr=subprocess.PIPE)
+        out = subprocess.check_output(base + ["--offline"], cwd=root_dir, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError:
         try:
-            out = subprocess.check_output(base, cwd=HERE, stderr=subprocess.PIPE)
+            out = subprocess.check_output(base, cwd=root_dir, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as e:
             sys.exit("cargo metadata failed:\n" + e.stderr.decode(errors="replace"))
-    m = json.loads(out)
-    pk = {p["id"]: p for p in m["packages"]}
-    nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
-    root = next(p["id"] for p in m["packages"] if p["name"] == "seyal-core" and p["manifest_path"].startswith(str(HERE)))
-    seen, stack, kinds = {}, [root], {}
+    return resolved_closure(json.loads(out), root_dir, names)
+
+
+def resolved_closure(metadata, root_dir, names):
+    pk = {p["id"]: p for p in metadata["packages"]}
+    nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
+    roots = []
+    for name in names:
+        manifest = (root_dir / "Cargo.toml" if root_dir == HERE
+                    else root_dir / "crates" / name / "Cargo.toml").resolve()
+        matches = [p["id"] for p in pk.values()
+                   if p["name"] == name and pathlib.Path(p["manifest_path"]).resolve() == manifest]
+        if len(matches) != 1:
+            sys.exit(f"expected one local workspace package {name}, found {len(matches)}")
+        roots.extend(matches)
+    seen, stack, kinds = {}, list(roots), {r: {"normal"} for r in roots}
     while stack:
         i = stack.pop()
         if i in seen:
@@ -71,14 +83,14 @@ def closure():
             ks = {k["kind"] for k in d["dep_kinds"]}
             if ks == {"dev"}:
                 continue
-            kinds.setdefault(d["pkg"], set()).update(k or "normal" for k in ks)
+            kinds.setdefault(d["pkg"], set()).update(k or "normal" for k in ks if k != "dev")
             stack.append(d["pkg"])
-    return root, seen, kinds
+    return roots[0], seen, kinds
 
 
-def lock_checksums():
+def lock_checksums(lockfile=HERE / "Cargo.lock"):
     out, cur = {}, {}
-    for line in (HERE / "Cargo.lock").read_text().splitlines():
+    for line in lockfile.read_text().splitlines():
         if line.startswith("[[package]]"):
             if cur.get("name"):
                 out[(cur["name"], cur.get("version"))] = cur.get("checksum")
@@ -150,16 +162,23 @@ def main():
     ap.add_argument("--engine-notices")
     ap.add_argument("--bin", action="append", default=[])
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--desktop", action="store_true")
+    ap.add_argument("--release-version")
     a = ap.parse_args()
     if a.engine_notices:
         pathlib.Path(a.engine_notices).write_text(engine_notices())
         return 0
     if not a.out:
         ap.error("--out or --engine-notices is required")
+    if a.desktop != bool(a.release_version):
+        ap.error("--desktop and --release-version must be supplied together")
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    root, pkgs, kinds = closure()
-    sums = lock_checksums()
+    root_dir = HERE.parent.parent if a.desktop else HERE
+    lockfile = root_dir / "Cargo.lock"
+    roots = ("seyal-term", "seyal-core") if a.desktop else ("seyal-core",)
+    root, pkgs, kinds = closure(root_dir, roots)
+    sums = lock_checksums(lockfile)
     comps, review, notices = [], [], {}
     for i, p in sorted(pkgs.items(), key=lambda kv: (kv[1]["name"], kv[1]["version"])):
         if i == root:
@@ -200,22 +219,30 @@ def main():
                       "licenses": [{"expression": "MIT"}],
                       "properties": [{"name": "role", "value": "build toolchain, downloaded by scripts/with-zig.sh as a PyPI wheel and checked against pinned SHA-256"}] +
                                     [{"name": f"sha256-{k}", "value": v} for k, v in sorted(sums.items())]})
-    lock_hash = sha256(HERE / "Cargo.lock")
+    lock_hash = sha256(lockfile)
     rootp = pkgs[root]
+    product_name = "Seyal" if a.desktop else rootp["name"]
+    product_version = a.release_version if a.desktop else rootp["version"]
+    source_commit = run("git", "rev-parse", "HEAD", cwd=root_dir)
     sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
-            "metadata": {"component": {"type": "application", "name": rootp["name"], "version": rootp["version"],
+            "metadata": {"component": {"type": "application", "name": product_name, "version": product_version,
                                        "licenses": [{"expression": rootp.get("license") or "NOASSERTION"}]},
                          "tools": [{"name": "crates/seyal-core/scripts/supply-chain.py"}],
                          "properties": [{"name": "cargo-lock-sha256", "value": lock_hash},
                                         {"name": "target", "value": target() or "all platforms"}]},
             "components": comps}
+    if a.desktop:
+        sbom["metadata"]["properties"] += [
+            {"name": "source-commit", "value": source_commit or "unknown"},
+            {"name": "inventory-scope", "value": "Cargo resolved target-filtered non-dev closure of seyal-term and seyal-core, plus pinned native engine and build tools"},
+        ]
     (out / "SBOM.cdx.json").write_text(json.dumps(sbom, indent=1, sort_keys=True) + "\n")
-    lines = [f"Third-party components of {rootp['name']} {rootp['version']} ({len(comps)} components). Generated from Cargo.lock {lock_hash} and engine-pin/.\n"]
+    lines = [f"Third-party components of {product_name} {product_version} ({len(comps)} components). Generated from Cargo.lock {lock_hash} and engine-pin/.\n"]
     for _, (text, who) in sorted(notices.items(), key=lambda kv: sorted(kv[1][1])[0]):
         lines.append("=" * 78 + "\nUsed by: " + ", ".join(sorted(who)) + "\n" + "=" * 78 + "\n" + text.strip() + "\n")
     (out / "THIRD_PARTY_NOTICES.txt").write_text("\n".join(lines))
-    prov = {"schema": "seyal.provenance/1", "package": f"{rootp['name']} {rootp['version']}",
-            "source": {"git_commit": run("git", "rev-parse", "HEAD"), "tree_dirty": bool(run("git", "status", "--porcelain", "--", ".")),
+    prov = {"schema": "seyal.provenance/1", "package": f"{product_name} {product_version}",
+            "source": {"git_commit": source_commit, "tree_dirty": bool(run("git", "status", "--porcelain", "--", ".", cwd=root_dir)),
                        "cargo_lock_sha256": lock_hash},
             "toolchain": {"rustc": run("rustc", "-V"), "cargo": run("cargo", "-V"), "zig": run("zig", "version")},
             "host": {"os": platform.system(), "arch": platform.machine()},
@@ -232,4 +259,5 @@ def main():
     return 1 if (a.check and review) else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

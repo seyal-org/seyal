@@ -20,8 +20,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Cheap eligibility checks run first; unsuccessful inputs never reserve a Mac.
+  preflight:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      checks: read
+    env:
+      RELEASE_TAG: ${{inputs.tag}}
+      RELEASE_CHANNEL: ${{inputs.channel}}
+      GH_REPO: ${{github.repository}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release eligibility
+        uses: ./.github/actions/release-preflight
+        env:
+          GH_TOKEN: ${{github.token}}
+          RELEASE_COMMIT: ${{github.sha}}
+
   # Builds with a read-only token. Nothing is published here.
   build:
+    needs: preflight
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     # macos-15 carries Xcode 16.4, which the build step names; the macos-26 image no longer does.
     runs-on: macos-15
@@ -31,87 +55,63 @@ jobs:
       contents: read
       issues: read
       checks: read
+      actions: read
     outputs:
       version: ${{steps.tag.outputs.version}}
     env:
       RELEASE_TAG: ${{inputs.tag}}
       RELEASE_CHANNEL: ${{inputs.channel}}
       GH_REPO: ${{github.repository}}
-      # Check runs that must be green on the released commit; edit this list only.
-      REQUIRED_CHECKS: |-
-        hygiene
-        ci-gate
-        test (macos-26)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Validate release tag
+      - name: Recheck release eligibility
         id: tag
-        run: |
-          python3 -I - "$RELEASE_CHANNEL" "$RELEASE_TAG" <<'PY'
-          import re
-          import sys
-          from datetime import date
-
-          channel, tag = sys.argv[1:]
-          if channel == "alpha":
-              if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
-                  sys.exit("Alpha tags must use vYYYY.MM.DD")
-              try:
-                  date.fromisoformat(tag[1:].replace(".", "-"))
-              except ValueError:
-                  sys.exit("Alpha tag must contain a valid calendar date")
-          elif channel == "beta":
-              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)", tag):
-                  sys.exit("Beta tags must use vMAJOR.MINOR.PATCH-beta.N SemVer")
-          elif channel == "stable":
-              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
-                  sys.exit("Stable tags must use vMAJOR.MINOR.PATCH SemVer")
-          else:
-              sys.exit("Unknown release channel")
-          PY
-          echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
-
-      - name: Require passing CI for this commit
+        uses: ./.github/actions/release-preflight
         env:
           GH_TOKEN: ${{github.token}}
           RELEASE_COMMIT: ${{github.sha}}
-          # Only results posted by GitHub Actions count.
-          CHECKS_APP_ID: '15368'
-        run: |
-          # Applies to every run, including a re-run of an existing release: a commit
-          # that was released before already has green results, so the gate passes.
-          # One successful run of a required check on this exact commit is enough. The same
-          # commit can also carry a run that was cancelled for lack of a runner.
-          failed=0
-          while IFS= read -r check; do
-            [ -n "$check" ] || continue
-            conclusion=$(gh api -X GET "repos/$GH_REPO/commits/$RELEASE_COMMIT/check-runs" \
-              -f check_name="$check" -f app_id="$CHECKS_APP_ID" -f filter=all -f per_page=100 \
-              --jq '[.check_runs[].conclusion] | if length == 0 then "missing" else (map(. // "pending") | if any(. == "success") then "success" else join(",") end) end')
-            echo "$check: $conclusion"
-            if [ "$conclusion" != "success" ]; then
-              echo "::error::Required check '$check' is not successful for $RELEASE_COMMIT ($conclusion)."
-              failed=1
-            fi
-          done <<< "$REQUIRED_CHECKS"
-          exit "$failed"
 
-      - name: Check stable release gate
-        if: ${{inputs.channel == 'stable'}}
+      - name: Find unsigned build from a previous attempt
+        id: unsigned
         env:
           GH_TOKEN: ${{github.token}}
         run: |
-          gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
-          if [ "$gate_state" != "closed" ]; then
-            echo "::error::Stable releases are blocked until issue #26 is closed."
-            exit 1
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          count=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=seyal-unsigned&per_page=100" \
+            --jq '[.artifacts[] | select(.name == "seyal-unsigned" and .expired == false)] | length')
+          case "$count" in
+            0)
+              echo "No retained unsigned build. A fresh build is required."
+              echo "reuse=false" >> "$GITHUB_OUTPUT"
+              ;;
+            1)
+              echo "Reusing the retained unsigned build from this workflow run."
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Multiple candidate unsigned artifacts. Refusing an ambiguous restore."
+              exit 1
+              ;;
+          esac
+
+      - name: Restore unsigned build
+        if: steps.unsigned.outputs.reuse == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-unsigned
+          path: dist
+          github-token: ${{github.token}}
+          run-id: ${{github.run_id}}
 
       - name: Build the Apple Silicon app
+        if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
@@ -124,8 +124,22 @@ jobs:
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
           test -x target/Seyal.app/Contents/MacOS/seyalctl
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
+          python3 -I scripts/release-evidence.py build dist
+
+      - name: Generate desktop dependency inventory
+        if: steps.unsigned.outputs.reuse == 'false' && inputs.channel != 'alpha'
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          CARGO_BUILD_TARGET: aarch64-apple-darwin
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          inventory=$(mktemp -d)
+          trap 'rm -rf "$inventory"' EXIT
+          python3 -I crates/seyal-core/scripts/supply-chain.py --desktop --release-version "$RELEASE_VERSION" --out "$inventory"
+          cp "$inventory/SBOM.cdx.json" "$inventory/THIRD_PARTY_NOTICES.txt" dist/
 
       - name: Package and verify the app
+        if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
           CASK_CHANNEL: ${{inputs.channel}}
@@ -147,6 +161,36 @@ jobs:
             python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
           fi
 
+      - name: Record the unsigned build identity
+        if: steps.unsigned.outputs.reuse == 'false'
+        run: |
+          printf '%s\n' "$GITHUB_SHA" "$RELEASE_TAG" "$RELEASE_CHANNEL" "$GITHUB_RUN_ID" > dist/unsigned-build.txt
+
+      - name: Retain the unsigned build before signing
+        if: steps.unsigned.outputs.reuse == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+      - name: Verify the unsigned build matches this release
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+        run: |
+          printf '%s\n' "$GITHUB_SHA" "$RELEASE_TAG" "$RELEASE_CHANNEL" "$GITHUB_RUN_ID" | cmp - dist/unsigned-build.txt
+          archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
+          (cd dist && shasum -a 256 "$archive" | cmp - SHA256SUMS)
+          if [ "$RELEASE_CHANNEL" != alpha ]; then
+            python3 -I scripts/release-evidence.py inventory dist
+            python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
+          fi
+          # Keep provenance in the unsigned artifact only, not in public release assets.
+          rm dist/unsigned-build.txt
+
       - name: Sign, notarize and verify Seyal
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -155,8 +199,19 @@ jobs:
           APPLE_ID: ${{ vars.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           RELEASE_VERSION: ${{ steps.tag.outputs.version }}
+          SEYAL_NOTARY_RESULT_PATH: ${{ runner.temp }}/seyal-notary-result.json
           CASK_CHANNEL: ${{ inputs.channel }}
         run: bash scripts/sign-notarize-macos.sh
+
+      - name: Verify final packaged app and record release evidence
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          SEYAL_NOTARY_RESULT_PATH: ${{ runner.temp }}/seyal-notary-result.json
+        run: |
+          bash scripts/verify-macos-release.sh
+          python3 -I scripts/release-evidence.py record dist --notary-result "$SEYAL_NOTARY_RESULT_PATH"
+          rm dist/release-build-info.json "$SEYAL_NOTARY_RESULT_PATH"
 
       - name: Hand the verified files to the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -168,14 +223,70 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  # The attestation identity is isolated from Apple secrets and the release write token.
+  # A failed attestation is retryable using the same verified signed artifact.
+  attest:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.channel != 'alpha'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{inputs.tag}}
+      RELEASE_CHANNEL: ${{inputs.channel}}
+      RELEASE_VERSION: ${{needs.build.outputs.version}}
+      GH_TOKEN: ${{github.token}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-release
+          path: dist
+      - name: Check signed artifact and inventory
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          python3 -I scripts/release-evidence.py verify dist
+      - name: Attest exact release files
+        id: provenance
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: |
+            dist/Seyal-${{needs.build.outputs.version}}-darwin-arm64.app.zip
+            dist/SBOM.cdx.json
+            dist/THIRD_PARTY_NOTICES.txt
+            dist/RELEASE-VERIFICATION.json
+      - name: Verify and retain provenance
+        env:
+          BUNDLE_PATH: ${{steps.provenance.outputs.bundle-path}}
+        run: |
+          cp "$BUNDLE_PATH" dist/PROVENANCE.sigstore.json
+          bash scripts/verify-release-attestation.sh dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-attested-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   # Holds the write token and the tap token. The `release` environment is where an owner adds required approval.
   publish:
-    needs: build
+    needs: [build, attest]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((inputs.channel == 'alpha' && needs.attest.result == 'skipped') ||
+      (inputs.channel != 'alpha' && needs.attest.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
     permissions:
       contents: write
+      attestations: read
     env:
       RELEASE_TAG: ${{inputs.tag}}
       RELEASE_CHANNEL: ${{inputs.channel}}
@@ -188,10 +299,18 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: seyal-release
+          name: ${{inputs.channel == 'alpha' && 'seyal-release' || 'seyal-attested-release'}}
           path: dist
       - name: Check the files arrived intact
-        run: cd dist && shasum -a 256 -c SHA256SUMS
+        env:
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
+          GH_TOKEN: ${{github.token}}
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          python3 -I scripts/release-evidence.py verify dist
+          if [ "$RELEASE_CHANNEL" != alpha ]; then
+            bash scripts/verify-release-attestation.sh dist
+          fi
 
       # The cask goes to the tap with its write token, so render it here instead of trusting the build job's copy.
       - name: Check the cask matches the archive
@@ -297,11 +416,13 @@ jobs:
             trap 'rm -rf "$release_dir"' EXIT
             patterns=(--pattern "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" --pattern SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
-              patterns+=(--pattern seyal.rb)
+              patterns+=(--pattern seyal.rb --pattern RELEASE-VERIFICATION.json --pattern SBOM.cdx.json --pattern THIRD_PARTY_NOTICES.txt --pattern PROVENANCE.sigstore.json)
             fi
             gh release download "$RELEASE_TAG" --dir "$release_dir" "${patterns[@]}"
             (cd "$release_dir" && shasum -a 256 -c SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              python3 -I scripts/release-evidence.py verify "$release_dir" --existing
+              bash scripts/verify-release-attestation.sh "$release_dir"
               python3 -I scripts/homebrew-cask.py \
                 "$release_dir/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
                 --channel "$RELEASE_CHANNEL" > "$release_dir/expected-seyal.rb"
@@ -319,17 +440,23 @@ jobs:
           **Early beta for feedback. Apple Silicon only.**
 
           This build is signed with Apple Developer ID and notarized by Apple.
+          The release includes authenticated build provenance, a dependency inventory and a verification receipt.
 
           Feedback and bugs: https://github.com/seyal-org/seyal/issues
           NOTES
+              printf '\nVerification: https://github.com/%s/blob/%s/docs/homebrew.md#verify-public-release-evidence\n' "$GH_REPO" "$RELEASE_COMMIT" >> "$RUNNER_TEMP/beta-notes.md"
               release_args+=(--notes-file "$RUNNER_TEMP/beta-notes.md")
+            fi
+            if [ "$RELEASE_CHANNEL" = "stable" ]; then
+              release_args+=(--notes "Verify the signed ZIP and build provenance: https://github.com/$GH_REPO/blob/$RELEASE_COMMIT/docs/homebrew.md#verify-public-release-evidence")
             fi
             if [ "$RELEASE_CHANNEL" = "alpha" ]; then
               release_args+=(--draft)
             fi
             release_assets=("dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" dist/SHA256SUMS)
             if [ "$RELEASE_CHANNEL" != "alpha" ]; then
-              release_assets+=(dist/seyal.rb)
+              release_assets+=(dist/seyal.rb dist/RELEASE-VERIFICATION.json dist/SBOM.cdx.json
+                dist/THIRD_PARTY_NOTICES.txt dist/PROVENANCE.sigstore.json)
             fi
             gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
             echo "reused=false" >> "$GITHUB_OUTPUT"
