@@ -19,6 +19,14 @@ use crate::{
 };
 use regex::Regex;
 
+fn screen_draft_present(draft: crate::agents::manifest::Draft, input: &str, unsent: bool) -> bool {
+    match draft {
+        crate::agents::manifest::Draft::Present => true,
+        crate::agents::manifest::Draft::Absent => unsent && !input.trim().is_empty(),
+        crate::agents::manifest::Draft::Unknown => unsent,
+    }
+}
+
 /// A report older than this no longer overrides what the screen shows.
 /// How long a report keeps deciding the state. `SEYAL_AGENT_REPORT_TTL_SECS` (1..=3600) changes it
 /// for the process, read once.
@@ -216,18 +224,14 @@ impl Runtime {
         heal: bool,
     ) -> Result<bool, crate::proto::ErrorBody> {
         use crate::agents::manifest::Draft;
-        let (draft, unsent) = self.input_draft(name, session)?;
-        Ok(match draft {
-            Draft::Present => true,
-            Draft::Absent => {
-                // Only a send path settles what the keys suggested; a read leaves it alone.
-                if heal {
-                    self.get(session)?.clear_person_unsent();
-                }
-                false
-            }
-            Draft::Unknown => unsent,
-        })
+        let (draft, input, unsent) = self.input_draft(name, session)?;
+        let present = screen_draft_present(draft, &input, unsent);
+        // Only an empty input line settles the keys suggested; a read leaves a non-empty
+        // placeholder's known unsent text alone if the cursor moved back to its start.
+        if heal && draft == Draft::Absent && !present {
+            self.get(session)?.clear_person_unsent();
+        }
+        Ok(present)
     }
 
     /// The verdict of the agent's screen alone, with the text on its input line, when the cursor
@@ -258,7 +262,7 @@ impl Runtime {
         &self,
         name: &str,
         session: &str,
-    ) -> Result<(crate::agents::manifest::Draft, bool), crate::proto::ErrorBody> {
+    ) -> Result<(crate::agents::manifest::Draft, String, bool), crate::proto::ErrorBody> {
         let kind = self
             .agents
             .locked()
@@ -267,8 +271,13 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         let s = self.get(session)?;
         let screen = s.snapshot().screen;
-        let draft = self.x_inner(|i| i.manifest.active.draft(&kind, &screen));
-        Ok((draft, s.person_unsent()))
+        let (draft, input) = self.x_inner(|i| {
+            crate::agents::manifest::input_line(
+                &screen,
+                &i.manifest.active.manifest.input_for(&kind),
+            )
+        });
+        Ok((draft, input, s.person_unsent()))
     }
 
     fn agent_reports(
