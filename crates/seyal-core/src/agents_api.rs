@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, ApprovalGuard, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State,
-        TurnRecord, lifecycle, resolve_at, settle_idle, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State, TurnRecord,
+        lifecycle, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -126,59 +126,14 @@ pub(crate) struct AgentStateView {
 
 type ReportIdentity = (Instant, u64, bool);
 
-/// The evidence evaluated by a lifecycle sample. Callers that act on the sample
-/// validate it again under the agent lock before recording a turn or sending input.
-#[derive(Clone, Copy)]
-pub(crate) struct StateEvidence {
-    generation: u64,
-    hint: Option<ReportIdentity>,
-    correlated: Option<ReportIdentity>,
-    approval_guard: Option<ApprovalGuard>,
-    idle_report_deadline: Option<Instant>,
-    pub(crate) screen_generation: u64,
-}
-
-impl StateEvidence {
-    pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
-        if agent.submission_generation != self.generation {
-            return Err(err("turn_replaced", "another prompt was submitted"));
-        }
-        if agent.report.as_ref().map(report_identity) != self.hint
-            || agent.submission_report.as_ref().map(report_identity) != self.correlated
-            || agent.approval_guard != self.approval_guard
-            || self
-                .idle_report_deadline
-                .is_some_and(|deadline| Instant::now() > deadline)
-        {
-            return Err(err(
-                "report_changed",
-                "agent reports changed during state sampling",
-            ));
-        }
-        Ok(())
-    }
-}
-
-struct AgentReports {
-    session: String,
-    kind: String,
-    generation: u64,
-    hint: Option<Report>,
-    correlated: Option<Report>,
-    approval_guard: Option<ApprovalGuard>,
-    awaiting_reported_idle: bool,
-    reported_work: Option<ReportedWork>,
-    turn: TurnRecord,
-}
-
 mod blocked_input;
 mod prompt;
 mod state_evidence;
-pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
-    approval_answered_on_screen, capture_report_screen, live_screen_fingerprint, report_identity,
-    report_in_force, session_exit_failure,
+    AgentReports, approval_answered_on_screen, capture_report_screen, live_screen_fingerprint,
+    report_identity, report_in_force, session_exit_failure,
 };
+pub(crate) use state_evidence::{StateEvidence, turn_ended};
 
 impl Runtime {
     pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
@@ -323,6 +278,7 @@ impl Runtime {
         if !merge {
             self.draft_gate(name, session)?;
         }
+        let pty = self.get(session)?;
         let mut agents = self.agents.locked();
         let agent = agents
             .get_mut(name)
@@ -337,13 +293,25 @@ impl Runtime {
                 "agent cannot receive input while an approval remains unresolved",
             ));
         }
+        if agent
+            .discovered_pgid
+            .is_some_and(|pgid| pty.pids().1 != Some(pgid))
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
-        let screen = self.get(session)?.snapshot().screen;
+        let screen = pty.snapshot().screen;
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
         if crate::runtime::lifecycle::cancelled() {
             return Err(err("not_ready", "caller cancelled before input was sent"));
+        }
+        if agent
+            .discovered_pgid
+            .is_some_and(|pgid| pty.pids().1 != Some(pgid))
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let result = send()?;
         self.x_per(name, session, |per| per.report_done = false);
@@ -383,6 +351,7 @@ impl Runtime {
                 hint: ag.report.clone(),
                 correlated: ag.submission_report.clone(),
                 approval_guard: ag.approval_guard,
+                discovered_pgid: ag.discovered_pgid,
                 awaiting_reported_idle: ag.awaiting_reported_idle,
                 reported_work: ag.reported_work,
                 turn: ag.turn_record.clone(),
@@ -464,12 +433,16 @@ impl Runtime {
             hint: report,
             correlated: submission_report,
             approval_guard,
+            discovered_pgid,
             awaiting_reported_idle,
             reported_work,
             turn,
         } = self.agent_reports(name, expected)?;
         let session = self.get(&sid)?;
         let snap = session.snapshot();
+        if discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
@@ -495,6 +468,7 @@ impl Runtime {
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
             approval_guard,
+            discovered_pgid,
             idle_report_deadline: None,
             screen_generation: snap.generation,
         };
@@ -563,6 +537,12 @@ impl Runtime {
             .get_mut(name)
             .ok_or_else(|| err("not_found", "agent disappeared"))?;
         self.check_agent_session(name, &ag.session, Some(&sid))?;
+        if ag
+            .discovered_pgid
+            .is_some_and(|pgid| session.pids().1 != Some(pgid))
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
         evidence.check_agent(ag)?;
         if action_state == State::Idle && !session.matches_screen(snap.generation, snap.exited) {
             return Err(err(
@@ -775,6 +755,13 @@ impl Runtime {
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &ag.session, Some(&sid))?;
+        if ag.discovered_pgid.is_some_and(|pgid| {
+            self.get(&sid)
+                .ok()
+                .is_none_or(|session| session.pids().1 != Some(pgid))
+        }) {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
         evidence.check_agent(ag)?;
         let mut v = self.agent_view_identity(ag);
         v["person_draft"] = json!(person_draft);
@@ -862,6 +849,7 @@ impl Runtime {
         occupant: Option<crate::pane_env::PaneReportOccupant<'_>>,
     ) -> CallResult {
         let a: Rep = params(p)?;
+        let pane_occupant = occupant.is_some();
         a.state.validate_reply(a.reply.is_some())?;
         // The status line and the reply are claims: masked, then bounded, before they
         // are kept or shown.
@@ -899,6 +887,13 @@ impl Runtime {
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        if x.discovered_pgid.is_some_and(|pgid| {
+            self.get(&x.session)
+                .ok()
+                .is_none_or(|session| session.pids().1 != Some(pgid))
+        }) {
+            return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
         }
         let correlated = submission.is_some();
         if let Some(submission) = &submission
@@ -1056,7 +1051,11 @@ impl Runtime {
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(&report_agent, a.state.to_string_lower(), dir, turn);
         }
-        Ok(json!({"applied": true, "agent": report_agent}))
+        let mut result = json!({"applied": true});
+        if pane_occupant {
+            result["agent"] = json!(report_agent);
+        }
+        Ok(result)
     }
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
@@ -1129,6 +1128,7 @@ impl Runtime {
                         .ok_or_else(|| err("conflict", "the pane occupant changed"))?;
                     agent.kind = a.kind.clone();
                     agent.pane = pane.clone();
+                    agent.discovered_pgid = None;
                     agent.role = a.role.clone();
                     agent.lifetime = a.lifetime;
                 } else {
@@ -1139,6 +1139,7 @@ impl Runtime {
                             kind: a.kind,
                             pane,
                             session: sid.clone(),
+                            discovered_pgid: None,
                             parent: None,
                             role: a.role,
                             lifetime: a.lifetime,

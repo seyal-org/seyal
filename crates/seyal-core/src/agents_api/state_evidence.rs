@@ -7,12 +7,59 @@ use serde_json::{Value, json};
 use super::ReportIdentity;
 use crate::{
     agent::{
-        Agent, ApprovalGuard, Report, ReportedWork, Source, State, WAIT_GRACE, exit_failure,
-        lifecycle, wait_for,
+        Agent, ApprovalGuard, Report, ReportedWork, Source, State, TurnRecord, WAIT_GRACE,
+        exit_failure, lifecycle, wait_for,
     },
-    runtime::{CallResult, Runtime, screen_text},
+    runtime::{CallResult, Runtime, err, screen_text},
     sync::LockExt,
 };
+
+/// Evidence evaluated by a lifecycle sample and checked again before input is sent.
+#[derive(Clone, Copy)]
+pub(crate) struct StateEvidence {
+    pub(crate) generation: u64,
+    pub(crate) hint: Option<ReportIdentity>,
+    pub(crate) correlated: Option<ReportIdentity>,
+    pub(crate) approval_guard: Option<ApprovalGuard>,
+    pub(crate) discovered_pgid: Option<i32>,
+    pub(crate) idle_report_deadline: Option<Instant>,
+    pub(crate) screen_generation: u64,
+}
+
+impl StateEvidence {
+    pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
+        if agent.submission_generation != self.generation {
+            return Err(err("turn_replaced", "another prompt was submitted"));
+        }
+        if agent.report.as_ref().map(report_identity) != self.hint
+            || agent.submission_report.as_ref().map(report_identity) != self.correlated
+            || agent.approval_guard != self.approval_guard
+            || agent.discovered_pgid != self.discovered_pgid
+            || self
+                .idle_report_deadline
+                .is_some_and(|deadline| Instant::now() > deadline)
+        {
+            return Err(err(
+                "report_changed",
+                "agent reports changed during state sampling",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct AgentReports {
+    pub(super) session: String,
+    pub(super) kind: String,
+    pub(super) discovered_pgid: Option<i32>,
+    pub(super) generation: u64,
+    pub(super) hint: Option<Report>,
+    pub(super) correlated: Option<Report>,
+    pub(super) approval_guard: Option<ApprovalGuard>,
+    pub(super) awaiting_reported_idle: bool,
+    pub(super) reported_work: Option<ReportedWork>,
+    pub(super) turn: TurnRecord,
+}
 
 /// The report as far as the pane still bears it out, and whether it was set aside. A login shell
 /// back at its prompt (from its own prompt marks) means the program that reported is gone; a
@@ -202,7 +249,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn agent_view_identity(&self, ag: &Agent) -> Value {
+    pub(crate) fn agent_view_identity(&self, ag: &Agent) -> Value {
         let mut view = json!({"agent": ag.name, "kind": ag.kind, "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),

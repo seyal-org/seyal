@@ -277,7 +277,7 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
     let old_name = rt.observed_agents.locked()[&sid].clone();
     assert!(old_name.starts_with("zeta-"), "{old_name}");
     let old_pid = i32::from_str_radix(old_name.rsplit_once('-').unwrap().1, 16).unwrap();
-    crate::platform::sys::signal_group(old_pid, Signal::KILL).expect("end the first program");
+    crate::platform::sys::signal_group(old_pid, Signal::STOP).expect("suspend the first program");
     let manifest = rt.x_inner(|inner| inner.manifest.active.clone());
     wait_until("the next program is a recognized eta foreground", || {
         let Some(fg) = rt.get(&sid).ok().and_then(|session| session.pids().1) else {
@@ -296,6 +296,17 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
             None,
         )
         .is_some_and(|identified| identified.kind == "eta")
+    });
+
+    sweep(&rt);
+    assert_eq!(rt.observed_agents.locked().get(&sid), Some(&old_name));
+    assert!(
+        rt.agents.locked().contains_key(&old_name),
+        "the suspended observed process still owns its identity"
+    );
+    crate::platform::sys::signal_group(old_pid, Signal::KILL).expect("end the suspended program");
+    wait_until("the suspended process is gone", || {
+        !crate::platform::sys::exists(old_pid)
     });
 
     sweep(&rt);
@@ -373,7 +384,7 @@ fn a_live_observed_process_keeps_its_identity_when_the_manifest_reclassifies_it(
 }
 
 #[test]
-fn an_observed_process_exit_does_not_retire_a_new_hook_approval() {
+fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replacement() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-hook-approval");
     std::fs::create_dir_all(&dir).unwrap();
@@ -405,6 +416,12 @@ fn an_observed_process_exit_does_not_retire_a_new_hook_approval() {
     });
     let observed_name = rt.observed_agents.locked()[&sid].clone();
     let observed_pid = i32::from_str_radix(observed_name.rsplit_once('-').unwrap().1, 16).unwrap();
+    rt.call(
+        "pane.report",
+        json!({"pane": pane_id, "state": "blocked", "wait": {"kind": "approval"}}),
+    )
+    .expect("attach an approval while the discovered process still owns the foreground");
+    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
     crate::platform::sys::signal_group(observed_pid, Signal::KILL).expect("end the agent process");
     wait_until("the shell remains after the agent process exits", || {
         rt.get(&sid)
@@ -412,16 +429,38 @@ fn an_observed_process_exit_does_not_retire_a_new_hook_approval() {
             .is_some_and(|session| session.pids().1 != Some(observed_pid))
             && !crate::platform::sys::exists(observed_pid)
     });
-    rt.call(
-        "pane.report",
-        json!({"pane": pane_id, "state": "blocked", "wait": {"kind": "approval"}}),
-    )
-    .expect("attach a hook-bound approval to the still-live pane occupant");
-    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+    let rejected = rt
+        .call("pane.report", json!({"pane": pane_id, "state": "working"}))
+        .expect("a replacement process cannot report for the old observed agent");
+    assert_eq!(rejected["applied"], false);
+    assert_eq!(rejected["reason"], "discovered foreground changed");
 
     sweep(&rt);
     assert_eq!(rt.observed_agents.locked().get(&sid), Some(&observed_name));
     assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+    let readiness = rt
+        .call("agent.get", json!({"agent": observed_name}))
+        .expect("the observed record stays visible as unknown");
+    assert_eq!(readiness["state"], "unknown");
+    assert_eq!(readiness["approval_pending"], true);
+    assert!(
+        rt.call("agent.list", json!({}))
+            .expect("the unknown observed record remains listed")
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["agent"] == observed_name)
+    );
+    let managed = rt
+        .call(
+            "agent.prompt",
+            json!({"agent": observed_name, "text": "must remain queued"}),
+        )
+        .unwrap_err();
+    assert_eq!(managed.code, "foreground_changed");
+    rt.call("pane.terminate", json!({"pane": pane_id, "confirm": true}))
+        .expect("manual pane teardown remains available");
+    assert!(!rt.agents.locked().contains_key(&observed_name));
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
 }

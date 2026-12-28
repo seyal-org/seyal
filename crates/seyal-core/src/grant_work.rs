@@ -733,6 +733,7 @@ mod tests {
                 kind: "x".into(),
                 pane: None,
                 session: session.into(),
+                discovered_pgid: None,
                 parent: None,
                 role: None,
                 lifetime: Default::default(),

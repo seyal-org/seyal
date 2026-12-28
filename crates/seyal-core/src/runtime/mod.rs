@@ -1379,6 +1379,7 @@ impl Runtime {
                                         kind: kind.clone(),
                                         pane,
                                         session: sid.clone(),
+                                        discovered_pgid: Some(fg),
                                         parent: None,
                                         role: None,
                                         lifetime: crate::agent::Lifetime::Persistent,

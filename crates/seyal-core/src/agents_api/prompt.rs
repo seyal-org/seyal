@@ -199,6 +199,7 @@ impl Runtime {
                 hint,
                 correlated: report,
                 approval_guard,
+                discovered_pgid,
                 awaiting_reported_idle,
                 reported_work,
                 turn,
@@ -208,6 +209,9 @@ impl Runtime {
                 return Err(err("turn_replaced", "another prompt was submitted"));
             }
             let snap = s.snapshot();
+            if discovered_pgid.is_some_and(|pgid| s.pids().1 != Some(pgid)) {
+                return Err(err("foreground_changed", "discovered foreground changed"));
+            }
             let reports_pending = reports_pending || snap.reports_pending;
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
