@@ -58,10 +58,16 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{agent?, pane?, tab?, workspace?}",
     },
     ActionSpec {
+        name: "agent.handover.preview",
+        description: "Owner-only, short-lived preview of a qualified settled reply and the exact destination and hand-off text the person confirms. The preview is one-use and expires after two minutes",
+        scope: "control",
+        params: "{agent?, pane?, session?, run_id?, preview_id?, from?, new?, task?, context?}",
+    },
+    ActionSpec {
         name: "agent.handover",
         description: "Hand a task from one agent to another (existing `to`, or `new` agent started like agent.start). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender",
         scope: "control",
-        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
+        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
     },
     ActionSpec {
         name: "agent.handovers",

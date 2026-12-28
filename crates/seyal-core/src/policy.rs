@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 27;
+pub const POLICY_REVISION: u32 = 28;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -153,7 +153,10 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     let brokered = name == "secret.job";
     // These actions belong to the connection that opened the transfer or proved the local
     // process peer: a later approval or schedule has no such connection, so it can carry neither.
-    let owned_by_connection = matches!(name, "bulk.transfer" | "agent.screen_reply_challenge");
+    let owned_by_connection = matches!(
+        name,
+        "bulk.transfer" | "agent.screen_reply_challenge" | "agent.handover.preview"
+    );
     // Recovery consumes a single-writer claim before launching the next adapter or PTY.
     // Neither a schedule nor a delegated approval may exercise the owner's claim.
     let owner_recovery = matches!(name, "run.takeover" | "run.resume");
