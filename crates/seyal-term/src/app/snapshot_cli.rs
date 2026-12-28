@@ -1,4 +1,5 @@
 use super::gpu::UiColor;
+use super::panels::{PanelFocus, RightMode, RunView};
 use super::*;
 use crate::lock::LockExt;
 
@@ -96,6 +97,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.os_reduced_motion = true;
     app.setup_layout();
     let pane = app.focused.clone();
+    let initial_pane = pane.clone();
     app.rt
         .call(
             "pane.restore",
@@ -295,14 +297,24 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         } else if let Some(check) = step.get("assert_pane_text") {
             // The text of the pane at this position in the tab: it has or lacks a string.
             app.refresh_layout();
-            let index = check["pane"]
-                .as_u64()
-                .ok_or("assert_pane_text needs pane")? as usize;
-            let session = app
-                .views
-                .get(index)
-                .map(|view| view.session.clone())
-                .ok_or_else(|| format!("no pane {index}"))?;
+            let (index, session) = if check["pane"] == "focused" {
+                (
+                    usize::MAX,
+                    app.active_session()
+                        .ok_or("assert_pane_text needs a focused session")?
+                        .to_owned(),
+                )
+            } else {
+                let index = check["pane"]
+                    .as_u64()
+                    .ok_or("assert_pane_text needs pane")? as usize;
+                let session = app
+                    .views
+                    .get(index)
+                    .map(|view| view.session.clone())
+                    .ok_or_else(|| format!("no pane {index}"))?;
+                (index, session)
+            };
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 let screen = app.rt.screen(&session).map(|(screen, _)| screen);
@@ -493,6 +505,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "Backspace" => Some(NamedKey::Backspace),
                 "Escape" => Some(NamedKey::Escape),
                 "PageDown" => Some(NamedKey::PageDown),
+                "End" => Some(NamedKey::End),
+                "Home" => Some(NamedKey::Home),
                 _ => None,
             };
             if key == "Cmd+K" && app.overlay == Overlay::Palette && app.form.is_none() {
@@ -592,6 +606,19 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 continue;
             }
+            if app.overlay == Overlay::None
+                && app.panels.focus == Some(PanelFocus::Right)
+                && app.panels.mode == RightMode::Changes
+                && app.panels.run_evidence.is_some()
+                && key.chars().count() == 1
+                && matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "n" | "t" | "c" | "k" | "r"
+                )
+                && app.panel_key(&WinitKey::Character(key.to_owned().into()))
+            {
+                continue;
+            }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
@@ -676,7 +703,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.refresh_layout();
                 app.force_dirty = true;
             } else if key.eq_ignore_ascii_case("Activity") {
-                app.set_panel("activity", true, false);
+                app.toggle_panel("activity");
             } else if key == "CloseWindow" {
                 app.request_quit(quit::Verb::Close);
             } else if key.eq_ignore_ascii_case("Cmd+Q") {
@@ -736,6 +763,27 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     "snapshot step {step_index} expected {expected} panes, found {actual}"
                 ));
             }
+        } else if let Some(expected) = step["assert_run_view"].as_str() {
+            let actual = app.panels.run_evidence.as_ref().map(|run| match run.view {
+                RunView::Now => "now",
+                RunView::Timeline => "timeline",
+                RunView::Changes => "changes",
+                RunView::Tasks => "tasks",
+            });
+            if actual != Some(expected) {
+                return Err(format!(
+                    "snapshot step {step_index} expected run view {expected}, found {actual:?}"
+                ));
+            }
+        } else if let Some(agent) = step["assert_agent_focused"].as_str() {
+            let current = app.call("agent.get", json!({"agent":agent}));
+            if current.get("error").is_some()
+                || current["pane"].as_str() != Some(app.focused.as_str())
+            {
+                return Err(format!(
+                    "snapshot step {step_index} expected agent {agent} in the focused pane"
+                ));
+            }
         } else if let Some(expected) = step["assert_views"].as_u64() {
             app.refresh_layout();
             if app.views.len() as u64 != expected {
@@ -783,6 +831,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(action) = step["action"].as_str() {
             let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if action.starts_with("pane.") && params["pane"] == "initial" {
+                params["pane"] = json!(initial_pane);
+            }
             if action.starts_with("session.") && params["session"] == "focused" {
                 params["session"] = json!(app.active_session().ok_or("no focused session")?);
             }

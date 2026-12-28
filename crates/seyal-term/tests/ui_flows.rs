@@ -63,6 +63,24 @@ fn bytes(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+fn git(repo: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn a_split_shortcut_opens_a_second_shell_that_takes_typed_input() {
     let split = format!("{}+D", leader());
@@ -131,4 +149,106 @@ fn overlays_change_what_the_window_draws_and_escape_restores_it() {
         bytes(&dir.join("activity.png")),
         "the two overlays drew the same picture"
     );
+}
+
+#[test]
+fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
+    let dir = common::unique_dir("flow-five-worktrees");
+    let repo = dir.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git(&repo, &["config", "user.name", "Fixture"]);
+    git(&repo, &["config", "user.email", "fixture@invalid.example"]);
+    git(&repo, &["config", "core.hooksPath", "/dev/null"]);
+    std::fs::write(repo.join("seed.txt"), "base\n").unwrap();
+    git(&repo, &["add", "seed.txt"]);
+    git(&repo, &["commit", "--quiet", "-m", "base"]);
+
+    let mut worktrees = vec![repo.clone()];
+    for index in 1..5 {
+        let worktree = dir.join(format!("worktree-{index}"));
+        let branch = format!("fixture-{index}");
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["worktree", "add", "--quiet", "-b", &branch])
+            .arg(&worktree)
+            .arg("HEAD")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git worktree add failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        worktrees.push(worktree);
+    }
+
+    let mut steps = vec![json!({
+        "action":"files.roots",
+        "params":{"set":worktrees.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>()}
+    })];
+    for (index, worktree) in worktrees.iter().enumerate() {
+        let name = format!("fixture-worker-{index}");
+        let marker = worktree.join(format!("worker-{index}.txt"));
+        steps.push(json!({
+            "action":"agent.start",
+            "params":{
+                "name":name,
+                "kind":"custom",
+                "cwd":worktree,
+                "argv":["/bin/sh","-c","printf '%s-ready\\n' \"$1\"; printf '%s\\n' \"$1\" > \"$2\"; exec sleep 60","fixture",name,marker],
+                "placement":if index < 2 { "split" } else { "tab" },
+                "focus":false
+            }
+        }));
+        steps.push(json!({"wait_ms":100}));
+    }
+
+    steps.extend([
+        json!({"action":"agent.focus","params":{"agent":"fixture-worker-4","panel":"changes"}}),
+        json!({"assert_agent_focused":"fixture-worker-4"}),
+        json!({"action":"agent.focus","params":{"agent":"fixture-worker-1","panel":"changes"}}),
+        json!({"assert_agent_focused":"fixture-worker-1"}),
+        json!({"key":"Activity"}),
+        json!({"wait_ms":350}),
+        json!({"key":"End"}),
+        json!({"key":"Enter"}),
+        json!({"wait_ms":250}),
+        json!({"assert_run_view":"now"}),
+        json!({"key":"T"}),
+        json!({"assert_run_view":"timeline"}),
+        json!({"key":"K"}),
+        json!({"assert_run_view":"tasks"}),
+        json!({"key":"C"}),
+        json!({"assert_run_view":"changes"}),
+        json!({"key":"N"}),
+        json!({"assert_run_view":"now"}),
+        json!({"action":"agent.focus","params":{"agent":"fixture-worker-4","panel":"changes"}}),
+        json!({"assert_agent_focused":"fixture-worker-4"}),
+        json!({"action":"pane.focus","params":{"pane":"initial"}}),
+        json!({"action":"session.type_text","params":{"session":"focused","text":"printf 'ordinary-shell-usable\\n'\n"}}),
+        json!({"assert_pane_text":{"pane":"focused","contains":"ordinary-shell-usable"}}),
+    ]);
+
+    let Some(_output_dir) = run_in(dir.clone(), "flow-five-worktrees", steps) else {
+        return;
+    };
+    for (index, worktree) in worktrees.iter().enumerate() {
+        let marker = worktree.join(format!("worker-{index}.txt"));
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap_or_else(|error| {
+                panic!("worker {index} did not write {}: {error}", marker.display())
+            }),
+            format!("fixture-worker-{index}\n")
+        );
+        assert!(
+            !repo.join(format!("worker-{index}.txt")).exists() || worktree == &repo,
+            "worker {index} wrote in the base checkout instead of its own worktree"
+        );
+    }
+    assert!(dir.join("final.png").exists());
 }
