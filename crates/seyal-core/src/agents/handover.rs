@@ -272,7 +272,7 @@ impl Runtime {
                     return;
                 }
                 if !same_run(&rt) {
-                    if task.is_some() { mark(&rt, "undelivered", "agent_replaced"); }
+                    if task.is_some() { mark(&rt, "undelivered", "agent_gone"); }
                     return;
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
@@ -335,7 +335,7 @@ impl Runtime {
                     }
                     if !same_run(&rt) {
                         unclaim(&rt);
-                        if task.is_some() { mark(&rt, "undelivered", "agent_replaced"); }
+                        if task.is_some() { mark(&rt, "undelivered", "agent_gone"); }
                         return;
                     }
                     if let Some(t) = &task

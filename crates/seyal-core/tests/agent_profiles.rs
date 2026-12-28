@@ -432,7 +432,7 @@ list = ["{program}", "servers"]
         ),
     )
     .unwrap();
-    let r = Runtime::with_state(Some(state_file("zeta-profile")));
+    let r = Runtime::try_with_state(Some(state_file("zeta-profile"))).unwrap();
 
     // Listed: presets carry its models and permissions, inventory knows it resumes.
     let zeta = presets(&r)
