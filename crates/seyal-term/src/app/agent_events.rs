@@ -170,6 +170,8 @@ impl App {
         self.handovers = handovers;
         self.panels.act_agents = panels::act_agents(&agents);
         self.agents = agents;
+        let current_agents = self.agents.clone();
+        self.refresh_open_bell_mail(&current_agents);
         for agent in self.agents.as_array().into_iter().flatten() {
             if let Some(pane) = agent["pane"].as_str() {
                 self.panels.live.insert(

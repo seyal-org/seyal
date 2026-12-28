@@ -10,7 +10,12 @@ fn bell_row_identity(row: &Value) -> Option<String> {
             .map(str::to_owned)
             .or_else(|| row["alert_id"].as_u64().map(|id| id.to_string()))?,
         "background" => row["bg"].as_u64()?.to_string(),
-        "mail" | "agent" => row["agent"].as_str()?.to_owned(),
+        "mail" | "agent" => format!(
+            "{}:{}:{}",
+            row["agent"].as_str()?,
+            row["session"].as_str().unwrap_or(""),
+            row["run_id"].as_str().unwrap_or("")
+        ),
         _ => return None,
     };
     Some(format!("{kind}:{id}"))
@@ -111,7 +116,15 @@ impl App {
             let Some(name) = row["agent"].as_str() else {
                 continue;
             };
-            if let Some(agent) = items.iter().find(|item| item["agent"] == name) {
+            if let Some(agent) = items.iter().find(|item| {
+                item["agent"] == name
+                    && row["session"]
+                        .as_str()
+                        .is_some_and(|session| item["session"] == session)
+                    && row["run_id"]
+                        .as_str()
+                        .is_some_and(|run_id| item["run_id"] == run_id)
+            }) {
                 row["mail"] = agent["mail"].clone();
             }
         }
@@ -129,7 +142,7 @@ impl App {
                 continue;
             };
             self.panels.bell.push(json!({
-                "type":"mail", "agent":name, "pane":agent["pane"],
+                "type":"mail", "agent":name, "pane":agent["pane"], "session":agent["session"], "run_id":agent["run_id"],
                 "kind":agent["kind"], "workspace":agent["workspace"],
                 "mail":agent["mail"], "source":"mail",
                 "state":if mail.unwoken > 0 { "blocked" } else { "working" }

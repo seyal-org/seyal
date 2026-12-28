@@ -470,8 +470,6 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::AgentsReady(handovers, agents) => {
                 self.agents_pending = false;
                 self.apply_agents(handovers, agents);
-                let agents = self.agents.clone();
-                self.refresh_open_bell_mail(&agents);
                 if std::mem::take(&mut self.agents_dirty) {
                     self.refresh_agent_status();
                 }
