@@ -76,7 +76,7 @@ fn token(r: &Arc<Runtime>, name: &str) -> String {
             .map(str::to_string)
     })
 }
-const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; echo '> '; sleep 60";
+const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; sleep 60";
 
 #[test]
 fn every_action_is_registered_with_a_scope() {
@@ -1253,7 +1253,7 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         &r,
         "wk",
         "fake",
-        "echo '> '; while read l; do echo SAW:$l; done",
+        "printf '> '; while read l; do echo SAW:$l; done",
     );
     wait_text(&r, "wk", ">");
     // The prompt reads `unknown` until it has stood still for the settle window; a wake needs idle.

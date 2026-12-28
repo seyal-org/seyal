@@ -1246,7 +1246,7 @@ fn start_validates_the_program_and_can_wait_for_a_settled_screen() {
         &r,
         "agent.start",
         json!({"name": "slow", "kind": "x", "wait_ready": true, "ready_timeout_ms": 10000,
-        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; echo ' >'; sleep 60"]}),
+        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; printf ' >'; sleep 60"]}),
     );
     assert_eq!(v["ready"]["ready"], true, "{v}");
     assert_eq!(v["ready"]["reason"], "settled");
@@ -1283,7 +1283,7 @@ fn prompt_wait_reports_observed_outcomes_and_wait_matches_immediately() {
         &r,
         "pw",
         "x",
-        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; echo ' >'; done",
+        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; printf ' >'; done",
     );
     wait_text(&r, "pw", "ready");
     let v = ok(
