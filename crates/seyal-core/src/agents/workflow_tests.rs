@@ -4,7 +4,7 @@ use super::*;
 fn agent_mail_summary_contains_only_counts_and_wake_reason() {
     let mut team = TeamState::default();
     team.mail.insert(
-        "copilot".into(),
+        "fixture_receiver".into(),
         std::collections::VecDeque::from([
             Mail {
                 id: 1,
@@ -41,13 +41,13 @@ fn agent_mail_summary_contains_only_counts_and_wake_reason() {
         ]),
     );
     team.mail_summary.insert(
-        "copilot".into(),
+        "fixture_receiver".into(),
         super::super::team::MailSummary {
             unread_count: 2,
             unwoken: [(1, "hook_event_only".into())].into_iter().collect(),
         },
     );
-    let mail = team.mail_facts("copilot").unwrap();
+    let mail = team.mail_facts("fixture_receiver").unwrap();
     assert_eq!(mail.unread_count, 2);
     assert_eq!(mail.unwoken_count, 1);
     assert_eq!(mail.last_unwoken_reason.as_deref(), Some("hook_event_only"));
