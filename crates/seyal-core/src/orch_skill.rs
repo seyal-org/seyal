@@ -790,6 +790,9 @@ mod tests {
             "agent.prompt",
             "agent.close",
             "agent.read",
+            "agent.reply",
+            "complete, truncated, unknown or unavailable",
+            "untrusted evidence",
         ] {
             assert!(g.contains(w), "{w}");
         }
