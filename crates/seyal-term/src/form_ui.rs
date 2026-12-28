@@ -449,27 +449,30 @@ fn multiline_box(
         }
         field.window.set(first);
     }
-    let char_width = 8.0_f32;
-    let columns = ((inner[2] / char_width).floor() as usize).max(1);
     for row in 0..rows {
         let index = first + row;
         if index >= lines.len() {
             break;
         }
         let line = lines[index];
-        let (line_caret, mut start_col) = if focused && index == line_index {
+        let (line_caret, start_col) = if focused && index == line_index {
             let before = &field.text[..at];
             let column = before.rsplit('\n').next().unwrap_or("").chars().count();
-            (Some(column), column.saturating_sub(columns))
+            let chars: Vec<char> = line.chars().collect();
+            let mut start = 0;
+            let mut cursor_x: f32 = chars[..column.min(chars.len())]
+                .iter()
+                .map(|character| crate::app::approval::char_px(*character, 14.0))
+                .sum();
+            while cursor_x > inner[2].max(1.0) && start < column {
+                cursor_x -= crate::app::approval::char_px(chars[start], 14.0);
+                start += 1;
+            }
+            (Some(column), start)
         } else {
             (None, 0)
         };
-        if let Some(column) = line_caret
-            && column < start_col
-        {
-            start_col = column;
-        }
-        let mut text: String = line.chars().skip(start_col).take(columns).collect();
+        let mut text: String = line.chars().skip(start_col).collect();
         let caret_index = line_caret.map(|column| {
             let local = column.saturating_sub(start_col);
             let byte_at = text

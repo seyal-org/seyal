@@ -51,7 +51,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
     if let Some(review) = &rich.review {
         let body = layout.review_body;
         shape(scene, body, colors.inset, colors.border, 8.0, 0.0);
-        let lines = review.lines((body[2] - 20.0).max(0.0));
+        let lines = review.lines((body[2] - 24.0).max(0.0));
         let visible = layout.review_visible_lines.max(1);
         let max = lines.len().saturating_sub(visible);
         let start = review.scroll.min(max);

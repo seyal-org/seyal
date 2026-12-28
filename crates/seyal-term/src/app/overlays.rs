@@ -619,8 +619,20 @@ impl App {
         if chord && matches!(key, WinitKey::Character(_)) {
             return;
         }
+        let layout = self.confirm_layout();
+        let (review_width, review_visible) = layout.as_ref().map_or((560.0 - 96.0, 12), |layout| {
+            (
+                (layout.review_body[2] - 24.0).max(0.0),
+                layout.review_visible_lines,
+            )
+        });
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
-            c.key(key, self.modifiers.shift_key())
+            c.key_with_review_metrics(
+                key,
+                self.modifiers.shift_key(),
+                review_width,
+                review_visible,
+            )
         });
         match outcome {
             confirm::Outcome::Pending => self.force_dirty = true,
