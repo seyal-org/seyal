@@ -1375,6 +1375,7 @@ impl Runtime {
                                 agents.insert(
                                     agent_name.clone(),
                                     crate::agent::Agent {
+                                        run: crate::agents::runs::Identity::observed(),
                                         name: agent_name.clone(),
                                         kind: kind.clone(),
                                         pane,

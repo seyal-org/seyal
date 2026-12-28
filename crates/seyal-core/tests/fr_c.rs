@@ -462,15 +462,19 @@ fn queued_startup_prompt_blocks_handoff_before_the_worker_changes_owners() {
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    let ok = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": seyal_core::proto::VERSION}});
     assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": 0}});
+    let old = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": 0}});
     assert!(
         check_compat(&old)
             .unwrap_err()
             .contains("protocol mismatch")
     );
-    for incompatible in ["seyal.handoff.live/1", "seyal.handoff.live/3"] {
+    for incompatible in [
+        "seyal.handoff.live/1",
+        "seyal.handoff.live/2",
+        "seyal.handoff.live/4",
+    ] {
         let msg =
             json!({"schema":incompatible, "daemon": {"protocol": seyal_core::proto::VERSION}});
         assert!(check_compat(&msg).unwrap_err().contains("schema"));

@@ -241,7 +241,7 @@ impl Runtime {
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         Some(json!({
-            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
+            "agent": agent.name, "session": agent.session, "run_id": agent.run.id, "state": state, "wait": wait,
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
         }))
@@ -291,7 +291,8 @@ impl Runtime {
     }
 
     pub(crate) fn agent_view_identity(&self, ag: &Agent) -> Value {
-        let mut view = json!({"agent": ag.name, "kind": ag.kind, "session": ag.session, "pane": ag.pane,
+        let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
+            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});

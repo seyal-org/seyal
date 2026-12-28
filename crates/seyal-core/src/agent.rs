@@ -770,6 +770,7 @@ pub(crate) struct ContextUsage {
 }
 
 pub struct Agent {
+    pub(crate) run: crate::agents::runs::Identity,
     pub name: String,
     pub kind: String,
     pub pane: Option<String>,

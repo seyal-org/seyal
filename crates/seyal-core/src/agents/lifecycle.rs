@@ -508,7 +508,7 @@ impl Runtime {
         self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
         drop(agents);
-        let report = json!({"agent": name, "reason": reason, "detached_children": detached,
+        let report = json!({"agent": name, "session":expected, "run_id":ag.run.id, "reason": reason, "detached_children": detached,
             "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
         self.emit("agent.closed", report.clone());
         Ok(Some((ag, report)))

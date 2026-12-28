@@ -638,6 +638,7 @@ impl Runtime {
                 seq > p.report_seq
             };
             if !ok_token
+                || v.get("run_id").is_some_and(|id| id != &agent.run.id)
                 || state == State::Unknown
                 || !ordered
                 || (submission.is_some() && !correlated)
