@@ -211,6 +211,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["run.list", "run.get", "run.export"],
     ),
     (
+        "agent.reply reads only the settled task result under the same exact task-giver authorization as agent.await; run.reply is owner-only and reads one exact successful live or retained turn",
+        &["agent.reply", "run.reply"],
+    ),
+    (
         "agent.guide previews declared launch metadata and worker eligibility without starting a worker or consuming an approval",
         &["agent.guide"],
     ),
