@@ -93,6 +93,10 @@ pub(super) struct Record {
     pub repos: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktrees: Vec<super::git::Link>,
+    /// A durable ref transaction is unresolved. `worktrees` remains the original state and
+    /// this contains the proposed replacement, including an empty list for deletion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_git: Option<Vec<super::git::Link>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_error: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -162,6 +166,7 @@ impl Record {
             home: Value::Null,
             repos: Vec::new(),
             worktrees: Vec::new(),
+            pending_git: None,
             git_error: None,
             git_final: false,
             git_scan: Default::default(),
@@ -256,6 +261,9 @@ impl Record {
             || self.repos.len() > super::super::places::MAX_REPOS
             || self.worktrees.len() > super::git::MAX_LINKS
             || self.worktrees.iter().any(|w| !w.valid())
+            || self.pending_git.as_ref().is_some_and(|links| {
+                links.len() > super::git::MAX_LINKS || links.iter().any(|link| !link.valid())
+            })
             || self.tasks.len() > 64
             || self.subagents.len() > 64
             || self.is_live() != self.ended_ms.is_none()
@@ -298,6 +306,7 @@ impl Record {
             "revision":self.revision,"dropped_events":self.dropped_events,"persistent":self.persistent,
             "save_pending":self.dirty,"save_error":self.problem,"child_sessions":self.subagents.len(),
             "task_count":self.tasks.len(),"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
+            "git_transaction_pending":self.pending_git.is_some(),
             "files_touched":self.worktrees.iter().filter_map(|l|l.anchor.as_ref()).map(|a|a.changes.files.len()).sum::<usize>(),
         })
     }
