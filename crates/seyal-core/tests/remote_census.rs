@@ -101,8 +101,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "backend.rs",
         "host.import_ssh_config",
-        1,
-        "names the actions that get their own connection (calls nothing)",
+        2,
+        "selects the action's worker connection and the read queue for names-only requests (calls nothing)",
     ),
     (
         "backend.rs",
