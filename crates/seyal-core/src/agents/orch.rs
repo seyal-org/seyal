@@ -287,6 +287,10 @@ impl Runtime {
         let mut ignored_reason = "already_reported";
         // One result per task: a second report for the same submission is ignored and logged.
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
+            Some(t) if t.ext.as_ref().is_some_and(|e| e.inference_claimed) => {
+                ignored_reason = "already_settling";
+                false
+            }
             Some(t)
                 if t.result.is_none()
                     && !(t.kind == "delegate" && t.delivery == "none")

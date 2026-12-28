@@ -89,6 +89,8 @@ pub(crate) struct TaskExt {
     pub inferred: Option<Inferred>,
     /// Volatile opt-in set only for managed task/handover shapes; never restored from disk.
     pub correlate_reply: bool,
+    /// Volatile claim preventing explicit result admission while inferred verification settles.
+    pub inference_claimed: bool,
 }
 
 /// A child that cannot go on without a person.
