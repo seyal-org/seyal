@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agent::{Source, State},
     agents_api::StateEvidence,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
@@ -346,7 +347,37 @@ impl Runtime {
     /// The existing `agent.get` view (state, source, text); no ext hooks.
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        let mut view = self.agent_json(name, true, None)?;
+        let mut view = match self.agent_json(name, true, None) {
+            Ok(view) => view,
+            Err(error) if error.code == "foreground_changed" => {
+                let agents = self.agents.locked();
+                let agent = agents
+                    .get(name)
+                    .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+                let mut view = self.agent_view_identity(agent);
+                view["text"] = json!("");
+                view["state"] = json!(State::Unknown);
+                view["source"] = json!(Source::Observed);
+                view["lifecycle_state"] = json!(State::Unknown);
+                view["lifecycle_source"] = json!(Source::Observed);
+                view["process"] = json!({"exited": false});
+                view["submission_settled"] = json!(false);
+                view["wait"] = agent
+                    .report
+                    .as_ref()
+                    .and_then(|report| report.wait.as_ref())
+                    .map(|wait| wait.to_json(0))
+                    .unwrap_or(Value::Null);
+                view
+            }
+            Err(error) => return Err(error),
+        };
+        view["approval_pending"] = json!(
+            self.agents
+                .locked()
+                .get(name)
+                .is_some_and(|agent| agent.approval_guard.is_some())
+        );
         self.add_reported_turn(name, &mut view);
         self.add_blocked_request(&mut view);
         Ok(view)
@@ -1203,6 +1234,6 @@ pub(crate) fn ready(view: &Value) -> bool {
 pub(crate) fn transient_state_error(error: &ErrorBody) -> bool {
     matches!(
         error.code.as_str(),
-        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
+        "busy" | "foreground_changed" | "report_changed" | "screen_changed" | "turn_replaced"
     )
 }

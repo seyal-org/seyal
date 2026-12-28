@@ -105,6 +105,7 @@ pub(crate) fn add_pane_agent(
             kind: "reported".into(),
             pane: Some(pane.to_string()),
             session: session.to_string(),
+            discovered_pgid: None,
             parent: None,
             role: None,
             lifetime: crate::agent::Lifetime::Persistent,

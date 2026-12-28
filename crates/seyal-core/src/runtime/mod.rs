@@ -1289,7 +1289,6 @@ impl Runtime {
         let manifest = self.x_inner(|i| i.manifest.active.clone());
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
         let mut detected: HashMap<String, String> = HashMap::new();
-        let mut changed_foreground = std::collections::HashSet::new();
         let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
         // Records this sweep itself made earlier (not a person's or an agent's own start). Read
         // here, before `agents` is locked below, so the two locks keep one order.
@@ -1344,16 +1343,13 @@ impl Runtime {
                             }
                             let mut observed = self.observed_agents.locked();
                             let mut agents = self.agents.locked();
-                            // A positively identified new foreground process replaces the old
-                            // observed occupant. Retire the old record in this sweep, then let
-                            // the new foreground be published on the next one. Publishing both
-                            // names here would lose the old alias before its cleanup can run.
+                            // Keep the old observed identity until its process is gone and any
+                            // approval guard has cleared. A new label is not proof of retirement.
                             if observed
                                 .get(&sid)
                                 .is_some_and(|previous| previous != &agent_name)
                             {
-                                changed_foreground.insert(sid.clone());
-                                break 'session_sweep;
+                                continue 'session_sweep;
                             }
                             // One record per occupant: a session that already holds an agent (a
                             // manual start, a hook's registration) is that agent. A second record
@@ -1383,6 +1379,7 @@ impl Runtime {
                                         kind: kind.clone(),
                                         pane,
                                         session: sid.clone(),
+                                        discovered_pgid: Some(fg),
                                         parent: None,
                                         role: None,
                                         lifetime: crate::agent::Lifetime::Persistent,
@@ -1449,7 +1446,6 @@ impl Runtime {
                 .is_some_and(|pid| crate::platform::sys::exists(pid as i32));
             if alive
                 && live.contains(sid)
-                && !changed_foreground.contains(sid)
                 && !detected.contains_key(sid)
                 && self
                     .agents
@@ -1473,20 +1469,23 @@ impl Runtime {
                 .collect();
             drop(agents);
             // Serialize retirement with explicit starts, which take observed_agents first.
+            let mut deferred = HashMap::new();
             for (sid, agent_name) in gone {
-                if self
-                    .finish_agent(&agent_name, &sid, "process_ended")
-                    .is_ok()
-                {
-                    self.emit(
+                match self.finish_observed_agent(&agent_name, &sid) {
+                    Ok(true) => self.emit(
                         "agent.removed",
                         json!({
                             "agent": agent_name,
                             "source": "observed",
                         }),
-                    );
+                    ),
+                    Ok(false) => {
+                        deferred.insert(sid, agent_name);
+                    }
+                    Err(_) => {}
                 }
             }
+            detected.extend(deferred);
             *observed = detected;
         }
     }

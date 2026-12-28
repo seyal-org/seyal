@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::WAIT_GRACE;
+use crate::agent::{ApprovalGuard, WAIT_GRACE};
 
 #[test]
 fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
@@ -12,8 +12,8 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         generation: 2,
         recognized: true,
     };
-    let evidence = |observed, generation, output_at, screen, confirmed_idle| {
-        ApprovalAnswerEvidence {
+    let evidence =
+        |observed, generation, output_at, screen, confirmed_idle| ApprovalAnswerEvidence {
             shell_back: false,
             observed,
             generation,
@@ -22,14 +22,67 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
             changed_after_baseline: screen != Some(7),
             confirmed_idle,
             now,
-        }
-    };
-    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at - Duration::from_millis(1)), Some(8), false)));
-    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 10, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
-    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at + Duration::from_millis(1)), Some(7), false)));
-    assert!(approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
-    assert!(!approval_answered_on_screen(guard, evidence(State::Idle, 11, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
-    assert!(approval_answered_on_screen(guard, evidence(State::Idle, 11, Some(guard.at + Duration::from_millis(1)), Some(8), true)));
+        };
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at - Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            10,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(7),
+            false
+        )
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Idle,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Idle,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            true
+        )
+    ));
 }
 
 #[test]
@@ -55,15 +108,60 @@ fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() 
         reply: None,
         via: "token",
     };
-    assert!(approval_terminal_matches_guard(guard, 2, Some(&terminal), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
-    assert!(!approval_terminal_matches_guard(guard, 3, Some(&terminal), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
-    assert!(!approval_terminal_matches_guard(guard, 2, None, now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    assert!(approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&terminal),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        3,
+        Some(&terminal),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        None,
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
     let mut stale = terminal.clone();
     stale.set_aside = true;
-    assert!(!approval_terminal_matches_guard(guard, 2, Some(&stale), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&stale),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
     let mut expired = terminal;
     expired.at = now - Duration::from_secs(91);
-    assert!(!approval_terminal_matches_guard(guard, 2, Some(&expired), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&expired),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
 }
 
 #[test]

@@ -449,6 +449,28 @@ impl Runtime {
         expected: &str,
         reason: &str,
     ) -> Result<(Agent, Value), ErrorBody> {
+        self.finish_agent_inner(name, expected, reason, false)?
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))
+    }
+
+    /// Ends an observed record only while it has no unresolved approval guard. The check and
+    /// removal share the Agent lock, so a report cannot install a guard between them.
+    pub(crate) fn finish_observed_agent(
+        &self,
+        name: &str,
+        expected: &str,
+    ) -> Result<bool, ErrorBody> {
+        self.finish_agent_inner(name, expected, "process_ended", true)
+            .map(|finished| finished.is_some())
+    }
+
+    fn finish_agent_inner(
+        &self,
+        name: &str,
+        expected: &str,
+        reason: &str,
+        protect_approval: bool,
+    ) -> Result<Option<(Agent, Value)>, ErrorBody> {
         let mut agents = self.agents.locked();
         let ag = agents
             .get(name)
@@ -458,6 +480,9 @@ impl Runtime {
                 "agent_replaced",
                 format!("agent {name} changed sessions"),
             ));
+        }
+        if protect_approval && ag.approval_guard.is_some() {
+            return Ok(None);
         }
         let ag = agents
             .remove(name)
@@ -478,7 +503,7 @@ impl Runtime {
         let report = json!({"agent": name, "reason": reason, "detached_children": detached,
             "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
         self.emit("agent.closed", report.clone());
-        Ok((ag, report))
+        Ok(Some((ag, report)))
     }
 
     /// Called as a session ends: the agent that ran in it ends with it.

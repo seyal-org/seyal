@@ -23,6 +23,7 @@ impl Runtime {
         if !merge {
             self.draft_gate(name, session)?;
         }
+        let pty = self.get(session)?;
         let mut agents = self.agents.locked();
         let agent = agents
             .get_mut(name)
@@ -37,9 +38,15 @@ impl Runtime {
                 "agent cannot receive input while an approval remains unresolved",
             ));
         }
+        if agent
+            .discovered_pgid
+            .is_some_and(|pgid| pty.pids().1 != Some(pgid))
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
-        let screen = self.get(session)?.snapshot().screen;
+        let screen = pty.snapshot().screen;
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
         let typed = text.as_ref().map(|text| match text {
             SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
@@ -47,6 +54,12 @@ impl Runtime {
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
         if crate::runtime::lifecycle::cancelled() {
             return Err(err("not_ready", "caller cancelled before input was sent"));
+        }
+        if agent
+            .discovered_pgid
+            .is_some_and(|pgid| pty.pids().1 != Some(pgid))
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let result = send()?;
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
@@ -270,6 +283,7 @@ impl Runtime {
                 hint,
                 correlated: report,
                 approval_guard,
+                discovered_pgid,
                 awaiting_reported_idle,
                 reported_work,
                 turn,
@@ -279,6 +293,9 @@ impl Runtime {
                 return Err(err("turn_replaced", "another prompt was submitted"));
             }
             let snap = s.snapshot();
+            if discovered_pgid.is_some_and(|pgid| s.pids().1 != Some(pgid)) {
+                return Err(err("foreground_changed", "discovered foreground changed"));
+            }
             let reports_pending = reports_pending || snap.reports_pending;
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.

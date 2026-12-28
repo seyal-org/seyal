@@ -771,6 +771,8 @@ pub struct Agent {
     pub kind: String,
     pub pane: Option<String>,
     pub session: String,
+    /// Foreground group that discovery matched; explicit starts have no process-name binding.
+    pub(crate) discovered_pgid: Option<i32>,
     pub parent: Option<String>,
     pub role: Option<String>,
     pub lifetime: Lifetime,

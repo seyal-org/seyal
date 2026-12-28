@@ -625,6 +625,7 @@ fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
         kind: "test".into(),
         pane: Some(pane.into()),
         session: session.into(),
+        discovered_pgid: None,
         parent: None,
         role: None,
         lifetime: Default::default(),
