@@ -1131,10 +1131,27 @@ fn a_delegated_child_that_crashed_is_finished_without_a_result() {
         .unwrap();
     common::report_as(&rt, json!({"agent": "kid", "state": "working"})).unwrap();
     wait_exited(&rt, "kid");
+    let awaited = rt
+        .call(
+            "agent.await",
+            json!({"tasks": [d["task"]], "timeout_ms": 5000}),
+        )
+        .unwrap();
+    assert_eq!(awaited["done"][0]["status"], "orphaned", "{awaited}");
     let t = rt
         .call("agent.delegation", json!({"task": d["task"]}))
         .unwrap();
     assert_eq!(t["status"], "child_finished_without_result", "{t}");
+    rt.call("agent.close", json!({"agent": "kid", "confirm": true}))
+        .unwrap();
+    start_claude(&rt, "kid", "sleep 60");
+    let replaced = rt
+        .call("agent.delegation", json!({"task": d["task"]}))
+        .unwrap();
+    assert_ne!(
+        replaced["status"], "child_finished_without_result",
+        "replacement inherited task: {replaced}"
+    );
 }
 
 #[test]
