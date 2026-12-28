@@ -11,4 +11,3 @@ order = 8
 
 [launch]
 command = ["copilot"]
-hide_presets = true
