@@ -422,26 +422,6 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                     })
                 });
-                if let Some(items) = events.as_array() {
-                    let gap = items.iter().any(|event| event["kind"] == backend::GAP_KIND);
-                    for event in items {
-                        if event["kind"] == "run.updated"
-                            && let Some(run_id) = event["data"]["run_id"].as_str()
-                        {
-                            self.run_updated_event(run_id);
-                        }
-                    }
-                    if gap
-                        && let Some(run_id) = self
-                            .panels
-                            .run_evidence
-                            .as_ref()
-                            .filter(|run| run.disposition == "live")
-                            .map(|run| run.run_id.clone())
-                    {
-                        self.run_updated_event(&run_id);
-                    }
-                }
                 self.apply_events(events);
                 if requests_changed {
                     self.reload_pending(false);

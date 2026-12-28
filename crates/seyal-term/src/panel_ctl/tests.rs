@@ -972,10 +972,12 @@ fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
 #[test]
 fn run_update_refreshes_now_and_tasks_without_changing_view() {
     let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
     app.panels.run_view_generation = 4;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-live".into(),
         agent: "worker".into(),
+        pane: Some("p-run".into()),
         disposition: "live".into(),
         view: crate::app::panels::RunView::Tasks,
         ..Default::default()
@@ -998,9 +1000,13 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
         ticket,
         result: json!({"run":{
             "run_id":"run-live","agent":"worker","disposition":"live",
+            "pane":"p-run",
             "state":"working","source":"observed","turns":1,"tools":2,
             "task_count":1,"tasks":{"t9":{"status":"running","delivery":"pending","source":"hook"}}
-        },"agent":null}),
+        },"agent":null,"requests":{"items":[
+            {"id":"req-for-run","status":"pending","return_pane":"p-run","title":"Approve write","kind":"permission"},
+            {"id":"req-other","status":"pending","return_pane":"p-other","title":"Other","kind":"permission"}
+        ]}}),
     });
     let run = app.panels.run_evidence.as_ref().unwrap();
     assert_eq!(run.view, crate::app::panels::RunView::Tasks);
@@ -1009,6 +1015,49 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     assert_eq!(run.tasks.len(), 1);
     assert_eq!(run.tasks[0].id, "t9");
     assert_eq!(run.tasks[0].status, "running");
+    assert_eq!(run.approvals.len(), 1);
+    assert_eq!(run.approvals[0].id, "req-for-run");
+}
+
+#[test]
+fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket_cap() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-live".into(),
+        disposition: "live".into(),
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+
+    // Snapshot captures use the same apply_events path as the live window. A full ticket
+    // queue records one follow-up instead of dropping the opaque invalidation.
+    app.apply_events(json!([{
+        "seq": 1,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+    app.apply_events(json!([{
+        "seq": 2,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+
+    // A missed event batch invalidates the currently visible live detail as well.
+    app.panels.run_update_pending = None;
+    app.apply_events(json!([{"kind":"events.gap"}]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+
+    app.panels.run_update_pending = None;
+    app.set_panel("activity", true, true);
+    app.apply_events(json!([{
+        "seq": 3,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert!(app.panels.run_update_pending.is_none());
 }
 
 #[test]
