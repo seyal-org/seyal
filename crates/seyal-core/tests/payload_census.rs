@@ -792,6 +792,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // Only cfg(test) fan-race checkpoints use blocking barriers.
+    ("agents/workflow.rs", &[]),
     // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
     ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
@@ -838,6 +840,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only idle fixtures also wait for their own threads at publication boundaries.
     ("runtime/idle_tests.rs", &[]),
     ("runtime/mod.rs", &["events.poll"]),
+    // Compiled only in tests, where it coordinates a rejected restore and shutdown.
+    ("runtime/restore_no_shell_tests.rs", &[]),
     ("screen_sync.rs", &["screen.sync"]),
     ("terminal/capture_calls.rs", &["session.run"]),
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
