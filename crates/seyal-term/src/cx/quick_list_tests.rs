@@ -54,7 +54,9 @@ fn qc_config_hosts_list_without_a_connection() {
     assert!(acts(&app).is_empty(), "listing asks nothing that connects");
     let pane = app.focused.clone();
     enter(&mut app, ModifiersState::empty());
-    let want = json!({"text": "bastion-eu", "pane": pane, "placement": "new_tab"});
+    // A Return on an alias goes to a pane that already runs it, where Core knows one.
+    let want = json!({"text": "bastion-eu", "pane": pane, "placement": "new_tab",
+        "reuse": true});
     assert_eq!(acts(&app), [("remote.open_typed".into(), want)]);
 }
 
@@ -754,7 +756,9 @@ fn typing_finds_config_hosts_beside_saved_ones_and_reads_at_most_every_five_minu
     assert_eq!(listed(&app), ["build-runner-1"]);
     let pane = app.focused.clone();
     enter(&mut app, ModifiersState::empty());
-    let want = json!({"text": "build-runner-1", "pane": pane, "placement": "new_tab"});
+    // A Return on an alias goes to a pane that already runs it, where Core knows one.
+    let want = json!({"text": "build-runner-1", "pane": pane, "placement": "new_tab",
+        "reuse": true});
     assert_eq!(acts(&app), [("remote.open_typed".into(), want)]);
     // An old read is made again, and its failure shows nothing.
     show_quick(&mut app);

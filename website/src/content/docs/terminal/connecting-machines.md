@@ -66,7 +66,7 @@ A match that is not exact waits until your SSH config, recent Kubernetes context
 | Key | Does | Availability |
 |---|---|---|
 | Up, Down | Move the selection | **Not in release 2026.12.16** |
-| Return | Go to the host's pane, or connect in a new tab | **Not in release 2026.12.16** |
+| Return | Go to the open pane of the saved host, remembered host or SSH config alias, or connect in a new tab | **Not in release 2026.12.16** |
 | Cmd+Return (Ctrl+Return on Linux) | Connect in a new tab | **Not in release 2026.12.16** |
 | Option+Return (Alt+Return on Linux) | Connect in a split to the right | **Not in release 2026.12.16** |
 | Tab or Cmd+K (Ctrl+K on Linux) | What the selected host can do. Where a row has buttons, Tab moves through them | **Not in release 2026.12.16** |

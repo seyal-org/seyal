@@ -788,3 +788,9 @@ fn a_kubernetes_answer_during_the_closing_fade_is_said_in_the_window() {
     let said = app.notices.latest().map(|n| n.text.clone());
     assert!(said.is_some(), "nothing was said");
 }
+
+#[path = "reuse_tests.rs"]
+mod reuse;
+
+#[path = "gaps_tests.rs"]
+mod gaps;

@@ -34,6 +34,9 @@ struct Destination {
     own_ids: Vec<String>,
     /// It is protected now, whether or not it is one of them.
     protected: bool,
+    /// The entry is shaped like a saved host's id as well: it is that host's row, or a removed
+    /// host's, besides being an ssh name.
+    literal: bool,
 }
 
 /// One live grant.
@@ -133,6 +136,7 @@ fn from_remote(grant: &Value) -> Grant {
                 host_ids: strings(&d["host_ids"]).unwrap_or_default(),
                 own_ids: strings(&d["own_ids"]).unwrap_or_default(),
                 protected: d["protected"] == true,
+                literal: d["literal"] == true,
             })
         })
         .collect();
@@ -654,7 +658,9 @@ pub(super) fn page_groups(
                 .named()
                 .iter()
                 .filter(|n| match g.destinations.iter().find(|d| d.to == **n) {
-                    Some(d) => destinations && !d.host_ids.iter().any(saved),
+                    Some(d) if destinations => !d.host_ids.iter().any(saved),
+                    // As a host it is gone too, unless it is only ever an ssh name.
+                    Some(d) => d.literal && !saved(n),
                     None => !destinations && !saved(n),
                 })
                 .collect();

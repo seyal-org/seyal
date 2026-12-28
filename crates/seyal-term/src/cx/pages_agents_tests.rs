@@ -668,3 +668,46 @@ fn a_destination_is_under_every_host_of_its_machine_and_says_it_as_given() {
     }
     assert_eq!(agents::count_reaching(&tokens), 6);
 }
+
+/// An entry shaped like a saved host's id is also an ssh name where Core says so (`literal`):
+/// listed as a destination besides the row of the saved or removed host it names.
+#[test]
+fn a_literal_destination_shaped_like_an_id_is_listed_besides_the_host_row() {
+    let literal = |id: &str, entry: &str, under: &[&str]| {
+        let mut grant = grant(id, "listed", "none", json!({"hosts": [entry]}));
+        grant["remote"]["host_can"] = json!(["forward"]);
+        grant["remote"]["destination_can"] = json!(["exec"]);
+        grant["remote"]["destinations"] = json!([{"to": entry, "host_ids": under, "own_ids": [], "protected": false,
+                "literal": true}]);
+        grant
+    };
+    // `h42` names no saved host; `h1` is one; `h9` is an ssh name of the machine `h2` is on.
+    let tokens = json!([
+        literal("gone", "h42", &[]),
+        literal("saved", "h1", &[]),
+        literal("machine", "h9", &["h2"]),
+    ]);
+    let mut app = with(tokens.clone());
+    let [panes, elsewhere] = last();
+    assert_eq!(
+        shown(&page(&mut app, Page::Agents)),
+        [
+            "Agent Access, heading".to_owned(),
+            "orders-db, heading".to_owned(),
+            "bot-saved, Can use forwards".to_owned(),
+            "staging-web, heading".to_owned(),
+            "bot-machine, Can run commands \u{b7} as h9".to_owned(),
+            "Other ssh destinations, heading".to_owned(),
+            "bot-gone, Can run commands \u{b7} h42".to_owned(),
+            "bot-saved, Can run commands \u{b7} h1".to_owned(),
+            "Hosts no longer saved, heading".to_owned(),
+            "bot-gone, Can use forwards \u{b7} h42".to_owned(),
+            "bot-machine, Can use forwards \u{b7} h9".to_owned(),
+            panes,
+            elsewhere,
+        ]
+    );
+    for (id, count) in [("h1", 1), ("h2", 1)] {
+        assert_eq!(agents::count_for(&tokens, id), count, "{id}");
+    }
+}
