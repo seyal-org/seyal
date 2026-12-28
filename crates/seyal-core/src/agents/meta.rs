@@ -672,7 +672,8 @@ impl Runtime {
                 && wait
                     .as_ref()
                     .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval);
-            let (screen_gen, work_screen, approval_screen) = self.report_screen(sid, state, approval);
+            let (screen_gen, work_screen, approval_screen) =
+                self.report_screen(sid, state, approval);
             let msg = v["message"].as_str().map(|m| self.report_message(m));
             let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
                 .then(|| v["reply"].as_str())
@@ -695,7 +696,13 @@ impl Runtime {
                 reply,
                 via: "token",
             };
-            agent.record_report(report, correlated, submission.is_none(), work_screen, approval_screen);
+            agent.record_report(
+                report,
+                correlated,
+                submission.is_none(),
+                work_screen,
+                approval_screen,
+            );
             let completion = if correlated {
                 self.get(sid).ok().and_then(|session| {
                     self.reserve_report_completion(agent, &session, &session.snapshot())
