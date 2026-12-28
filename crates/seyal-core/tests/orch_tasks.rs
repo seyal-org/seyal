@@ -511,6 +511,56 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
 }
 
 #[test]
+fn close_when_clean_uses_live_pty_cwd_without_an_osc_report() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("cwd-boss"));
+    let admitted = git_repo("orch-cwd-admitted");
+    let dirty = git_repo("orch-cwd-dirty");
+    std::fs::write(dirty.join("wip.txt"), "unsaved").unwrap();
+    let argv = json!([
+        "/bin/sh",
+        "-c",
+        "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\"; printf '> '; while IFS= read -r line; do eval \"$line\"; printf 'handled:%s\\n> ' \"$line\"; done"
+    ]);
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"cwd-boss", "new":{"name":"cwd-worker", "kind":"standin",
+            "argv":argv, "cwd":admitted, "placement":"tab"},
+            "task":format!("cd {}", dirty.display()), "close":"when_clean"}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("worker changed directory without OSC", || {
+        screen(&rt, "cwd-worker")
+            .contains("handled:cd ")
+            .then_some(())
+    });
+    report(&rt, &sock, "cwd-worker", &task, "done");
+    let result = until("dirty live PTY cwd keeps worker", || {
+        let row = await_rt(&rt, &task, 500);
+        (!row["close"].is_null()).then_some(row)
+    });
+    assert_eq!(result["close"]["kept"], true, "{result}");
+    assert!(
+        result["close"]["why"]
+            .as_str()
+            .unwrap()
+            .contains("uncommitted")
+    );
+    let agents = ok(&rt, "agent.list", json!({}));
+    assert!(
+        agents
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["agent"] == "cwd-worker")
+    );
+}
+
+#[test]
 fn a_verified_dependency_is_not_released_after_its_candidate_changes() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());

@@ -177,6 +177,8 @@ impl Runtime {
             return None;
         }
         let legacy_stamp = expected_stamp.is_some();
+        let legacy_identity =
+            directory_identity.is_none() || (folder.is_some() && folder_identity.is_none());
         let identities_match = || {
             admitted_paths_match(
                 directory,
@@ -209,7 +211,8 @@ impl Runtime {
             if !identities_match() {
                 return None;
             }
-            if let Some(expected) = expected.as_deref()
+            if legacy_identity
+                && let Some(expected) = expected.as_deref()
                 && self
                     .verification_source_for_await(directory, budget.deadline)?
                     .stamp

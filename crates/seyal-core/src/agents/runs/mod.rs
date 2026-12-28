@@ -4,6 +4,17 @@
 use serde::{Deserialize, Serialize};
 
 impl crate::runtime::Runtime {
+    pub(crate) fn run_identity_has_driver(
+        &self,
+        run_id: &str,
+        agent: &str,
+        session: &str,
+        driver: &str,
+    ) -> bool {
+        self.run_record(run_id)
+            .is_ok_and(|run| run.agent == agent && run.session == session && run.driver == driver)
+    }
+
     /// A task watcher may observe generation N only after generation N+1 began. The bounded run
     /// ledger is the sole carry-forward proof: never borrow the later live agent view.
     pub(crate) fn successful_turn_receipt(
