@@ -128,6 +128,7 @@ impl App {
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         let load_reply = view == RunView::Reply;
         if load_reply {
+            run.reply_refresh_pending = false;
             run.reply_follow_latest = true;
             run.reply_selected_turn = None;
             run.reply_text = None;
@@ -347,6 +348,7 @@ impl App {
                 self.panels.run_update_pending = Some(run.run_id.clone());
             }
             self.start_pending_run_update();
+            self.start_pending_run_reply_refresh();
             return;
         }
         match reply.ticket.operation {
@@ -550,6 +552,7 @@ impl App {
             }
         }
         self.start_pending_run_update();
+        self.start_pending_run_reply_refresh();
         if !is_update {
             self.force_dirty = true;
         }
@@ -646,6 +649,12 @@ impl App {
         let target_count = run.tasks.len() + run.approvals.len();
         let task_view = run.view == RunView::Tasks;
         let changed = before != *run;
+        let refresh_reply = run.view == RunView::Reply
+            && run.reply_follow_latest
+            && (before.turns != run.turns || before.run_state != run.run_state);
+        let reply_run_id = run.run_id.clone();
+        let reply_path = run.path.clone();
+        let _ = run;
         if task_view && let Some(index) = selected_index {
             self.panels.selected = index;
             self.panels.first = super::panels::keep_visible(
@@ -662,6 +671,9 @@ impl App {
         }
         if changed || selection_was_lost {
             self.force_dirty = true;
+        }
+        if refresh_reply {
+            self.refresh_following_run_reply(&reply_run_id, &reply_path);
         }
     }
 
@@ -965,6 +977,7 @@ impl App {
             reply_turns,
             reply_selected_turn: None,
             reply_follow_latest: false,
+            reply_refresh_pending: false,
             reply_history_loading: false,
             reply_history_complete: false,
             reply_history_gap: timeline["gap"] == true,

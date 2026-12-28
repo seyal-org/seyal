@@ -323,6 +323,117 @@ fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket
 }
 
 #[test]
+fn run_updated_does_not_invalidate_an_exact_selected_reply() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_view_generation = 17;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-exact-reply".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: false,
+        reply_selected_turn: Some(4),
+        reply_loading: true,
+        reply_error: None,
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.run_updated_event("run-exact-reply");
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(app.panels.run_view_generation, 17);
+    assert_eq!(run.reply_selected_turn, Some(4));
+    assert!(run.reply_loading);
+    assert!(run.reply_error.is_none());
+}
+
+#[test]
+fn following_reply_refresh_only_tracks_turn_or_state_changes() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_view_generation = 11;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-follow-updates".into(),
+        session: "session-a".into(),
+        agent: "worker".into(),
+        pane: Some("pane-a".into()),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: true,
+        run_state: "working".into(),
+        turns: Some(3),
+        ..Default::default()
+    });
+    let connection_epoch = app.rt.restarts();
+    let tab = app.tab.clone();
+    let pane = app.focused.clone();
+    let ticket = |id| super::RunIoTicket {
+        id,
+        connection_epoch,
+        run_id: "run-follow-updates".into(),
+        checkout: String::new(),
+        tab: tab.clone(),
+        pane: pane.clone(),
+        activity_view: false,
+        view_generation: 11,
+        cursor: None,
+        operation: super::RunIoOperation::Update,
+    };
+    app.panels.run_io_tickets.insert(81);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(81),
+        result: json!({"run":{
+            "run_id":"run-follow-updates","session":"session-a","agent":"worker",
+            "disposition":"live","pane":"pane-a","state":"working","turns":3,
+            "tools":5,"tasks":{"t12":{"status":"done","delivery":"delivered","source":"result"}}
+        },"requests":{"items":[]}}),
+    });
+    assert_eq!(app.panels.run_view_generation, 11);
+    assert_eq!(app.panels.run_io_next_ticket, 0);
+
+    app.panels.run_io_tickets.insert(82);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(82),
+        result: json!({"run":{
+            "run_id":"run-follow-updates","session":"session-a","agent":"worker",
+            "disposition":"live","pane":"pane-a","state":"working","turns":4,
+            "tools":5,"tasks":{"t12":{"status":"done","delivery":"delivered","source":"result"}}
+        },"requests":{"items":[]}}),
+    });
+    assert_eq!(app.panels.run_view_generation, 12);
+    assert_eq!(app.panels.run_io_next_ticket, 2);
+}
+
+#[test]
+fn following_reply_refresh_coalesces_while_io_is_full_then_retries() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-follow-latest".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: true,
+        reply_loading: false,
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.refresh_following_run_reply("run-follow-latest", "");
+    assert!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_refresh_pending
+    );
+    assert_eq!(app.panels.run_view_generation, 0);
+
+    app.panels.run_io_tickets.clear();
+    app.start_pending_run_reply_refresh();
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(!run.reply_refresh_pending);
+    assert_eq!(app.panels.run_io_next_ticket, 2);
+}
+
+#[test]
 fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_identity() {
     let mut app = sidebar_app();
     app.panels.activity.runs.push(crate::app::panels::RunItem {
@@ -660,6 +771,44 @@ fn reply_history_moves_by_adjacent_generation_after_all_pages_load() {
             .reply_selected_turn,
         Some(9),
         "incomplete history never skips an unknown adjacent turn"
+    );
+}
+
+#[test]
+fn reply_history_allows_adjacent_turns_after_only_leading_retention_truncation() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-leading-history".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_follow_latest: true,
+        reply_selected_turn: Some(9),
+        ..Default::default()
+    });
+    app.apply_run_reply_history(
+        "run-leading-history",
+        json!({
+            "run_id":"run-leading-history",
+            "complete":true,
+            "gap":true,
+            "interior_gap":false,
+            "items":[
+                {"seq":9,"kind":"turn_ended","source":"reported","data":{"generation":8,"state":"idle","stop_reason":"end_turn","settled":true}},
+                {"seq":10,"kind":"turn_ended","source":"reported","data":{"generation":9,"state":"idle","stop_reason":"end_turn","settled":true}}
+            ]
+        }),
+    );
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(run.reply_history_gap);
+    assert!(run.reply_history_complete);
+    app.select_run_reply_turn(-1);
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_selected_turn,
+        Some(8)
     );
 }
 
