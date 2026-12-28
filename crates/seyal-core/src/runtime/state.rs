@@ -415,6 +415,28 @@ impl State {
 
 thread_local! {
     static CTX: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    static SOCKET_PEER: std::cell::Cell<Option<SocketPeer>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SocketPeer {
+    pub(crate) pid: u32,
+    pub(crate) start: (u64, u64),
+}
+
+pub(crate) fn with_socket_peer<T>(peer: Option<SocketPeer>, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<SocketPeer>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SOCKET_PEER.with(|slot| slot.set(self.0));
+        }
+    }
+    let _reset = Reset(SOCKET_PEER.with(|slot| slot.replace(peer)));
+    f()
+}
+
+pub(crate) fn socket_peer() -> Option<SocketPeer> {
+    SOCKET_PEER.with(std::cell::Cell::get)
 }
 
 /// Runs `f` with an action context ({client, origin}) that `emit` stamps on events (ACT-011).

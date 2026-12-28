@@ -79,6 +79,7 @@ impl Runtime {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let result = send()?;
+        self.discard_screen_reply(session, None);
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
         if let Some(SubmissionText::Prompt(text) | SubmissionText::Task { text, .. }) = text {
             crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);

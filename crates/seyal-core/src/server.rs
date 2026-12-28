@@ -581,7 +581,12 @@ fn handle_inner(
     g: &Arc<Gauges>,
 ) -> std::io::Result<()> {
     // A connection starts with every scope (same-user socket) and can only narrow itself.
-    let origin = crate::pane_peer::classify(rt, crate::peer::peer_pid_of(conn));
+    let peer_pid = crate::peer::peer_pid_of(conn);
+    let socket_peer = peer_pid.and_then(|pid| {
+        crate::platform::process::start_identity(pid)
+            .map(|start| crate::runtime::state::SocketPeer { pid, start })
+    });
+    let origin = crate::pane_peer::classify(rt, peer_pid);
     let mut acc = Access {
         caller: origin.as_ref().map_or_else(Caller::full, capped_caller),
         token: None,
@@ -842,7 +847,9 @@ fn handle_inner(
             let out = within(probe, || {
                 crate::runtime::state::contain(rt, &format!("action {method}"), || {
                     crate::access::with_caller(caller, || {
-                        crate::runtime::state::with_ctx(ctx, || rt.call(&method, params))
+                        crate::runtime::state::with_socket_peer(socket_peer, || {
+                            crate::runtime::state::with_ctx(ctx, || rt.call(&method, params))
+                        })
                     })
                 })
             });

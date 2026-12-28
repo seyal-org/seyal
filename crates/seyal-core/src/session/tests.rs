@@ -163,6 +163,37 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
 }
 
 #[test]
+fn screen_reply_observer_does_not_replace_capture_tap() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read trigger; echo response".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let (capture_tx, capture_rx) = mpsc::channel();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |bytes| {
+        if bytes.windows(8).any(|w| w == b"response") {
+            let _ = capture_tx.send(());
+        }
+        true
+    })));
+    session.set_screen_reply_tap(Some(Box::new(move |bytes| {
+        if bytes.windows(8).any(|w| w == b"response") {
+            let _ = reply_tx.send(());
+        }
+        true
+    })));
+    session.write_raw(b"go\n".to_vec());
+    capture_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    reply_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    session.set_screen_reply_tap(None);
+    session.set_tap(None);
+    session.terminate();
+}
+
+#[test]
 fn pending_in_band_status_revokes_input_until_the_runtime_applies_it() {
     let argv = ["/bin/sh".into(), "-c".into(), "echo '>'; sleep 60".into()];
     let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
