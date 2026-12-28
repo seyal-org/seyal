@@ -576,7 +576,10 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
-        let pane_token_ids = self.pane_token_ids(&[id.to_owned()]);
+        let pane_token_ids = self
+            .pane_token_ids(&[id.to_owned()])
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
         let pane_effect_gates = pane_token_ids
             .iter()
             .map(|token_id| self.tokens().effect_gate(token_id))
@@ -599,6 +602,7 @@ impl Runtime {
         });
         if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(error);
@@ -620,6 +624,7 @@ impl Runtime {
         {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             if incumbent.is_none() {
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
             }
@@ -636,6 +641,7 @@ impl Runtime {
         if occupied - usize::from(freed) >= session_cap && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(err("busy", "too many sessions"));
@@ -650,7 +656,7 @@ impl Runtime {
             })
             .map(|grant| grant.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        if current_pane_token_ids != pane_token_ids.into_iter().collect() {
+        if current_pane_token_ids != pane_token_ids {
             drop(tokens);
             drop(m);
             drop(layout_gate);
@@ -670,6 +676,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -687,6 +694,7 @@ impl Runtime {
                 drop(rollback_tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -694,6 +702,29 @@ impl Runtime {
                 return Err(error);
             }
             tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                self.rollback_session_publication(&mut tokens, id, newly_reserved);
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                drop(_pane_effect_guards);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(err(
+                    "conflict",
+                    "pane credentials changed during consent revalidation",
+                ));
+            }
             let reserved = tokens.owned.get(&opt_in).is_some_and(|entries| {
                 entries
                     .iter()
@@ -703,6 +734,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -768,6 +800,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
                 rejected_permit.dispose(s);
                 return Err(error);
@@ -787,6 +820,7 @@ impl Runtime {
         }
         let mut retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        drop(_pane_effect_guards);
         // The pane moves to the new session and the old one leaves the table in this same step.
         let mut retired_session = None;
         if let Some((old, pane, environment, saved_host)) = rebind {
@@ -820,17 +854,11 @@ impl Runtime {
         drop(model);
         drop(tokens);
         drop(m);
-        if let Some((old, _)) = retired_session.as_ref() {
-            retired_credentials += self.retire_pane_tokens(std::slice::from_ref(old));
-        }
         if let Some(old) = replaced {
             #[cfg(test)]
             self.checkpoint_session_end(id);
             old.terminate();
             drop(old);
-        }
-        if retired_credentials > 0 {
-            self.tokens().save_current();
         }
         if edits_layout {
             self.st
@@ -845,8 +873,14 @@ impl Runtime {
         }
         drop(layout_gate);
         if let Some((old, ended)) = retired_session {
+            retired_credentials += self.retire_pane_tokens(std::slice::from_ref(&old));
+            if retired_credentials > 0 {
+                self.tokens().save_current();
+            }
             self.packs.on_session_end(self, &old);
             self.finish_ended_session(&old, ended);
+        } else if retired_credentials > 0 {
+            self.tokens().save_current();
         }
         Ok(placement_result)
     }
