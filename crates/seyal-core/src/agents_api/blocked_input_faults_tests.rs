@@ -496,23 +496,24 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
 #[test]
 fn a_correlated_answer_that_returns_directly_to_idle_clears_its_guard() {
     let rt = Runtime::new();
+    let script = "stty -echo; printf '>'; IFS= read -r work; printf 'Allow this?'; IFS= read -r answer; printf '\\033[2J\\033[H> '; sleep 60";
     rt.call(
         "agent.start",
-        json!({"name":"gate","kind":"generic","argv":["/bin/sh","-c","exec cat"]}),
+        json!({"name":"gate","kind":"generic","argv":["/bin/sh","-c",script]}),
     )
     .unwrap();
     let sid = rt.x_session("gate").unwrap();
     let sent = rt.call("agent.prompt", json!({"agent":"gate","text":"work"})).unwrap();
-    screen_until(&rt, &sid, |text| text.contains("work"));
+    screen_until(&rt, &sid, |text| text.contains("Allow this?"));
     hook_report(&rt, &sent["submission"], "blocked", Some("approval"));
     agent_until(&rt, |a| a["state"] == "blocked");
     backdate(&rt, 901);
 
     with_caller(Some(Caller::embedded()), || {
-        rt.call("session.send_text", json!({"session":sid,"text":"> DIRECT_IDLE_SENTINEL\n"}))
+        rt.call("session.send_text", json!({"session":sid,"text":"yes\n"}))
     })
     .unwrap();
-    screen_until(&rt, &sid, |text| text.contains("DIRECT_IDLE_SENTINEL"));
+    screen_until(&rt, &sid, |text| text.trim() == ">");
     rt.call("agent.report", json!({"agent":"gate","state":"idle","seq":2,"submission":sent["submission"]})).unwrap();
     let agent = agent_until(&rt, |a| a["lifecycle_state"] == "idle");
     assert_eq!(agent["lifecycle_state"], "idle", "{agent}");

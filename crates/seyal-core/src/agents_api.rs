@@ -176,8 +176,8 @@ mod prompt;
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
-    approval_answered_on_screen, capture_report_screen, live_screen_fingerprint, report_identity,
-    report_in_force, session_exit_failure,
+    ApprovalAnswerEvidence, approval_answered_on_screen, approval_terminal_matches_guard, capture_report_screen,
+    live_screen_fingerprint, report_identity, report_in_force, session_exit_failure,
 };
 
 impl Runtime {
@@ -593,20 +593,19 @@ impl Runtime {
         }
         // Release only on qualified same-occupant output or confirmed shell return.
         let approval_answered = approval_guard.is_some_and(|guard| {
-            let confirmed_idle = generation == guard.generation
-                && submission_report.as_ref().is_some_and(|report| {
-                    report.at > guard.at
-                        && matches!(report.state, State::Idle | State::Done | State::Failed)
-                });
+            let confirmed_idle =
+                approval_terminal_matches_guard(guard, generation, submission_report.as_ref());
             approval_answered_on_screen(
                 guard,
-                shell_back,
-                live_observed,
-                snap.generation,
-                snap.output_at,
-                live_screen_fingerprint(&snap.screen),
-                confirmed_idle,
-                now,
+                ApprovalAnswerEvidence {
+                    shell_back,
+                    observed: live_observed,
+                    generation: snap.generation,
+                    output_at: snap.output_at,
+                    screen: live_screen_fingerprint(&snap.screen),
+                    confirmed_idle,
+                    now,
+                },
             )
         });
         if approval_answered && session.matches_screen(snap.generation, snap.exited) {

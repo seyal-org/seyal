@@ -11,66 +11,50 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         screen: Some(7),
         generation: 2,
     };
-    assert!(!approval_answered_on_screen(
-        guard,
-        false,
-        State::Working,
-        11,
-        Some(guard.at - Duration::from_millis(1)),
-        Some(8),
-        false,
-        now,
-    ));
-    assert!(!approval_answered_on_screen(
-        guard,
-        false,
-        State::Working,
-        10,
-        Some(guard.at + Duration::from_millis(1)),
-        Some(8),
-        false,
-        now,
-    ));
-    assert!(!approval_answered_on_screen(
-        guard,
-        false,
-        State::Working,
-        11,
-        Some(guard.at + Duration::from_millis(1)),
-        Some(7),
-        false,
-        now,
-    ));
-    assert!(approval_answered_on_screen(
-        guard,
-        false,
-        State::Working,
-        11,
-        Some(guard.at + Duration::from_millis(1)),
-        Some(8),
-        false,
-        now,
-    ));
-    assert!(!approval_answered_on_screen(
-        guard,
-        false,
-        State::Idle,
-        11,
-        Some(guard.at + Duration::from_millis(1)),
-        Some(8),
-        false,
-        now,
-    ));
-    assert!(approval_answered_on_screen(
-        guard,
-        false,
-        State::Idle,
-        11,
-        Some(guard.at + Duration::from_millis(1)),
-        Some(8),
-        true,
-        now,
-    ));
+    let evidence = |observed, generation, output_at, screen, confirmed_idle| {
+        ApprovalAnswerEvidence {
+            shell_back: false,
+            observed,
+            generation,
+            output_at,
+            screen,
+            confirmed_idle,
+            now,
+        }
+    };
+    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at - Duration::from_millis(1)), Some(8), false)));
+    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 10, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
+    assert!(!approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at + Duration::from_millis(1)), Some(7), false)));
+    assert!(approval_answered_on_screen(guard, evidence(State::Working, 11, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
+    assert!(!approval_answered_on_screen(guard, evidence(State::Idle, 11, Some(guard.at + Duration::from_millis(1)), Some(8), false)));
+    assert!(approval_answered_on_screen(guard, evidence(State::Idle, 11, Some(guard.at + Duration::from_millis(1)), Some(8), true)));
+}
+
+#[test]
+fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() {
+    let now = Instant::now();
+    let guard = ApprovalGuard {
+        report_id: 1,
+        at: now - WAIT_GRACE - Duration::from_secs(1),
+        screen_gen: 10,
+        screen: Some(7),
+        generation: 2,
+    };
+    let terminal = Report {
+        state: State::Idle,
+        message: None,
+        seq: 2,
+        id: 2,
+        at: now,
+        wait: None,
+        screen_gen: 11,
+        set_aside: false,
+        reply: None,
+        via: "token",
+    };
+    assert!(approval_terminal_matches_guard(guard, 2, Some(&terminal)));
+    assert!(!approval_terminal_matches_guard(guard, 3, Some(&terminal)));
+    assert!(!approval_terminal_matches_guard(guard, 2, None));
 }
 
 #[test]

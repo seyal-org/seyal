@@ -30,23 +30,39 @@ pub(super) fn report_in_force(
     }
 }
 
+pub(super) struct ApprovalAnswerEvidence {
+    pub shell_back: bool,
+    pub observed: State,
+    pub generation: u64,
+    pub output_at: Option<Instant>,
+    pub screen: Option<u64>,
+    pub confirmed_idle: bool,
+    pub now: Instant,
+}
+
+pub(super) fn approval_terminal_matches_guard(
+    guard: ApprovalGuard,
+    generation: u64,
+    report: Option<&Report>,
+) -> bool {
+    generation == guard.generation
+        && report.is_some_and(|report| {
+            report.at > guard.at
+                && matches!(report.state, State::Idle | State::Done | State::Failed)
+        })
+}
+
 pub(super) fn approval_answered_on_screen(
     guard: ApprovalGuard,
-    shell_back: bool,
-    live_observed: State,
-    screen_generation: u64,
-    output_at: Option<Instant>,
-    screen: Option<u64>,
-    confirmed_idle: bool,
-    now: Instant,
+    evidence: ApprovalAnswerEvidence,
 ) -> bool {
-    shell_back
-        || ((live_observed == State::Working
-            || (confirmed_idle && live_observed != State::Blocked))
-            && screen_generation > guard.screen_gen
-            && output_at.is_some_and(|at| at > guard.at)
-            && guard.screen.is_some_and(|before| screen.is_some_and(|after| after != before))
-            && now.saturating_duration_since(guard.at) >= WAIT_GRACE)
+    evidence.shell_back
+        || ((evidence.observed == State::Working
+            || (evidence.observed == State::Idle && evidence.confirmed_idle))
+            && evidence.generation > guard.screen_gen
+            && evidence.output_at.is_some_and(|at| at > guard.at)
+            && guard.screen.is_some_and(|before| evidence.screen.is_some_and(|after| after != before))
+            && evidence.now.saturating_duration_since(guard.at) >= WAIT_GRACE)
 }
 
 /// How long observed work must last for its end to count as a finished turn.
