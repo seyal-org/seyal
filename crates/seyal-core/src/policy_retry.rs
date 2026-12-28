@@ -372,6 +372,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.queue_reply",
             "agent.release",
             "agent.report",
+            "agent.screen_reply_challenge",
             "agent.result",
             "agent.settle",
             "agent.snooze",
@@ -739,6 +740,7 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 /// Actions with an effect that run to completion once admitted. Observations are not listed: one
 /// without a time limit parameter has nothing to end early.
 pub(super) const RUNS_TO_END: &[&str] = &[
+    "agent.screen_reply_challenge",
     "run.pin",
     "run.prune",
     "run.scan",

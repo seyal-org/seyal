@@ -260,6 +260,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.release",
             "agent.rename",
             "agent.report",
+            "agent.screen_reply_challenge",
             "agent.result",
             "agent.settle",
             "agent.snooze",

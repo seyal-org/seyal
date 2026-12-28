@@ -9,6 +9,7 @@
 
 pub(crate) mod acp;
 pub(crate) mod hook_join;
+pub(crate) mod screen_reply;
 
 use crate::sync::LockExt;
 use std::{
@@ -88,6 +89,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.list",
     "agent.wait",
     "agent.prompt",
+    "agent.screen_reply_challenge",
     "agent.interrupt",
     "agent.close",
     "agent.close_impact",
@@ -233,6 +235,9 @@ pub(crate) struct Meta {
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
     pub session: String,
+    /// Full launch-time manifest snapshot hash; cooperative frame qualification cannot be enabled
+    /// later by reloading a profile onto an already running process.
+    pub screen_reply_profile: Option<String>,
     pub child_pid: Option<u32>,
     pub alias: Option<String>,
     pub labels: BTreeMap<String, String>,
@@ -272,6 +277,7 @@ impl Per {
     fn new(session: &str) -> Per {
         Per {
             session: session.into(),
+            screen_reply_profile: None,
             child_pid: None,
             alias: None,
             labels: BTreeMap::new(),
@@ -826,6 +832,7 @@ impl Runtime {
             return Ok(r);
         }
         match m {
+            "agent.screen_reply_challenge" => return self.x_screen_reply_challenge(p),
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
                 self.poll_reports();
@@ -943,6 +950,7 @@ impl Runtime {
             .or_else(|| p["name"].as_str())
             .unwrap_or("")
             .to_string();
+        let prior_session = self.agents.locked().get(&name).map(|a| a.session.clone());
         // Validate the program before anything starts: it must exist and be runnable, and the
         // arguments must be sane. A kind's own command is checked the same way.
         let explicit = launch::explicit_argv(&p["argv"])?;
@@ -950,6 +958,16 @@ impl Runtime {
         // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
         // reports it; a resume request that cannot be resolved fails here, before anything runs.
         let kind_name = p["kind"].as_str().unwrap_or("").to_string();
+        let screen_reply_profile = if explicit.is_none() {
+            self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&kind_name)
+                    .and_then(crate::agents::screen_reply::profile_fingerprint)
+            })
+        } else {
+            None
+        };
         let resume = p["resume"].as_str().map(String::from);
         if !p["resume"].is_null() && resume.is_none() {
             return Err(err("invalid_params", "resume must be a string"));
@@ -1024,6 +1042,9 @@ impl Runtime {
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();
+        if let Some(prior) = prior_session.filter(|prior| prior != &sid) {
+            self.discard_screen_reply(&prior, None);
+        }
         let (child, _) = self.get(&sid).map(|s| s.pids()).unwrap_or((None, None));
         let rp = path.clone();
         self.x_per(&name, &sid, |per| {
@@ -1031,6 +1052,7 @@ impl Runtime {
             per.report_path = Some(rp);
             per.control_path = Some(control);
             per.child_pid = child;
+            per.screen_reply_profile = screen_reply_profile;
         });
         self.note_agent_home(&name, &sid, &p);
         if let Some(initial) = initial {
