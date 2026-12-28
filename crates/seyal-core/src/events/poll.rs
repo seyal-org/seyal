@@ -101,15 +101,20 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
     if run_owner {
         rt.publish_pending_run_updates();
     }
-    let (mut events, mut oldest, mut last) = if let Some(epoch) = run_epoch {
-        rt.event_window_with_run_wake(after, Duration::from_millis(ms), epoch)
-    } else {
-        rt.event_window(after, Duration::from_millis(ms))
-    };
+    let should_gap =
+        |oldest, last| GapReason::detect(boot, &rt.st.boot, after, oldest, last).is_some();
+    if let Some(epoch) = run_epoch {
+        rt.wait_for_event_or_run_update(after, Duration::from_millis(ms), epoch);
+    }
     if run_owner {
         rt.publish_pending_run_updates();
-        (events, oldest, last) = rt.event_window(after, Duration::ZERO);
     }
+    let (events, oldest, last) = if run_owner {
+        rt.event_window_if(after, should_gap)
+    } else {
+        let (events, oldest, last) = rt.event_window(after, Duration::from_millis(ms));
+        (Some(events), oldest, last)
+    };
     let reason = GapReason::detect(boot, &rt.st.boot, after, oldest, last);
     // A non-person stream also filters `run.updated`, even when it has no target allowlist.
     // Mark it filtered so its cursor accepts the hidden sequence number without a false gap.
@@ -118,6 +123,7 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
         Some(r) => EventPoll::gap(r, last, &rt.st.boot, filtered),
         None => {
             let visible = events
+                .unwrap_or_default()
                 .into_iter()
                 .filter(|e| event_visible_to(caller, e))
                 .collect();
@@ -183,7 +189,7 @@ mod tests {
         let thread_barrier = Arc::clone(&barrier);
         let poll = std::thread::spawn(move || {
             thread_barrier.wait();
-            let _ = waiting.event_window_with_run_wake(0, Duration::from_secs(5), observed_epoch);
+            waiting.wait_for_event_or_run_update(0, Duration::from_secs(5), observed_epoch);
             waiting.publish_pending_run_updates();
             waiting.event_window(0, Duration::ZERO).0
         });
@@ -193,6 +199,28 @@ mod tests {
         assert_eq!(value.len(), 1, "{value:?}");
         assert_eq!(value[0].kind, "run.updated");
         assert_eq!(value[0].data, json!({"run_id":"run-wake"}));
+    }
+
+    #[test]
+    fn gap_poll_skips_event_copy_but_fresh_after_zero_is_not_a_gap() {
+        let rt = Arc::new(Runtime::new());
+        let (fresh, oldest, last) = rt.event_window_if(0, |oldest, last| {
+            GapReason::detect(None, &rt.st.boot, 0, oldest, last).is_some()
+        });
+        assert_eq!((oldest, last), (1, 0));
+        assert_eq!(fresh, Some(Vec::new()));
+
+        let gap = poll_as(&rt, &json!({"after":1}), &Caller::full()).unwrap();
+        assert_eq!(gap["gap"], true, "{gap}");
+        assert_eq!(gap["gap_reason"], "ahead", "{gap}");
+        let (copied, oldest, last) = rt.event_window_if(1, |oldest, last| {
+            GapReason::detect(None, &rt.st.boot, 1, oldest, last).is_some()
+        });
+        assert_eq!(
+            GapReason::detect(None, &rt.st.boot, 1, oldest, last),
+            Some(GapReason::Ahead)
+        );
+        assert!(copied.is_none());
     }
 
     #[test]
