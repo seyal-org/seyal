@@ -163,6 +163,8 @@ pub(crate) struct TeamState {
     pub request_receipts: RequestReceipts,
     /// Serializes privacy erasure with new task admissions.
     pub task_erase_in_progress: bool,
+    /// A damaged journal might have lost request keys; never admit a fresh keyed effect then.
+    pub request_store_untrusted: bool,
     pub next_task: u64,
     /// Startup prompts and notices queued outside a managed task.
     pub bare_deliveries: usize,
