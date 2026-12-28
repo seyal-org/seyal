@@ -2,7 +2,10 @@
 mod common;
 
 use serde_json::{Value, json};
-use seyal_core::runtime::Runtime;
+use seyal_core::{
+    access::{Caller, with_caller},
+    runtime::Runtime,
+};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -407,18 +410,45 @@ fn privacy_cleanup_uses_the_reviewed_plan_and_does_not_delete_task_or_approval_f
     close(&rt, "cleanup");
     let runs = dir.join("runs");
     std::fs::write(runs.join("unrelated"), "keep").unwrap();
-    assert!(
+    let empty = call(&rt, "privacy.delete", json!({"what":[],"confirm":"delete"}));
+    assert_eq!(empty["complete"], true);
+    assert!(rt.call("run.get", json!({"run_id":row["run_id"]})).is_ok());
+    let plan = call(&rt, "run.prune", json!({"all":true}));
+    let mut grant = Caller::full();
+    grant.actions = Some(vec!["privacy.delete".into()]);
+    let unauthorized = with_caller(Some(grant), || {
         rt.call(
             "privacy.delete",
-            json!({"what":["runs"],"confirm":"delete"})
+            json!({"what":[],"confirm":"delete","run_digest":plan["digest"]}),
         )
-        .is_err()
-    );
-    let plan = call(&rt, "run.prune", json!({"all":true}));
+    })
+    .unwrap_err();
+    assert_eq!(unauthorized.code, "denied");
+    let mixed = rt
+        .call(
+            "privacy.delete",
+            json!({"what":["settings"],"confirm":"delete","run_digest":plan["digest"]}),
+        )
+        .unwrap_err();
+    assert_eq!(mixed.code, "invalid_params");
+    let legacy_runs = rt
+        .call(
+            "privacy.delete",
+            json!({"what":["runs"],"confirm":"delete","run_digest":plan["digest"]}),
+        )
+        .unwrap_err();
+    assert_eq!(legacy_runs.code, "invalid_params");
+    let stale_plan = rt
+        .call(
+            "privacy.delete",
+            json!({"what":[],"confirm":"delete","run_digest":"stale"}),
+        )
+        .unwrap_err();
+    assert_eq!(stale_plan.code, "stale_plan");
     let result = call(
         &rt,
         "privacy.delete",
-        json!({"what":["runs"],"confirm":"delete","run_digest":plan["digest"]}),
+        json!({"what":[],"confirm":"delete","run_digest":plan["digest"]}),
     );
     assert_eq!(result["complete"], true);
     assert!(rt.call("run.get", json!({"run_id":row["run_id"]})).is_err());

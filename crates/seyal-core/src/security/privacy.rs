@@ -233,26 +233,27 @@ impl Runtime {
                 }
                 // Refuse before deleting anything: a request that includes a step this caller may
                 // not take changes nothing, and the reply says why.
-                if a.what.iter().any(|w| w == "runs") {
-                    self.require_run_owner()?;
-                    if a.what.len() != 1 {
+                if a.run_digest.is_some() {
+                    if !a.what.is_empty() {
                         return Err(err(
                             "invalid_params",
-                            "delete run history separately using a reviewed run.prune plan",
+                            "run history deletion requires what:[] and cannot be mixed with other data",
                         ));
                     }
-                    let digest = a.run_digest.ok_or_else(|| {
-                        err(
-                            "confirm_required",
-                            "preview run.prune with all:true and pass its digest as run_digest",
-                        )
-                    })?;
+                    self.require_run_owner()?;
+                    let digest = a.run_digest.as_deref().unwrap_or_default();
                     let result =
                         self.run_call("run.prune", &json!({"all":true,"digest":digest}))?;
                     return Ok(
                         json!({"deleted":["runs"],"failed":[],"complete":true,"pruned":result,
                         "retained":"live and pinned runs, task and approval records, worktrees and branches"}),
                     );
+                }
+                if a.what.iter().any(|w| w == "runs") {
+                    return Err(err(
+                        "invalid_params",
+                        "run history deletion uses what:[] with a reviewed run_digest",
+                    ));
                 }
                 if a.what.iter().any(|w| w == "timeline") {
                     self.require_person_for_timeline()?;
