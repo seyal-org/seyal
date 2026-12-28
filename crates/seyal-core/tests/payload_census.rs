@@ -711,6 +711,10 @@ fn a_new_action_that_describes_returning_content_is_not_missed_by_its_parameters
 /// setting, not how long the call blocks).
 const NOT_WAITING: &[(&str, &str)] = &[
     (
+        "handoff.live",
+        "exclusive daemon cutover refuses new admissions while the terminal fence and successor handshake advance",
+    ),
+    (
         "request.create",
         "timeout is the request's lifetime; the call returns at once",
     ),
@@ -810,7 +814,7 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("jobs.rs", &["job.wait"]),
     // A bounded (3 s) read of one process when a socket client connects; no action waits on it.
     ("pane_peer.rs", &[]),
-    ("persistence/live.rs", &[]),
+    ("persistence/live.rs", &["handoff.live"]),
     ("events/notify.rs", &[]),
     // Reaps the child it just killed; never waits on anything else.
     ("power.rs", &[]),
@@ -850,6 +854,7 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // The engine thread's loop, split out of session.rs: waits on its own queue with a timeout; no
     // action runs on it.
     ("session/engine_loop.rs", &[]),
+    ("session/handoff.rs", &["handoff.live"]),
     // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
     ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
