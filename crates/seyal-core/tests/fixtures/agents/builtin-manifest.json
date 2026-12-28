@@ -34,7 +34,7 @@
     "events": [
      {
       "event": "SessionStart",
-      "report": "working"
+      "report": "hook"
      },
      {
       "event": "UserPromptSubmit",
@@ -62,7 +62,7 @@
      },
      {
       "event": "SessionEnd",
-      "report": "idle"
+      "report": "hook"
      }
     ],
     "rules": [

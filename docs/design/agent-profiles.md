@@ -144,17 +144,12 @@ real tool and its `--help`; nothing is guessed.
 - A grep test: no kind-name string literal in Core's agent modules (`agent.rs`, `agents/`,
   `hooks.rs`, `integrations.rs`) outside tests.
 
-## IBM Bob (AGT-066): profile facts and qualification limits
-Scope: **Bob Shell** (`bob`, the terminal agent) is supported. Bob IDE is a desktop editor, not a
-terminal program, so it cannot run in a pane; Seyal does not drive it. Shared task history between
 ## IBM Bob Shell profile (AGT-066)
 
-The bundled `bob` profile is data-only. It uses the documented `bob chat`, `bob chat --resume <task-id>`, and `bob acp` commands. Bob is detected by its process basename; Node is already in the shared interpreter list, so a Node-launched `bob` script is also visible. The profile does not select an approval mode, trust a workspace, accept a license, or add ACP `takeover`: Bob task IDs and an ACP session ID have not been shown to be interchangeable.
+The bundled `bob` profile declares `bob chat`, `bob chat --resume <task-id>` and `bob acp`. Detection uses the same basename and interpreter rules as other profiles. Seyal leaves trust, licensing and permissions to the user. The profile omits takeover because an ACP session ID has not been shown to identify a Bob task.
 
-The hook profile targets Bob's documented global `~/.bob/settings/settings.json`. It installs lifecycle commands with no stdout and no blocking response. `PostToolUse` reports working and `Stop` reports idle with the documented `last_assistant_message` field. The profile records additional documented event names and payload paths under `[integration]`; these metadata fields are not interpreted by the current hook engine. The hook rules do not read or persist prompt or tool input, and no rule reports an approval block. Bob's `PreToolUse` hook can block when a hook exits with status 2 or returns a deny response; Seyal's generated reporter does neither.
+The POSIX hook installer targets `~/.bob/settings/settings.json`. Session start, session end and compaction are informational. They establish neither readiness nor a completed turn. Prompt submission and tool completion report work. A `Stop` event can include `last_assistant_message`. As with every profile, unstamped replies provide hints. The reporter neither answers a tool request nor changes approval settings.
 
-Bob's lifecycle docs currently document hook commands through `Stop`; `SessionEnd` appears in Bob's Shell changelog and is included as an idle event. This profile is unqualified on Windows because Bob invokes hooks through `cmd /c` there while the existing Core reporter command uses POSIX shell syntax. The hooks must only be installed where that command can execute as written (macOS/Linux).
-
-No Bob executable, account, or subscription was available for live qualification. The profile test checks only parsed data against documented command and payload shapes; it is not a recorded Bob runtime fixture. There are no Bob TUI screen fixtures, so no Bob-specific approval or idle screen match is claimed. ACP authentication, actual hook delivery, and resume from a real Bob task remain unverified. The `integration.inventory` result therefore remains `qualified: false`.
+A synthetic CLI and daemon test exercises the hook path and refuses to type into an unrecognized startup screen. No Bob executable, subscription, live screen recording or authenticated ACP session was available. Screen detection, hook delivery by Bob itself, provider task resume and the Windows hook command remain unqualified.
 
 Sources reviewed 2026-12-28: [Bob Shell interactive sessions and resume](https://bob.ibm.com/docs/shell/getting-started/start-bobshell-interactive), [Bob ACP integration](https://bob.ibm.com/docs/shell/features/acp), [Bob lifecycle hooks](https://bob.ibm.com/docs/ide/configuration/lifecycle-hooks), and [Bob Shell changelog](https://bob.ibm.com/docs/shell/changelog).

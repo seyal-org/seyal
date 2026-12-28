@@ -128,7 +128,7 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .filter(|(_, r)| *r)
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        ["claude", "codex"]
+        ["claude", "codex", "bob"]
     );
     // Launch-only kinds do not become preset kinds.
     let presets = ok(&r, "agent.presets", json!({"verify": false}));

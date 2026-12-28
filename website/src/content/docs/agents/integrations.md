@@ -94,6 +94,12 @@ Seyal knows launch forms for Claude Code and Codex when you supply a provider se
 
 **Not in release 2026.12.16.** Set `hooks.opt_in_events` to the hook events installed only when `agent.hook_post_tool` is on. The default is `["PostToolUse"]`. An empty list installs all profile events regardless of that setting.
 
+## IBM Bob Shell
+
+**Not in release 2026.12.16.** The development profile uses the installed `bob` command. Sign in with Bob first and review any license or workspace prompts yourself. To preview the global hook changes, run `seyal --ctl hooks.install '{"agent":"bob"}'`. The preview leaves `~/.bob/settings/settings.json` unchanged.
+
+Session start and end events do not make a prompt ready. The profile can report prompt submission, tool completion and a turn-end reply. Bob Shell has not passed live qualification. In particular, check approval dialogs in the terminal. Automatic recognition of Bob's screen prompts and resuming a headless session in a pane remain unverified.
+
 ## Use an ACP adapter from a profile
 
 An ACP command is opt-in in your local agent profile. Copy the complete built-in profile to `<config>/agents/codex.toml` or `<config>/agents/claude.toml`, then add one of these blocks. The block alone is not a full profile; a profile file replaces that kind's complete profile.

@@ -654,6 +654,9 @@ enum Acceptance {
     Pending,
     /// A sample showed the accepted end with no work or question: the worker is settled.
     Settled,
+    /// A fresh, correlated end was also the deciding live sample. Its receipt survives
+    /// the report display TTL until real work, a block or another turn supersedes it.
+    Confirmed,
     /// Work or a question was recognised after the end counted (or, while it was pending, once
     /// its report was no longer fresh). Only a newer stamped end accepts the turn again.
     Revoked,
@@ -747,15 +750,20 @@ impl TurnRecord {
     /// `live` an unscrolled view, `report_fresh` whether the stamped end still decides it.
     pub(crate) fn observe_acceptance(&mut self, busy: bool, live: bool, report_fresh: bool) {
         self.acceptance = match self.acceptance {
-            Acceptance::Settled if busy => Acceptance::Revoked,
+            Acceptance::Settled | Acceptance::Confirmed if busy => Acceptance::Revoked,
             Acceptance::Pending if busy && !report_fresh => Acceptance::Revoked,
+            Acceptance::Pending if !busy && live && report_fresh => Acceptance::Confirmed,
             Acceptance::Pending if !busy && live => Acceptance::Settled,
             other => other,
         };
     }
 
+    pub(crate) fn confirmed_end(&self) -> bool {
+        self.acceptance == Acceptance::Confirmed
+    }
+
     pub(crate) fn settled(&self) -> bool {
-        self.acceptance == Acceptance::Settled
+        self.acceptance == Acceptance::Settled || self.confirmed_end()
     }
 }
 
