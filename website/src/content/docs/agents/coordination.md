@@ -109,6 +109,19 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
 - At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.
 - An agent can await only the tasks it sent.
 
+### Verification checks
+
+An optional `verify.command` runs after the child turn against a separate materialization of the
+candidate tree. Preparation rejects more than 4,096 files, 8,192 path nodes, 256 MiB of file data,
+or 1 MiB of combined path bytes; it also rejects Git submodules, conflicts, symlinks, special
+files and selected content filters. Candidate preparation has a 30-second Git budget, and the
+configured verification timeout applies to the check command. The post-check tree comparison has
+its own 30-second preparation budget. On macOS, Seyal qualifies its write fence before running the
+check; the candidate and Git metadata are read-only, only private scratch is writable, and
+network access is denied for descendants too. Where that fence is unavailable (including the
+current Linux verification path), the command is not run and `verify.passed` is `null`. A check result does
+not settle a task whose cancellation or deadline won before the result was recorded.
+
 ## Take over a pane
 
 Use `agent.focus` to bring the terminal into view. For a longer intervention, `agent.attach` reserves the agent for a named holder and holds back automated input. Return control with `agent.release` using that same holder.

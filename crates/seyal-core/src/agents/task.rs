@@ -588,7 +588,9 @@ impl Runtime {
             let verify_source = cwd
                 .as_deref()
                 .filter(|_| verify.is_some())
-                .and_then(|d| self.verification_source(d))
+                .and_then(|d| {
+                    self.verification_source(d, std::time::Instant::now() + Duration::from_secs(30))
+                })
                 .map(|s| s.stamp);
             // The cycle check and the record of what this task waits on are one step.
             let cycle = self.x_team(|i| {
@@ -1134,73 +1136,9 @@ impl Runtime {
         self.persist_task(id);
     }
 
-    /// The child finished the task: verify it, then record the final status. The status stays
-    /// non-terminal until the verification has run, so an await never sees `done` early; a cancel
-    /// that arrives meanwhile wins.
+    /// Settles a completed child through the verification module's deadline and cancellation gate.
     pub(super) fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self
-            .x_team(|i| {
-                i.tasks.get_mut(id).map(|t| {
-                    let e = t.ext.get_or_insert_with(Default::default);
-                    e.source = source.into();
-                    (
-                        e.verify.clone(),
-                        e.cwd.clone(),
-                        e.verify_grant.clone(),
-                        e.verify_caller.clone(),
-                        e.run_id.clone(),
-                        e.submission,
-                        t.child.clone(),
-                        t.child_session.clone(),
-                    )
-                })
-            })
-        else {
-            return;
-        };
-        let verified = verify.map(|(cmd, secs)| {
-            // The command was allowed by the creator's grant, so it runs only while that grant
-            // stands; a revoked token cannot leave a command waiting to run later.
-            if grant.as_deref().is_some_and(|g| !self.grant_alive(g)) {
-                return json!({"passed": null, "ran": false, "cancelled": true, "revoked": true,
-                    "reason": "revoked: the grant that created this task no longer stands, so the verify command did not run"});
-            }
-            let current = self.agents.locked().get(&child).is_some_and(|a| {
-                a.session == child_session
-                    && run_id.as_ref().is_none_or(|run| &a.run.id == run)
-                    && submission.is_some_and(|generation| a.submission_generation == generation)
-            });
-            if !current {
-                return json!({"passed": null, "ran": false,
-                    "reason": "the task's worker run or turn changed before verification"});
-            }
-            match caller.as_ref() {
-                Some(caller) => self.run_verify(id, &cmd, secs, cwd.as_deref(), caller),
-                None => json!({"passed": null, "ran": false,
-                    "reason": "the caller authority for verification is no longer available"}),
-            }
-        });
-        let verified = verified.map(|mut result| {
-            if let Some(object) = result.as_object_mut() {
-                object.insert("task".into(), json!(id));
-                object.insert("run_id".into(), json!(run_id));
-                object.insert("session".into(), json!(child_session));
-                object.insert("submission_generation".into(), json!(submission));
-            }
-            result
-        });
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id) {
-                if is_terminal(&t.status) || t.status == "cancel_requested" {
-                    return;
-                }
-                if let Some(e) = t.ext.as_mut() {
-                    e.verified = verified;
-                }
-                t.status = status.into();
-            }
-        });
-        self.persist_task(id);
+        self.complete_task(id, status, source);
     }
 
     /// True when the task was cancelled or ended, or its deadline has passed.
@@ -1389,7 +1327,10 @@ impl Runtime {
         let changes = ext.cwd.as_deref().and_then(|d| {
             let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
             if let Some(expected) = &ext.verify_source
-                && self.verification_source(d)?.stamp != *expected
+                && self
+                    .verification_source(d, std::time::Instant::now() + Duration::from_secs(30))?
+                    .stamp
+                    != *expected
             {
                 return None;
             }
