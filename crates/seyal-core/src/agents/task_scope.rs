@@ -5,6 +5,26 @@ use serde_json::{Value, json};
 use crate::runtime::{Runtime, err};
 use crate::sync::LockExt;
 
+pub(super) fn physical_identity(path: &str) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::Path::new(path);
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    (meta.is_dir() && path.is_absolute() && std::fs::canonicalize(path).ok()?.as_path() == path)
+        .then_some((meta.dev(), meta.ino()))
+}
+
+pub(super) fn target_cwd(rt: &Runtime, name: &str, session: &str) -> Option<String> {
+    if rt.is_acp(name) {
+        rt.agent_places(name, session)["home"]["path"]
+            .as_str()
+            .map(str::to_owned)
+    } else {
+        rt.get(session)
+            .ok()
+            .and_then(|s| crate::runtime::state::verified_cwd(&s))
+    }
+}
+
 pub(super) fn task_request_fingerprint(p: &Value) -> String {
     let mut request = p.clone();
     if let Some(object) = request.as_object_mut() {
@@ -32,6 +52,7 @@ pub(super) struct CrossFolder {
 pub(super) struct TaskScope {
     /// Canonical owning repository or non-Git folder.
     pub folder: Option<String>,
+    pub target_path: Option<String>,
     pub repo: Option<String>,
     pub read_only: bool,
     pub separate_worktree: bool,
@@ -58,49 +79,32 @@ impl Runtime {
         if separate_worktree && !p["new"].is_object() {
             return Err(err("invalid_params", "worktree:true requires a new agent"));
         }
-        let requested = p["new"]["cwd"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| p["new"]["worktree"]["repo"].as_str().map(str::to_owned))
-            .or_else(|| {
-                p["to"]
-                    .as_str()
-                    .and_then(|name| self.x_session(name).ok())
-                    .and_then(|session| self.get(&session).ok())
-                    .and_then(|session| crate::runtime::state::verified_cwd(&session))
-            })
-            .or_else(|| {
-                p["thread"].as_str().and_then(|id| {
-                    self.x_team(|i| {
-                        i.tasks
-                            .get(id)
-                            .and_then(|t| t.ext.as_ref())
-                            .and_then(|e| e.cwd.clone())
-                    })
+        let requested = if p["new"].is_object() {
+            p["new"]["cwd"]
+                .as_str()
+                .or_else(|| p["new"]["worktree"]["repo"].as_str())
+                .map(str::to_owned)
+                .or_else(|| {
+                    self.x_session(from)
+                        .ok()
+                        .and_then(|session| self.get(&session).ok())
+                        .and_then(|session| crate::runtime::state::verified_cwd(&session))
                 })
-            })
-            .or_else(|| {
-                self.x_session(from)
+        } else if let Some(name) = p["to"].as_str() {
+            self.x_session(name)
+                .ok()
+                .and_then(|session| target_cwd(self, name, &session))
+        } else if let Some(id) = p["thread"].as_str() {
+            let child = self.x_team(|i| i.tasks.get(id).map(|t| t.child.clone()));
+            child.and_then(|name| {
+                self.x_session(&name)
                     .ok()
-                    .and_then(|session| self.get(&session).ok())
-                    .and_then(|session| crate::runtime::state::verified_cwd(&session))
+                    .and_then(|session| target_cwd(self, &name, &session))
             })
-            .or_else(|| {
-                crate::pane_spawn::origin_session()
-                    .or_else(|| {
-                        let focused = {
-                            let model = self.model.locked();
-                            model
-                                .workspaces
-                                .get(model.active_workspace)
-                                .and_then(|w| w.tabs.get(w.active_tab))
-                                .and_then(|tab| tab.focus.clone())
-                        };
-                        focused.and_then(|pane| self.pane_session(&pane))
-                    })
-                    .and_then(|session| self.get(&session).ok())
-                    .and_then(|session| crate::runtime::state::verified_cwd(&session))
-            });
+        } else {
+            let _ = from;
+            None
+        };
         let Some(requested) = requested else {
             return Ok(TaskScope {
                 read_only: access == "read",
@@ -121,6 +125,7 @@ impl Runtime {
         let folder = repo.as_ref().unwrap_or(&canonical).display().to_string();
         Ok(TaskScope {
             folder: Some(folder),
+            target_path: Some(canonical.display().to_string()),
             repo: repo.map(|path| path.display().to_string()),
             read_only: access == "read",
             separate_worktree,
@@ -142,29 +147,17 @@ impl Runtime {
             roots.push(cwd);
         }
         if roots.is_empty() {
-            let source_session = crate::pane_spawn::origin_session().or_else(|| {
-                let focused = {
-                    let model = self.model.locked();
-                    model
-                        .workspaces
-                        .get(model.active_workspace)
-                        .and_then(|w| w.tabs.get(w.active_tab))
-                        .and_then(|tab| tab.focus.clone())
-                };
-                focused.and_then(|pane| self.pane_session(&pane))
-            });
-            if let Some(session) = source_session
-                && let Ok(agent) = self.get(&session)
-                && let Some(cwd) = crate::runtime::state::verified_cwd(&agent)
-            {
-                roots.push(cwd);
+            return true;
+        }
+        for root in roots {
+            let Ok(root) = std::path::Path::new(&root).canonicalize() else {
+                return true;
+            };
+            if target.starts_with(root) {
+                return false;
             }
         }
-        roots.into_iter().all(|root| {
-            std::path::Path::new(&root)
-                .canonicalize()
-                .is_ok_and(|root| !target.starts_with(root))
-        })
+        true
     }
 
     pub(super) fn check_cross_folder(
@@ -172,11 +165,14 @@ impl Runtime {
         from: &str,
         p: &Value,
     ) -> Result<CrossFolder, crate::proto::ErrorBody> {
-        let requested = p["new"]["cwd"].as_str();
-        let canonical_target = requested
-            .and_then(|cwd| std::path::Path::new(cwd).canonicalize().ok())
-            .map(|path| path.display().to_string());
-        let is_cross = requested.is_some_and(|cwd| self.outside_run_folders(from, cwd));
+        let scope = self.task_scope(from, p)?;
+        let requested = scope.target_path.as_deref();
+        let canonical_target = requested.map(str::to_owned);
+        let is_cross = if requested.is_none() && scope.read_only {
+            false
+        } else {
+            requested.is_none_or(|cwd| self.outside_run_folders(from, cwd))
+        };
         if !is_cross {
             return Ok(CrossFolder {
                 canonical_target,

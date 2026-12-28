@@ -601,6 +601,9 @@ impl Runtime {
                     e.delivery_secs = secs;
                     e.cwd = cwd.clone();
                     e.folder = task_folder.clone();
+                    e.folder_identity = cwd
+                        .as_deref()
+                        .and_then(super::task_scope::physical_identity);
                     e.wake = p["wake"] != false;
                     e.placement = placement.clone();
                     e.driver_note = driver_note.clone();

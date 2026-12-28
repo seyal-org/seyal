@@ -1592,7 +1592,7 @@ fn a_start_that_fails_after_the_reservation_gives_back_the_place_and_the_yes() {
         "occupies the only place",
     );
     // Over the limit: asks. The retry spends the yes, and the start fails on a name that is taken.
-    let dup = json!({"from":"boss9","new": tab_with("holder", BUSY), "task":"x"});
+    let dup = json!({"from":"boss9","new": tab_with("holder", BUSY), "task":"x", "access":"read"});
     let e = rt.call("agent.task", dup.clone()).unwrap_err();
     assert_eq!(e.code, "approval_required", "{}", e.message);
     ok(
