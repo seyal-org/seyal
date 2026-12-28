@@ -6,7 +6,7 @@ use crate::agents::acp::PermissionRequest;
 
 impl Runtime {
     pub(super) fn finish_cancelled_acp_prompt(
-        self: &Arc<Self>,
+        &self,
         name: &str,
         binding: &Binding,
         driver: &Driver,
@@ -365,26 +365,6 @@ impl Runtime {
         } else {
             false
         }
-    }
-
-    pub(super) fn mark_cancel_write_error(
-        &self,
-        run_id: &str,
-        session: &str,
-        generation: u64,
-    ) -> bool {
-        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(managed) = registry.by_run.get_mut(run_id).filter(|managed| {
-            managed.session == session
-                && managed.generation == generation
-                && managed.status == Status::CancelRequested
-        }) else {
-            return false;
-        };
-        managed.status = Status::AdapterError;
-        managed.stop_reason = Some("adapter_error".into());
-        managed.updated_ms = crate::agents::now_ms();
-        true
     }
 
     pub(super) fn settle_prompt_failed(&self, binding: &Binding) -> bool {

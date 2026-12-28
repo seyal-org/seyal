@@ -891,6 +891,64 @@ mod pane_retirement_gate_tests {
     }
 
     #[test]
+    fn ending_a_pane_session_waits_for_and_retires_its_live_grant() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let runtime = Arc::new(Runtime::new());
+        let session = "retirement-session";
+        runtime
+            .spawn_session_for_with_meta_checked(
+                session,
+                &["/bin/sh".into(), "-c".into(), "exec sleep 60".into()],
+                None,
+                None,
+                None,
+                &[],
+                PaneRef::Uncredentialed,
+                crate::runtime::state::SessMeta::default(),
+                None,
+            )
+            .unwrap();
+        let (token_id, _) = runtime
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:retirement",
+                vec!["read".into(), "input".into()],
+                (Some(vec![session.into()]), None, None),
+                600,
+                session,
+            )
+            .unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let effect_runtime = Arc::clone(&runtime);
+        let effect_token = token_id.clone();
+        let effect = std::thread::spawn(move || {
+            effect_runtime.with_grant_effect(&effect_token, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
+        let ended = Arc::new(AtomicBool::new(false));
+        let ending_runtime = Arc::clone(&runtime);
+        let ended_flag = Arc::clone(&ended);
+        let ending = std::thread::spawn(move || {
+            ending_runtime.end_session(session);
+            ended_flag.store(true, Ordering::Release);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!ended.load(Ordering::Acquire));
+        release_tx.send(()).unwrap();
+        assert_eq!(effect.join().unwrap(), Some(()));
+        ending.join().unwrap();
+        assert!(!runtime.grant_alive(&token_id));
+        assert!(runtime.session(session).is_none());
+        let _ = runtime.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
     fn overlapping_old_and_new_pane_retirements_do_not_deadlock() {
         let runtime = std::sync::Arc::new(crate::runtime::Runtime::new());
         for session in ["old-session", "new-session"] {

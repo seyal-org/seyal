@@ -952,7 +952,7 @@ fn cancellation_reaches_the_active_turn_and_foreign_updates_cannot_finish_anothe
 }
 
 #[test]
-fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
+fn cancel_write_failure_forces_a_confirmed_exact_stop() {
     let (rt, dir) = fixture();
     let started = start(&rt, &dir);
     submit(&rt, "cancel-write-failure");
@@ -979,25 +979,10 @@ fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    assert!(matches!(
-        state["state"].as_str(),
-        Some("failed" | "unknown")
-    ));
-    assert!(
-        state["diagnostics"]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("[redacted]"),
-        "{state}"
-    );
-    assert!(
-        !state["diagnostics"]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("diagnostic-secret")
-    );
+    assert_eq!(state["state"], "idle", "{state}");
+    assert_eq!(state["submission_settled"], true, "{state}");
     let saved = call(&rt, "run.get", json!({"run_id":started["run_id"]}));
-    assert_eq!(saved["submission_settled"], false);
+    assert_eq!(saved["submission_settled"], true);
     let timeline = call(&rt, "run.timeline", json!({"run_id":started["run_id"]}));
     let ended = timeline["items"]
         .as_array()
@@ -1005,7 +990,14 @@ fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
         .iter()
         .find(|event| event["kind"] == "turn_ended")
         .unwrap();
-    assert_eq!(ended["data"]["stop_reason"], "adapter_error");
+    assert_eq!(ended["data"]["stop_reason"], "cancelled");
+    assert!(
+        timeline["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "writer_stopped")
+    );
     assert!(!timeline.to_string().contains("diagnostic-secret"));
 }
 

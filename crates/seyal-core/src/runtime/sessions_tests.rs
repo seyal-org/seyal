@@ -62,6 +62,72 @@ fn session_publication_rejects_a_pane_credential_added_after_gate_snapshot() {
 }
 
 #[test]
+fn rebind_waits_for_old_pane_effect_then_retires_old_credentials_atomically() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let rt = Arc::new(Runtime::new());
+    let placed = rt
+        .call("pane.new", json!({"argv":["/bin/sh","-c","exec sleep 60"]}))
+        .unwrap();
+    let old_session = placed["session"].as_str().unwrap().to_owned();
+    let pane = placed["pane"].as_str().unwrap().to_owned();
+    let (token_id, _) = rt
+        .tokens()
+        .issue_pane(
+            "rebind",
+            "test",
+            vec!["read".into(), "input".into()],
+            (Some(vec![old_session.clone()]), None, None),
+            600,
+            &old_session,
+        )
+        .unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let effect_rt = Arc::clone(&rt);
+    let effect_token = token_id.clone();
+    let effect = std::thread::spawn(move || {
+        effect_rt.with_grant_effect(&effect_token, || {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })
+    });
+    entered_rx.recv().unwrap();
+    let replacing = Arc::clone(&rt);
+    let old_for_replace = old_session.clone();
+    let pane_for_replace = pane.clone();
+    let finished = Arc::new(AtomicBool::new(false));
+    let finished_flag = Arc::clone(&finished);
+    let replacement = std::thread::spawn(move || {
+        let result = replacing.new_session_replacing(
+            &["/bin/sh".into(), "-c".into(), "exec sleep 60".into()],
+            None,
+            None,
+            crate::runtime::state::SessMeta::default(),
+            Replacing {
+                old: &old_for_replace,
+                pane: &pane_for_replace,
+                environment: None,
+                saved_host: None,
+            },
+        );
+        finished_flag.store(true, Ordering::Release);
+        result
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!finished.load(Ordering::Acquire));
+    assert!(rt.session(&old_session).is_some());
+    assert!(rt.grant_alive(&token_id));
+    release_tx.send(()).unwrap();
+    assert_eq!(effect.join().unwrap(), Some(()));
+    let new_session = replacement.join().unwrap().unwrap();
+    assert!(!rt.grant_alive(&token_id));
+    assert!(rt.session(&old_session).is_none());
+    assert!(rt.session(&new_session).is_some());
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
 fn saved_host_placement_parser_owns_layout_direction_and_validation() {
     assert!(matches!(
         PanePlacement::parse("p1".into(), "split", None),
