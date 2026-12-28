@@ -27,6 +27,50 @@ pub(super) fn retained_reply_turns(items: &[Value]) -> Vec<ReplyTurn> {
 }
 
 impl App {
+    pub(super) fn refresh_following_run_reply(&mut self, run_id: &str, path: &str) {
+        if !self.panels.run_evidence.as_ref().is_some_and(|run| {
+            run.run_id == run_id && run.view == RunView::Reply && run.reply_follow_latest
+        }) {
+            return;
+        }
+        if self.panels.run_io_tickets.len() + 2 > 4 {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.reply_refresh_pending = true;
+            }
+            return;
+        }
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if let Some(run) = self.panels.run_evidence.as_mut() {
+            run.reply_refresh_pending = false;
+            run.reply_selected_turn = None;
+            run.reply_loading = true;
+            run.reply_loaded = false;
+            run.reply_text = None;
+            run.reply_generation = None;
+            run.reply_source = None;
+            run.reply_provenance = None;
+            run.reply_availability = "unknown".into();
+            run.reply_unavailable_reason = None;
+            run.reply_error = None;
+            run.reply_history_loading = true;
+            run.reply_history_complete = false;
+            run.reply_history_error = None;
+        }
+        if !self.start_run_io(run_id, path, None, RunIoOperation::Reply { turn: None })
+            && let Some(run) = self.panels.run_evidence.as_mut()
+        {
+            run.reply_loading = false;
+            run.reply_error = Some("Reply is busy; try again shortly".into());
+        }
+        if !self.start_run_io(run_id, path, None, RunIoOperation::ReplyHistory)
+            && let Some(run) = self.panels.run_evidence.as_mut()
+        {
+            run.reply_history_loading = false;
+            run.reply_history_complete = false;
+            run.reply_history_error = Some("Turn history is busy; press V to retry".into());
+        }
+    }
+
     pub(in crate::app) fn select_run_reply_turn(&mut self, delta: isize) {
         let Some(run) = self.panels.run_evidence.as_ref().filter(|run| {
             run.view == RunView::Reply && run.reply_history_complete && !run.reply_turns.is_empty()
@@ -53,6 +97,7 @@ impl App {
         if let Some(run) = self.panels.run_evidence.as_mut() {
             run.reply_selected_turn = Some(generation);
             run.reply_follow_latest = false;
+            run.reply_refresh_pending = false;
             run.reply_loading = true;
             run.reply_loaded = false;
             run.reply_text = None;
@@ -102,17 +147,20 @@ impl App {
         let turns = retained_reply_turns(items);
         let excerpts = super::agent_changes::retained_prompt_excerpts(items);
         let gap = result["gap"] == true;
+        let interior_gap = result["interior_gap"] == true;
         run.reply_turns = turns;
         run.prompt_excerpts = excerpts;
         run.reply_history_gap = gap;
-        run.reply_history_complete = result["complete"] == true && !gap;
+        run.reply_history_complete = result["complete"] == true && !interior_gap;
         run.reply_history_error = if run.reply_history_complete {
             None
-        } else {
+        } else if interior_gap {
             Some(
-                "Earlier turn history is incomplete; open Timeline before moving between turns."
+                "Retained turn history has a gap; open Timeline before moving between turns."
                     .into(),
             )
+        } else {
+            Some("Turn history could not finish loading; open Timeline or press V to retry.".into())
         };
         if !run.reply_follow_latest
             && selected.is_some_and(|generation| {

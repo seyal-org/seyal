@@ -4,6 +4,19 @@ use super::*;
 use crate::app::panels::RunView;
 
 impl App {
+    pub(super) fn start_pending_run_reply_refresh(&mut self) {
+        let Some(run) = self.panels.run_evidence.as_ref().filter(|run| {
+            run.reply_refresh_pending && run.view == RunView::Reply && run.reply_follow_latest
+        }) else {
+            return;
+        };
+        if self.panels.run_io_tickets.len() + 2 > 4 {
+            return;
+        }
+        let (run_id, path) = (run.run_id.clone(), run.path.clone());
+        self.refresh_following_run_reply(&run_id, &path);
+    }
+
     pub(super) fn start_pending_run_update(&mut self) {
         if self.panels.run_update_inflight {
             return;
@@ -59,8 +72,6 @@ impl App {
             return;
         }
         let path = run.path.clone();
-        let reply_view = run.view == RunView::Reply;
-        let follow_latest = run.reply_follow_latest;
         let timeline_cursor = if run.view == RunView::Timeline {
             if run.timeline_inflight.is_some() || run.timeline_more {
                 if let Some(run) = self.panels.run_evidence.as_mut() {
@@ -73,43 +84,7 @@ impl App {
         } else {
             None
         };
-        if reply_view {
-            self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
-            if follow_latest && let Some(run) = self.panels.run_evidence.as_mut() {
-                run.reply_selected_turn = None;
-                run.reply_loading = true;
-                run.reply_loaded = false;
-                run.reply_text = None;
-                run.reply_generation = None;
-                run.reply_source = None;
-                run.reply_provenance = None;
-                run.reply_availability = "unknown".into();
-                run.reply_unavailable_reason = None;
-                run.reply_error = None;
-            }
-            if let Some(run) = self.panels.run_evidence.as_mut() {
-                run.reply_history_loading = true;
-                run.reply_history_complete = false;
-                run.reply_history_error = None;
-            }
-        }
         let _ = self.start_run_io(run_id, &path, None, RunIoOperation::Update);
-        if reply_view {
-            if follow_latest
-                && !self.start_run_io(run_id, &path, None, RunIoOperation::Reply { turn: None })
-                && let Some(run) = self.panels.run_evidence.as_mut()
-            {
-                run.reply_loading = false;
-                run.reply_error = Some("Reply is busy; try again shortly".into());
-            }
-            if !self.start_run_io(run_id, &path, None, RunIoOperation::ReplyHistory)
-                && let Some(run) = self.panels.run_evidence.as_mut()
-            {
-                run.reply_history_loading = false;
-                run.reply_history_complete = false;
-                run.reply_history_error = Some("Turn history is busy; press V to retry".into());
-            }
-        }
         if let Some(after) = timeline_cursor {
             if let Some(run) = self.panels.run_evidence.as_mut() {
                 run.timeline_inflight = Some(after);

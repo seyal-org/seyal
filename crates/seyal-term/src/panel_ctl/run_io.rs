@@ -198,8 +198,9 @@ fn reply_history(run_id: &str, mut page_call: impl FnMut(u64, usize) -> Value) -
     let mut after = 0u64;
     let mut items = Vec::new();
     let mut gap = false;
+    let mut interior_gap = false;
     let mut complete = false;
-    for _ in 0..PAGE_CAP {
+    for page_index in 0..PAGE_CAP {
         let page = page_call(after, PAGE_LIMIT);
         if page.get("error").is_some() {
             return page;
@@ -207,7 +208,13 @@ fn reply_history(run_id: &str, mut page_call: impl FnMut(u64, usize) -> Value) -
         if page["run_id"].as_str() != Some(run_id) {
             return json!({"error":"stale","message":"timeline page did not match the selected run"});
         }
-        gap |= page["gap"] == true;
+        if page["gap"] == true {
+            if page_index == 0 {
+                gap = true;
+            } else {
+                interior_gap = true;
+            }
+        }
         let page_items = page["items"].as_array().cloned().unwrap_or_default();
         if page_items.len() > PAGE_LIMIT {
             return json!({"error":"limit","message":"timeline page exceeded its event bound"});
@@ -241,7 +248,7 @@ fn reply_history(run_id: &str, mut page_call: impl FnMut(u64, usize) -> Value) -
             break;
         }
     }
-    json!({"run_id":run_id,"items":items,"complete":complete,"gap":gap})
+    json!({"run_id":run_id,"items":items,"complete":complete,"gap":gap,"interior_gap":interior_gap})
 }
 
 fn exact_agent_for_run(run: &Value, agent: &Value) -> bool {
@@ -335,6 +342,78 @@ mod tests {
             |_, _| json!({"run_id":"run-a","items":[{"seq":1}],"next":0,"more":true}),
         );
         assert_eq!(stalled["error"], "stale");
+    }
+
+    #[test]
+    fn reply_history_separates_leading_truncation_from_an_interior_gap() {
+        let leading = reply_history("run-leading-gap", |after, _| {
+            let seq = after + 2;
+            let first = after == 0;
+            json!({
+                "run_id":"run-leading-gap",
+                "items":[{"seq":seq,"kind":"turn_ended","source":"reported","data":{"generation":seq,"stop_reason":"end_turn","settled":true}}],
+                "next":seq,
+                "more":!first,
+                "gap":first
+            })
+        });
+        assert_eq!(leading["complete"], true);
+        assert_eq!(leading["gap"], true);
+        assert_eq!(leading["interior_gap"], false);
+
+        let interior = reply_history("run-interior-gap", |after, _| {
+            let seq = after + 1;
+            json!({
+                "run_id":"run-interior-gap",
+                "items":[{"seq":seq,"kind":"turn_ended","source":"reported","data":{"generation":seq,"stop_reason":"end_turn","settled":true}}],
+                "next":seq,
+                "more":after == 0,
+                "gap":after != 0
+            })
+        });
+        assert_eq!(interior["complete"], true);
+        assert_eq!(interior["gap"], false);
+        assert_eq!(interior["interior_gap"], true);
+    }
+
+    #[test]
+    fn reply_history_keeps_all_contiguous_turns_after_a_leading_gap_at_its_bound() {
+        let events = (1..=256)
+            .map(|seq| {
+                if seq % 3 == 0 {
+                    json!({"seq":seq,"kind":"turn_ended","source":"reported","data":{"generation":seq / 3,"state":"idle","stop_reason":"end_turn","settled":true}})
+                } else {
+                    json!({"seq":seq,"kind":"tool","source":"reported","data":{}})
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut calls = 0;
+        let history = reply_history("run-leading-retained", |after, _| {
+            calls += 1;
+            let page = events
+                .iter()
+                .filter(|event| event["seq"].as_u64().is_some_and(|seq| seq > after))
+                .take(64)
+                .cloned()
+                .collect::<Vec<_>>();
+            let next = page.last().unwrap()["seq"].as_u64().unwrap();
+            json!({
+                "run_id":"run-leading-retained",
+                "items":page,
+                "next":next,
+                "more":next < 256,
+                "gap":after == 0
+            })
+        });
+        let turns =
+            super::super::run_reply::retained_reply_turns(history["items"].as_array().unwrap());
+        assert_eq!(calls, 4);
+        assert_eq!(history["complete"], true);
+        assert_eq!(history["gap"], true);
+        assert_eq!(history["interior_gap"], false);
+        assert_eq!(turns.len(), 85);
+        assert_eq!(turns.first().map(|turn| turn.generation), Some(1));
+        assert_eq!(turns.last().map(|turn| turn.generation), Some(85));
     }
 
     #[test]
