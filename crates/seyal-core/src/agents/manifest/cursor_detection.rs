@@ -31,7 +31,7 @@ impl Loaded {
         }
         let cursor_status = screen.cursor.and_then(|cursor| {
             let y = cursor.y as usize;
-            (y < screen.rows.len()).then(|| {
+            (y < screen.rows.len() && y != last_content).then(|| {
                 let start = y.saturating_sub(199);
                 let rows = screen.rows[start..=y]
                     .iter()
@@ -53,7 +53,12 @@ impl Loaded {
         };
         let y = cursor.y as usize;
         let x = cursor.x as usize;
-        if y >= screen.rows.len() || x > screen.rows[y].len() || y < start {
+        if y >= screen.rows.len()
+            || x >= screen.cols as usize
+            || x >= screen.rows[y].len()
+            || y < start
+            || is_wide_spacer(&screen.rows[y], x)
+        {
             return unknown();
         }
         let rows_below = screen.rows.iter().skip(y + 1).any(row_has_content);
@@ -137,6 +142,10 @@ fn row_text(row: &seyal_protocol::screen::Row) -> (String, usize) {
 
 fn row_has_content(row: &seyal_protocol::screen::Row) -> bool {
     row.iter().any(|cell| !cell.text.trim().is_empty())
+}
+
+fn is_wide_spacer(row: &seyal_protocol::screen::Row, x: usize) -> bool {
+    x > 0 && row[x - 1].flags & WIDE != 0 && row[x].text.is_empty()
 }
 
 fn row_text_at(row: &seyal_protocol::screen::Row, cell_x: usize) -> (String, String) {

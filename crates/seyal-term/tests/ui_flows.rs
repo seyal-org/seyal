@@ -203,17 +203,16 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
         steps.push(json!({"action":"agent.start","params":params}));
     }
     steps.push(json!({"wait_ms":2600}));
-    for index in 0..5 {
+    for (index, worker) in workers.iter().enumerate() {
         steps.push(json!({
             "action":"agent.task",
-            "params":{"from":if index < 3 { "fixture-lead" } else { "fixture-aux" },"to":workers[index],
-                "task":format!("write-{}", workers[index]),"wake":false,"reply":"turn"}
+            "params":{"from":if index < 3 { "fixture-lead" } else { "fixture-aux" },"to":worker,
+                "task":format!("write-{worker}"),"wake":false,"reply":"turn"}
         }));
         steps.push(json!({"wait_ms":720}));
     }
     steps.push(json!({"wait_ms":3600}));
-    for index in 0..5 {
-        let name = workers[index];
+    for name in &workers {
         steps.push(json!({"action":"agent.focus","params":{"agent":name,"panel":"changes"}}));
         steps.push(json!({"assert_agent_focused":name}));
         steps.push(
@@ -221,8 +220,7 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
         );
     }
 
-    for index in 0..5 {
-        let name = workers[index];
+    for name in &workers {
         steps.push(json!({"action":"agent.focus","params":{"agent":name,"panel":"changes"}}));
         steps.push(json!({"assert_agent_focused":name}));
     }

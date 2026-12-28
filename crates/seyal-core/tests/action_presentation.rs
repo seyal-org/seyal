@@ -46,6 +46,35 @@ fn rows_carry_customer_presentation_beside_the_unchanged_fields() {
 }
 
 #[test]
+fn platform_specific_power_action_is_not_primary_off_macos() {
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({"presentation":true}));
+    let row = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["id"] == "power.keep_awake")
+        .expect("catalogued platform power action");
+    if cfg!(target_os = "macos") {
+        assert_ne!(row["presentation"]["visibility"], "automation");
+    } else {
+        assert_eq!(row["presentation"]["visibility"], "automation");
+        let primary = ok(
+            &r,
+            "actions.search",
+            json!({"query":"keep awake","visibility":["primary"],"limit":100}),
+        );
+        assert!(
+            !primary["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "power.keep_awake")
+        );
+    }
+}
+
+#[test]
 fn search_ranks_word_starts_first_and_filters_by_visibility() {
     let r = Runtime::new();
     let s = ok(&r, "actions.search", json!({"query": "tab cre"}));
