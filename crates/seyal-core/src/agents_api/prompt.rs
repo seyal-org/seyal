@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(crate) enum SubmissionText<'a> {
+    Prompt(&'a str),
+    Internal(&'a str),
+}
+
 impl Runtime {
     pub(super) fn sample_prompt_state(
         self: &Arc<Self>,
@@ -112,7 +117,8 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), force, || {
+            let text = Some(SubmissionText::Prompt(&a.text));
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, || {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
                         .and_then(|per| per.holder.as_deref());

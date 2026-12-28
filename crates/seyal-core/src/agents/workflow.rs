@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     agent::valid_name,
+    agents_api::SubmissionText,
     runtime::{CallResult, Runtime, err},
     vcs,
 };
@@ -261,7 +262,8 @@ impl Runtime {
         let wake_text = format!(
             "[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id"
         );
-        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), false, || {
+        let text = Some(SubmissionText::Internal(&wake_text));
+        let sent = self.submit_agent_input(to, sid, evidence, text, false, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
                 let held = per.holder.is_some();
@@ -579,7 +581,8 @@ impl Runtime {
         let Some((next, typed)) = next.flatten() else {
             return;
         };
-        let sent = self.submit_agent_input(n, sid, evidence, Some(&typed), false, || {
+        let text = Some(SubmissionText::Internal(&typed));
+        let sent = self.submit_agent_input(n, sid, evidence, text, false, || {
             self.x_per(n, sid, |p| {
                 let held = p.holder.is_some();
                 let q = p

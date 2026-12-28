@@ -1013,7 +1013,6 @@ impl Runtime {
         self.poll_reports();
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
-        let text = p["text"].as_str().unwrap_or("").to_string();
         let turn_before = self.x_inner(|inner| {
             inner
                 .per
@@ -1027,11 +1026,6 @@ impl Runtime {
             && Some(turn) != turn_before.as_deref()
         {
             r["turn"] = v["turn"].clone();
-        }
-        let mut agents = self.agents.locked();
-        if let Some(agent) = agents.get_mut(&name).filter(|agent| agent.session == sid) {
-            // What was sent through the terminal is on the thread, labelled as typed input.
-            crate::agents::integ::thread_push(self, agent, "typed", "prompt", &text);
         }
         Ok(r)
     }

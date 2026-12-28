@@ -174,6 +174,7 @@ struct AgentReports {
 mod blocked_input;
 mod prompt;
 mod state_evidence;
+pub(crate) use prompt::SubmissionText;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
     approval_answered_on_screen, capture_report_screen, live_screen_fingerprint, report_identity,
@@ -315,7 +316,7 @@ impl Runtime {
         name: &str,
         session: &str,
         evidence: StateEvidence,
-        typed: Option<&str>,
+        text: Option<SubmissionText<'_>>,
         merge: bool,
         send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
@@ -341,11 +342,18 @@ impl Runtime {
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let screen = self.get(session)?.snapshot().screen;
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
+        let typed = text.as_ref().map(|text| match text {
+            SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
+        });
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
         if crate::runtime::lifecycle::cancelled() {
             return Err(err("not_ready", "caller cancelled before input was sent"));
         }
         let result = send()?;
+        // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
+        if let Some(SubmissionText::Prompt(text)) = text {
+            crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);
+        }
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
         agent.submission_report = None;
