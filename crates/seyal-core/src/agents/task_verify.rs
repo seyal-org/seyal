@@ -22,12 +22,7 @@ fn materialization_safe(root: &Path) -> bool {
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
         if meta.file_type().is_symlink() {
-            let Ok(target) = std::fs::read_link(&path) else { return false };
-            if target.is_absolute()
-                || path.parent().is_none_or(|parent| !lexically_within(root, &parent.join(&target)))
-            {
-                return false;
-            }
+            return false;
         } else if meta.is_dir() {
             if !materialization_safe(&path) { return false; }
         } else if !meta.is_file() {
@@ -37,21 +32,37 @@ fn materialization_safe(root: &Path) -> bool {
     true
 }
 
-fn lexically_within(root: &Path, path: &Path) -> bool {
-    use std::path::Component;
-    let mut parts = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => parts.clear(),
-            Component::CurDir => {}
-            Component::ParentDir => { if parts.pop().is_none() { return false; } }
-            Component::Normal(part) => parts.push(part.to_os_string()),
-        }
+fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
+    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-z", tree], None) else { return false };
+    let mut expected = 0usize;
+    for entry in listing.split('\0').filter(|e| !e.is_empty()) {
+        let Some((meta, raw_path)) = entry.split_once('\t') else { return false };
+        let mut fields = meta.split_whitespace();
+        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next()) else { return false };
+        if kind != "blob" || !matches!(mode, "100644" | "100755") { return false; }
+        let path = Path::new(raw_path);
+        if path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) { return false; }
+        let Ok(meta) = std::fs::symlink_metadata(candidate.join(path)) else { return false };
+        if !meta.is_file() || meta.file_type().is_symlink() { return false; }
+        let Some(path_arg) = path.to_str() else { return false };
+        let Ok(actual) = crate::vcs::git(candidate, &["hash-object", "--no-filters", "--", path_arg], None) else { return false };
+        if actual.trim() != oid { return false; }
+        expected += 1;
     }
-    let mut normalized = PathBuf::new();
-    if path.is_absolute() { normalized.push(std::path::MAIN_SEPARATOR.to_string()); }
-    for part in parts { normalized.push(part); }
-    normalized.starts_with(root)
+    fn count_files(dir: &Path, candidate: &Path) -> Option<usize> {
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).ok()? {
+            let p = e.ok()?.path();
+            if dir == candidate && p.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            let m = std::fs::symlink_metadata(&p).ok()?;
+            if m.file_type().is_symlink() { return None; }
+            if m.is_dir() { n += count_files(&p, candidate)?; } else if m.is_file() { n += 1; } else { return None; }
+        }
+        Some(n)
+    }
+    count_files(candidate, candidate) == Some(expected)
 }
 
 /// Directory identities survive edits inside a checkout but not replacement of its
@@ -68,7 +79,7 @@ impl Runtime {
         self.authorize_repo(&cwd).ok()?;
         let root = crate::vcs::root_of(&cwd).ok()?;
         self.authorize_repo(&root).ok()?;
-        if !cwd.starts_with(&root) {
+        if root.canonicalize().ok().as_deref() != Some(root.as_path()) || !cwd.starts_with(&root) {
             return None;
         }
         let git_path = |arg: &str| {
@@ -260,9 +271,8 @@ impl Runtime {
                 "reason": format!("could not materialize immutable candidate: {e}")})
         } else {
             let actual = super::git_out(&candidate, &["rev-parse", "HEAD^{tree}"]);
-            let content = crate::vcs::snapshot_tree(&candidate).ok();
             if actual.as_deref() != Ok(candidate_tree.as_str())
-                || content.as_deref() != Some(candidate_tree.as_str())
+                || !raw_tree_matches(&root, &candidate, &candidate_tree)
                 || !materialization_safe(&candidate)
             {
                 json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,

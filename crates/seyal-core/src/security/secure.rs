@@ -257,13 +257,35 @@ fn sandbox_profile(write: &[String], network: bool) -> String {
 /// A write-fenced command prefix for task verification. The only writable host path is a
 /// caller-independent private scratch directory; candidate and source trees remain read-only.
 pub(crate) fn verification_sandbox(scratch: &str) -> Option<(String, String)> {
-    if !cfg!(target_os = "macos") || sandbox_status()["supported"] != true {
+    if !cfg!(target_os = "macos") || !probe_verification_write_fence(scratch) {
         return None;
     }
     Some((
         "/usr/bin/sandbox-exec".into(),
         sandbox_profile(&[scratch.to_owned()], false),
     ))
+}
+
+fn probe_verification_write_fence(scratch: &str) -> bool {
+    let allow = Path::new(scratch);
+    let Some(parent) = allow.parent() else { return false };
+    let deny = parent.join("probe-denied");
+    if std::fs::create_dir(&deny).is_err() { return false; }
+    let profile = sandbox_profile(&[scratch.to_owned()], false);
+    let result = run_bounded(
+        &[
+            "/usr/bin/sandbox-exec", "-p", &profile, "/bin/sh", "-c",
+            "touch allowed; (touch ../probe-denied/parent 2>/dev/null) && exit 41; (sh -c 'touch ../probe-denied/child' 2>/dev/null) && exit 42; exit 0",
+        ],
+        Some(scratch),
+        Duration::from_secs(5),
+        4096,
+    );
+    let allowed = allow.join("allowed").is_file();
+    let denied = deny.join("parent").exists() || deny.join("child").exists();
+    let _ = std::fs::remove_file(allow.join("allowed"));
+    let _ = std::fs::remove_dir_all(&deny);
+    result.is_some_and(|r| r.code == Some(0)) && allowed && !denied
 }
 
 /// Is a container runtime reachable? Probed by asking it, never assumed.

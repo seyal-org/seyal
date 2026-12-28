@@ -433,6 +433,10 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     report(&rt, &sock, "vbad", &t_bad, "fine");
     let ok_r = await_rt(&rt, &t_ok, 15000);
     assert_eq!(ok_r["status"], "done", "{ok_r}");
+    assert!(
+        !cfg!(target_os = "macos") || ok_r["verify"]["isolation"]["enforced"] == true,
+        "macOS verification must fail closed if sandbox-exec write fencing cannot be proven: {ok_r}"
+    );
     if ok_r["verify"]["isolation"]["enforced"] == true {
         assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
         assert_eq!(ok_r["verified"], true);
