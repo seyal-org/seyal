@@ -232,7 +232,14 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                     }
                 }
                 Body::Quiet(text) | Body::Problem(text) => {
-                    16.0 + wrapped(text, w).len().max(1) as f32 * 18.0
+                    let said = 16.0 + wrapped(text, w).len().max(1) as f32 * 18.0;
+                    // A button that goes with the words stands under them.
+                    if let Some(control) = line.controls.first() {
+                        controls.push([x, y + said, button_w(control), 30.0]);
+                        said + 38.0
+                    } else {
+                        said
+                    }
                 }
                 Body::Footer(_) => {
                     if let Some(control) = line.controls.first() {

@@ -152,6 +152,8 @@ pub(super) enum Cmd {
     },
     Browser(u16),
     CreateKey,
+    /// Asks which saved hosts use each key, which runs `ssh -G` for each.
+    ShowUsage,
     Load(String),
     PickInstall(String),
     Install {
@@ -364,6 +366,8 @@ struct Inner {
     /// When a read that failed is tried again.
     retry: Option<Instant>,
     keys: Option<Result<KeyList, String>>,
+    /// `Show Hosts Using These Keys` was pressed and its answer is out.
+    keys_asking: bool,
     shown: Option<Scope>,
     area: UiRect,
     /// The line with the keyboard, among those with controls, and the control on it.
@@ -480,12 +484,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         return true;
     }
     if name == "sshkey.list" {
-        let reply = match value.get("error") {
-            Some(error) => Err(panels::plain(error["message"].as_str().unwrap_or(""), 200)),
-            None => Ok(keys::parse_list(value)),
-        };
-        app.cx.pages.0.borrow_mut().keys = Some(reply);
-        app.force_dirty = true;
+        reads::keys_answered(app, value);
     } else if name == "host.connect" {
         connected(app, value);
     } else if name == "host.status" {
@@ -1450,6 +1449,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                 app.failed("Couldn\u{2019}t open the browser", e);
             }
         }
+        Cmd::ShowUsage => reads::ask_usage(app),
         Cmd::CreateKey => {
             let call = keys::generate_call(&app.focused);
             open_pane(app, call);

@@ -102,6 +102,18 @@ fn agent_line(agent: &Value) -> AgentLine {
     AgentLine { text, up }
 }
 
+/// Said where a running service from before `usage: false` refused the list.
+pub(super) const OLD_SERVICE: &str = "The running service is older than this window: it cannot \
+    list keys without running ssh for each saved host.";
+
+/// Why the keys could not be listed, in words that say what is so.
+pub(super) fn list_failed(error: &Value) -> String {
+    match error["code"].as_str() {
+        Some("invalid_params") => OLD_SERVICE.to_owned(),
+        _ => panels::plain(error["message"].as_str().unwrap_or(""), 200),
+    }
+}
+
 pub(super) fn parse_list(reply: &Value) -> KeyList {
     let mut unshown = 0;
     let any = |list: &str, test: fn(&Value) -> bool| {

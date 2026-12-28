@@ -428,13 +428,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         "sshkey.list" if state.awaiting_keys => {
             state.awaiting_keys = false;
             state.data.keys = value["keys"].as_array().map(Vec::len);
-            if let (Some(install), Some(why)) = (
-                app.cx.sheets.install.as_mut(),
-                value["error"]["message"].as_str(),
-            ) {
+            if let (Some(install), Some(error)) =
+                (app.cx.sheets.install.as_mut(), value.get("error"))
+            {
                 install.error = Some(format!(
                     "Could not read your keys: {}",
-                    panels::plain(why, 200)
+                    crate::app::connections_keys::list_failed(error)
                 ));
             }
         }

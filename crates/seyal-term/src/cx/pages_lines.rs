@@ -118,6 +118,20 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     lines
 }
 
+const SHOW_USAGE: &str = "Show Hosts Using These Keys";
+const USAGE_RUNS: &str =
+    "Runs ssh -G for each saved host, and with it any Match exec line of your SSH config.";
+const USAGE_ASKING: &str = "Asking ssh about your saved hosts\u{2026}";
+
+/// The button that asks which hosts use the keys, and what pressing it runs.
+fn usage_lines(app: &App) -> [Line; 1] {
+    if app.cx.pages.0.borrow().keys_asking {
+        return [Line::new(Body::Quiet(USAGE_ASKING.to_owned()))];
+    }
+    let show = Control::new(Cmd::ShowUsage, SHOW_USAGE, Look::Button);
+    [Line::new(Body::Quiet(USAGE_RUNS.to_owned())).with(show)]
+}
+
 const PATH_OMITTED: &str = "Some keys are not listed: a path in your SSH config is too long";
 
 fn key_lines(app: &App) -> Vec<Line> {
@@ -130,7 +144,15 @@ fn key_lines(app: &App) -> Vec<Line> {
                 Line::new(Body::Quiet(READING_KEYS.to_owned())),
             ];
         }
-        Some(Err(why)) => return vec![head(String::new()), Line::new(Body::Problem(why))],
+        Some(Err(why)) => {
+            // An older service lists them all the same when asked in full.
+            let older = why == keys::OLD_SERVICE;
+            let mut lines = vec![head(String::new()), Line::new(Body::Problem(why))];
+            if older {
+                lines.extend(usage_lines(app));
+            }
+            return lines;
+        }
         Some(Ok(list)) => list,
     };
     let sub = if list.dir.is_empty() {
@@ -163,6 +185,9 @@ fn key_lines(app: &App) -> Vec<Line> {
     }
     if list.path_omitted {
         lines.push(Line::new(Body::Quiet(PATH_OMITTED.to_owned())));
+    }
+    if list.keys.iter().any(|key| key.usage_unasked) {
+        lines.extend(usage_lines(app));
     }
     lines.push(Line::new(Body::Quiet(KEYS_NOTE.to_owned())));
     lines
