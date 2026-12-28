@@ -1,0 +1,75 @@
+name: Release eligibility
+description: Check release inputs and exact-commit CI before allocating a signing runner
+outputs:
+  version:
+    description: Validated tag without its v prefix
+    value: ${{ steps.tag.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Validate release tag
+      id: tag
+      shell: bash
+      run: |
+        python3 -I - "$RELEASE_CHANNEL" "$RELEASE_TAG" <<'PY'
+        import re
+        import sys
+        from datetime import date
+
+        channel, tag = sys.argv[1:]
+        if channel == "alpha":
+            if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
+                sys.exit("Alpha tags must use vYYYY.MM.DD")
+            try:
+                date.fromisoformat(tag[1:].replace(".", "-"))
+            except ValueError:
+                sys.exit("Alpha tag must contain a valid calendar date")
+        elif channel == "beta":
+            if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)", tag):
+                sys.exit("Beta tags must use vMAJOR.MINOR.PATCH-beta.N SemVer")
+        elif channel == "stable":
+            if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
+                sys.exit("Stable tags must use vMAJOR.MINOR.PATCH SemVer")
+        else:
+            sys.exit("Unknown release channel")
+        PY
+        echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
+
+    - name: Require passing CI for this commit
+      env:
+        # Only results posted by GitHub Actions count.
+        CHECKS_APP_ID: '15368'
+        # Check runs that must be green on the released commit; edit this list only.
+        REQUIRED_CHECKS: |-
+          hygiene
+          ci-gate
+          test (macos-26)
+      shell: bash
+      run: |
+        # Applies to every run, including a re-run of an existing release: a commit
+        # that was released before already has green results, so the gate passes.
+        # One successful run of a required check on this exact commit is enough. The same
+        # commit can also carry a run that was cancelled for lack of a runner.
+        failed=0
+        while IFS= read -r check; do
+          [ -n "$check" ] || continue
+          conclusion=$(gh api -X GET "repos/$GH_REPO/commits/$RELEASE_COMMIT/check-runs" \
+            -f check_name="$check" -f app_id="$CHECKS_APP_ID" -f filter=all -f per_page=100 \
+            --jq '[.check_runs[].conclusion] | if length == 0 then "missing" else (map(. // "pending") | if any(. == "success") then "success" else join(",") end) end')
+          echo "$check: $conclusion"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::Required check '$check' is not successful for $RELEASE_COMMIT ($conclusion)."
+            failed=1
+          fi
+        done <<< "$REQUIRED_CHECKS"
+        exit "$failed"
+
+    - name: Check stable release gate
+      if: env.RELEASE_CHANNEL == 'stable'
+      shell: bash
+      run: |
+        gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
+        if [ "$gate_state" != "closed" ]; then
+          echo "::error::Stable releases are blocked until issue #26 is closed."
+          exit 1
+        fi
