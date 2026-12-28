@@ -15,7 +15,7 @@ use super::{
     HUMAN_GRACE,
     manifest::redact,
     now_ms,
-    orch::{MAX_DEPTH, MAX_FANOUT, MAX_TASKS},
+    orch::{MAX_DEPTH, MAX_FANOUT},
     req_str, sanitize,
 };
 use crate::runtime::{CallResult, Runtime, err};
@@ -235,13 +235,6 @@ impl Runtime {
                 "limit_depth",
                 format!("delegation depth is limited to {MAX_DEPTH}"),
             ));
-        }
-        if self.x_team(|i| {
-            super::task_table::evict_finished(i);
-            i.tasks.len()
-        }) >= MAX_TASKS
-        {
-            return Err(err("busy", "too many delegation tasks"));
         }
         let mut req = json!({"task": p["task"], "from": from, "context": p["context"],
             "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"],

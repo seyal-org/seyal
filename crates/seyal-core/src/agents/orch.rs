@@ -102,13 +102,6 @@ impl Runtime {
         let name = req_str(p, "name")?;
         self.x_guard(parent, p["holder"].as_str())?;
         self.check_spawn_limits(parent)?;
-        if self.x_team(|i| {
-            super::task_table::evict_finished(i);
-            i.tasks.len()
-        }) >= MAX_TASKS
-        {
-            return Err(err("busy", "too many delegation tasks"));
-        }
         let mut sp = json!({"name": name, "kind": p["kind"]});
         for k in ["argv", "workspace", "role", "lifetime", "cwd"] {
             if !p[k].is_null() {
