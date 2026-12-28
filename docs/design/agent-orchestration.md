@@ -2,7 +2,7 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.reply` and `agent.grant` remain proposals. These additions are absent from release 2026.12.16.
+**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. The full-turn read contract below is being qualified separately. These additions are absent from release 2026.12.16.
 
 Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
 
@@ -66,8 +66,7 @@ ended without a result. At timeout → `pending`; the caller loops (keeps MCP to
 `agent.task_cancel {task, tree?: true}`: children first; ACP `session/cancel`, else the profile's
 cancel capability, else the interrupt key; outcome `requested` vs `confirmed` (AGT-026).
 
-`agent.reply {task | run, turn?}` → the full reply text of that turn (up to 64 KiB, per
-`runs.reply_text`), for summarizing beyond the bounded await result.
+`agent.reply {task | run, turn?}` targets the final response for one settled turn. A live structured reply can contain up to 64 KiB. Available text depends on its source and retention. The run archive’s `runs.save_text` setting controls short excerpts only.
 
 **Fix loop.** A wrong or failed result is followed up on the same child with `thread` (same run,
 same context, same pane). If that child was closed meanwhile, `agent.task {thread}` answers
@@ -99,7 +98,7 @@ A child's permission request (ACP `session/request_permission`, or a screen/hook
 becomes one Core request in the cross-agent inbox (`run.inbox`), notifying per the user's settings.
 Decided by, in order: a matching user policy rule (`agents.approval_rules`, e.g. `{root, kind,
 tool_kinds: ["read","search"], decision: "allow_once"}`), an approve grant a person gave to an
-ancestor run (`agent.grant {run, scope: subtree, tool_kinds?, expires_secs}`), else a person. The
+ancestor session (`agent.grant {agent|session, scope: subtree, rules, kinds?, expires_secs}`), else a person. The
 orchestrator sees `blocked` in `agent.await` and may tell its user; it cannot answer without a
 grant. For `pty` children the answer uses the profile's approve/deny keys (`agent.answer`). Every
 decision is logged with its decider.

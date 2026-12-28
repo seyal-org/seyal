@@ -34,13 +34,15 @@ An accepted `agent.result` is recorded once; a repeated report is ignored. `acce
 
 **Not in release 2026.12.16.** In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
 
-The brief and selected notes each carry up to 4,096 UTF-8 bytes. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
+The brief and selected notes each carry up to 4,096 UTF-8 bytes. Enter adds a line in either field. Choose **Review Handoff** to check the full path, profile, brief and notes. Scroll with the wheel, arrow keys or Page Up and Page Down. Cancel has focus first. Use Tab to move to **Hand Off** and Enter to send. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
 
 A preview lasts two minutes and can be used once. Reopen the form if the source starts a new turn, the agent changes, the folder is replaced or the preview expires. Set `agents.cross_workspace` to `false` to refuse handoffs outside the sender’s recorded folders. With the setting enabled, an agent that requests a task outside its folders still needs the person’s approval. After `approval_required`, retry the exact request only once approval is granted.
 
 ## Follow a turn
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
+
+**Unreleased.** For screen-based readiness, keep the cursor visible on the live input line. A prompt in older output or a prompt with unsent text cannot authorize automatic input. A profile may recognize its own empty composer above a footer. Seyal can still show a question or work in progress while the cursor is hidden.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
@@ -143,6 +145,8 @@ not settle a task whose cancellation or deadline won before the result was recor
 Use `agent.focus` to bring the terminal into view. For a longer intervention, `agent.attach` reserves the agent for a named holder and holds back automated input. Return control with `agent.release` using that same holder.
 
 Terminal prompts can ask for secrets or approval. Read the actual prompt before acting. A Seyal action request appears separately in [notifications and approvals](/terminal/notifications/).
+
+**Unreleased.** `agent.approvals` lists pending prompts, grants and recent decisions. Only a caller with approval authority can use `agent.grant`. For an eligible descendant prompt, a grant names the exact allowed rule digests and binds the decision to a live holder session. Set `expires_secs` and `max_uses` to limit it. A grant cannot turn an unqualified prompt into an automatic approval.
 
 **Not in release 2026.12.16.** If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
 
