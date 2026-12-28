@@ -1106,6 +1106,52 @@ fn a_headless_driver_is_refused_plainly_and_auto_falls_back() {
 }
 
 #[test]
+fn task_request_ids_return_the_original_intent_and_reject_changed_replay() {
+    let rt = Runtime::new();
+    let req = json!({"new": tab_child("idempotent"), "task": "one bounded task", "request_id": "client-call-1"});
+    let first = ok(&rt, "agent.task", req.clone());
+    let replay = ok(&rt, "agent.task", req.clone());
+    assert_eq!(first["task"], replay["task"]);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(
+        ok(&rt, "agent.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["agent"] == "idempotent")
+            .count(),
+        1
+    );
+
+    let mut changed = req;
+    changed["task"] = json!("different work");
+    let error = rt.call("agent.task", changed).unwrap_err();
+    assert_eq!(error.code, "request_conflict", "{}", error.message);
+}
+
+#[test]
+fn configured_task_store_failure_blocks_before_child_launch() {
+    let dir = common::root().join("task-store-fail");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    std::fs::write(dir.join("runs"), "not a directory").unwrap();
+    let error = rt
+        .call(
+            "agent.task",
+            json!({"new": tab_child("must-not-start"), "task": "x"}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "persistence_unavailable", "{}", error.message);
+    assert!(
+        ok(&rt, "agent.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["agent"] != "must-not-start")
+    );
+}
+
+#[test]
 fn a_pane_token_cannot_use_a_task_to_run_a_verify_command() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
