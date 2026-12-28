@@ -193,7 +193,6 @@ impl FrameClass {
 const METADATA_METHODS: &[&str] = &[
     "run.get",
     "run.reply",
-    "tools/call",
     "run.timeline",
     "run.scan",
     "run.changes",
