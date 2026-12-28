@@ -228,6 +228,30 @@ fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
     assert_eq!((older.fields.len(), older.matched), (1, None));
 }
 
+#[test]
+fn metadata_only_declared_events_keep_only_normalized_scalar_receipts() {
+    let profile = HookProfile {
+        events: vec![crate::agents::manifest::HookEvent {
+            event: "SessionStart".into(),
+            report: "hook".into(),
+        }],
+        ..HookProfile::default()
+    };
+    let names = fields_read(&profile, "SessionStart");
+    assert!(names.contains(&"cwd".into()));
+    assert!(names.contains(&"tool_input.path".into()));
+    assert!(names.contains(&"push_remote".into()));
+    assert!(!names.contains(&"tool_input".into()));
+    assert!(fields_read(&profile, "Unknown").is_empty());
+    let fields = json!({"cwd":"/work","tool_input.path":"src/a.rs",
+        "tool_input":{"command":"never retained","path":"/raw"},"command":"never retained"});
+    let kept = Value::Object(bound_named(&fields, &names));
+    assert_eq!(kept["cwd"], "/work");
+    assert_eq!(kept["tool_input.path"], "src/a.rs");
+    assert!(kept.get("tool_input").is_none());
+    assert!(kept.get("command").is_none());
+}
+
 /// `Stop` rules competing for one report: two on `when` fields (`mode`, whose configured value a
 /// shortened longer value could equal, and `phase`), one on `kind` that fails, then a stop that may
 /// leave background work. Every rule names large text to show.

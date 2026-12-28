@@ -64,6 +64,28 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
             }
         }
     }
+    // Declared metadata-only events may retain these exact scalar claims even if they have no
+    // state rule. `tool_input.path` is a normalized scalar supplied by the hook adapter; no raw
+    // tool input object or command text crosses this boundary.
+    if profile.events.iter().any(|declared| declared.event == event)
+        && !profile.rules.iter().any(|rule| rule.event == event)
+    {
+        names.extend(
+            [
+                "cwd",
+                "file",
+                "tool_name",
+                "tool_use_id",
+                "tool_input.path",
+                "push_remote",
+                "push_branch",
+                "push_old",
+                "push_new",
+            ]
+                .into_iter()
+                .map(str::to_owned),
+        );
+    }
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| seen.insert(n.clone()));
     names
