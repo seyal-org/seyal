@@ -546,6 +546,9 @@ impl Runtime {
                 }
                 (applied, n)
             });
+            if applied {
+                self.run_subagent(&agent, &session, &a.id, kind.as_deref(), false);
+            }
             return Ok(json!({"agent": agent, "subagents": count, "applied": applied}));
         }
         let agent = match self.agent_of_session(&session) {
@@ -559,7 +562,7 @@ impl Runtime {
                 subs.insert(
                     a.id.clone(),
                     Sub {
-                        kind,
+                        kind: kind.clone(),
                         since: Instant::now(),
                     },
                 );
@@ -574,6 +577,9 @@ impl Runtime {
                 }
             });
             return Err(err("conflict", "the pane's session changed; claim dropped"));
+        }
+        if applied {
+            self.run_subagent(&agent, &session, &a.id, kind.as_deref(), true);
         }
         Ok(json!({"agent": agent, "subagents": count, "applied": applied}))
     }

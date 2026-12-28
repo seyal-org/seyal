@@ -300,6 +300,22 @@ version = 1
 # MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list (text)
 # tools_deny = ""
 
+[runs]
+# Keep private, bounded run metadata for new agent sessions. Turning this off keeps new runs in memory. (true or false)
+# enabled = true
+# Retain up to 500 characters of each submitted prompt or reported reply. Never store screen or transcript text here. (true or false)
+# save_text = false
+# Keep local Git snapshots under private run refs for verified repositories. This may retain uncommitted files until pruned. (true or false)
+# git_evidence = false
+# Unpinned ended runs older than this are candidates for pruning. (whole number 1 to 3650)
+# max_age_days = 30
+# Keep this many recent runs when pruning. Live and pinned runs are always protected. (whole number 1 to 2048)
+# max_records = 256
+# Retain at most this many bytes of unpinned run records when pruning. Git object sizes are separate. (whole number 65536 to 1073741824)
+# max_bytes = 33554432
+# Flag a working run after this long without new activity. No action is taken on its behalf. (whole number 30 to 86400)
+# quiet_secs = 900
+
 [agent]
 # How long a reported agent state overrides observation (whole number 5 to 86400)
 # report_ttl_secs = 120

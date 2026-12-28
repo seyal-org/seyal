@@ -783,6 +783,48 @@ pub const DEFS: &[Def] = &[
         description: "Focus the pane under the pointer when it moves",
     },
     Def {
+        key: "runs.enabled",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Keep private, bounded run metadata for new agent sessions. Turning this off keeps new runs in memory.",
+    },
+    Def {
+        key: "runs.save_text",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Retain up to 500 characters of each submitted prompt or reported reply. Never store screen or transcript text here.",
+    },
+    Def {
+        key: "runs.git_evidence",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Keep local Git snapshots under private run refs for verified repositories. This may retain uncommitted files until pruned.",
+    },
+    Def {
+        key: "runs.max_age_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(30),
+        description: "Unpinned ended runs older than this are candidates for pruning.",
+    },
+    Def {
+        key: "runs.max_records",
+        kind: Kind::Int(1, 2048),
+        default: || json!(256),
+        description: "Keep this many recent runs when pruning. Live and pinned runs are always protected.",
+    },
+    Def {
+        key: "runs.max_bytes",
+        kind: Kind::Int(65536, 1073741824),
+        default: || json!(33554432),
+        description: "Retain at most this many bytes of unpinned run records when pruning. Git object sizes are separate.",
+    },
+    Def {
+        key: "runs.quiet_secs",
+        kind: Kind::Int(30, 86400),
+        default: || json!(900),
+        description: "Flag a working run after this long without new activity. No action is taken on its behalf.",
+    },
+    Def {
         key: "agent.report_ttl_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(120),

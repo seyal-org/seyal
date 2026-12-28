@@ -643,6 +643,13 @@ impl Runtime {
             ag.last_wait = kind;
             ag.wait_since = now;
         }
+        self.project_run_state(
+            ag,
+            action_state,
+            action_source,
+            submission_settled,
+            turn_finished,
+        );
         let since = now.saturating_duration_since(ag.wait_since);
         let run_id = ag.run.id.clone();
         drop(a);
@@ -1045,6 +1052,7 @@ impl Runtime {
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, x, "reported", "reply", text);
         }
+        self.run_report(x, correlated);
         drop(model);
         let completion = if correlated {
             session_handle

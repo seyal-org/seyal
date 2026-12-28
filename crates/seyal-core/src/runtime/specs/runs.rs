@@ -1,0 +1,41 @@
+//! Owner-only run history. Live agent controls keep their existing action scopes.
+use super::super::ActionSpec;
+
+pub(super) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "run.list",
+        description: "List live and recent runs with status, activity and lineage",
+        scope: "read",
+        params: "{root_run_id?, disposition?, offset?, limit?}",
+    },
+    ActionSpec {
+        name: "run.get",
+        description: "Inspect one run and its recorded evidence by stable identity",
+        scope: "read",
+        params: "{run_id}",
+    },
+    ActionSpec {
+        name: "run.timeline",
+        description: "Read a bounded page of source-labelled events for a run",
+        scope: "read",
+        params: "{run_id, after?, limit?}",
+    },
+    ActionSpec {
+        name: "run.export",
+        description: "Export retained evidence for a run or its descendants as JSON or Markdown",
+        scope: "read",
+        params: "{run_id, tree?, format?:json|markdown}",
+    },
+    ActionSpec {
+        name: "run.pin",
+        description: "Keep a run and its private refs through retention pruning",
+        scope: "control",
+        params: "{run_id, pinned:bool}",
+    },
+    ActionSpec {
+        name: "run.prune",
+        description: "Preview retention cleanup or apply that exact plan. Never remove worktrees or branches",
+        scope: "control",
+        params: "{all?:bool, run_id?, digest?}",
+    },
+];

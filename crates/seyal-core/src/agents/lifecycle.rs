@@ -510,6 +510,7 @@ impl Runtime {
         drop(agents);
         let report = json!({"agent": name, "session":expected, "run_id":ag.run.id, "reason": reason, "detached_children": detached,
             "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
+        self.run_closed(&ag, reason);
         self.emit("agent.closed", report.clone());
         Ok(Some((ag, report)))
     }

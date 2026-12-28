@@ -114,3 +114,26 @@ Use `agent.focus` to bring the terminal into view. For a longer intervention, `a
 Terminal prompts can ask for secrets or approval. Read the actual prompt before acting. A Seyal action request appears separately in [notifications and approvals](/terminal/notifications/).
 
 **Not in release 2026.12.16.** If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
+
+## Inspect a run after its pane closes
+
+**Unreleased.** Each agent session has a `run_id`. A rename keeps the same ID. Starting another agent under a familiar name creates a new ID. Use `parent_run_id` and `root_run_id` to follow the original group, even after its parent has closed. When a worker has one unambiguous assignment, the local operator also sees its `current_task` on the agent row. This field goes away when the worker finishes or the task cannot be matched to its turn.
+
+Use the local owner connection to inspect retained history. Copy the ID from `run.list` into these commands.
+
+```sh
+seyal --ctl run.list '{"limit":20}'
+seyal --ctl run.get '{"run_id":"<run-id>"}'
+seyal --ctl run.timeline '{"run_id":"<run-id>","after":0,"limit":50}'
+seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
+```
+
+A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
+
+The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. If a tree is too large for a single response, export the runs individually or page their timelines.
+
+### Choose what to keep
+
+With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
+
+Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seyal --ctl run.prune` to preview what falls outside the age, count or byte limits. The defaults are 30 days, 256 records and 32 MiB. Use `{"run_id":"<run-id>"}` to preview a single run, or `{"all":true}` for all eligible history. To apply, repeat the same request with the returned `digest`. Review a new preview if the plan changes. Live and pinned runs, working directories and branches stay in place. For the privacy action, use `privacy.delete` with `what:["runs"]` alone, `confirm:"delete"` and the all-runs preview’s `run_digest` set to its digest.

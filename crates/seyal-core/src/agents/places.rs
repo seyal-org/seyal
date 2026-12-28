@@ -117,6 +117,7 @@ impl Runtime {
             worktree,
         };
         self.x_per(name, session, |per| per.places.set_home(home));
+        self.run_places(name, session);
     }
 
     /// Notes where an agent's process is now (its verified directory). Reading the repository
@@ -133,6 +134,7 @@ impl Runtime {
         }
         let root = crate::vcs::repo_of(Path::new(dir)).map(|(r, _)| r.display().to_string());
         self.x_per_of(name, session, |per| per.places.enter(dir, root.as_deref()));
+        self.run_places(name, session);
     }
 
     /// Looks at where the agent's process is now, for a caller with no panel to ask (the CLI,

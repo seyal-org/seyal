@@ -51,6 +51,7 @@ impl Runtime {
     /// Writes the layout and the breadth-family state once, bypassing nothing: a frozen
     /// (newer-format) layout is still left alone by `save`.
     fn flush_durable(&self) {
+        self.flush_runs();
         self.save_layout();
         self.more.save();
         self.packs.flush(self);

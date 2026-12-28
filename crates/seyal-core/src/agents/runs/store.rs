@@ -1,0 +1,201 @@
+//! One writer for the agent part of the existing private runs directory. The common I/O
+//! serialization also covers the handoff boundary. No registry lock is held over file I/O.
+
+use std::{
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+use super::{
+    record::{Disposition, MAX_FILE_BYTES, MAX_RECORDS, Record},
+    valid_id,
+};
+use crate::{platform, private, runs_io, runtime::Runtime, sync::LockExt};
+
+pub(super) const FILE: &str = "run.json";
+const RESTORE_BYTES: u64 = 128 << 20;
+
+fn require_dir(path: &Path, create: bool) -> io::Result<()> {
+    if create && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        private::create_dir(path)?;
+    }
+    if !platform::private_dir_ok(path) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+fn private_file(path: &Path, create: bool) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if meta.is_file()
+                && meta.uid() == platform::sys::uid()
+                && meta.mode() & 0o077 == 0
+                && meta.nlink() == 1 =>
+        {
+            Ok(())
+        }
+        Err(e) if create && e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    }
+}
+
+pub(super) fn record_path(root: &Path, id: &str, create: bool) -> io::Result<PathBuf> {
+    if !valid_id(id) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    require_dir(root, create)?;
+    let dir = root.join(id);
+    let new_dir = create && !dir.exists();
+    require_dir(&dir, create)?;
+    if new_dir {
+        fs::File::open(root)?.sync_all()?;
+    }
+    let path = dir.join(FILE);
+    private_file(&path, create)?;
+    Ok(path)
+}
+
+fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
+    let path = record_path(root, id, false)?;
+    let bytes = private::read_bounded(&path, MAX_FILE_BYTES as u64)?;
+    let mut row: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    if !row.validate(id) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    row.persistent = true;
+    Ok((row, bytes.len() as u64))
+}
+
+fn save(root: &Path, row: &Record) -> io::Result<()> {
+    let path = record_path(root, &row.run_id, true)?;
+    let bytes = serde_json::to_vec(row).map_err(io::Error::other)?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    private::write_durable(&path, &bytes)
+}
+
+impl Runtime {
+    pub(super) fn run_dir(&self) -> Option<PathBuf> {
+        self.st.dir.as_ref().map(|p| p.join("runs"))
+    }
+
+    pub(crate) fn restore_runs(&self, defer_adoption: bool) {
+        let Some(root) = self.run_dir() else {
+            return;
+        };
+        if !self.owns_state_dir() {
+            return;
+        }
+        let mut book = super::Book::default();
+        if root.try_exists().unwrap_or(true) {
+            if !platform::private_dir_ok(&root) {
+                book.unreadable = 1;
+            } else if let Ok(entries) = fs::read_dir(&root) {
+                let mut total = 0;
+                for entry in entries.take(MAX_RECORDS + 32) {
+                    let Ok(entry) = entry else {
+                        book.unreadable += 1;
+                        continue;
+                    };
+                    let Some(id) = entry
+                        .file_name()
+                        .to_str()
+                        .filter(|id| valid_id(id))
+                        .map(str::to_owned)
+                    else {
+                        continue;
+                    };
+                    if book.rows.len() >= MAX_RECORDS || total >= RESTORE_BYTES {
+                        book.capacity_reached = true;
+                        break;
+                    }
+                    match read(&root, &id) {
+                        Ok((record, bytes)) => {
+                            total += bytes;
+                            book.rows.insert(id, record);
+                        }
+                        Err(_) => book.unreadable += 1,
+                    }
+                }
+            } else {
+                book.unreadable = 1;
+            }
+        }
+        *self.runs.locked() = book;
+        if !defer_adoption {
+            self.reconcile_restored_runs();
+        }
+    }
+
+    /// A tentative successor must leave the predecessor's history untouched. On commit, retain
+    /// only the validated live occupancies. All others are history with unknown outcome.
+    pub(crate) fn reconcile_restored_runs(&self) {
+        let agents = self.agents.locked();
+        let mut book = self.runs.locked();
+        for row in book.rows.values_mut().filter(|r| r.is_live()) {
+            if agents
+                .values()
+                .any(|ag| ag.run.id == row.run_id && ag.session == row.session)
+            {
+                continue;
+            }
+            row.finish(Disposition::Orphaned, "service_restarted");
+        }
+    }
+
+    pub(crate) fn flush_runs(&self) {
+        if self.st.dir.is_none() || self.adoption_pending.load(Ordering::Acquire) {
+            return;
+        }
+        let ids = self
+            .runs
+            .locked()
+            .rows
+            .values()
+            .filter(|r| r.dirty)
+            .map(|r| r.run_id.clone())
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.flush_run(&id);
+        }
+    }
+
+    pub(crate) fn flush_run(&self, id: &str) {
+        let Some(root) = self.run_dir() else {
+            return;
+        };
+        if self.adoption_pending.load(Ordering::Acquire) {
+            return;
+        }
+        runs_io::exclusive(|| {
+            if !self.owns_state_dir() {
+                return;
+            }
+            let Some(record) = self
+                .runs
+                .locked()
+                .rows
+                .get(id)
+                .filter(|r| r.dirty && r.persistent)
+                .cloned()
+            else {
+                return;
+            };
+            let result = save(&root, &record);
+            if let Some(row) = self.runs.locked().rows.get_mut(id) {
+                match result {
+                    Ok(()) => {
+                        row.dirty = row.revision != record.revision;
+                        row.problem = None;
+                    }
+                    Err(e) => row.problem = Some(e.kind().to_string()),
+                }
+            }
+        });
+    }
+}

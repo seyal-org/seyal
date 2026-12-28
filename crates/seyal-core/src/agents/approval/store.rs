@@ -231,7 +231,9 @@ impl Runtime {
             a.records.push_back(rec.clone());
             None
         });
-        self.emit("agent.approval", merged.unwrap_or(rec));
+        let decision = merged.unwrap_or(rec);
+        self.run_approval(&decision);
+        self.emit("agent.approval", decision);
         self.persist_approvals();
     }
 }

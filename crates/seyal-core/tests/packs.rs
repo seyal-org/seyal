@@ -283,6 +283,11 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "privacy.delete",
+        "attachments], confirm:'delete'}",
+        "attachments|runs], confirm:'delete', run_digest?}",
+    ),
+    (
         "agent.report",
         "state, message?",
         "state, run_id?, message?",

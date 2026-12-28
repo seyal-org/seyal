@@ -1,0 +1,330 @@
+//! All writers pass an exact occupancy or a previously checked run id. Only sanitized metadata
+//! reaches the archive. The book is a leaf lock: callbacks on a row must not take runtime locks.
+
+use super::record::{Disposition, MAX_RECORDS, Record, Source};
+use crate::{
+    agent::{Agent, Source as AgentSource, State},
+    platform::now_ms,
+    runtime::Runtime,
+    sync::LockExt,
+};
+use serde_json::{Value, json};
+
+impl Runtime {
+    pub(crate) fn run_setting(&self, key: &str) -> bool {
+        self.settings
+            .locked()
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Bind the session id before child setup or registration. A pane report or discovery can
+    /// precede the return from placement. All three callers must see exactly one identity.
+    pub(crate) fn remember_launch(&self, session: &str, env: &[(String, String)]) {
+        if let Some((_, id)) = env.iter().find(|(k, _)| k == "SEYAL_RUN") {
+            self.runs
+                .locked()
+                .starting
+                .insert(session.to_string(), id.clone());
+        }
+    }
+
+    pub(crate) fn forget_launch(&self, id: &str) {
+        self.runs.locked().starting.retain(|_, v| v != id);
+    }
+
+    pub(crate) fn provisional_run(&self, session: &str) -> super::Identity {
+        let id = self.runs.locked().starting.get(session).cloned();
+        id.map_or_else(super::Identity::observed, |id| {
+            super::Identity::new(id, None)
+        })
+    }
+
+    pub(crate) fn publish_run(&self, ag: &Agent, starter: &str) {
+        self.register_run(ag, starter);
+        self.update_run(&ag.run.id,|row|{
+            if row.session!=ag.session || (row.starter==starter && row.kind==ag.kind && row.parent_run_id==ag.run.parent){return;}
+            row.agent=ag.name.clone();
+            row.kind=ag.kind.clone();
+            row.pane=ag.pane.clone();
+            row.parent_run_id=ag.run.parent.clone();
+            row.root_run_id=ag.run.root.clone();
+            row.starter=starter.into();
+            row.append(Source::Seyal,"managed",json!({"kind":row.kind,"agent":row.agent,"parent_run_id":row.parent_run_id,"starter":starter}));
+        });
+    }
+
+    /// The only entry point that can create a projection. Called with the agent registry held.
+    pub(crate) fn register_run(&self, ag: &Agent, starter: &str) {
+        if self.runs.locked().rows.contains_key(&ag.run.id) {
+            return;
+        }
+        let profile = self.x_inner(|i| i.manifest.active.sha256.clone());
+        let persistent = self.st.dir.is_some() && self.run_setting("runs.enabled");
+        let mut book = self.runs.locked();
+        if book.rows.len() >= MAX_RECORDS {
+            // Never forget an owned file or a live or pinned run to free an in-memory slot.
+            let oldest = book
+                .rows
+                .values()
+                .filter(|r| !r.is_live() && !r.persistent && !r.pinned)
+                .min_by_key(|r| r.started_ms)
+                .map(|r| r.run_id.clone());
+            if let Some(id) = oldest {
+                book.rows.remove(&id);
+            } else {
+                book.capacity_reached = true;
+                return;
+            }
+        }
+        book.rows
+            .entry(ag.run.id.clone())
+            .or_insert_with(|| Record::new(ag, starter, profile, persistent));
+    }
+
+    pub(super) fn update_run(&self, id: &str, update: impl FnOnce(&mut Record)) {
+        if let Some(row) = self.runs.locked().rows.get_mut(id).filter(|r| r.is_live()) {
+            update(row);
+        }
+    }
+
+    /// The registry is still held, so a simultaneous close, report or next submission cannot
+    /// overtake the state transition. Repeated reads of identical state create no new events.
+    pub(crate) fn project_run_state(
+        &self,
+        ag: &Agent,
+        state: State,
+        src: AgentSource,
+        settled: bool,
+        ended: bool,
+    ) {
+        self.register_run(ag, "observed");
+        let source = match src {
+            AgentSource::Observed => Source::Observed,
+            AgentSource::Reported => Source::Reported,
+        };
+        let wait = ag.last_wait.map(|w| w.as_str().to_string());
+        self.update_run(&ag.run.id, |row| {
+            if row.session != ag.session {
+                return;
+            }
+            if row.state != state
+                || row.source != source
+                || row.wait != wait
+                || row.submission_settled != settled
+            {
+                if row.state != state {
+                    row.state_since_ms = now_ms();
+                }
+                row.state = state;
+                row.source = source;
+                row.wait = wait;
+                row.submission_settled = settled;
+                row.append(
+                    source,
+                    "state",
+                    json!({"state":state,"wait":row.wait,
+                    "generation":row.submission_generation,"settled":settled}),
+                );
+            }
+            if ended {
+                row.turn_started_ms = None;
+                row.append(
+                    source,
+                    "turn_ended",
+                    json!({"generation":row.submission_generation,"state":state}),
+                );
+            }
+        });
+    }
+
+    pub(crate) fn run_prompt(&self, ag: &Agent, text: Option<&str>) {
+        self.register_run(ag, "observed");
+        let excerpt = self.run_excerpt(text);
+        self.update_run(&ag.run.id, |row| {
+            if row.session != ag.session
+                || row.submission_generation == Some(ag.submission_generation)
+            {
+                return;
+            }
+            row.turns = row.turns.saturating_add(1);
+            row.turn_started_ms = Some(now_ms());
+            row.submission_generation = Some(ag.submission_generation);
+            row.submission_settled = false;
+            row.append(
+                Source::Seyal,
+                "prompt",
+                json!({"generation":ag.submission_generation,
+                "text":excerpt,"text_retained":excerpt.is_some()}),
+            );
+        });
+    }
+
+    pub(super) fn run_excerpt(&self, text: Option<&str>) -> Option<String> {
+        if !self.run_setting("runs.save_text") {
+            return None;
+        }
+        // Scrub before taking a prefix: truncation must not make a secret unrecognizable.
+        text.map(|t| self.scrub_text(t).chars().take(500).collect())
+    }
+
+    pub(crate) fn run_report(&self, ag: &Agent, correlated: bool) {
+        let Some(report) = ag.report.as_ref() else {
+            return;
+        };
+        self.register_run(ag, "reported");
+        let provider = ag.provider_session.as_ref().map(|id| self.scrub_text(id));
+        let reply = if correlated {
+            self.run_excerpt(report.reply.as_deref())
+        } else {
+            None
+        };
+        self.update_run(&ag.run.id, |row| {
+            if row.session != ag.session {
+                return;
+            }
+            row.provider_session = provider;
+            row.append(
+                Source::Reported,
+                "report",
+                json!({"via":report.via,
+                "source_seq":report.seq,"state":report.state,"correlated":correlated,
+                "generation":correlated.then_some(ag.submission_generation),
+                "has_transcript_pointer":ag.transcript.is_some()}),
+            );
+            if correlated && report.reply.is_some() {
+                row.append(
+                    Source::Reported,
+                    "reply",
+                    json!({"generation":ag.submission_generation,
+                    "text":reply,"text_retained":reply.is_some()}),
+                );
+            }
+        });
+    }
+
+    pub(crate) fn run_closed(&self, ag: &Agent, reason: &str) {
+        self.register_run(ag, "observed");
+        self.update_run(&ag.run.id, |row| {
+            if row.session == ag.session {
+                row.finish(Disposition::Closed, reason);
+            }
+        });
+        self.flush_run(&ag.run.id);
+    }
+
+    pub(crate) fn run_renamed(&self, ag: &Agent) {
+        self.update_run(&ag.run.id, |row| {
+            if row.agent == ag.name || row.session != ag.session {
+                return;
+            }
+            let old = std::mem::replace(&mut row.agent, ag.name.clone());
+            row.append(Source::Seyal, "renamed", json!({"from":old,"to":row.agent}));
+        });
+    }
+
+    /// A place comes from an approved launch root or a verified process, never a string
+    /// interpolated into the terminal. A path in this display projection carries no authority.
+    pub(crate) fn run_places(&self, name: &str, session: &str) {
+        let places = self.redact_value(&self.agent_places(name, session));
+        let mut book = self.runs.locked();
+        let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| r.is_live() && r.session == session && r.agent == name)
+        else {
+            return;
+        };
+        let repos = places["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(super::super::places::MAX_REPOS)
+            .map(String::from)
+            .collect::<Vec<_>>();
+        if row.home == places["home"] && row.repos == repos {
+            return;
+        }
+        row.home = places["home"].clone();
+        row.repos = repos;
+        row.append(Source::Observed, "worktree", places);
+    }
+
+    pub(crate) fn run_subagent(
+        &self,
+        name: &str,
+        session: &str,
+        id: &str,
+        kind: Option<&str>,
+        active: bool,
+    ) {
+        let id = self.scrub_text(id);
+        let kind = kind.map(|s| self.scrub_text(s));
+        let mut book = self.runs.locked();
+        let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| r.is_live() && r.session == session && r.agent == name)
+        else {
+            return;
+        };
+        let info = json!({"id":id,"kind":kind,"active":active,"source":"reported", "native":true});
+        if active && row.subagents.len() < 64 {
+            row.subagents.insert(id, info.clone());
+        } else if !active {
+            row.subagents.remove(&id);
+        }
+        row.append(Source::Reported, "subagent", info);
+    }
+
+    pub(crate) fn run_approval(&self, decision: &Value) {
+        let Some(session) = decision["session"].as_str() else {
+            return;
+        };
+        let mut event = json!({});
+        for k in [
+            "id", "request", "rule", "choice", "decider", "outcome", "at_ms", "count",
+        ] {
+            event[k] = decision[k].clone();
+        }
+        let event = self.redact_value(&event);
+        let mut book = self.runs.locked();
+        if let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| r.is_live() && r.session == session && decision["agent"] == r.agent)
+        {
+            row.append(Source::Seyal, "approval", event);
+        }
+    }
+
+    /// Teamwork is the authority for all receipts. The run timeline keeps a metadata-only copy
+    /// tied to the original session. A late result can be recorded after a child's pane closes.
+    pub(crate) fn run_task_receipt(&self, receipt: &Value) {
+        let Some(id) = receipt["id"].as_str() else {
+            return;
+        };
+        let data=self.redact_value(&json!({"id":id,"kind":receipt["kind"],"status":receipt["status"],
+            "delivery":receipt["delivery"],"submission_generation":receipt["submission"],
+            "source":receipt["source"],"inferred_source":receipt["inferred"]["source"],
+            "run_id":receipt["run_id"],"verified":receipt["verified"]["passed"], "thread":receipt["thread"]}));
+        let mut book = self.runs.locked();
+        for row in book.rows.values_mut().filter(|r| {
+            receipt["run_id"] == r.run_id
+                || (r.is_live()
+                    && receipt["parent_session"] == r.session
+                    && receipt["parent"] == r.agent)
+        }) {
+            if row.pruning || row.tasks.get(id) == Some(&data) {
+                continue;
+            }
+            if row.tasks.len() >= 64 && !row.tasks.contains_key(id) {
+                row.tasks.pop_first();
+            }
+            row.tasks.insert(id.to_owned(), data.clone());
+            row.append(Source::Seyal, "task", data.clone());
+        }
+    }
+}

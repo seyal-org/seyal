@@ -109,6 +109,7 @@ impl Runtime {
                 std::fs::File::open(dir).and_then(|d| d.sync_all())
                     .map_err(|e| format!("could not sync task store directory: {e}"))?;
             }
+            self.run_task_receipt(&record);
             Ok(())
         })
     }

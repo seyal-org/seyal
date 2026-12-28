@@ -36,7 +36,13 @@ pub struct Def {
 /// anything off or shrinking the age erases records); and every `packs.<id>` key, because a pack
 /// is a group of actions only a person may switch (on or off). A caller without `approve` cannot
 /// set or reset them.
-pub(crate) const CONSENT_KEYS: [&str; 17] = [
+pub(crate) const CONSENT_KEYS: [&str; 23] = [
+    "runs.enabled",
+    "runs.save_text",
+    "runs.git_evidence",
+    "runs.max_age_days",
+    "runs.max_records",
+    "runs.max_bytes",
     "mcp.grant",
     "agents.approval_rules",
     "update.auto_check",

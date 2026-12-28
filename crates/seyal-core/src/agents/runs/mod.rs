@@ -61,6 +61,18 @@ pub(crate) fn launching_id() -> Result<String, crate::proto::ErrorBody> {
     {
         return Ok(id);
     }
+    fresh_id()
+}
+
+pub(crate) fn fresh_id() -> Result<String, crate::proto::ErrorBody> {
     crate::private::random_hex(16)
         .map_err(|_| crate::runtime::err("internal", "cannot reserve a run identity"))
 }
+
+mod actions;
+mod capture;
+mod record;
+mod retention;
+mod store;
+
+pub(crate) use record::Book;

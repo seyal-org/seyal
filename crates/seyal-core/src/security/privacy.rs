@@ -222,6 +222,7 @@ impl Runtime {
                 struct A {
                     what: Vec<String>,
                     confirm: Option<String>,
+                    run_digest: Option<String>,
                 }
                 let a: A = params(p)?;
                 if a.confirm.as_deref() != Some("delete") {
@@ -232,6 +233,27 @@ impl Runtime {
                 }
                 // Refuse before deleting anything: a request that includes a step this caller may
                 // not take changes nothing, and the reply says why.
+                if a.what.iter().any(|w| w == "runs") {
+                    self.require_run_owner()?;
+                    if a.what.len() != 1 {
+                        return Err(err(
+                            "invalid_params",
+                            "delete run history separately using a reviewed run.prune plan",
+                        ));
+                    }
+                    let digest = a.run_digest.ok_or_else(|| {
+                        err(
+                            "confirm_required",
+                            "preview run.prune with all:true and pass its digest as run_digest",
+                        )
+                    })?;
+                    let result =
+                        self.run_call("run.prune", &json!({"all":true,"digest":digest}))?;
+                    return Ok(
+                        json!({"deleted":["runs"],"failed":[],"complete":true,"pruned":result,
+                        "retained":"live and pinned runs, task and approval records, worktrees and branches"}),
+                    );
+                }
                 if a.what.iter().any(|w| w == "timeline") {
                     self.require_person_for_timeline()?;
                 }
@@ -324,7 +346,7 @@ impl Runtime {
                                 return Err(err(
                                     "invalid_params",
                                     format!(
-                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, runs, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
                                     ),
                                 ));
                             }

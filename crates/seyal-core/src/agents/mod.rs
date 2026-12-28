@@ -66,6 +66,12 @@ pub(crate) mod workflow;
 pub(crate) const HUMAN_GRACE: Duration = Duration::from_secs(3);
 
 pub(crate) const NAMES: &[&str] = &[
+    "run.list",
+    "run.get",
+    "run.timeline",
+    "run.export",
+    "run.pin",
+    "run.prune",
     // wrapped existing actions (guards, report-file polling, env injection)
     "agent.start",
     "agent.get",
@@ -151,16 +157,21 @@ pub(crate) fn spawn_env() -> Vec<(String, String)> {
     SPAWN_ENV.with(|e| e.borrow().clone())
 }
 
-struct EnvGuard;
-impl EnvGuard {
-    fn set(env: Vec<(String, String)>) -> EnvGuard {
-        SPAWN_ENV.with(|e| *e.borrow_mut() = env);
-        EnvGuard
+struct EnvGuard<'a> {
+    rt: &'a Runtime,
+    id: String,
+    previous: Vec<(String, String)>,
+}
+impl<'a> EnvGuard<'a> {
+    fn set(rt: &'a Runtime, id: String, env: Vec<(String, String)>) -> Self {
+        let previous = SPAWN_ENV.with(|e| e.replace(env));
+        Self { rt, id, previous }
     }
 }
-impl Drop for EnvGuard {
+impl Drop for EnvGuard<'_> {
     fn drop(&mut self) {
-        SPAWN_ENV.with(|e| e.borrow_mut().clear());
+        self.rt.forget_launch(&self.id);
+        SPAWN_ENV.with(|e| e.replace(std::mem::take(&mut self.previous)));
     }
 }
 
@@ -746,6 +757,9 @@ impl Runtime {
     }
 
     pub(crate) fn ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        if m.starts_with("run.") {
+            return self.run_call(m, &p);
+        }
         // Read-only enumeration on a saved host goes through the host bridge (the same scopes,
         // argv quoting and blocked-host rules as `host.api`); the answer is the remote's own.
         if matches!(m, "agent.list" | "agent.get")
@@ -909,9 +923,9 @@ impl Runtime {
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let run_id = runs::launching_id()?;
+        let run_id = runs::fresh_id()?;
         let mut env = vec![
-            ("SEYAL_RUN".to_string(), run_id),
+            ("SEYAL_RUN".to_string(), run_id.clone()),
             ("SEYAL_AGENT_NAME".to_string(), name.clone()),
             ("SEYAL_AGENT_KIND".to_string(), kind),
             ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
@@ -928,7 +942,7 @@ impl Runtime {
             env.push(("PATH".to_string(), path));
         }
         let r = {
-            let _g = EnvGuard::set(env);
+            let _g = EnvGuard::set(self, run_id, env);
             self.agent_call("agent.start", p.clone())
         };
         let mut r = r?;

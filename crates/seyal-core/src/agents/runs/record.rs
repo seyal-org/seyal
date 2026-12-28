@@ -1,0 +1,299 @@
+//! The bounded, owner-only history of one occupancy. Core publishes the same decisions it
+//! gives live readers. This projection never drives input, replays effects, or authorizes a path.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::Identity;
+use crate::{agent::State, platform::now_ms};
+
+pub(super) const SCHEMA: u16 = 1;
+pub(super) const MAX_RECORDS: usize = 2048;
+pub(super) const MAX_EVENTS: usize = 256;
+pub(super) const MAX_EVENT_BYTES: usize = 4096;
+pub(super) const MAX_LOG_BYTES: usize = 128 << 10;
+pub(super) const MAX_FILE_BYTES: usize = 512 << 10;
+
+#[derive(Default)]
+pub(crate) struct Book {
+    pub(super) rows: BTreeMap<String, Record>,
+    /// Core-issued, scoped to the launch guard. Never copied from extra_env or a report.
+    pub(super) starting: BTreeMap<String, String>,
+    pub(super) unreadable: usize,
+    pub(super) capacity_reached: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Disposition {
+    Live,
+    Closed,
+    Orphaned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Source {
+    Seyal,
+    Observed,
+    Reported,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Event {
+    pub run_id: String,
+    pub seq: u64,
+    pub at_ms: u64,
+    pub source: Source,
+    pub kind: String,
+    pub data: Value,
+}
+
+/// The event tail and its projection are replaced in one atomic, durable write. A crash can
+/// lose an unflushed observation, but cannot mix the state and timeline of different revisions.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Record {
+    pub schema: u16,
+    pub run_id: String,
+    pub root_run_id: String,
+    pub parent_run_id: Option<String>,
+    pub agent: String,
+    pub kind: String,
+    pub driver: String,
+    pub profile_sha256: String,
+    pub starter: String,
+    pub session: String,
+    pub pane: Option<String>,
+    pub provider_session: Option<String>,
+    pub disposition: Disposition,
+    pub started_ms: u64,
+    pub ended_ms: Option<u64>,
+    pub state: State,
+    pub source: Source,
+    pub state_since_ms: u64,
+    pub last_activity_ms: u64,
+    pub wait: Option<String>,
+    pub submission_generation: Option<u64>,
+    pub submission_settled: bool,
+    pub turn_started_ms: Option<u64>,
+    pub turns: u64,
+    pub tools: u64,
+    pub activity: Option<Value>,
+    pub usage: Option<Value>,
+    pub plan: Option<Value>,
+    pub adapter_health: Option<String>,
+    pub home: Value,
+    pub repos: Vec<String>,
+    pub subagents: BTreeMap<String, Value>,
+    pub tasks: BTreeMap<String, Value>,
+    pub pinned: bool,
+    pub revision: u64,
+    pub dropped_events: u64,
+    pub events: VecDeque<Event>,
+    #[serde(skip)]
+    pub log_bytes: usize,
+    #[serde(skip)]
+    pub dirty: bool,
+    #[serde(skip)]
+    pub persistent: bool,
+    #[serde(skip)]
+    pub problem: Option<String>,
+    #[serde(skip)]
+    pub pruning: bool,
+}
+
+impl Record {
+    pub(super) fn new(
+        ag: &crate::agent::Agent,
+        starter: &str,
+        profile: String,
+        persistent: bool,
+    ) -> Self {
+        let now = now_ms();
+        let started_ms = now.saturating_sub(ag.created.elapsed().as_millis() as u64);
+        let mut row = Self {
+            schema: SCHEMA,
+            run_id: ag.run.id.clone(),
+            root_run_id: ag.run.root.clone(),
+            parent_run_id: ag.run.parent.clone(),
+            agent: ag.name.clone(),
+            kind: ag.kind.clone(),
+            driver: "pty".into(),
+            profile_sha256: profile,
+            starter: starter.into(),
+            session: ag.session.clone(),
+            pane: ag.pane.clone(),
+            provider_session: None,
+            disposition: Disposition::Live,
+            started_ms,
+            ended_ms: None,
+            state: State::Unknown,
+            source: Source::Seyal,
+            state_since_ms: started_ms,
+            last_activity_ms: started_ms,
+            wait: None,
+            submission_generation: None,
+            submission_settled: false,
+            turn_started_ms: None,
+            turns: 0,
+            tools: 0,
+            activity: None,
+            usage: None,
+            plan: None,
+            adapter_health: None,
+            home: Value::Null,
+            repos: Vec::new(),
+            subagents: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            pinned: false,
+            revision: 0,
+            dropped_events: 0,
+            events: VecDeque::new(),
+            log_bytes: 0,
+            dirty: false,
+            persistent,
+            problem: None,
+            pruning: false,
+        };
+        let src = if starter == "observed" {
+            Source::Observed
+        } else {
+            Source::Seyal
+        };
+        row.append(
+            src,
+            "started",
+            json!({"agent":row.agent,"kind":row.kind,"driver":row.driver,"starter":starter}),
+        );
+        row
+    }
+
+    pub(super) fn is_live(&self) -> bool {
+        self.disposition == Disposition::Live
+    }
+
+    pub(super) fn append(&mut self, source: Source, kind: &str, mut data: Value) {
+        if encoded_size(&data) > MAX_EVENT_BYTES {
+            data = json!({"omitted":"event_too_large"});
+        }
+        let now = now_ms();
+        self.revision = self.revision.saturating_add(1);
+        if !matches!(
+            kind,
+            "pin" | "renamed" | "worktree" | "scanned" | "task" | "approval"
+        ) {
+            self.last_activity_ms = now;
+        }
+        let entry = Event {
+            run_id: self.run_id.clone(),
+            seq: self.revision,
+            at_ms: now,
+            source,
+            kind: kind.into(),
+            data,
+        };
+        self.log_bytes = self.log_bytes.saturating_add(encoded_size(&entry));
+        self.events.push_back(entry);
+        while self.events.len() > MAX_EVENTS || self.log_bytes > MAX_LOG_BYTES {
+            let Some(oldest) = self.events.pop_front() else {
+                break;
+            };
+            self.log_bytes = self.log_bytes.saturating_sub(encoded_size(&oldest));
+            self.dropped_events = self.dropped_events.saturating_add(1);
+        }
+        self.dirty = self.persistent;
+    }
+
+    pub(super) fn finish(&mut self, disposition: Disposition, reason: &str) {
+        if !self.is_live() {
+            return;
+        }
+        self.disposition = disposition;
+        self.ended_ms = Some(now_ms());
+        self.turn_started_ms = None;
+        let kind = if disposition == Disposition::Orphaned {
+            "orphaned"
+        } else {
+            "closed"
+        };
+        self.append(Source::Seyal, kind, json!({"reason":reason}));
+    }
+
+    pub(super) fn validate(&mut self, id: &str) -> bool {
+        let identity = Identity {
+            id: self.run_id.clone(),
+            root: self.root_run_id.clone(),
+            parent: self.parent_run_id.clone(),
+        };
+        if self.schema != SCHEMA
+            || id != self.run_id
+            || !identity.valid()
+            || self.revision == u64::MAX
+            || self.events.len() > MAX_EVENTS
+            || self.repos.len() > super::super::places::MAX_REPOS
+            || self.tasks.len() > 64
+            || self.subagents.len() > 64
+            || self.is_live() != self.ended_ms.is_none()
+            || self.events.is_empty()
+            || self.events.back().is_none_or(|e| e.seq != self.revision)
+            || !matches!(self.driver.as_str(), "pty" | "acp")
+        {
+            return false;
+        }
+        let mut last = self.dropped_events;
+        self.log_bytes = 0;
+        for event in &self.events {
+            if event.run_id != id
+                || last.checked_add(1) != Some(event.seq)
+                || encoded_size(&event.data) > MAX_EVENT_BYTES
+            {
+                return false;
+            }
+            self.log_bytes += encoded_size(event);
+            last = event.seq;
+        }
+        self.log_bytes <= MAX_LOG_BYTES
+    }
+
+    pub(super) fn summary(&self, quiet_secs: u64) -> Value {
+        let now = now_ms();
+        let quiet = now.saturating_sub(self.last_activity_ms);
+        let stalled = self.is_live()
+            && self.state == State::Working
+            && quiet >= quiet_secs.saturating_mul(1000);
+        json!({
+            "run_id":self.run_id,"root_run_id":self.root_run_id,"parent_run_id":self.parent_run_id,
+            "agent":self.agent,"kind":self.kind,"driver":self.driver,"starter":self.starter,
+            "session":self.session,"pane":self.pane,"started_ms":self.started_ms,"ended_ms":self.ended_ms,
+            "disposition":self.disposition,"state":self.state,"source":self.source,"state_since_ms":self.state_since_ms,
+            "last_activity_ms":self.last_activity_ms,"wait":self.wait,"stalled":stalled,"activity":self.activity,
+            "turn_started_ms":self.turn_started_ms,"turn_elapsed_ms":self.turn_started_ms.map(|ms|now.saturating_sub(ms)),
+            "submission_generation":self.submission_generation,"submission_settled":self.submission_settled,
+            "turns":self.turns,"tools":self.tools,"adapter_health":self.adapter_health,"pinned":self.pinned,
+            "revision":self.revision,"dropped_events":self.dropped_events,"persistent":self.persistent,
+            "save_pending":self.dirty,"save_error":self.problem,"child_sessions":self.subagents.len(),
+            "task_count":self.tasks.len(),"repo_count":self.repos.len(),
+        })
+    }
+
+    pub(super) fn view(&self, quiet_secs: u64) -> Value {
+        let mut v = self.summary(quiet_secs);
+        v["profile_sha256"] = json!(self.profile_sha256);
+        v["provider_session"] = json!(self.provider_session);
+        v["home"] = self.home.clone();
+        v["repos"] = json!(self.repos);
+        v["subagents"] = json!(self.subagents);
+        v["tasks"] = json!(self.tasks);
+        v["usage"] = json!(self.usage);
+        v["plan"] = json!(self.plan);
+        v
+    }
+}
+
+pub(super) fn encoded_size(data: &impl Serialize) -> usize {
+    serde_json::to_vec(data).map_or(usize::MAX, |v| v.len())
+}

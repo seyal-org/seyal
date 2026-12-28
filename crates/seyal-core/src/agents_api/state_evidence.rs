@@ -245,6 +245,7 @@ impl Runtime {
             .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits, None))
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
+        self.project_run_state(agent, state, source, true, true);
         Some(json!({
             "agent": agent.name, "session": agent.session, "run_id": agent.run.id, "state": state, "wait": wait,
             "turn_finished": true,

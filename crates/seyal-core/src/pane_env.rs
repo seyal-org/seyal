@@ -88,7 +88,8 @@ pub(crate) fn pane_agent(
 }
 
 /// The name of the agent on `session`, which gets a record when it has none.
-pub(crate) fn add_pane_agent(
+fn add_pane_agent(
+    rt: &Runtime,
     agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
     pane: &str,
     session: &str,
@@ -101,7 +102,7 @@ pub(crate) fn add_pane_agent(
     agents.insert(
         name.clone(),
         crate::agent::Agent {
-            run: crate::agents::runs::Identity::observed(),
+            run: rt.provisional_run(session),
             name: name.clone(),
             kind: "reported".into(),
             pane: Some(pane.to_string()),
@@ -163,7 +164,7 @@ impl Runtime {
         {
             return None;
         }
-        let name = add_pane_agent(agents, pane, session);
+        let name = add_pane_agent(self, agents, pane, session);
         agents.get_mut(&name)?.retain_ambiguous_approval();
         Some(name)
     }
@@ -174,7 +175,21 @@ impl Runtime {
     }
 
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
-        add_pane_agent(&mut self.agents.locked(), pane, session)
+        self.register_pane_agent_locked(&mut self.agents.locked(), pane, session)
+    }
+
+    /// Publish a pane-reported occupant and its identity under the same registry lock.
+    pub(crate) fn register_pane_agent_locked(
+        &self,
+        agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
+        pane: &str,
+        session: &str,
+    ) -> String {
+        let name = add_pane_agent(self, agents, pane, session);
+        if let Some(agent) = agents.get(&name) {
+            self.register_run(agent, "reported");
+        }
+        name
     }
 
     /// Environment for a session's child that says where it is, and the login-shell
@@ -464,6 +479,7 @@ impl Runtime {
             session.activate_after_handoff();
         }
         crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
+        self.reconcile_restored_runs();
         self.adoption_pending
             .store(false, std::sync::atomic::Ordering::Release);
     }
@@ -586,7 +602,7 @@ impl Runtime {
             (agent.name.clone(), agent.created)
         } else {
             let mut agents = self.agents.locked();
-            let name = add_pane_agent(&mut agents, &a.pane, &session);
+            let name = self.register_pane_agent_locked(&mut agents, &a.pane, &session);
             let created = agents
                 .get(&name)
                 .filter(|agent| agent.session == session)

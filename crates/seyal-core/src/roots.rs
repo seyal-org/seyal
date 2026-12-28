@@ -172,6 +172,7 @@ const STORES: &[&str] = &[
     "hook-ownership",
     // Agent report and control files: a token and claimed states for each running agent.
     "agent-reports",
+    "runs",
     ".seyal-state-version",
     "history",
     "keybindings.json",

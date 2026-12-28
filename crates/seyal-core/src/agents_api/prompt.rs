@@ -68,6 +68,7 @@ impl Runtime {
         }
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
+        self.run_prompt(agent, typed);
         agent.submission_report = None;
         agent.submission_seq = 0;
         agent.awaiting_reported_idle = false;

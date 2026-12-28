@@ -415,6 +415,12 @@
     "review.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.send": "scope=input effect=input sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.summary": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.export": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.pin": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.prune": "scope=control effect=destroy sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "run.timeline": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "schedule.add": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false family=-",
     "schedule.approve": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "schedule.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=false family=-",
@@ -589,5 +595,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 22
+  "policy_revision": 23
 }

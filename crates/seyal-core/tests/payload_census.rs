@@ -728,7 +728,11 @@ const NOT_WAITING: &[(&str, &str)] = &[
     ),
     (
         "agent.start",
-        "waits only with wait_ready: true (at most 60 s, inside the 120 s base reply deadline), and then takes a waiting slot by its parameters (`request_waits`)",
+        "structured negotiation and wait_ready take a waiting slot through request_waits",
+    ),
+    (
+        "agent.task",
+        "a new structured child negotiates in a waiting slot through request_waits. Turn delivery itself is asynchronous",
     ),
     (
         "agent.report",
@@ -798,8 +802,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/readiness_tests.rs", &[]),
     // Only cfg(test) fan-race checkpoints use blocking barriers.
     ("agents/workflow.rs", &[]),
-    // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
-    ("agents_api/prompt.rs", &["agent.prompt"]),
+    // ACP initialize and session/new negotiate in the launch wait slot. The turn and
+    // permission exchange run off the connection thread. Only a waiting prompt may await it.
+    (
+        "agents/acp/mod.rs",
+        &["agent.start", "agent.task", "agent.prompt"],
+    ),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet

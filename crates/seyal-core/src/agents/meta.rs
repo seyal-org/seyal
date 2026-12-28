@@ -155,6 +155,7 @@ impl Runtime {
             .remove(from)
             .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
         agent.name = to.to_string();
+        self.run_renamed(&agent);
         agents.insert(to.to_string(), agent);
         for child in agents
             .values_mut()
@@ -704,6 +705,7 @@ impl Runtime {
                 work_screen,
                 approval_screen,
             );
+            self.run_report(agent, correlated);
             let completion = if correlated {
                 self.get(sid).ok().and_then(|session| {
                     self.reserve_report_completion(agent, &session, &session.snapshot())

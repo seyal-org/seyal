@@ -431,6 +431,7 @@ impl Runtime {
         })?;
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
+        self.remember_launch(id, &env);
         // Core decides the colours, so a program that asks for them right away gets the answer
         // (a client that draws re-applies the same theme).
         let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);

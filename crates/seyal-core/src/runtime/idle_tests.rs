@@ -735,6 +735,7 @@ fn a_forced_start_and_discovery_publication_race_shares_one_session() {
         json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval"}, "message": "wait for review"}),
     )
     .expect("a pane report attaches to the same provisional occupant");
+    let provisional_run = rt.agents.locked()[&detected_name].run.id.clone();
     start_release_tx.send(()).unwrap();
     let started = start
         .join()
@@ -768,6 +769,19 @@ fn a_forced_start_and_discovery_publication_race_shares_one_session() {
         rt.agents.locked()["purposeful"].approval_guard.is_some(),
         "the same occupant keeps its pending approval guard after promotion"
     );
+    assert_eq!(
+        started["run_id"], provisional_run,
+        "the same occupant keeps the identity already used for the pending approval"
+    );
+    let rows = rt.call("run.list", json!({})).unwrap();
+    let runs = rows["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["session"] == session)
+        .collect::<Vec<_>>();
+    assert_eq!(runs.len(), 1, "no phantom run remains after promotion");
+    assert_eq!(runs[0]["agent"], "purposeful");
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
 }

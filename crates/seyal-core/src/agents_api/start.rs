@@ -121,11 +121,9 @@ impl Runtime {
             );
         }
         let parent = match &own {
-            Some(caller) => Some(crate::pane_env::add_pane_agent(
-                &mut agents,
-                &caller.pane,
-                &caller.session,
-            )),
+            Some(caller) => {
+                Some(self.register_pane_agent_locked(&mut agents, &caller.pane, &caller.session))
+            }
             None => a.parent.clone(),
         };
         let run = crate::agents::runs::Identity::new(
@@ -135,6 +133,16 @@ impl Runtime {
         if let Some(agent) = agents.get_mut(&a.name) {
             agent.run = run.clone();
             agent.parent = parent;
+            let starter = if own.is_some() {
+                "pane"
+            } else if crate::access::current().is_grant() {
+                "grant"
+            } else if agent.parent.is_some() {
+                "parent"
+            } else {
+                "person"
+            };
+            self.publish_run(agent, starter);
         }
         observed.remove(&sid);
         drop(agents); // the new name and its Core / pack state become visible together.
@@ -145,6 +153,7 @@ impl Runtime {
                 json!({"agent": old_name, "replaced_by": a.name}),
             );
         }
+        self.flush_run(&run.id);
         self.emit(
             "agent.started",
             json!({"agent": a.name, "session":sid, "run_id":run.id}),

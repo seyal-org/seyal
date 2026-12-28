@@ -43,6 +43,10 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.guide",
             "agent.handovers",
             "agent.inbox",
+            "run.list",
+            "run.get",
+            "run.timeline",
+            "run.export",
             "agent.list",
             "agent.mail_read",
             "agent.manifest",
@@ -246,6 +250,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "host.ports",
             "activity.seen",
             "agent.focus",
+            "run.pin",
             "agent.label",
             "agent.mail_ack",
             "agent.rename",
@@ -341,6 +346,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.attach",
             "agent.cancel",
             "agent.grant",
+            "run.prune",
             "agent.close",
             "agent.delegate",
             "agent.delegation_result",
@@ -726,6 +732,8 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 /// Actions with an effect that run to completion once admitted. Observations are not listed: one
 /// without a time limit parameter has nothing to end early.
 pub(super) const RUNS_TO_END: &[&str] = &[
+    "run.pin",
+    "run.prune",
     "activity.seen",
     "adapter.negotiate",
     "agent.answer",
