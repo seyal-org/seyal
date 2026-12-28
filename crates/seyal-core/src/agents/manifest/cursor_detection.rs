@@ -47,13 +47,23 @@ impl Loaded {
             .any(|(line, _)| !line.trim().is_empty());
         let (cursor_prefix, after_cursor_text) = row_text_at(&screen.rows[y], x);
         let after_cursor = after_cursor_text.chars().any(|ch| !ch.is_whitespace());
-        let cursor_start = y.saturating_sub(7);
-        let cursor_window = physical[cursor_start..=y]
+        let mut cursor_start = y;
+        while cursor_start > 0
+            && y - cursor_start < 7
+            && screen
+                .wrapped
+                .get(cursor_start - 1)
+                .copied()
+                .unwrap_or(false)
+        {
+            cursor_start -= 1;
+        }
+        let logical_line = physical[cursor_start..=y]
             .iter()
             .map(|(line, _)| line.as_str())
             .collect::<Vec<_>>()
-            .join("\n");
-        let cursor_detection = self.detect(kind, &cursor_window);
+            .join("");
+        let cursor_detection = self.detect(kind, &logical_line);
         let generic_anchor = !rows_below
             && !after_cursor
             && y == last_content
@@ -77,23 +87,17 @@ impl Loaded {
         let profile = self.manifest.input_for(kind);
         let composer_empty =
             cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent);
-        let wrapped_fragment = screen
-            .wrapped
-            .get(y.saturating_sub(1))
-            .copied()
-            .unwrap_or(false);
-        let composer_rule = detected.rule.as_ref().is_some_and(|rule| {
+        let composer_rule = cursor_detection.rule.as_ref().is_some_and(|rule| {
             rule.state == "idle"
                 && !rule.contains.is_empty()
                 && rule.last_line.is_empty()
-                && (rule
+                && rule
                     .contains
                     .iter()
-                    .any(|s| physical[y].0.to_lowercase().contains(&s.to_lowercase()))
-                    || wrapped_fragment)
+                    .any(|s| logical_line.to_lowercase().contains(&s.to_lowercase()))
         });
         if composer_empty && composer_rule {
-            return detected;
+            return cursor_detection;
         }
         unknown()
     }
