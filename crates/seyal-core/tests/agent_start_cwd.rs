@@ -91,11 +91,22 @@ fn a_path_in_dir_is_refused_because_dir_is_the_split_direction() {
 #[test]
 fn relative_cwd_is_refused_before_owner_or_restricted_headless_start() {
     let rt = Runtime::new();
-    rt.call(
-        "settings.set",
-        json!({"key":"packs.teamwork", "value":"off"}),
-    )
-    .unwrap();
+    let current = rt
+        .call("settings.get", json!({"key":"packs.teamwork"}))
+        .unwrap();
+    if current["value"] != "off" {
+        rt.call(
+            "settings.set",
+            json!({"key":"packs.teamwork", "value":"off"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        rt.call("settings.get", json!({"key":"packs.teamwork"}))
+            .unwrap()["value"],
+        "off",
+        "Teamwork must be off for the no-pack CWD refusal assertions"
+    );
     let request =
         json!({"name":"relative", "kind":"standin", "argv":["/bin/sh","-c","sleep 30"], "cwd":"."});
     let owner = rt.call("agent.start", request.clone()).unwrap_err();
