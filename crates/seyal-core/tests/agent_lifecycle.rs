@@ -528,6 +528,45 @@ fn closing_a_working_agent_asks_and_detach_keeps_the_process() {
 }
 
 #[test]
+fn a_task_cancel_does_not_target_a_later_submission_in_the_same_session() {
+    let rt = Runtime::new();
+    for agent in ["lead-stale-cancel", "worker-stale-cancel"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name":agent,"kind":"standin","argv":standin(),"placement":"tab"}),
+        );
+        ready(&rt, agent);
+    }
+    let worker = "worker-stale-cancel";
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"lead-stale-cancel","to":worker,"task":"first turn"}),
+    );
+    let id = &task["task"];
+    until("the first task delivered", || {
+        let tasks = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":1}));
+        let view = &tasks["pending"][0];
+        (view["delivery"] == "delivered" && screen(&rt, worker).contains("got: first turn"))
+            .then_some(())
+    });
+    ok(
+        &rt,
+        "agent.prompt",
+        json!({"agent":worker,"text":"second turn"}),
+    );
+    until("the second turn reached the worker", || {
+        screen(&rt, worker)
+            .contains("got: second turn")
+            .then_some(())
+    });
+    let cancel = ok(&rt, "agent.task_cancel", json!({"task":id}));
+    assert_eq!(cancel["changed"], false, "{cancel}");
+    assert_eq!(cancel["order"][0]["code"], "turn_replaced", "{cancel}");
+}
+
+#[test]
 fn a_scoped_caller_cannot_detach_an_unresolved_approval_then_send_input() {
     let rt = Runtime::new();
     let started = ok(

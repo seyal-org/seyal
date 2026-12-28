@@ -7,6 +7,20 @@ use serde_json::{Value, json};
 use super::{now_ms, req_str, task::is_terminal};
 use crate::runtime::{CallResult, Runtime, err};
 
+/// A claim made under the task lock. Clear it on all exits, including unwind.
+pub(super) struct CancelClaim<'a>(pub(super) &'a Runtime, pub(super) &'a str);
+
+impl Drop for CancelClaim<'_> {
+    fn drop(&mut self) {
+        let Self(rt, id) = *self;
+        rt.x_team(|i| {
+            if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                e.cancel_in_progress = false;
+            }
+        });
+    }
+}
+
 impl Runtime {
     /// Stops the work of a delivered task: what its agent started (children first, deepest first),
     /// then the agent. Only tasks given from inside that subtree, and the named one, are marked;
@@ -159,12 +173,9 @@ impl Runtime {
                 "note": "the agent has already been asked to stop"})),
             Was::Delivered => {}
         }
+        let claim = CancelClaim(self, id);
         let (order, left) = self.stop_work(id, tree);
-        self.x_team(|i| {
-            if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
-                e.cancel_in_progress = false;
-            }
-        });
+        drop(claim);
         let changed = order.iter().any(|outcome| outcome["requested"] == true);
         Ok(json!({"task": id, "order": order, "left_alone": left, "changed": changed,
             "status": self.shown_status(id),

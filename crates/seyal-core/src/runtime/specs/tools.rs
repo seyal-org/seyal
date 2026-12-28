@@ -83,7 +83,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.task_cancel",
-        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer says requested or confirmed: confirmed only when the screen no longer shows work",
+        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer distinguishes an interrupt request from confirmation that the same worker became idle or ended. Pending approvals are left for an authorized person",
         scope: "control",
         params: "{task, tree?}",
     },

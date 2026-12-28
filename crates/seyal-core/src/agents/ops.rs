@@ -19,6 +19,28 @@ pub(super) fn cancel_finished(view: &Value) -> bool {
         || matches!(view["lifecycle_state"].as_str(), Some("idle" | "done" | "failed"))
 }
 
+fn open_cancel_channel(path: &std::path::Path) -> Result<std::fs::File, crate::proto::ErrorBody> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // Never through a link, never blocking on a FIFO, and only into a private file.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .and_then(|file| {
+            let m = file.metadata()?;
+            if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid()
+                && m.mode() & 0o077 == 0
+            {
+                Ok(file)
+            } else {
+                Err(std::io::Error::other("not a private regular file"))
+            }
+        })
+        .map_err(|e| err("io", format!("control channel: {e}")))
+}
+
 /// "Enter", "a", "ctrl+c", "C-c", "alt+x", "shift+Tab", "F5" ...
 pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
     let mut mods = Mods::default();
@@ -467,18 +489,37 @@ impl Runtime {
                 .as_array()
                 .is_some_and(|l| l.iter().any(|c| c["capability"] == "cancel"))
         });
-        let reserve_control = || {
-            adapter_cancel.then(|| {
-                self.x_inner(|i| {
-                    let per = i.per.get_mut(name).filter(|per| per.session == sid)?;
-                    let path = per.control_path.clone()?;
-                    per.cancel_acked = false;
-                    per.control_seq += 1;
-                    Some((path, per.control_seq, per.turn.clone()))
-                })
-            }).flatten()
+        let path = adapter_cancel.then(|| {
+            self.x_inner(|i| {
+                i.per.get(name).filter(|per| per.session == sid)?.control_path.clone()
+            })
+        }).flatten();
+        // Opening and checking a private file may involve filesystem work. Do that before
+        // taking the guards, then perform the single bounded append under them.
+        let mut control = path.as_deref().map(open_cancel_channel).transpose()?;
+        let mut adapter_turn = None;
+        let mut send_control = |screen: Option<(&crate::session::Session, u64)>| -> Result<bool, crate::proto::ErrorBody> {
+            let Some(file) = control.as_mut() else { return Ok(false) };
+            self.x_inner(|i| {
+                let per = i.per.get_mut(name).filter(|per| {
+                    per.session == sid && per.control_path == path
+                }).ok_or_else(|| err("agent_replaced", "agent control channel changed"))?;
+                let seq = per.control_seq + 1;
+                let line = json!({"op": "cancel", "id": seq, "turn": per.turn}).to_string();
+                use std::io::Write;
+                let mut send = || file.write_all(format!("{line}\n").as_bytes())
+                    .map_err(|e| err("io", format!("control channel: {e}")));
+                match screen {
+                    Some((session, generation)) => session.with_current_screen(generation, send),
+                    None => send()
+                }?;
+                per.cancel_acked = false;
+                per.control_seq = seq;
+                adapter_turn.clone_from(&per.turn);
+                Ok(true)
+            })
         };
-        let control = if protected {
+        let via_adapter = if protected {
             let session = self.get(&sid)?;
             let agents = self.agents.locked();
             let agent = agents.get(name).ok_or_else(|| err("not_found", format!("no agent {name}")))?;
@@ -488,63 +529,51 @@ impl Runtime {
             if evidence.discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
                 return Err(err("foreground_changed", "discovered foreground changed"));
             }
-            if !session.matches_screen(evidence.screen_generation, false) {
-                return Err(err("screen_changed", "terminal changed before cancellation"));
-            }
-            let control = reserve_control();
-            if control.is_none() {
+            if path.is_some() {
+                send_control(Some((&session, evidence.screen_generation)))?
+            } else {
                 session.try_submit_interrupt(KeyPress {
                     key: if hard { Key::Char('c') } else { Key::Escape },
                     mods: Mods { ctrl: hard, ..Default::default() },
                     text: None,
                 }, evidence.screen_generation)?;
+                false
             }
-            control
         } else {
-            reserve_control()
-        };
-        let method = if let Some((path, seq, turn)) = control {
-            use std::io::Write;
-            let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-            // Never through a link, never blocking on a FIFO, and only into a private file.
-            std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-                .open(&path)
-                .and_then(|f| {
-                    let m = f.metadata()?;
-                    if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid() {
-                        Ok(f)
-                    } else {
-                        Err(std::io::Error::other("not a private regular file"))
-                    }
-                })
-                .and_then(|mut f| writeln!(f, "{line}"))
-                .map_err(|e| err("io", format!("control channel: {e}")))?;
-            "adapter"
-        } else {
-            if !protected {
+            let sent = send_control(None)?;
+            if !sent {
                 self.interrupt_session(&sid, hard)?;
             }
-            "interrupt"
+            sent
         };
+        let method = if via_adapter { "adapter" } else { "interrupt" };
         let wait = p["wait_ms"].as_u64().unwrap_or(2000).min(10_000);
         let end = std::time::Instant::now() + Duration::from_millis(wait);
         let (mut state, mut source) = (v["state"].clone(), v["source"].clone());
         let mut confirmed = false;
+        let adapter_ack = || {
+            via_adapter && self.x_inner(|i| {
+                i.per.get(name).is_some_and(|per| {
+                    per.session == sid && per.cancel_acked && per.turn == adapter_turn
+                })
+            })
+        };
         while was_working && std::time::Instant::now() < end {
             self.poll_reports();
-            match self.x_state_in_session(name, Some(&sid)) {
-                Ok((n, _)) => {
+            match self.x_state_with_evidence(name, Some(&sid)) {
+                Ok((n, _, after)) => {
                     if n["submission"] != v["submission"] {
                         break;
                     }
                     state = n["state"].clone();
                     source = n["source"].clone();
-                    if cancel_finished(&n) {
+                    let adapter_stopped = adapter_turn.is_some()
+                        && after.approval_guard.is_none()
+                        && n["lifecycle_state"] != "blocked"
+                        && source == "reported"
+                        && matches!(state.as_str(), Some("idle" | "done" | "failed"))
+                        && adapter_ack();
+                    if cancel_finished(&n) || adapter_stopped {
                         confirmed = true;
                         break;
                     }
@@ -555,11 +584,7 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(50));
         }
         self.poll_reports();
-        let acked = self.x_inner(|i| {
-            i.per
-                .get(name)
-                .is_some_and(|per| per.session == sid && per.cancel_acked)
-        });
+        let acked = adapter_ack();
         if let Some(t) = p["task"].as_str() {
             self.packs.on_agent_cancel(self, &sid, t, confirmed);
         }

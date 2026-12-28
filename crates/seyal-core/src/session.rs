@@ -1078,6 +1078,21 @@ impl Session {
             && shared.screen_ready_for_input()
     }
 
+    /// Authorize a bounded control-channel append against a live terminal publication.
+    pub(crate) fn with_current_screen<T>(
+        &self,
+        expected: u64,
+        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
+    ) -> Result<T, crate::proto::ErrorBody> {
+        let shared = self.shared.0.locked();
+        if shared.generation != expected || shared.exited || !shared.screen_ready_for_input()
+            || shared.screen.scroll.offset != 0
+        {
+            return Err(crate::runtime::err("screen_changed", "terminal changed before cancellation"));
+        }
+        send()
+    }
+
     pub(crate) fn begin_file_report_poll(&self) -> Option<FileReportPoll<'_>> {
         FileReportPoll::begin(&self.shared.0)
     }

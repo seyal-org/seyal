@@ -713,6 +713,8 @@ impl Runtime {
                     }
                 })
             });
+            let _claim = matches!(due, Some(Due::Delivered))
+                .then(|| super::task_cancel::CancelClaim(self, id));
             let (order, left) = match due {
                 None | Some(Due::Wait) => return false,
                 Some(Due::NotSent) => (vec![], vec![]),
@@ -727,7 +729,6 @@ impl Runtime {
                         outcome["requested_ms"] = json!(now);
                     }
                     e.cancel = Some(outcome);
-                    e.cancel_in_progress = false;
                 }
             });
             self.persist_task(id);
