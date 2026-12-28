@@ -437,7 +437,18 @@ mod tests {
     #[test]
     fn scope_capture_defers_git_root_until_the_authorized_resolution_step() {
         let rt = Runtime::new();
-        let cwd = std::env::current_dir().unwrap();
+        let cwd =
+            std::env::temp_dir().join(format!("seyal-task-scope-git-root-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&cwd);
+        std::fs::create_dir_all(&cwd).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "--template="])
+                .current_dir(&cwd)
+                .status()
+                .unwrap()
+                .success()
+        );
         let params = json!({"new":{"cwd":cwd},"access":"read"});
         let mut scope = rt.task_scope("", "", &params).unwrap();
         let canonical = cwd.canonicalize().unwrap();

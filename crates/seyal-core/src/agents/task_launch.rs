@@ -46,66 +46,19 @@ impl Runtime {
 
     /// A cancellation during launch remains held until the launcher proves no child survived.
     pub(super) fn settle_cancelled_launch(&self, id: &str) -> bool {
-        let prior = self.x_team(|team| {
-            let task = team
-                .tasks
-                .get_mut(id)
-                .filter(|task| task.status == "cancelled")?;
-            let prior = task.ext.as_ref().map(|ext| {
-                (
-                    task.delivery.clone(),
-                    ext.admission_pending,
-                    ext.writer_held,
-                    ext.cancel.clone(),
-                )
-            })?;
-            task.delivery = "not_sent".into();
-            if let Some(ext) = task.ext.as_mut() {
-                ext.admission_pending = false;
-                ext.writer_held = Some(false);
-                if let Some(cancel) = ext.cancel.as_mut() {
-                    cancel["confirmed"] = serde_json::Value::Bool(true);
-                    cancel["why"] =
-                        serde_json::Value::String("launch cleanup was confirmed".into());
-                }
-            }
-            Some(prior)
+        let eligible = self.x_team(|team| {
+            team.tasks.get(id).is_some_and(|task| {
+                task.status == "cancelled"
+                    && task.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+            })
         });
-        let Some((delivery, admission_pending, writer_held, cancel)) = prior else {
+        if !eligible {
             return false;
-        };
-        if self.persist_task_checked(id).is_ok() {
-            self.x_team(|team| {
-                if let Some(task) = team
-                    .tasks
-                    .get_mut(id)
-                    .filter(|task| task.status == "cancelled")
-                    && let Some(ext) = task.ext.as_mut()
-                    && ext.writer_held == Some(false)
-                {
-                    // The release is now durable; retiring the volatile fence publishes it.
-                    ext.launch_claimed = false;
-                }
-            });
-            return true;
         }
-        self.x_team(|team| {
-            if let Some(task) = team
-                .tasks
-                .get_mut(id)
-                .filter(|task| task.status == "cancelled")
-                && let Some(ext) = task.ext.as_mut()
-                && !ext.admission_pending
-                && ext.writer_held == Some(false)
-            {
-                task.delivery = delivery;
-                ext.admission_pending = admission_pending;
-                ext.writer_held = writer_held;
-                ext.launch_claimed = true;
-                ext.cancel = cancel;
-            }
-        });
-        false
+        if self.persist_cancelled_launch_release(id).is_err() {
+            return false;
+        }
+        true
     }
 
     pub(super) fn spawn_task_driver(self: &Arc<Self>, id: String, results: Vec<String>) {
