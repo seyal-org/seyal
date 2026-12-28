@@ -17,6 +17,7 @@ use crate::{
 /// Evidence evaluated by a lifecycle sample and checked again before input is sent.
 #[derive(Clone, Copy)]
 pub(crate) struct StateEvidence {
+    pub(super) occupant: Instant,
     pub(crate) generation: u64,
     pub(crate) hint: Option<ReportIdentity>,
     pub(crate) correlated: Option<ReportIdentity>,
@@ -28,6 +29,9 @@ pub(crate) struct StateEvidence {
 
 impl StateEvidence {
     pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
+        if agent.created != self.occupant {
+            return Err(err("agent_replaced", "another agent occupies this session"));
+        }
         if agent.submission_generation != self.generation {
             return Err(err("turn_replaced", "another prompt was submitted"));
         }
@@ -49,6 +53,7 @@ impl StateEvidence {
 }
 
 pub(super) struct AgentReports {
+    pub(super) occupant: Instant,
     pub(super) session: String,
     pub(super) kind: String,
     pub(super) discovered_pgid: Option<i32>,
@@ -245,27 +250,6 @@ impl Runtime {
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
         }))
-    }
-
-    /// Record fresh work the prompt waiter sampled for the current barrier. Returns the
-    /// barrier now in force and whether the submission has shown activity.
-    pub(super) fn retain_seen_work(
-        &self,
-        name: &str,
-        submission: &crate::agent::Submission,
-        work: ReportedWork,
-        output_at: Instant,
-    ) -> (Option<ReportedWork>, bool) {
-        let mut agents = self.agents.locked();
-        let Some(agent) = agents
-            .get_mut(name)
-            .filter(|agent| agent.matches_submission(submission))
-        else {
-            // The next loop pass sees the new generation and ends the wait.
-            return (Some(work), false);
-        };
-        agent.note_fresh_work(work, output_at);
-        (agent.reported_work, agent.turn_record.activity())
     }
 }
 

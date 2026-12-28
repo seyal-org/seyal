@@ -115,6 +115,7 @@ pub(crate) struct AgentStateView {
     session: String,
     wait: Option<Value>,
     report_ended: bool,
+    reports_pending: bool,
     exited: bool,
     lifecycle: (State, Source),
     rule: Option<String>,
@@ -294,6 +295,7 @@ impl Runtime {
                 .get(name)
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             AgentReports {
+                occupant: ag.created,
                 session: ag.session.clone(),
                 kind: ag.kind.clone(),
                 generation: ag.submission_generation,
@@ -376,6 +378,7 @@ impl Runtime {
         expected: Option<&str>,
     ) -> Result<AgentStateView, crate::proto::ErrorBody> {
         let AgentReports {
+            occupant,
             session: sid,
             kind,
             generation,
@@ -413,6 +416,7 @@ impl Runtime {
                 .map(|at| (work, at))
         });
         let mut evidence = StateEvidence {
+            occupant,
             generation,
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
@@ -569,22 +573,19 @@ impl Runtime {
         }
         // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
-        let busy = matches!(action_state, State::Working | State::Blocked)
-            && (action_source == Source::Reported
-                || matches!(live_observed, State::Working | State::Blocked));
-        let report_fresh = ag
-            .submission_report
-            .as_ref()
-            .is_some_and(|r| r.is_fresh(now, lim));
-        ag.turn_record.observe_acceptance(busy, live, report_fresh);
-        let observed_turn_settled = (action_state, action_source)
-            == (State::Idle, Source::Observed)
-            && ag.turn_record.activity();
-        let submission_settled = generation != 0
-            && live
-            && !busy
-            && ag.approval_guard.is_none()
-            && (ag.turn_record.settled() || observed_turn_settled);
+        let decision = ag.turn_record.reduce(crate::agent::turn::Sample {
+            generation,
+            live,
+            blocked: ag.approval_guard.is_some(),
+            observed: live_observed,
+            lifecycle: (action_state, action_source),
+            fresh_stamp: ag
+                .submission_report
+                .as_ref()
+                .is_some_and(|r| r.is_fresh(now, lim)),
+        });
+        let submission_settled = decision.settled;
+        let observed_turn_settled = decision.observed_end;
         let correlated_terminal = ag
             .submission_report
             .as_ref()
@@ -662,6 +663,7 @@ impl Runtime {
             session: sid,
             wait,
             report_ended: ended,
+            reports_pending: snap.reports_pending,
             exited: snap.exited,
             lifecycle: (action_state, action_source),
             rule,
