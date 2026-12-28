@@ -52,7 +52,7 @@ const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 
 /// Makes room: when the table is full, forgets the oldest fans that have nothing pending or
-/// running: no attempt is pending and none is started with its agent still there. Live fans are
+/// running: no attempt is pending, reserved, or started with its agent still there. Live fans are
 /// never dropped.
 fn evict_finished_fans(i: &mut TeamState, agents: &std::collections::HashSet<String>) {
     if i.fans.len() < MAX_FANS {
@@ -63,7 +63,9 @@ fn evict_finished_fans(i: &mut TeamState, agents: &std::collections::HashSet<Str
         .iter()
         .filter(|(_, f)| {
             !f.attempts.iter().any(|a| {
-                a.status == "pending" || (a.status == "started" && agents.contains(&a.agent))
+                a.status == "pending"
+                    || a.status == "reserved"
+                    || (a.status == "started" && agents.contains(&a.agent))
             })
         })
         .map(|(k, f)| (f.created_ms, k.clone()))
@@ -783,7 +785,7 @@ impl Runtime {
 
     fn x_fan_status(self: &Arc<Self>, p: &Value, compare: bool) -> CallResult {
         let id = req_str(p, "id")?;
-        // Advance: free finished slots, launch pending attempts up to the limit.
+        // Advance: free finished slots, reserve and launch pending attempts up to the limit.
         loop {
             let snap = self.x_team(|i| {
                 i.fans.get(id).map(|f| {
@@ -799,8 +801,8 @@ impl Runtime {
             });
             let (max, prompt, list) =
                 snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
-            let mut occupied = 0;
-            for (_, agent, status) in &list {
+            let mut finished = std::collections::HashSet::new();
+            for (idx, agent, status) in &list {
                 if status != "started" {
                     continue;
                 }
@@ -809,35 +811,35 @@ impl Runtime {
                     .is_ok_and(|(v, _)| Self::lifecycle_settled(&v))
                     || !self.agents.locked().contains_key(agent);
                 if !free {
-                    occupied += 1;
+                    continue;
                 }
-            }
-            let Some((idx, _, _)) = list.iter().find(|x| x.2 == "pending") else {
-                break;
-            };
-            if occupied >= max {
-                break;
+                finished.insert(*idx);
             }
             // Starting an agent is control, whatever the scope of the call that looks (HNC-03):
             // a read caller sees the fan as it is and launches nothing.
             if !crate::access::current().has("control") {
                 break;
             }
-            let idx = *idx;
-            let r = self.launch_attempt(id, idx, &prompt);
-            self.x_team(|i| {
-                if let Some(a) = i
-                    .fans
-                    .get_mut(id)
-                    .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == idx))
-                {
-                    match r {
-                        Ok(()) => a.status = "started".into(),
-                        Err(e) => {
-                            a.status = "failed".into();
-                            a.error = Some(e);
+            let reserved = self.x_team(|i| {
+                i.fans.get_mut(id).and_then(|f| {
+                    // Another caller may have reserved or started this attempt since our
+                    // snapshot. The current statuses and live attempts are checked atomically.
+                    if f.max_parallel != max || f.prompt != prompt {
+                        return None;
+                    }
+                    for a in &mut f.attempts {
+                        if finished.contains(&a.idx) && a.status == "started" {
+                            a.status = "finished".into();
                         }
                     }
+                    f.reserve_next()
+                })
+            });
+            let Some(idx) = reserved else { break };
+            let r = self.launch_attempt(id, idx, &prompt);
+            self.x_team(|i| {
+                if let Some(f) = i.fans.get_mut(id) {
+                    f.finish_reservation(idx, r);
                 }
             });
         }
@@ -891,7 +893,12 @@ impl Runtime {
         Ok(out)
     }
 
-    fn launch_attempt(self: &Arc<Self>, fan: &str, idx: usize, prompt: &str) -> Result<(), String> {
+    fn launch_attempt(
+        self: &Arc<Self>,
+        fan: &str,
+        idx: usize,
+        prompt: &str,
+    ) -> Result<(), (String, bool)> {
         let (name, kind, argv, wt) = self
             .x_team(|i| {
                 i.fans
@@ -906,12 +913,12 @@ impl Runtime {
                         )
                     })
             })
-            .ok_or("no attempt")?;
+            .ok_or_else(|| ("no attempt".into(), false))?;
         let inner: Vec<String> = match argv {
             Some(v) => v,
             None => {
                 self.launch_for(&kind, None, None)
-                    .map_err(|e| format!("{}: {}", e.code, e.message))?
+                    .map_err(|e| (format!("{}: {}", e.code, e.message), false))?
                     .argv
             }
         };
@@ -927,12 +934,12 @@ impl Runtime {
             "agent.start",
             json!({"name": name, "kind": kind, "argv": wrapped}),
         )
-        .map_err(|e| format!("{}: {}", e.code, e.message))?;
+        .map_err(|e| (format!("{}: {}", e.code, e.message), false))?;
         self.ext_call(
             "agent.prompt",
             json!({"agent": name, "text": prompt, "force": true}),
         )
-        .map_err(|e| format!("prompt: {}: {}", e.code, e.message))?;
+        .map_err(|e| (format!("prompt: {}: {}", e.code, e.message), true))?;
         Ok(())
     }
 
@@ -1082,6 +1089,69 @@ mod tests {
         assert!(
             !i.fans.contains_key("old0") && i.fans.contains_key(&format!("old{}", MAX_FANS - 1))
         );
+    }
+
+    /// Two simultaneous status advances can only claim one pending attempt in a one-slot fan.
+    #[test]
+    fn concurrent_fan_advances_reserve_once_and_keep_the_successful_status() {
+        use std::sync::{Barrier, Mutex};
+
+        let mut f = fan(1, "pending", "one");
+        f.max_parallel = 1;
+        f.attempts.push(Attempt {
+            idx: 1,
+            agent: "two".into(),
+            kind: "k".into(),
+            argv: None,
+            worktree: Default::default(),
+            branch: String::new(),
+            baseline: String::new(),
+            status: "pending".into(),
+            error: None,
+            verify: None,
+            options: vec![],
+        });
+        let f = std::sync::Arc::new(Mutex::new(f));
+        let start = std::sync::Arc::new(Barrier::new(3));
+        let callers: Vec<_> = (0..2)
+            .map(|_| {
+                let f = f.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    f.lock().unwrap().reserve_next()
+                })
+            })
+            .collect();
+        start.wait();
+        let claimed: Vec<_> = callers
+            .into_iter()
+            .filter_map(|c| c.join().unwrap())
+            .collect();
+        assert_eq!(claimed.len(), 1);
+        let idx = claimed[0];
+        {
+            let mut fan = f.lock().unwrap();
+            assert_eq!(
+                fan.reserve_next(),
+                None,
+                "reserved slot must count toward the cap"
+            );
+            fan.finish_reservation(idx, Ok(()));
+            fan.finish_reservation(idx, Err(("duplicate failed".into(), false)));
+            assert_eq!(fan.attempts[idx].status, "started");
+        }
+    }
+
+    #[test]
+    fn prompt_failure_after_start_keeps_the_attempt_and_parallel_slot() {
+        let mut f = fan(1, "pending", "one");
+        f.max_parallel = 1;
+        let idx = f.reserve_next().unwrap();
+        f.finish_reservation(idx, Err(("prompt failed".into(), true)));
+        assert_eq!(f.attempts[0].status, "started");
+        assert_eq!(f.attempts[0].error.as_deref(), Some("prompt failed"));
+        assert_eq!(f.reserve_next(), None);
     }
 
     /// The agent is closed and its name taken between an acknowledgement's check and its mark.

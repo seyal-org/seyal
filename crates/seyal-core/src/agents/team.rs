@@ -140,6 +140,45 @@ pub(crate) struct Fan {
     pub selected: Option<(usize, String, u64)>,
 }
 
+impl Fan {
+    /// Claims one pending attempt and its parallel slot while the Teamwork lock is held.
+    pub(crate) fn reserve_next(&mut self) -> Option<usize> {
+        let occupied = self
+            .attempts
+            .iter()
+            .filter(|a| a.status == "reserved" || a.status == "started")
+            .count();
+        if occupied >= self.max_parallel {
+            return None;
+        }
+        let attempt = self.attempts.iter_mut().find(|a| a.status == "pending")?;
+        attempt.status = "reserved".into();
+        Some(attempt.idx)
+    }
+
+    /// Finalizes only the reservation this launch owns; duplicate or stale results are ignored.
+    pub(crate) fn finish_reservation(&mut self, idx: usize, result: Result<(), (String, bool)>) {
+        let Some(attempt) = self
+            .attempts
+            .iter_mut()
+            .find(|attempt| attempt.idx == idx && attempt.status == "reserved")
+        else {
+            return;
+        };
+        match result {
+            Ok(()) => attempt.status = "started".into(),
+            Err((error, true)) => {
+                attempt.status = "started".into();
+                attempt.error = Some(error);
+            }
+            Err((error, false)) => {
+                attempt.status = "failed".into();
+                attempt.error = Some(error);
+            }
+        }
+    }
+}
+
 /// The pack's tables, behind its one lock.
 #[derive(Default)]
 pub(crate) struct TeamState {
