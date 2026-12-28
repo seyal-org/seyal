@@ -105,7 +105,7 @@ fn show(r: &Arc<Runtime>, name: &str, kind: &str, file: &str, extra: Value) -> V
     let reposition = if target_row > 0 {
         format!("printf '\\033[{}A\\033[{}G'", up, col)
     } else {
-        String::new()
+        ":".into()
     };
     let mut p = json!({"name": name, "kind": kind, "argv": ["sh", "-c", format!("cat '{}'; {}; sleep 60", path.display(), reposition)]});
     for (k, v) in extra.as_object().into_iter().flatten() {
