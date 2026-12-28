@@ -28,7 +28,7 @@ The chip in the sidebar names this Mac or the focused pane’s location. After a
 
 1. Press **Cmd+Shift+K**.
 2. Type an address, as `user@host`, or `user@host:2222` for another port.
-3. Press **Return**. Seyal opens a new tab that runs your own `ssh`. Nothing is saved.
+3. Press **Return** to go to a matching pane or start `ssh` in a new tab.
 
 **Cmd+Return** also opens a new tab. **Option+Return** opens a split to the right. (On Linux: Ctrl+Return and Alt+Return.) (**Not in release 2026.12.16**)
 
@@ -57,16 +57,16 @@ With nothing typed, Quick Connect lists these sections. (**Not in release 2026.1
 | **Favorites** | Hosts you marked, not already listed | **Not in release 2026.12.16** |
 | **Saved hosts** | Your saved hosts, only when none of the above has anything | **Not in release 2026.12.16** |
 
-Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. Text with a user or a port is an address: a saved host is picked for it only if it goes there, whatever its name. (**Not in release 2026.12.16**)
+Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. An IP literal or text with a user or port is an address. A saved host is picked only if it goes there. (**Not in release 2026.12.16**)
 
 Names that differ only in upper and lower case, such as `Db` and `db`, are different names. Type one exactly to pick it. Text that matches both and neither exactly picks nothing until you choose, and neither do two saved hosts that match equally but go different ways, for example by another jump host, key or port. (**Not in release 2026.12.16**)
 
-A match that is not exact waits until your SSH config, recent Kubernetes contexts and remembered hosts have been read, because one of them could hold a better one. A list that cannot be read is tried twice, and then nothing waits for it. When your SSH config holds the name you typed, or is too large to be listed, **Return** runs what you typed rather than a weaker match. A port you type is never dropped. **Return** on a host that is already open goes to its pane. If it is not open, it opens a new tab. (**Not in release 2026.12.16**)
+Return can wait for an exact match in your SSH config, recent Kubernetes contexts or remembered hosts. For an address, it waits up to 1.5 seconds for Kubernetes. A failed list is tried twice. If your SSH config holds the typed name or is too large to list, **Return** uses the typed name. An explicit port is kept. (**Not in release 2026.12.16**)
 
 | Key | Does | Availability |
 |---|---|---|
 | Up, Down | Move the selection | **Not in release 2026.12.16** |
-| Return | Go to the open pane of the saved host, remembered host or SSH config alias, or connect in a new tab | **Not in release 2026.12.16** |
+| Return | Go to the matching pane or connect in a new tab | **Not in release 2026.12.16** |
 | Cmd+Return (Ctrl+Return on Linux) | Connect in a new tab | **Not in release 2026.12.16** |
 | Option+Return (Alt+Return on Linux) | Connect in a split to the right | **Not in release 2026.12.16** |
 | Tab or Cmd+K (Ctrl+K on Linux) | What the selected host can do. Where a row has buttons, Tab moves through them | **Not in release 2026.12.16** |
