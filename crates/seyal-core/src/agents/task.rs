@@ -702,6 +702,10 @@ impl Runtime {
             if shape == Shape::Delegate {
                 // A delegation's prompt goes in as given.
                 text = p["task"].as_str().unwrap_or("").to_string();
+            } else {
+                // Generated task envelopes end in formatting whitespace. Normalize that exact
+                // submitted envelope before both the provider sees it and the digest is armed.
+                text.truncate(text.trim_end().len());
             }
             self.x_team(|i| {
                 if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
