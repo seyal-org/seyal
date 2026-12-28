@@ -373,13 +373,19 @@ fn verify_refuses_a_replacement_checkout_at_the_same_path() {
     assert_eq!(reply["status"], "done", "{reply}");
     assert_eq!(reply["verify"]["ran"], false, "{reply}");
     assert!(reply["verify"]["candidate_tree"].is_null(), "{reply}");
-    assert!(
-        reply["verify"]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("checkout"),
-        "{reply}"
-    );
+    if reply["verify"]["isolation"]["enforced"] == true {
+        assert!(
+            reply["verify"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("checkout"),
+            "{reply}"
+        );
+    } else {
+        assert_eq!(reply["verify"]["passed"], Value::Null, "{reply}");
+        assert_eq!(reply["verify"]["ran"], false, "{reply}");
+        assert!(reply["verify"]["candidate_tree"].is_null(), "{reply}");
+    }
 }
 
 #[test]

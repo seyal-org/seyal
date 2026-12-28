@@ -904,8 +904,7 @@ impl Runtime {
         if advance.is_some() {
             let gate = self.x_team(|i| i.fans.get(id).and_then(|f| f.advance_gate.clone()));
             if let Some(gate) = gate {
-                gate.0.wait();
-                gate.1.wait();
+                gate.pause();
             }
         }
         if advance.is_some() {
@@ -1134,8 +1133,7 @@ impl Runtime {
         {
             let gate = self.x_team(|i| i.fans.get(fan).and_then(|f| f.prompt_gate.clone()));
             if let Some(gate) = gate {
-                gate.0.wait();
-                gate.1.wait();
+                gate.pause();
             }
         }
         let prompt_result = self.ext_prompt(
@@ -1252,6 +1250,14 @@ impl Runtime {
 mod tests {
     use super::*;
 
+    struct GateRelease(Arc<super::super::team::FanTestGate>);
+
+    impl Drop for GateRelease {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
     fn fan(created_ms: u64, status: &str, agent: &str) -> Fan {
         Fan {
             created_ms,
@@ -1347,10 +1353,11 @@ mod tests {
     /// The agent is closed and its name taken between an acknowledgement's check and its mark.
     #[test]
     fn overlapping_fan_status_and_compare_only_advance_once() {
-        use std::sync::{Arc, Barrier};
+        use std::{sync::Arc, time::Duration};
 
         let rt = Runtime::new();
-        let gate = Arc::new((Barrier::new(2), Barrier::new(2)));
+        let gate = Arc::new(super::super::team::FanTestGate::new());
+        let _release = GateRelease(gate.clone());
         rt.x_team(|i| {
             let mut f = fan(1, "pending", "race-0");
             f.prompt = "start".into();
@@ -1360,11 +1367,17 @@ mod tests {
             i.fans.insert("race".into(), f);
         });
         let first_rt = rt.clone();
-        let first = std::thread::spawn(move || first_rt.call("fan.status", json!({"id": "race"})));
-        gate.0.wait();
-        let second = rt.call("fan.compare", json!({"id": "race"})).unwrap();
+        let first = std::thread::spawn(move || first_rt.x_fan_status(&json!({"id": "race"}), false));
+        if !gate.wait_entered(Duration::from_secs(5)) {
+            gate.release();
+            let outcome = first.join();
+            panic!("fan status did not reach the race gate; result: {outcome:?}");
+        }
+        // Invoke the same internal comparison path without the public Teamwork action gate: this
+        // unit test is about the once-only claim race and must remain meaningful under policy-off.
+        let second = rt.x_fan_status(&json!({"id": "race"}), true).unwrap();
         assert_eq!(second["attempts"][0]["status"], "pending");
-        gate.1.wait();
+        gate.release();
         let started = first.join().unwrap().unwrap();
         assert_eq!(started["attempts"][0]["status"], "started");
         assert_eq!(
@@ -1376,10 +1389,11 @@ mod tests {
 
     #[test]
     fn fan_prompt_cannot_target_a_replacement_with_the_same_name() {
-        use std::sync::{Arc, Barrier};
+        use std::{sync::Arc, time::Duration};
 
         let rt = Runtime::new();
-        let gate = Arc::new((Barrier::new(2), Barrier::new(2)));
+        let gate = Arc::new(super::super::team::FanTestGate::new());
+        let _release = GateRelease(gate.clone());
         rt.x_team(|i| {
             let mut f = fan(1, "pending", "alias-0");
             f.prompt = "fan prompt".into();
@@ -1389,9 +1403,14 @@ mod tests {
             i.fans.insert("alias".into(), f);
         });
         let worker_rt = rt.clone();
-        let worker =
-            std::thread::spawn(move || worker_rt.call("fan.status", json!({"id": "alias"})));
-        gate.0.wait();
+        let worker = std::thread::spawn(move || {
+            worker_rt.x_fan_status(&json!({"id": "alias"}), false)
+        });
+        if !gate.wait_entered(Duration::from_secs(5)) {
+            gate.release();
+            let outcome = worker.join();
+            panic!("fan prompt did not reach the race gate; result: {outcome:?}");
+        }
         let old_session = rt.x_session("alias-0").unwrap();
         rt.call("agent.close", json!({"agent": "alias-0", "confirm": true}))
             .unwrap();
@@ -1402,7 +1421,7 @@ mod tests {
         .unwrap();
         let replacement = rt.x_session("alias-0").unwrap();
         assert_ne!(old_session, replacement);
-        gate.1.wait();
+        gate.release();
         let result = worker.join().unwrap().unwrap();
         assert_eq!(result["attempts"][0]["status"], "started");
         assert!(result["attempts"][0]["state"].is_null());

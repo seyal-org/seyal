@@ -48,7 +48,12 @@ fn row(r: &Arc<Runtime>) -> Value {
 #[test]
 fn individual_start_and_first_prompt_work_with_teamwork_off() {
     let r = runtime("solo");
-    set(&r, "off", false).unwrap();
+    // Device-policy runs can start with the pack locked off. Keep that path intact and still
+    // exercise a user-selected transition in ordinary runs.
+    if row(&r)["state"] != "off" && row(&r)["state"] != "locked" {
+        set(&r, "off", false).unwrap();
+    }
+    assert!(matches!(row(&r)["state"].as_str(), Some("off" | "locked")));
     let started = ok(
         &r,
         "agent.start",

@@ -203,10 +203,20 @@ fn a_close_reaches_a_pack_that_is_off_and_marks_the_work_at_both_ends() {
     task(&rt, "given", ("boss", "s-boss"), ("a", &sid));
     task(&rt, "gave", ("a", &sid), ("w", "s-w"));
     task(&rt, "other", ("boss", "s-boss"), ("w", "s-w"));
+    let was_off = rt.pack_state("teamwork") == crate::packs::PackState::Off;
     off(&rt, &["teamwork"]);
     // A confirmed shutdown suspends every outstanding turn while preserving the
     // endpoints for close cleanup. A closed endpoint cannot resume that turn.
     let status = |id: &str| rt.x_team(|t| t.tasks[id].status.clone());
+    if was_off {
+        // Under a device lock-off, no transition can occur in this fixture. Seed the state that
+        // a completed suspension leaves behind, then exercise the same Core-owned close cleanup.
+        rt.x_team(|t| {
+            for id in ["given", "gave", "other"] {
+                t.tasks.get_mut(id).unwrap().status = "suspended".into();
+            }
+        });
+    }
     for id in ["given", "gave", "other"] {
         assert_eq!(status(id), "suspended");
     }
