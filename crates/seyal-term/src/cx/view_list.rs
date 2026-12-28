@@ -308,6 +308,7 @@ fn decision(app: &App) -> Decision {
         picks_config: true,
         kube,
         context_names,
+        late: None,
         barred,
         unread: Unread {
             config: config_unread,

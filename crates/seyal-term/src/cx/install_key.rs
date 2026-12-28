@@ -166,11 +166,17 @@ fn run(app: &mut App) {
     let (Some(preview), Some(file)) = (ready(install), install.file.clone()) else {
         return;
     };
+    let host = install.host_id.clone();
+    let fingerprint = preview.fingerprint.clone();
+    // Saved first, or the key goes nowhere: the address on screen may be half changed.
+    if !crate::app::cx::panel::settle(app, &host) {
+        return;
+    }
     let params = json!({
-        "host_id": install.host_id,
+        "host_id": host,
         "public_key_file": file,
         "confirm": true,
-        "fingerprint": preview.fingerprint,
+        "fingerprint": fingerprint,
         "pane": app.focused,
         "placement": "split",
         "dir": "down",
@@ -408,6 +414,20 @@ pub(super) fn reveal(app: &mut App, ctl: Ctl) {
         let first = (install.scroll / 40.0) as usize;
         install.scroll = kit::keep_in_view(first, at, count, KEYS_SHOWN) as f32 * 40.0;
     }
+}
+
+/// After the wheel the key with the keyboard is one that shows: Return chooses it.
+pub(super) fn keep_row_in_view(app: &mut App) {
+    let Some(Ctl::KeyRow(at)) = app.cx.sheets.focus else {
+        return;
+    };
+    let Some(install) = app.cx.sheets.install.as_ref().filter(|i| i.file.is_none()) else {
+        return;
+    };
+    let first = (install.scroll / 40.0) as usize;
+    let lit = kit::lit_after_wheel(at, first, KEYS_SHOWN, None);
+    app.cx.sheets.focus = Some(Ctl::KeyRow(lit));
+    app.cx.sheets.moved.by_person();
 }
 
 pub(super) fn scroll(app: &mut App, by: f32) {

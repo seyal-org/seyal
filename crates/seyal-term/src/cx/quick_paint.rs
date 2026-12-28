@@ -474,7 +474,7 @@ pub(in crate::app) fn draw_row(
             ButtonKind::Secondary,
             ButtonState {
                 hot: contains(*rect, pointer),
-                focused: focus == Some(at),
+                focused: focus == row.buttons.get(at).copied(),
                 ..ButtonState::default()
             },
             None,

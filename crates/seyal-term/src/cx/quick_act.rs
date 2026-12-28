@@ -197,8 +197,12 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
                 return;
             }
             let n = super::super::requests::next();
+            let tag = super::super::requests::tag("quick-kube", n);
+            let target = params.to_string();
+            let Some(asked) = app.cx.once.begin("kube.open_pane", &target, tag) else {
+                return;
+            };
             app.cx.quick.opening_kube = on_card.then_some(n);
-            let asked = super::super::requests::tag("quick-kube", n);
             super::launch_asked(app, "kube.open_pane", params, asked);
         }
         Target::Local => {

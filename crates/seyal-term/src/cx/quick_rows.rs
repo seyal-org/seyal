@@ -22,6 +22,8 @@ pub(in crate::app) const NOTE: &str =
     "These work now. Save them to add groups, labels and forwards.";
 pub(in crate::app) const SAVE_THESE: &str = "Save These Hosts\u{2026}";
 pub(in crate::app) const READING: &str = "Reading your SSH config\u{2026}";
+/// A Return is held for the list of contexts.
+pub(in crate::app) const READING_CONTEXTS: &str = "Reading Kubernetes contexts\u{2026}";
 
 #[path = "quick_data.rs"]
 mod data;
@@ -30,7 +32,7 @@ pub(in crate::app) use data::*;
 #[path = "quick_resolve.rs"]
 mod resolver;
 pub(in crate::app) use resolver::{
-    Decision, Held, Unread, also_a_name, decide, nickname_stands_for,
+    Decision, Held, Unread, also_a_name, decide, is_address, nickname_stands_for,
 };
 
 #[path = "quick_scoped.rs"]

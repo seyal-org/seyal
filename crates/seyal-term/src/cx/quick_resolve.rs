@@ -44,6 +44,8 @@ pub(in crate::app) struct Held<'a> {
     pub kube: &'a [KubeRecent],
     /// Every context there is, where contexts are listed.
     pub context_names: &'a [KubeRecent],
+    /// The text whose Return waited long enough for the contexts: it goes on without them.
+    pub late: Option<&'a str>,
     /// Names that exist and cannot be used.
     pub barred: Vec<&'a str>,
     pub unread: Unread,
@@ -74,6 +76,7 @@ impl<'a> Held<'a> {
             } else {
                 &[]
             },
+            late: data.contexts_late.as_deref(),
             barred,
             unread: Unread {
                 // A config being read again stands as last answered.
@@ -178,6 +181,11 @@ pub(in crate::app) fn also_a_name(held: &Held, query: &str) -> bool {
             let there = !h.readdressed && goes_there(&want, &h.host, h.user.as_deref(), port);
             h.label == query && !h.renamed && !there
         })
+}
+
+/// Whether `text` reads as `user@host` or `host:port`.
+pub(in crate::app) fn is_address(text: &str) -> bool {
+    names_machine(text, &parts(text))
 }
 
 /// Whether a route is that machine: the host, the user where one is typed, and the port, which
@@ -356,7 +364,8 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
 fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>) -> bool {
     // An address can be the name of a context or of a saved host: until those are read,
     // running it is not the only thing it can mean.
-    let unread = held.unread;
+    let mut unread = held.unread;
+    unread.contexts &= held.late != Some(query);
     if names_machine(query, &parts(query)) && (unread.contexts || unread.hosts) {
         return true;
     }

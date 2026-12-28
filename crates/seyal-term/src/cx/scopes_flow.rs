@@ -204,7 +204,11 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
             .position(|r| r["more"] == true)
             .unwrap_or(commands.len())
     };
-    commands.splice(at..at, values(&list));
+    let mut shown = values(&list);
+    if app.cx.quick.contexts_waited() {
+        shown.extend(values(&[Item::Message(rows::READING_CONTEXTS.to_owned())]));
+    }
+    commands.splice(at..at, shown);
     app.scopes.items = list;
 }
 
@@ -687,6 +691,13 @@ fn run_command(app: &mut App, name: &str) {
     app.start_palette_action(name.to_owned(), &row, false);
 }
 
+/// Launches `action` for `target`, unless it was asked and is not answered yet.
+fn ask_once(app: &mut App, action: &str, target: &str, params: Value) {
+    if let Some(asked) = app.cx.once.begin(action, target, Value::Null) {
+        super::launch_asked(app, action, params, asked);
+    }
+}
+
 fn toggle_forward(app: &mut App, rule_id: &str) {
     let Some(Level::ForwardPort { host_id, .. }) = app.scopes.pills.level().cloned() else {
         return;
@@ -699,11 +710,12 @@ fn toggle_forward(app: &mut App, rule_id: &str) {
         return;
     }
     match (rule.open, rule.forward_id) {
-        (true, Some(id)) => launch(app, "forward.close", json!({"forward_id": id})),
+        (true, Some(id)) => ask_once(app, "forward.close", &rule.id, json!({"forward_id": id})),
         (true, None) => {}
-        (false, _) => launch(
+        (false, _) => ask_once(
             app,
             "forward.open",
+            &rule.id,
             json!({"host_id": host_id, "rule_id": rule.id}),
         ),
     }
@@ -1067,6 +1079,9 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     if app.pick.is_some() || app.form_prep.is_some() {
         return false;
     }
+    if !app.cx.quick.moved.key(key, app.modifiers) {
+        return true;
+    }
     if !app.scopes.pilled()
         && (space(key) || matches!(key, WinitKey::Named(NamedKey::Tab)))
         && make_pill(app)
@@ -1113,6 +1128,9 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     // Nothing is picked until the sources are read: the Return waits for them.
     if enter && !app.scopes.pilled() && super::waiting(app) {
         app.scopes.waiting = Some((app.query.clone(), app.modifiers));
+        let text = app.query.clone();
+        super::limit_context_wait(app, &text);
+        refresh(app);
         return true;
     }
     // The text is still to be read by the busy service: the Return waits for it.

@@ -141,3 +141,58 @@ fn a_name_like_an_address_that_goes_elsewhere_leaves_the_choice() {
     named(&mut app, NamedKey::Enter);
     assert!(ran(&app).is_empty(), "{:?}", ran(&app));
 }
+
+fn reading_said(rows: &[String]) -> bool {
+    rows.iter()
+        .any(|r| r == "Reading Kubernetes contexts\u{2026}")
+}
+
+/// A list of contexts that never answers holds a typed address for a moment, no longer.
+#[test]
+fn contexts_that_never_answer_hold_an_address_only_so_long() {
+    let soon = std::time::Duration::from_millis(1400);
+    let late = std::time::Duration::from_millis(1600);
+    let stub = fleet().with("host.read_address", admin_read());
+    // In the card.
+    let mut app = answered_card(stub);
+    let pressed = std::time::Instant::now();
+    named(&mut app, NamedKey::Enter);
+    assert!(reading_said(&drawn(&app)));
+    app.cx_tick(pressed + soon);
+    assert!(ran(&app).is_empty(), "{:?}", ran(&app));
+    app.cx_tick(pressed + late);
+    as_typed(&app, ADMIN);
+    // In the palette, which runs a typed address only where a saved host is at it.
+    let at_address = hosts(&[host(
+        "h1",
+        "box",
+        json!({"host": "kubernetes", "user": "kubernetes-admin"}),
+    )]);
+    let mut app = palette_with(at_address.with("host.read_address", admin_read()));
+    app.push_palette_query(ADMIN);
+    app.refilter();
+    app.settle_palette();
+    let pressed = std::time::Instant::now();
+    key(&mut app, NamedKey::Enter);
+    assert!(reading_said(&titles(&app)), "{:?}", titles(&app));
+    app.cx_tick(pressed + soon);
+    app.settle_palette();
+    assert!(ran(&app).is_empty(), "{:?}", ran(&app));
+    app.cx_tick(pressed + late);
+    app.settle_palette();
+    let ran = ran(&app);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0].1["host_id"], "h1", "{ran:?}");
+}
+
+/// A list that answers in time is used: the context's name is not run.
+#[test]
+fn contexts_that_answer_in_time_are_still_asked_about_a_name() {
+    let mut app = answered_card(fleet().with("host.read_address", admin_read()));
+    let pressed = std::time::Instant::now();
+    named(&mut app, NamedKey::Enter);
+    answer(&mut app, "kube.contexts", admin_context());
+    app.cx_tick(pressed + std::time::Duration::from_secs(5));
+    assert!(ran(&app).is_empty(), "{:?}", ran(&app));
+    assert!(!reading_said(&drawn(&app)));
+}

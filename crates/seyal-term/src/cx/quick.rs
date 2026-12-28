@@ -161,6 +161,8 @@ pub(in crate::app) struct State {
     /// A Return pressed while the busy service had not read this text yet: it is acted on once
     /// that very text is read, and forgotten at any edit, Esc or move of the selection.
     return_for: Option<(String, How)>,
+    /// When a Return held for the contexts stops waiting for them.
+    contexts_due: Option<Instant>,
     /// When hosts or remembered entries that could not be read are read again.
     retry: Option<Instant>,
     /// How often each of those reads failed since it last answered.
@@ -184,7 +186,9 @@ pub(in crate::app) struct State {
     /// A row the pointer selected and left whose buttons still show (see `draw::expanded`).
     held: Option<Target>,
     /// The button of the selected row that has the keyboard.
-    focus: Option<usize>,
+    focus: Option<rows::Button>,
+    /// Whether the lit row or button changed by itself (`rules`).
+    pub(in crate::app) moved: crate::app::rules::Moved,
     /// The keyboard is on one of the card's own controls ([`links`]), not on a row.
     link: Option<usize>,
     /// The first line of the list that shows.
@@ -534,11 +538,33 @@ fn read_address(app: &mut App) {
     app.cx.quick.read_for = Some(text);
 }
 
+impl State {
+    /// A Return is held for the contexts right now.
+    fn contexts_waited(&self) -> bool {
+        self.contexts_due.is_some() && !self.data.contexts_read
+    }
+}
+
+/// How long a Return on a typed address waits for the contexts: a slow or hanging `kubectl`
+/// must not hold up `user@host`.
+const CONTEXTS_WAIT: Duration = Duration::from_millis(1500);
+
+/// A Return waits on `text`: an address waits for the contexts only so long.
+pub(super) fn limit_context_wait(app: &mut App, text: &str) {
+    let text = crate::app::form::trim_spaces(text);
+    let quick = &mut app.cx.quick;
+    if !quick.data.contexts_read && quick.contexts_due.is_none() && rows::is_address(text) {
+        quick.contexts_due = Some(Instant::now() + CONTEXTS_WAIT);
+        app.force_dirty = true;
+    }
+}
+
 /// Remembers a Return that found nothing to act on because something is still to be read.
 fn hold_return(app: &mut App, how: How) {
     if app.cx.quick.read_due.is_some() || waiting(app) {
         let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
-        app.cx.quick.return_for = Some((text, how));
+        app.cx.quick.return_for = Some((text.clone(), how));
+        limit_context_wait(app, &text);
     }
 }
 
@@ -571,20 +597,31 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         flow::refresh(app);
         press_held_return(app);
     }
+    if app.cx.quick.contexts_due.is_some_and(|due| due <= now) {
+        app.cx.quick.contexts_due = None;
+        let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
+        app.cx.quick.data.contexts_late = Some(text);
+        refreshed(app, flow::refresh);
+        press_held_return(app);
+        app.force_dirty = true;
+    }
     if app.cx.quick.retry.is_some_and(|due| due <= now) {
         app.cx.quick.retry = None;
         app.cx.quick.retrying = true;
-        if app.cx_open() && app.overlay == Overlay::QuickConnect {
-            read_hosts(app);
-            read_typed(app);
-            app.force_dirty = true;
-        } else if app.overlay == Overlay::Palette {
-            flow::reload_hosts(app);
-        }
+        refreshed(app, |app| {
+            if app.cx_open() && app.overlay == Overlay::QuickConnect {
+                read_hosts(app);
+                read_typed(app);
+                app.force_dirty = true;
+            } else if app.overlay == Overlay::Palette {
+                flow::reload_hosts(app);
+            }
+        });
         app.cx.quick.retrying = false;
         press_held_return(app);
     }
-    [app.cx.quick.read_due, app.cx.quick.retry]
+    let quick = &app.cx.quick;
+    [quick.read_due, quick.retry, quick.contexts_due]
         .into_iter()
         .flatten()
         .min()
@@ -609,6 +646,11 @@ fn keep_default(app: &mut App) {
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
 /// nowhere else: a missing kubectl or an address that does not read is no error to report.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    // A list that was slow to arrive may put another row under Return: that one waits.
+    let before = matches!(name, "kube.contexts" | IMPORT_DRY_RUN).then(|| lit(app));
+    if name == "kube.contexts" {
+        app.cx.quick.contexts_due = None;
+    }
     if name == "kube.contexts" && app.cx.quick.awaiting_contexts {
         keep_default(app);
     }
@@ -689,6 +731,10 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if matches!(name, "kube.contexts" | IMPORT_DRY_RUN) {
         // The Return that waited for this answer acts on the list as it is now.
         flow::refresh(app);
+        if let Some(before) = before {
+            let after = lit(app);
+            app.cx.quick.moved.by_itself(before, after);
+        }
         press_held_return(app);
         super::view::exact_read(app);
     }
@@ -697,6 +743,35 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         window.request_redraw();
     }
     true
+}
+
+/// What Return would act on now, in the card or in a pill's list: the row and what it does.
+type Lit = Option<(Target, Option<&'static str>)>;
+
+fn lit(app: &App) -> Lit {
+    let row = if app.overlay == Overlay::QuickConnect {
+        selected(app, &items(app)).map(|(_, row)| row.clone())
+    } else if app.overlay == Overlay::Palette && app.scopes.pilled() {
+        flow::row_at(app, app.selected).cloned()
+    } else {
+        None
+    };
+    row.map(|row| (row.target, row.action))
+}
+
+/// Something other than the person changed what is listed: the lit row stays the one it was,
+/// and where it cannot, or it now does something else, it waits (`rules`).
+pub(super) fn refreshed(app: &mut App, change: impl FnOnce(&mut App)) {
+    let before = lit(app);
+    // Kept by identity, not by its place in the list.
+    let state = &mut app.cx.quick;
+    if app.overlay == Overlay::QuickConnect && !state.opening && state.picked.is_none() {
+        state.picked = before.as_ref().map(|(target, _)| target.clone());
+    }
+    app.scopes.defaulted = None;
+    change(app);
+    let after = lit(app);
+    app.cx.quick.moved.by_itself(before, after);
 }
 
 /// A `host.*` event: what is listed may have changed.
@@ -718,14 +793,16 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
     }
     // The palette reads its lists once; this one is out of date.
     app.scopes.hosts_read = false;
-    if app.overlay == Overlay::QuickConnect {
-        read_hosts(app);
-        read_typed(app);
-        app.force_dirty = true;
-    } else if app.scopes.pilled() {
-        app.scopes.loaded = false;
-        flow::refresh(app);
-    }
+    refreshed(app, |app| {
+        if app.overlay == Overlay::QuickConnect {
+            read_hosts(app);
+            read_typed(app);
+            app.force_dirty = true;
+        } else if app.scopes.pilled() {
+            app.scopes.loaded = false;
+            flow::refresh(app);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- the list
@@ -782,6 +859,9 @@ fn items(app: &App) -> Vec<Item> {
     };
     let panes: Vec<String> = app.panels.rows.iter().map(|r| r.pane.clone()).collect();
     let mut list = rows::build(&data, flow::field(app), &state.read, &panes, now());
+    if state.contexts_waited() {
+        list.push(Item::Message(rows::READING_CONTEXTS.to_owned()));
+    }
     if app.cx.older && app.overlay == Overlay::QuickConnect {
         let lines = super::OLDER_LINES.map(|line| Item::Message(line.to_owned()));
         list.splice(0..0, lines);
@@ -955,7 +1035,9 @@ fn tab_key(app: &mut App, back: bool) {
     }
     let at = match (app.cx.quick.link, app.cx.quick.focus) {
         (Some(link), _) => Some(first_link + link),
-        (None, Some(button)) => Some(1 + button),
+        (None, Some(button)) => row
+            .and_then(|row| row.buttons.iter().position(|b| *b == button))
+            .map(|at| 1 + at),
         (None, None) => row.map(|_| 0),
     };
     let next = match at {
@@ -964,7 +1046,9 @@ fn tab_key(app: &mut App, back: bool) {
         None => 0,
     };
     app.cx.quick.link = next.checked_sub(first_link);
-    app.cx.quick.focus = next.checked_sub(1).filter(|button| *button < buttons);
+    app.cx.quick.focus = next
+        .checked_sub(1)
+        .and_then(|at| row.and_then(|row| row.buttons.get(at).copied()));
     if let Some(row) = row {
         app.cx.quick.picked = Some(row.target.clone());
         draw::reveal(app, &items);
@@ -984,8 +1068,14 @@ fn enter(app: &mut App) {
         return hold_return(app, how);
     };
     let target = row.target.clone();
-    if let Some(button) = app.cx.quick.focus.and_then(|at| row.buttons.get(at)) {
-        press_button(app, &target, *button);
+    if let Some(button) = app.cx.quick.focus {
+        // Only the very button the keyboard was put on: where it is gone, or its row is, the
+        // Return does nothing.
+        if app.cx.quick.picked.as_ref() == Some(&target) && row.buttons.contains(&button) {
+            press_button(app, &target, button);
+        } else {
+            app.cx.quick.focus = None;
+        }
         return;
     }
     connect(app, &target, how);
@@ -1046,6 +1136,9 @@ fn chord_on_host(app: &mut App, key: &WinitKey) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
+    if !app.cx.quick.moved.key(key, app.modifiers) {
+        return true;
+    }
     if app.cx.quick.link.is_some()
         && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
     {
@@ -1159,6 +1252,8 @@ fn keep_lit_in_view(app: &mut App, list: &[Item]) {
     app.cx.quick.return_for = None;
     app.cx.quick.focus = None;
     app.cx.quick.held = None;
+    // The person's own scroll moved it: it is no change to wait out (`rules`).
+    app.cx.quick.moved.by_person();
     let under = layout.hit(app.logical_pointer()).and_then(|at| match at {
         Hit::Row(target) | Hit::Button(target, _) => Some(target),
         _ => None,

@@ -16,6 +16,10 @@ impl App {
             self.palette_closed();
         }
         let next = self.cx_leaving(next);
+        self.lit_list = Default::default();
+        if next != Overlay::Confirm {
+            self.confirm_arrived = None;
+        }
         // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
         if self.overlay == Overlay::Paste && next != Overlay::Paste {
             self.pending_paste = None;
@@ -613,6 +617,12 @@ impl App {
         // A command chord (Cmd+letter, Ctrl+letter) never types its letter into the word field.
         let chord = self.modifiers.super_key() || self.modifiers.control_key();
         if chord && matches!(key, WinitKey::Character(_)) {
+            return;
+        }
+        if self.confirm_arrived.is_some()
+            && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
+            && !rules::seen_long_enough(self.confirm_arrived, self.typed_before, Instant::now())
+        {
             return;
         }
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {

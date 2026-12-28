@@ -378,7 +378,7 @@ impl App {
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
-                self.panels.replace_pane_rows(rows);
+                self.pane_rows_replaced(rows);
                 self.force_dirty = true;
             }
         }
@@ -526,7 +526,7 @@ impl App {
     pub(super) fn retile_panels(&mut self) {
         let mut rows = self.panels.rows.clone();
         if self.retile(&mut rows) {
-            self.panels.replace_pane_rows(rows);
+            self.pane_rows_replaced(rows);
             self.refresh_navigator();
             self.force_dirty = true;
         }
@@ -1122,6 +1122,9 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
+        // The person's own opening: what the rows before it were is nothing to compare with.
+        self.scopes.listed = String::from("\n");
+        self.cx.quick.moved.by_person();
         self.refilter();
     }
 

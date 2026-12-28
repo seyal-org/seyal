@@ -115,6 +115,8 @@ pub(super) fn owns(panel: u64) -> bool {
 #[derive(Default)]
 pub(super) struct State {
     pub quick: quick::State,
+    /// The launches not answered yet: one per action and target (`rules`).
+    pub once: crate::app::rules::Once,
     /// The connects launched, so that a disconnect also stops one still queued.
     pub connects: queued::Connects,
     pub view: view::State,
@@ -839,6 +841,7 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
+        self.cx.once.end(requests::asked(value));
         // A connect the person cancelled is not a failure: nothing is shown for it. What went
         // with its launch says which one it was.
         if name == "host.connect" && value["error"]["code"] == "cancelled" {
@@ -930,14 +933,23 @@ impl App {
             || node == super::accessibility::A11Y_NEW_TAB
     }
 
+    /// The panes' rows were read again: what a list holds may move with them.
+    pub(super) fn pane_rows_replaced(&mut self, rows: Vec<panels::PaneRow>) {
+        quick::refreshed(self, |app| app.panels.replace_pane_rows(rows));
+    }
+
     /// A key on a pane whose saved-host ssh has ended, before it would be sent to the session.
-    pub(super) fn recovery_takes(&mut self, key: &WinitKey) -> bool {
+    pub(super) fn recovery_takes(&mut self, key: &WinitKey, repeat: bool) -> bool {
         // Core writes `ended` only after the program's exit is recorded. Its `identity.stale`
         // stays false for a pane on another machine, so it says nothing here.
         let ended = self
             .panels
             .pane_metadata(&self.focused)
             .is_some_and(|row| row.ended.is_some());
+        // A held key does nothing on an ended pane, and reaches no program.
+        if repeat && ended && self.input_sessions().len() <= 1 {
+            return self.recovery_card(&self.focused).is_some();
+        }
         ended && self.recovery_key(key)
     }
 

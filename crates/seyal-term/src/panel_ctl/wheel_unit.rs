@@ -65,6 +65,8 @@ impl App {
         if lit != self.selected {
             (self.selected, self.inbox_act) = (lit, 0);
         }
+        // The person's own scroll: the lit entry is no change to wait out (`rules`).
+        self.list_is_mine();
         self.force_dirty = true;
         self.sync();
         true

@@ -485,10 +485,63 @@ impl App {
         self.handle_key(&KeyInput::from(&event));
     }
 
+    /// Whether keys go to something of the window's own, not to the focused pane's program.
+    pub(super) fn surface_has_keys(&mut self) -> bool {
+        self.cx_open()
+            || self.chip_menu_open()
+            || (self.overlay != Overlay::None
+                && (self.overlay != Overlay::Attention || self.attention_focused))
+            || self.strip_has_keys()
+            || self.renaming_sidebar_item()
+            || self.settings_open()
+            || self.pending_paste.is_some()
+    }
+
+    /// What Return would act on in Sessions or the inbox.
+    fn list_lit(&self) -> Option<String> {
+        match self.overlay {
+            Overlay::Sessions => filtered_session_tabs(self)
+                .get(self.selected)
+                .map(|tab| tab.id.clone()),
+            Overlay::Bell => {
+                let entries = self.inbox_entries();
+                let entry = entries.get(self.selected)?;
+                let row = self.panels.bell.get(entry.source)?;
+                let act = entry.acts.get(self.inbox_act).unwrap_or(&entry.primary);
+                Some(format!(
+                    "{act:?} {} {} {} {} {}",
+                    entry.title, row["notice_id"], row["alert_id"], row["request_id"], row["pane"]
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Looks at the lit row: before a frame, and before a key.
+    pub(super) fn watch_list(&mut self) {
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            let now = self.list_lit();
+            self.lit_list.look(now);
+        }
+    }
+
+    /// The person's own key or pointer put the lit row where it is.
+    pub(super) fn list_is_mine(&mut self) {
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            let now = self.list_lit();
+            self.lit_list.mine(now);
+        }
+    }
+
     /// The whole key policy, on the four facts of a press it uses. Tests call this directly because
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
+        // A held key moves and edits on any surface; it never presses anything.
+        if input.repeat && self.surface_has_keys() && !rules::repeats(&key, self.modifiers) {
+            return;
+        }
+        self.typed_before = self.last_typed_at;
         if self.overlay == Overlay::None {
             self.last_typed_at = Some(Instant::now());
         }
@@ -554,6 +607,10 @@ impl App {
             )
             && !self.user_binding_claims(&key)
         {
+            // A held chord opens, closes and starts nothing more.
+            if input.repeat && !repeats_command(&command) {
+                return;
+            }
             self.run_command(command);
             return;
         }
@@ -849,6 +906,14 @@ impl App {
             self.sync();
             return;
         }
+        // A row that came or went under Return by itself waits (`rules`).
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            self.watch_list();
+            if !self.lit_list.moved.key(&key, self.modifiers) {
+                self.force_dirty = true;
+                return;
+            }
+        }
         if self.overlay == Overlay::Sessions {
             let tabs = filtered_session_tabs(self);
             match key {
@@ -892,6 +957,7 @@ impl App {
                 }
                 _ => {}
             }
+            self.list_is_mine();
             self.force_dirty = true;
             self.sync();
             return;
@@ -929,6 +995,7 @@ impl App {
                 return;
             }
             self.bell_key(&key);
+            self.list_is_mine();
             return;
         }
         if self.overlay == Overlay::None
@@ -1229,7 +1296,7 @@ impl App {
         {
             return;
         }
-        if self.recovery_takes(&key) {
+        if self.recovery_takes(&key, input.repeat) {
             return;
         }
         let key = input::pressed_key(&key, &input.bare, self.modifiers);
@@ -1328,6 +1395,26 @@ impl App {
             }
         }
     }
+}
+
+/// The app commands a held chord repeats: they move, scroll or size, and change nothing else.
+fn repeats_command(command: &keys::Command) -> bool {
+    use keys::Command::*;
+    matches!(
+        command,
+        NextTab
+            | PreviousTab
+            | NextPane
+            | PreviousPane
+            | FontLarger
+            | FontSmaller
+            | ScrollLines(_)
+            | ScrollPages(_)
+            | ScrollTop
+            | ScrollBottom
+            | PreviousPrompt
+            | NextPrompt
+    )
 }
 
 #[cfg(test)]

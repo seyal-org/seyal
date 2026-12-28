@@ -8,6 +8,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::*;
 use crate::app::cx::Show;
+use crate::app::cx::cards;
 use crate::app::cx::view::tests as view_tests;
 
 /// What Return acted on, and whether that row was in sight.
@@ -447,6 +448,70 @@ fn new_host_controls() -> Seen {
     })
 }
 
+/// The Install Key card's list of keys. The test card does not scroll.
+fn install_card() -> Seen {
+    let mut app = view_tests::opened_with(view_tests::stub_with(many_hosts()));
+    app.cx_card(cards::Card::InstallKey {
+        host_id: "h1".into(),
+        key: None,
+    });
+    let keys: Vec<Value> = names()
+        .map(|(_, name)| json!({"file": format!("/home/x/.ssh/{name}"), "in_agent": false}))
+        .collect();
+    app.cx_answered("sshkey.list", &json!({"keys": keys, "usage": false}));
+    let mut scene = UiScene::default();
+    app.cx_draw(&mut scene, 1488.0, 846.0);
+    point(&mut app, 744.0, 420.0);
+    app.cx_wheel(DOWN);
+    let mut scene = UiScene::default();
+    app.cx_draw(&mut scene, 1488.0, 846.0);
+    let shown = texts(&scene, 0.0, 1488.0);
+    view_tests::named(&mut app, NamedKey::Enter);
+    let chosen = view_tests::launched(&app)
+        .iter()
+        .find_map(|(_, p)| p["public_key_file"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let name = chosen
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".pub")
+        .to_owned();
+    let seen = !name.is_empty() && shown.contains(&name);
+    (name, seen)
+}
+
+/// A request card whose text scrolls: its buttons stay put, so Return presses one in sight.
+fn approval_card() -> Seen {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1100, 520);
+    app.animations = false;
+    let detail = vec!["a line of what is asked"; 80].join("\n");
+    let review = json!({"version": 1, "action": "pane.close", "asked_by": {"kind": "unknown"},
+        "targets": [], "params": "{}", "approve_via": null, "risk": "high", "effect": "destroy",
+        "summary": "Close a pane", "consequence": "c", "flags": []});
+    app.pending_requests = vec![json!({"id": "big", "kind": "approve", "title": "Big",
+        "detail": detail, "review": review})];
+    let request = app.pending_requests[0].clone();
+    let [_, _, w, h] = app.geometry().viewport;
+    let (_, laid) = app.lay_out_card(&request, w, h);
+    point(
+        &mut app,
+        laid.panel[0] + laid.panel[2] / 2.0,
+        laid.panel[1] + laid.panel[3] / 2.0,
+    );
+    app.set_overlay(Overlay::Attention);
+    for _ in 0..80 {
+        app.wheel_phased(DOWN, TouchPhase::Moved);
+    }
+    let (_, laid) = app.lay_out_card(&request, w, h);
+    let inside =
+        |r: UiRect| r[1] >= laid.panel[1] && r[1] + r[3] <= laid.panel[1] + laid.panel[3] + 0.5;
+    let buttons = laid.hits.iter().filter(|hit| inside(hit.rect)).count();
+    let seen = laid.scroll > 0.0 && buttons == laid.hits.len() && buttons > 0;
+    (format!("{buttons} of {} buttons", laid.hits.len()), seen)
+}
+
 /// Every scrolling list with a selection. The menus and popups (the view's and the panel's
 /// menus, the pickers of New Host and the pages) use `kit::lit_after_wheel` and are covered in
 /// `sweep_tests.rs`; the tab overflow in `popover_tests.rs`.
@@ -473,6 +538,8 @@ const LISTS: &[Case] = &[
     ("palette pick list", pick_list),
     ("host panel controls", panel_controls),
     ("New Host controls", new_host_controls),
+    ("Install Key card", install_card),
+    ("approval card", approval_card),
 ];
 
 #[test]

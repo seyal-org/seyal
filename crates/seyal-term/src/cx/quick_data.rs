@@ -241,6 +241,8 @@ pub(in crate::app) struct Data {
     /// Every context of the kubeconfig, listed by name or not: a text that is one of these is
     /// not only an address.
     pub context_names: Vec<KubeRecent>,
+    /// The text whose Return stopped waiting for the contexts.
+    pub contexts_late: Option<String>,
     /// The last config read was too large to be sent: what the file holds is not known.
     pub config_cut: bool,
     /// Why the saved hosts could not be read: nothing is said to be missing then.

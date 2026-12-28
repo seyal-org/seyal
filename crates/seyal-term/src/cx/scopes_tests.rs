@@ -1083,3 +1083,6 @@ fn what_the_contexts_pill_and_a_hosts_actions_leave_out_is_said() {
 
 #[path = "r20_tests.rs"]
 mod r20;
+
+#[path = "rules_scopes_tests.rs"]
+mod rules_scopes;
