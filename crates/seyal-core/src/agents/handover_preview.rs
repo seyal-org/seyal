@@ -469,11 +469,13 @@ mod tests {
 
     fn insert_reply(rt: &Runtime, session: &str, run_id: &str, generation: u64, id: &str) {
         rt.x_team(|team| {
-            let mut ext = TaskExt::default();
-            ext.run_id = Some(run_id.into());
-            ext.submission = Some(generation);
-            ext.correlate_reply = true;
-            ext.source = "screen".into();
+            let ext = TaskExt {
+                run_id: Some(run_id.into()),
+                submission: Some(generation),
+                correlate_reply: true,
+                source: "screen".into(),
+                ..Default::default()
+            };
             team.tasks.insert(
                 id.into(),
                 Task {
@@ -612,6 +614,51 @@ mod tests {
         );
         let _ = rt.shutdown(Duration::from_secs(2));
         crate::test_support::remove_own(sandbox).unwrap();
+    }
+
+    #[test]
+    fn task_claim_rechecks_the_consumed_source_occupant_and_reply() {
+        for replace_reply in [false, true] {
+            let (rt, pane, session, run_id, generation) = source();
+            insert_reply(&rt, &session, &run_id, generation, "t-preview");
+            let preview = rt
+                .call(
+                    "agent.handover.preview",
+                    json!({"agent":"source","pane":pane,"session":session,"run_id":run_id}),
+                )
+                .unwrap();
+            let sandbox = crate::test_support::unique_dir("handover-source-claim");
+            let root = sandbox.join("destination");
+            fs::create_dir(&root).unwrap();
+            let confirm = confirmation(&preview, &root.to_string_lossy());
+            rt.call("agent.handover.preview", confirm.clone()).unwrap();
+
+            let callback_rt = rt.clone();
+            let callback_run = run_id.clone();
+            crate::agents::task_limits::set_admission_hook(&rt, move || {
+                if replace_reply {
+                    insert_reply(
+                        &callback_rt,
+                        &session,
+                        &callback_run,
+                        generation,
+                        "t-replacement",
+                    );
+                } else if let Some(source) = callback_rt.agents.locked().get_mut("source") {
+                    source.run.id = "replaced-run-identity".into();
+                }
+            });
+            let stale = rt
+                .call("agent.handover", confirm)
+                .expect_err("source changed after preview consumption");
+            assert_eq!(stale.code, "stale_preview", "{stale:?}");
+            assert!(
+                rt.x_team(|team| team.tasks.values().all(|task| task.child != "handoff-target")),
+                "stale source was admitted"
+            );
+            let _ = rt.shutdown(Duration::from_secs(2));
+            crate::test_support::remove_own(sandbox).unwrap();
+        }
     }
 
     #[test]

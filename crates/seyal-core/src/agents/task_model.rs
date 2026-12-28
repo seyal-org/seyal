@@ -18,6 +18,124 @@ pub(crate) struct RequestReceipt {
 
 pub(crate) type RequestReceipts = BTreeMap<String, RequestReceipt>;
 
+/// One-use handover evidence that binds task admission to the exact source occupant and reply
+/// the person reviewed. The task path checks this while it holds the agent and Teamwork locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExpectedSourceIdentity {
+    pub agent: String,
+    pub pane: String,
+    pub session: String,
+    pub run_id: String,
+    pub submission_generation: u64,
+    pub reply_task: Option<String>,
+    pub reply_source: String,
+    pub reply_digest: Option<String>,
+}
+
+impl ExpectedSourceIdentity {
+    pub(crate) fn parse(value: &Value) -> Result<Option<Self>, crate::proto::ErrorBody> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        let object = value.as_object().ok_or_else(|| {
+            crate::runtime::err("invalid_params", "expected_source_identity must be an object")
+        })?;
+        const KEYS: [&str; 8] = [
+            "agent",
+            "pane",
+            "session",
+            "run_id",
+            "submission_generation",
+            "reply_task",
+            "reply_source",
+            "reply_digest",
+        ];
+        if object.len() != KEYS.len() || KEYS.iter().any(|key| !object.contains_key(*key)) {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "expected_source_identity has an invalid shape",
+            ));
+        }
+        let required = |key: &str| {
+            object[key]
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    crate::runtime::err(
+                        "invalid_params",
+                        format!("expected_source_identity.{key} must be a non-empty string"),
+                    )
+                })
+        };
+        let agent = required("agent")?;
+        let pane = required("pane")?;
+        let session = required("session")?;
+        let run_id = required("run_id")?;
+        let submission_generation = object["submission_generation"].as_u64().ok_or_else(|| {
+            crate::runtime::err(
+                "invalid_params",
+                "expected_source_identity.submission_generation must be an integer",
+            )
+        })?;
+        let reply_task = match &object["reply_task"] {
+            Value::Null => None,
+            Value::String(value) if !value.trim().is_empty() => Some(value.clone()),
+            _ => {
+                return Err(crate::runtime::err(
+                    "invalid_params",
+                    "expected_source_identity.reply_task must be null or a non-empty string",
+                ));
+            }
+        };
+        let reply_source = required("reply_source")?;
+        let reply_digest = match &object["reply_digest"] {
+            Value::Null => None,
+            Value::String(value)
+                if value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+            {
+                Some(value.clone())
+            }
+            _ => {
+                return Err(crate::runtime::err(
+                    "invalid_params",
+                    "expected_source_identity.reply_digest must be null or lowercase SHA-256",
+                ));
+            }
+        };
+        if reply_task.is_none() {
+            if reply_source != "unavailable" || reply_digest.is_some() {
+                return Err(crate::runtime::err(
+                    "invalid_params",
+                    "an unavailable source reply must use null task and digest",
+                ));
+            }
+        } else if !matches!(
+            reply_source.as_str(),
+            "acp" | "hook" | "transcript" | "screen" | "result"
+        ) || reply_digest.is_none()
+        {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "a qualified source reply needs its recognized source and digest",
+            ));
+        }
+        Ok(Some(Self {
+            agent,
+            pane,
+            session,
+            run_id,
+            submission_generation,
+            reply_task,
+            reply_source,
+            reply_digest,
+        }))
+    }
+}
+
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]
 pub(crate) struct TaskExt {

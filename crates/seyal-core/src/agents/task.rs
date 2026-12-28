@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-pub(crate) use super::task_model::{Attention, Inferred, TaskExt};
+pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
 use super::{
     manifest::redact,
     now_ms, req_str, sanitize,

@@ -414,7 +414,10 @@ impl Runtime {
             if found.source != "unavailable" {
                 task.result = Some((bounded(&found.text), now_ms()));
             }
-            task.ext.as_mut().unwrap().inference_claimed = true;
+            let Some(ext) = task.ext.as_mut() else {
+                return false;
+            };
+            ext.inference_claimed = true;
             true
         });
         drop(agents);
