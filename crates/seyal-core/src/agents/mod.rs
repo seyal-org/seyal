@@ -794,20 +794,15 @@ impl Runtime {
                 let mut result = json!(
                     names
                         .iter()
-                        .filter_map(|n| self.x_view(n).ok())
-                        .map(|mut v| {
-                            if let Some(name) = v["agent"].as_str()
-                                && let Some(session) = v["session"].as_str()
-                            {
-                                let places = self.scoped_agent_places_cached(
-                                    name,
-                                    session,
-                                    &mut places_cache,
-                                );
-                                v["home"] = places["home"].clone();
-                                v["repos"] = places["repos"].clone();
-                                v["repos_more"] = places["repos_more"].clone();
-                            }
+                        .filter_map(|n| self.x_view_for_list_with_current_dir(n).ok())
+                        .map(|(mut v, current_dir)| {
+                            let places = self.scoped_agent_places_cached_at(
+                                v["agent"].as_str().unwrap_or_default(),
+                                v["session"].as_str().unwrap_or_default(),
+                                &mut places_cache,
+                                current_dir.as_deref(),
+                            );
+                            Self::set_scoped_agent_list_places(&mut v, places);
                             if let Some(o) = v.as_object_mut() {
                                 o.remove("text");
                                 if o.get("driver").and_then(Value::as_str) == Some("acp") {
@@ -819,7 +814,13 @@ impl Runtime {
                         })
                         .collect::<Vec<_>>()
                 );
-                if !places_cache.still_current()
+                let current_sessions: std::collections::HashMap<String, String> = self
+                    .agents
+                    .locked()
+                    .iter()
+                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
+                    .collect();
+                if !places_cache.validate_and_commit(self)
                     && let Some(rows) = result.as_array_mut()
                 {
                     for row in rows {
@@ -829,6 +830,18 @@ impl Runtime {
                             object.insert("repos_more".into(), json!(0));
                         }
                     }
+                }
+                if let Some(rows) = result.as_array_mut() {
+                    rows.retain(|view| {
+                        view["agent"]
+                            .as_str()
+                            .zip(view["session"].as_str())
+                            .is_some_and(|(name, session)| {
+                                current_sessions
+                                    .get(name)
+                                    .is_some_and(|current| current == session)
+                            })
+                    });
                 }
                 return Ok(result);
             }

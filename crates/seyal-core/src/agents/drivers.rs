@@ -186,13 +186,38 @@ impl Runtime {
         expected: Option<&str>,
         detail: bool,
     ) -> CallResult {
+        self.structured_view_projection(name, expected, detail, true)
+    }
+
+    pub(crate) fn structured_view_for_list(
+        &self,
+        name: &str,
+        expected: Option<&str>,
+    ) -> CallResult {
+        self.structured_view_projection(name, expected, false, false)
+    }
+
+    fn structured_view_projection(
+        &self,
+        name: &str,
+        expected: Option<&str>,
+        detail: bool,
+        include_places: bool,
+    ) -> CallResult {
         let (sid, mut view) = {
             let agents = self.agents.locked();
             let ag = agents
                 .get(name)
                 .ok_or_else(|| err("not_found", "agent is gone"))?;
             self.check_agent_session(name, &ag.session, expected)?;
-            (ag.session.clone(), self.agent_view_identity(ag))
+            (
+                ag.session.clone(),
+                if include_places {
+                    self.agent_view_identity(ag)
+                } else {
+                    self.agent_view_identity_for_list(ag)
+                },
+            )
         };
         let mut status = self.acp_view(name, Some(&sid))?;
         if let Some(fields) = status.as_object_mut() {

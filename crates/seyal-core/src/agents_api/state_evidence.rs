@@ -254,6 +254,37 @@ impl Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn agent_json_for_list(&self, name: &str, expected: Option<&str>) -> CallResult {
+        self.agent_json_for_list_with_current_dir(name, expected)
+            .map(|(view, _)| view)
+    }
+
+    pub(crate) fn agent_json_for_list_with_current_dir(
+        &self,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, Option<String>), crate::proto::ErrorBody> {
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        let current_dir = self.observe_agent_dir(name, &sid);
+        if self.is_acp(name) {
+            return self
+                .structured_view_for_list(name, Some(&sid))
+                .map(|view| (view, current_dir));
+        }
+        let result = self.retry_agent_sample(name, Some(&sid), |sid| {
+            self.agent_json_with_evidence_projection(name, false, Some(sid), false)
+                .map(|(view, _)| view)
+        });
+        let view = match result {
+            Err(ref e) if crate::agents::transient_state_error(e) => {
+                self.pending_agent_view(name, &sid, false, e.code == "foreground_changed", false)?
+            }
+            result => result?,
+        };
+        Ok((view, current_dir))
+    }
+
     pub(crate) fn agent_json(
         &self,
         name: &str,
@@ -283,7 +314,7 @@ impl Runtime {
                 .map(|(view, _)| view)
         }) {
             Err(ref e) if crate::agents::transient_state_error(e) => {
-                self.pending_agent_view(name, &sid, with_text, e.code == "foreground_changed")
+                self.pending_agent_view(name, &sid, with_text, e.code == "foreground_changed", true)
             }
             result => result,
         }?;
@@ -291,6 +322,14 @@ impl Runtime {
     }
 
     pub(crate) fn agent_view_identity(&self, ag: &Agent) -> Value {
+        self.agent_view_identity_projection(ag, true)
+    }
+
+    pub(crate) fn agent_view_identity_for_list(&self, ag: &Agent) -> Value {
+        self.agent_view_identity_projection(ag, false)
+    }
+
+    fn agent_view_identity_projection(&self, ag: &Agent, include_places: bool) -> Value {
         let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
             "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
@@ -309,10 +348,12 @@ impl Runtime {
         {
             view["current_task"] = json!(task);
         }
-        if let (Some(view), Value::Object(places)) = (
-            view.as_object_mut(),
-            self.agent_places(&ag.name, &ag.session),
-        ) {
+        if include_places
+            && let (Some(view), Value::Object(places)) = (
+                view.as_object_mut(),
+                self.agent_places(&ag.name, &ag.session),
+            )
+        {
             view.extend(places);
         }
         view
@@ -324,6 +365,7 @@ impl Runtime {
         sid: &str,
         with_text: bool,
         foreground_was_changed: bool,
+        include_places: bool,
     ) -> crate::runtime::CallResult {
         let snap = self.get(sid)?.snapshot();
         let foreground = self.get(sid)?.pids().1;
@@ -332,7 +374,11 @@ impl Runtime {
             .get(name)
             .ok_or_else(|| crate::runtime::err("not_found", "agent disappeared"))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
-        let mut view = self.agent_view_identity(agent);
+        let mut view = if include_places {
+            self.agent_view_identity(agent)
+        } else {
+            self.agent_view_identity_for_list(agent)
+        };
         view["state"] = json!(State::Unknown);
         view["source"] = json!(Source::Observed);
         view["lifecycle_state"] = json!(State::Unknown);

@@ -28,6 +28,77 @@ struct List {
     as_of: Option<ListCursor>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::super::record::{Event, Source};
+    use super::*;
+
+    fn oversized_event_export(format: &str) {
+        let rt = Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({"name":"export-size","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+            )
+            .unwrap();
+        let run_id = started["run_id"].as_str().unwrap().to_owned();
+        {
+            let mut book = rt.runs.lock().unwrap();
+            let row = book.rows.get_mut(&run_id).unwrap();
+            row.tasks.insert(
+                "t1".into(),
+                json!({"status":"done","detail":"x".repeat(PAGE_BYTES - 7_000)}),
+            );
+            row.events = [
+                Event {
+                    run_id: run_id.clone(),
+                    seq: 1,
+                    at_ms: 1,
+                    source: Source::Observed,
+                    kind: "small".into(),
+                    data: json!({"text":"first"}),
+                },
+                Event {
+                    run_id: run_id.clone(),
+                    seq: 2,
+                    at_ms: 2,
+                    source: Source::Observed,
+                    kind: "large".into(),
+                    data: json!({"text":"y".repeat(12_000)}),
+                },
+            ]
+            .into();
+            row.revision = 2;
+        }
+        let first = rt
+            .call(
+                "run.export",
+                json!({"run_id":run_id,"format":format,"limit":1}),
+            )
+            .unwrap();
+        assert_eq!(first["partial"], true, "first page must advance");
+        if format == "json" {
+            assert_eq!(first["runs"][0]["events"][0]["seq"], 1);
+        } else {
+            assert!(first["markdown"].as_str().unwrap().contains("\"seq\":1"));
+        }
+        assert_eq!(first["next"]["after"], 1);
+        let error = rt
+            .call(
+                "run.export",
+                json!({"run_id":run_id,"format":format,"limit":1,"cursor":first["next"]}),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "too_large");
+    }
+
+    #[test]
+    fn export_pages_never_return_an_unchanged_cursor_for_an_oversized_event() {
+        oversized_event_export("json");
+        oversized_event_export("markdown");
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ListCursor {
@@ -409,23 +480,33 @@ impl Runtime {
             .map(|event| event.seq)
             .unwrap_or_else(|| row.dropped_events.saturating_add(1));
         let mut detail = projections[start_run].clone();
-        let mut events = Vec::new();
         let limit = args.limit.unwrap_or(50).clamp(1, 128);
-        for event in row
+        let candidates = row
             .events
             .iter()
             .filter(|event| event.seq > after)
             .take(limit)
-        {
-            events.push(self.redact_value(&json!(event)));
+            .collect::<Vec<_>>();
+        let had_candidates = !candidates.is_empty();
+        let mut events = Vec::with_capacity(candidates.len());
+        let mut previous = after;
+        for event in candidates {
+            if event.seq <= previous {
+                return Err(err("internal", "run export event sequence did not advance"));
+            }
+            let projection = self.redact_value(&json!(event));
+            if projection["seq"].as_u64() != Some(event.seq) {
+                return Err(err(
+                    "internal",
+                    "run export redaction changed event sequence metadata",
+                ));
+            }
+            events.push((event.seq, projection));
+            previous = event.seq;
         }
         loop {
-            detail["events"] = json!(events.clone());
-            let last = detail["events"]
-                .as_array()
-                .and_then(|a| a.last())
-                .and_then(|event| event["seq"].as_u64())
-                .unwrap_or(after);
+            detail["events"] = json!(events.iter().map(|(_, event)| event).collect::<Vec<_>>());
+            let last = events.last().map_or(after, |(seq, _)| *seq);
             let has_more_events = row.events.iter().any(|event| event.seq > last);
             let next = if has_more_events {
                 Some(ExportCursor {
@@ -459,6 +540,12 @@ impl Runtime {
                 return Err(err(
                     "too_large",
                     "one retained run summary exceeds the export page limit",
+                ));
+            }
+            if events.is_empty() && had_candidates {
+                return Err(err(
+                    "too_large",
+                    "one retained event cannot fit with its run summary",
                 ));
             }
         }

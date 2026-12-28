@@ -727,6 +727,16 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
+        self.agent_json_with_evidence_projection(name, with_text, expected, true)
+    }
+
+    pub(crate) fn agent_json_with_evidence_projection(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+        include_places: bool,
+    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
         let AgentStateView {
             state: st,
             source: src,
@@ -756,7 +766,11 @@ impl Runtime {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         evidence.check_agent(ag)?;
-        let mut v = self.agent_view_identity(ag);
+        let mut v = if include_places {
+            self.agent_view_identity(ag)
+        } else {
+            self.agent_view_identity_for_list(ag)
+        };
         v["person_draft"] = json!(person_draft);
         v["state"] = json!(st);
         v["source"] = json!(src);
@@ -1110,23 +1124,19 @@ impl Runtime {
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
                 let mut places_cache = crate::agents::places::PlacesRequestCache::new();
-                let rows = names
+                let mut rows = names
                     .iter()
                     .filter_map(|name| {
-                        self.agent_json_with_current_dir(name, false, None)
+                        self.agent_json_for_list_with_current_dir(name, None)
                             .ok()
                             .map(|(mut view, current_dir)| {
-                                if let Some(session) = view["session"].as_str() {
-                                    let places = self.scoped_agent_places_cached_at(
-                                        name,
-                                        session,
-                                        &mut places_cache,
-                                        current_dir.as_deref(),
-                                    );
-                                    view["home"] = places["home"].clone();
-                                    view["repos"] = places["repos"].clone();
-                                    view["repos_more"] = places["repos_more"].clone();
-                                }
+                                let places = self.scoped_agent_places_cached_at(
+                                    view["agent"].as_str().unwrap_or(name),
+                                    view["session"].as_str().unwrap_or(""),
+                                    &mut places_cache,
+                                    current_dir.as_deref(),
+                                );
+                                Self::set_scoped_agent_list_places(&mut view, places);
                                 view
                             })
                     })
@@ -1137,26 +1147,24 @@ impl Runtime {
                     .iter()
                     .map(|(name, agent)| (name.clone(), agent.session.clone()))
                     .collect();
-                let mut rows: Vec<Value> = rows
-                    .into_iter()
-                    .filter(|view| {
-                        view["agent"]
-                            .as_str()
-                            .zip(view["session"].as_str())
-                            .is_some_and(|(name, session)| {
-                                current_sessions
-                                    .get(name)
-                                    .is_some_and(|current| current == session)
-                            })
-                    })
-                    .collect();
-                if !places_cache.still_current() {
+                if !places_cache.validate_and_commit(self) {
                     for view in &mut rows {
-                        view["home"] = Value::Null;
-                        view["repos"] = json!([]);
-                        view["repos_more"] = json!(0);
+                        Self::set_scoped_agent_list_places(
+                            view,
+                            crate::agents::places::Places::default().view(),
+                        );
                     }
                 }
+                rows.retain(|view| {
+                    view["agent"]
+                        .as_str()
+                        .zip(view["session"].as_str())
+                        .is_some_and(|(name, session)| {
+                            current_sessions
+                                .get(name)
+                                .is_some_and(|current| current == session)
+                        })
+                });
                 crate::paging::listing(rows, page)
             }
             "agent.get" => {
