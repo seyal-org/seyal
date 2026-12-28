@@ -79,7 +79,20 @@ struct Wait {
     mode: Option<String>,
     timeout_ms: Option<u64>,
 }
-type WaitSignature = (u64, String, u64, State, Instant);
+#[derive(Clone, PartialEq, Eq)]
+struct WaitSignature {
+    screen_generation: u64,
+    run_id: String,
+    occupant: Instant,
+    submission_generation: u64,
+    report_generation: u64,
+    submission_seq: u64,
+    state: State,
+    state_since: Instant,
+    report: Option<(Instant, u64, bool)>,
+    submission_report: Option<(Instant, u64, bool)>,
+    approval_guard: Option<crate::agent::ApprovalGuard>,
+}
 type WaitSample = (WaitSignature, State, Source, Instant);
 #[derive(Deserialize)]
 struct Interrupt {
@@ -1160,14 +1173,18 @@ impl Runtime {
                             .locked()
                             .get(name)
                             .filter(|agent| agent.session == *sid)
-                            .map(|agent| {
-                                (
-                                    screen_gen,
-                                    agent.run.id.clone(),
-                                    agent.report_generation,
-                                    agent.last_state,
-                                    agent.state_since,
-                                )
+                            .map(|agent| WaitSignature {
+                                screen_generation: screen_gen,
+                                run_id: agent.run.id.clone(),
+                                occupant: agent.created,
+                                submission_generation: agent.submission_generation,
+                                report_generation: agent.report_generation,
+                                submission_seq: agent.submission_seq,
+                                state: agent.last_state,
+                                state_since: agent.state_since,
+                                report: agent.report.as_ref().map(report_identity),
+                                submission_report: agent.submission_report.as_ref().map(report_identity),
+                                approval_guard: agent.approval_guard,
                             });
                         let cached = signature.and_then(|sig| {
                             sampled
@@ -1178,21 +1195,47 @@ impl Runtime {
                         let (st, src) = if let Some(cached) = cached {
                             cached
                         } else {
-                            self.poll_report(name, Some(sid))?;
+                            let has_report_file = self
+                                .x_per_of(name, sid, |per| per.report_path.is_some())
+                                .unwrap_or(false);
+                            let poll_file = has_report_file && self.x_per(name, sid, |per| {
+                                let slot = per.team();
+                                let now = Instant::now();
+                                if slot.wait_report_poll_until.is_some_and(|until| now < until) {
+                                    false
+                                } else {
+                                    slot.wait_report_poll_until = Some(now + Duration::from_millis(200));
+                                    true
+                                }
+                            });
+                            if poll_file {
+                                if let Err(error) = self.poll_report(name, Some(sid)) {
+                                    if crate::agents::transient_state_error(&error) {
+                                        states.push(json!({"agent":name,"state":State::Unknown,"source":Source::Observed}));
+                                        all_matched = false;
+                                        continue;
+                                    }
+                                    return Err(error);
+                                }
+                            }
                             let before_gen = self.get(sid)?.generation();
                             let before_view = self
                                 .agents
                                 .locked()
                                 .get(name)
                                 .filter(|agent| agent.session == *sid)
-                                .map(|agent| {
-                                    (
-                                        before_gen,
-                                        agent.run.id.clone(),
-                                        agent.report_generation,
-                                        agent.last_state,
-                                        agent.state_since,
-                                    )
+                                .map(|agent| WaitSignature {
+                                    screen_generation: before_gen,
+                                    run_id: agent.run.id.clone(),
+                                    occupant: agent.created,
+                                    submission_generation: agent.submission_generation,
+                                    report_generation: agent.report_generation,
+                                    submission_seq: agent.submission_seq,
+                                    state: agent.last_state,
+                                    state_since: agent.state_since,
+                                    report: agent.report.as_ref().map(report_identity),
+                                    submission_report: agent.submission_report.as_ref().map(report_identity),
+                                    approval_guard: agent.approval_guard,
                                 });
                             match self.agent_state(name, Some(sid)) {
                                 Ok(view) => {
@@ -1203,31 +1246,47 @@ impl Runtime {
                                         .locked()
                                         .get(name)
                                         .filter(|agent| agent.session == *sid)
-                                        .map(|agent| {
-                                            (
-                                                after_gen,
-                                                agent.run.id.clone(),
-                                                agent.report_generation,
-                                                agent.last_state,
-                                                agent.state_since,
-                                            )
+                                        .map(|agent| WaitSignature {
+                                            screen_generation: after_gen,
+                                            run_id: agent.run.id.clone(),
+                                            occupant: agent.created,
+                                            submission_generation: agent.submission_generation,
+                                            report_generation: agent.report_generation,
+                                            submission_seq: agent.submission_seq,
+                                            state: agent.last_state,
+                                            state_since: agent.state_since,
+                                            report: agent.report.as_ref().map(report_identity),
+                                            submission_report: agent.submission_report.as_ref().map(report_identity),
+                                            approval_guard: agent.approval_guard,
                                         });
                                     if before_view == after_view
                                         && before_view
                                             .as_ref()
-                                            .is_some_and(|sig| sig.0 == view.evidence.generation)
+                                            .is_some_and(|sig| sig.screen_generation == view.evidence.screen_generation
+                                                && sig.submission_generation == view.evidence.generation)
                                         && !view.reports_pending
                                         && let Some(sig) = after_view
                                     {
                                         let mut deadline = Instant::now() + Duration::from_secs(86_400);
-                                        if self.x_per_of(name, sid, |per| per.report_path.is_some()).unwrap_or(false) {
-                                            deadline = deadline.min(Instant::now() + Duration::from_millis(200));
+                                        if has_report_file {
+                                            if let Some(until) = self.x_per_of(name, sid, |per| per.slots.get::<crate::agents::team::TeamSlot>().and_then(|slot| slot.wait_report_poll_until)).flatten() {
+                                                deadline = deadline.min(until);
+                                            }
                                         }
                                         if let Some(report_deadline) = view.evidence.idle_report_deadline {
                                             deadline = deadline.min(report_deadline);
                                         }
                                         if let Some((at, _, _)) = view.evidence.correlated {
                                             deadline = deadline.min(at + self.report_limits().ttl);
+                                        }
+                                        if let Some((at, _, _)) = view.evidence.hint {
+                                            deadline = deadline.min(at + self.report_limits().ttl);
+                                        }
+                                        let session = self.get(sid)?;
+                                        if let Some(quiet) = session.quiet_for()
+                                            && quiet < self.settle_window()
+                                        {
+                                            deadline = deadline.min(Instant::now() + self.settle_window().saturating_sub(quiet));
                                         }
                                         sampled.insert(name.clone(), (sig, st, src, deadline));
                                     }

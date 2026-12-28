@@ -55,6 +55,8 @@ pub(crate) struct TeamSlot {
     /// Exact direct child identity observed at launch, never a client-supplied PID.
     pub screen_reply_peer: Option<ScreenReplyPeer>,
     pub screen_reply_submit: Option<(String, u64)>,
+    /// Shared bounded fallback polling so concurrent waiters do not each reread the same file.
+    pub wait_report_poll_until: Option<Instant>,
     pub children_settled_emitted: bool,
     pub queue: VecDeque<Queued>,
     pub next_queue: u64,
@@ -77,6 +79,7 @@ impl Default for TeamSlot {
             screen_reply_profile: None,
             screen_reply_peer: None,
             screen_reply_submit: None,
+            wait_report_poll_until: None,
             children_settled_emitted: false,
             queue: VecDeque::new(),
             next_queue: 0,
