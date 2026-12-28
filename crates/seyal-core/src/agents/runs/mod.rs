@@ -4,6 +4,36 @@
 use serde::{Deserialize, Serialize};
 
 impl crate::runtime::Runtime {
+    /// A task watcher may observe generation N only after generation N+1 began. The bounded run
+    /// ledger is the sole carry-forward proof: never borrow the later live agent view.
+    pub(crate) fn successful_turn_receipt(
+        &self,
+        run_id: &str,
+        session: &str,
+        generation: u64,
+    ) -> bool {
+        let Ok(row) = self.run_record(run_id) else {
+            return false;
+        };
+        if row.session != session || row.driver != "pty" {
+            return false;
+        }
+        let Some(ended) = row.events.iter().rev().find(|event| {
+            event.kind == "turn_ended"
+                && event.data["generation"].as_u64() == Some(generation)
+                && matches!(event.data["state"].as_str(), Some("idle" | "done"))
+        }) else {
+            return false;
+        };
+        row.events.iter().any(|event| {
+            event.kind == "state"
+                && event.seq < ended.seq
+                && event.data["generation"].as_u64() == Some(generation)
+                && event.data["settled"] == true
+                && matches!(event.data["state"].as_str(), Some("idle" | "done"))
+        })
+    }
+
     /// Launch scope only. Repositories entered by subprocesses are evidence, never consent
     /// for a later cross-folder transfer.
     pub(crate) fn run_folders(&self, run_id: &str) -> Vec<String> {

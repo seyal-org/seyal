@@ -332,6 +332,11 @@ fn the_worst_case_await_reply_fits_one_control_frame() {
     let r = Runtime::new();
     worker(&r, "lead", "echo \"got: $l\"");
     let tok = worker(&r, "w1", "echo \"got: $l\"");
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 245}),
+    );
     let big = "x".repeat(10 * 1024);
     let mut tasks = vec![];
     for i in 0..16 {
@@ -349,9 +354,11 @@ fn the_worst_case_await_reply_fits_one_control_frame() {
         json!({"tasks": tasks, "timeout_ms": 5000}),
     );
     assert_eq!(v["done"].as_array().unwrap().len(), 16);
-    let first = &v["done"][0]["result"];
-    assert_eq!(first["truncated"], true);
-    assert!(first["text"].as_str().unwrap().len() <= 2048);
+    for row in v["done"].as_array().unwrap() {
+        assert_eq!(row["status"], "done", "settled result missing: {row}");
+        assert_eq!(row["result"]["truncated"], true, "{row}");
+        assert!(row["result"]["text"].as_str().unwrap().len() <= 2048);
+    }
     assert!(
         v.to_string().len() < 64 * 1024,
         "the reply must fit a control frame: {} bytes",

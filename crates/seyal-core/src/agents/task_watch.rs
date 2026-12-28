@@ -129,6 +129,38 @@ impl Runtime {
                 return true;
             }
         };
+        if reported
+            && let Some(generation) = ext.submission
+            && view["submission"]["generation"].as_u64() != Some(generation)
+            && let Some(run_id) = ext.run_id.as_deref()
+            && self.successful_turn_receipt(run_id, &session, generation)
+        {
+            let receipt = json!({
+                "run_id": run_id,
+                "driver": "pty",
+                "submission": {"generation": generation},
+                "submission_settled": true,
+                "lifecycle_state": "idle"
+            });
+            if self.resolve_task_turn(id, &ext, &receipt, true, &status) {
+                return self.x_team(|i| {
+                    let Some(task) = i.tasks.get_mut(id) else {
+                        return true;
+                    };
+                    if is_terminal(&task.status) {
+                        if let Some(ext) = task.ext.as_mut() {
+                            ext.finished = true;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+            // A verified result can remain in flight after its exact turn settled. Do not use
+            // the later live view to resolve it while that verification is pending.
+            return false;
+        }
         if self.resolve_task_turn(id, &ext, &view, reported, &status) {
             if self.x_team(|i| {
                 let Some(t) = i.tasks.get_mut(id) else {
@@ -574,6 +606,82 @@ mod claim_tests {
         assert!(!rt.task_stopped("t1"));
         assert!(rt.x_team(|t| t.tasks["t1"].ext.as_ref().unwrap().inference_claimed));
         assert!(!rt.claim_inferred_result("t1", "worker", &session, &ext, &view, &found));
+    }
+
+    #[test]
+    fn borrowed_result_uses_its_exact_receipt_after_the_next_generation_starts() {
+        let rt = Runtime::new();
+        let (ext, _) = seed(&rt, true);
+        let (session, agent) = rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.kind = "handover";
+            (task.child_session.clone(), task.child.clone())
+        });
+        {
+            let mut agents = rt.agents.locked();
+            let child = agents.get_mut(&agent).unwrap();
+            rt.run_prompt(child, None);
+            rt.project_run_state(
+                child,
+                crate::agent::State::Idle,
+                crate::agent::Source::Reported,
+                true,
+                true,
+            );
+            child.submission_generation = ext.submission.unwrap() + 1;
+        }
+        assert!(rt.successful_turn_receipt(
+            ext.run_id.as_deref().unwrap(),
+            &session,
+            ext.submission.unwrap()
+        ));
+        assert!(!rt.successful_turn_receipt(
+            ext.run_id.as_deref().unwrap(),
+            "replacement-session",
+            ext.submission.unwrap()
+        ));
+        assert!(!rt.successful_turn_receipt(
+            ext.run_id.as_deref().unwrap(),
+            &session,
+            ext.submission.unwrap() + 1
+        ));
+
+        assert!(rt.tick_borrowed("t1"));
+        let (status, result, child_session) = rt.x_team(|team| {
+            let task = &team.tasks["t1"];
+            (
+                task.status.clone(),
+                task.result.as_ref().unwrap().0.clone(),
+                task.child_session.clone(),
+            )
+        });
+        assert_eq!(status, "done");
+        assert_eq!(result, "explicit");
+        assert_eq!(child_session, session);
+    }
+
+    #[test]
+    fn failed_turn_does_not_prove_a_borrowed_result() {
+        let rt = Runtime::new();
+        let (ext, _) = seed(&rt, true);
+        let child_name = rt.x_team(|team| team.tasks["t1"].child.clone());
+        {
+            let mut agents = rt.agents.locked();
+            let child = agents.get_mut(&child_name).unwrap();
+            rt.run_prompt(child, None);
+            rt.project_run_state(
+                child,
+                crate::agent::State::Failed,
+                crate::agent::Source::Reported,
+                true,
+                true,
+            );
+        }
+        assert!(!rt.successful_turn_receipt(
+            ext.run_id.as_deref().unwrap(),
+            &rt.x_team(|team| team.tasks["t1"].child_session.clone()),
+            ext.submission.unwrap()
+        ));
     }
 
     #[test]
