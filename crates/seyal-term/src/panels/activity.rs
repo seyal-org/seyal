@@ -67,10 +67,11 @@ pub(in crate::app) struct RunItem {
     pub needs_attention: bool,
     pub root_run_id: Option<String>,
     pub parent_run_id: Option<String>,
+    pub depth: usize,
 }
 
 pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
-    value["items"]
+    let mut runs = value["items"]
         .as_array()
         .into_iter()
         .flatten()
@@ -87,9 +88,29 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
                 needs_attention: item["wait"].is_object() || item["stalled"] == true,
                 root_run_id: opt(&item["root_run_id"], 96),
                 parent_run_id: opt(&item["parent_run_id"], 96),
+                depth: 0,
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let positions: std::collections::HashMap<String, usize> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| (run.run_id.clone(), i))
+        .collect();
+    for at in 0..runs.len() {
+        let mut depth = 0;
+        let mut cursor = runs[at].parent_run_id.as_deref();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(parent) = cursor.filter(|id| seen.insert((*id).to_owned())) {
+            let Some(index) = positions.get(parent).copied() else {
+                break;
+            };
+            depth = (depth + 1).min(3);
+            cursor = runs[index].parent_run_id.as_deref();
+        }
+        runs[at].depth = depth;
+    }
+    runs
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

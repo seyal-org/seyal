@@ -1148,7 +1148,12 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     assert!(app.overlay == Overlay::WorkspaceMenu);
     assert_eq!(
         app.panels.workspace_menu.as_ref().unwrap().actions,
-        [panels::SidebarMenuAction::RenamePane]
+        [
+            panels::SidebarMenuAction::RenamePane,
+            panels::SidebarMenuAction::SetObjective,
+            panels::SidebarMenuAction::ViewObjective,
+            panels::SidebarMenuAction::ClearObjective,
+        ]
     );
     // A menu opened with the pointer shows no lens: the first key shows it, the next acts.
     assert!(!app.menu_lens);

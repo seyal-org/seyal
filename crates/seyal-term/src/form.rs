@@ -221,6 +221,8 @@ pub(super) enum Kind {
         repo: Option<String>,
         branch_edited: bool,
     },
+    /// A person-reviewed handoff to a newly started agent in another folder.
+    Handover,
     /// Removes a worktree: its `name` choices follow the chosen repository. Each entry is a
     /// repository path and the worktrees Core reported for it.
     RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },

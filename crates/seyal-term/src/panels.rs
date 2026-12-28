@@ -783,6 +783,7 @@ pub(super) enum SidebarMenuAction {
     SetObjective,
     ViewObjective,
     ClearObjective,
+    HandoffAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
@@ -837,6 +838,7 @@ impl SidebarMenuAction {
             Self::SetObjective => "Set Objective…",
             Self::ViewObjective => "View Objective",
             Self::ClearObjective => "Clear Objective",
+            Self::HandoffAgent => "Hand Off Work…",
             Self::ShowAgentChanges => "Show Changes",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
@@ -860,6 +862,7 @@ impl SidebarMenuAction {
             | Self::RenamePane
             | Self::SetObjective
             | Self::ViewObjective
+            | Self::HandoffAgent
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges => 0,
