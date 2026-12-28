@@ -613,7 +613,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 && key.chars().count() == 1
                 && matches!(
                     key.to_ascii_lowercase().as_str(),
-                    "n" | "t" | "c" | "k" | "r"
+                    "n" | "t" | "c" | "k" | "r" | "v"
                 )
                 && app.panel_key(&WinitKey::Character(key.to_owned().into()))
             {
@@ -889,7 +889,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "tab.create" && params.get("workspace").is_none() {
                 params["workspace"] = json!(app.workspace);
             }
-            if action == "agent.start" && params.get("workspace").is_none() {
+            if action == "agent.start"
+                && params.get("workspace").is_none()
+                && params["driver"] != "acp"
+            {
                 params["workspace"] = json!(app.workspace);
             }
             if app.snapshot_mode
