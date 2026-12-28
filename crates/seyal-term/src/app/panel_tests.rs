@@ -256,7 +256,11 @@ fn changes_view_pages_the_diff_and_moves_the_selection() {
 fn a_reading_of_changes_for_another_pane_or_a_stale_listing_is_ignored() {
     let mut app = panel_app(0);
     let before = app.panels.changes.clone();
-    app.apply_changes(
+    let pane = app.panels.focused_row().unwrap().pane.clone();
+    app.panels.changes_request_id = 1;
+    app.panels.changes_request_pane = Some(pane);
+    app.apply_changes_response(
+        1,
         "/not/the/focused/repo".into(),
         json!({"files":[{"path":"z","status":"M"}]}),
     );
@@ -290,6 +294,34 @@ fn a_reading_of_changes_for_another_pane_or_a_stale_listing_is_ignored() {
         shown.contains("bad") && !shown.contains('\u{7}'),
         "{shown:?}"
     );
+}
+
+#[test]
+fn an_async_changes_response_from_another_pane_is_discarded_even_for_the_same_path() {
+    let mut app = panel_app(1);
+    let first = app.panels.focused_row().unwrap().pane.clone();
+    let second = app
+        .panels
+        .rows
+        .iter()
+        .find(|row| row.pane != first)
+        .unwrap()
+        .pane
+        .clone();
+    app.panels.changes_request_id = 9;
+    app.panels.changes_request_pane = Some(first);
+    app.panels.loading = Some("/same/worktree".into());
+
+    app.action("pane.focus", json!({"pane":second}));
+    app.refresh_panels();
+    let before = app.panels.changes.clone();
+    app.apply_changes_response(
+        9,
+        "/same/worktree".into(),
+        json!({"files":[{"path":"stale.rs","status":"M"}]}),
+    );
+    assert_eq!(app.panels.changes, before);
+    assert!(app.panels.changes_request_id > 9);
 }
 
 #[test]

@@ -497,6 +497,8 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "workspace.slot",
     "workspace.activate_slot",
     "pane.title",
+    "pane.objective.set",
+    "pane.objective.clear",
     "pane.multifocus",
     "pane.split_preselect",
     "layout.template.save",

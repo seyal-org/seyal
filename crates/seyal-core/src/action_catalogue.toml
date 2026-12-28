@@ -176,6 +176,28 @@ visibility = "primary"
 keywords = ["name pane", "retitle"]
 row = [{ kind = "pane", rank = 1, title = "Rename Pane", description = "Give the pane a name." }]
 
+["pane.objective.get"]
+title = "View Pane Objective"
+description = "Read the private objective retained for one pane."
+group = "Panes"
+visibility = "advanced"
+row = [{ kind = "pane", rank = 2, title = "View Objective", description = "Read this pane’s retained objective." }]
+
+["pane.objective.set"]
+title = "Set Pane Objective…"
+description = "Retain a short private objective for a pane."
+group = "Panes"
+visibility = "primary"
+keywords = ["context", "assignment", "task"]
+row = [{ kind = "pane", rank = 3, title = "Set Objective…", description = "Retain or replace this pane’s objective." }]
+
+["pane.objective.clear"]
+title = "Clear Pane Objective"
+description = "Delete the retained objective for a pane."
+group = "Panes"
+visibility = "advanced"
+row = [{ kind = "pane", rank = 4, title = "Clear Objective", description = "Delete this pane’s retained objective." }]
+
 ["pane.icon"]
 title = "Change Pane Icon…"
 description = "Choose the icon shown for this pane."

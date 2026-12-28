@@ -108,6 +108,15 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         .filter_map(|x| {
             let name = opt(&x["agent"], 48)?;
             let title = agent_display_name(&name, x["kind"].as_str());
+            let wait = Wait::parse(&x["wait"])
+                .or_else(|| Wait::parse(&x["current_task"]["needs_attention"]));
+            let state = if wait.as_ref().is_some_and(|w| {
+                matches!(w.kind, super::WaitKind::Approval | super::WaitKind::Input)
+            }) {
+                "blocked"
+            } else {
+                x["state"].as_str().unwrap_or("")
+            };
             Some(AgentNode {
                 named: title == plain(&name, 48),
                 kind: opt(&x["kind"], 48),
@@ -115,11 +124,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 title,
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
-                dot: Dot::with_wait(
-                    x["state"].as_str().unwrap_or(""),
-                    x["unseen"] == true,
-                    Wait::parse(&x["wait"]).as_ref(),
-                ),
+                dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),

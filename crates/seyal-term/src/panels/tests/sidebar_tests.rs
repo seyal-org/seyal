@@ -582,6 +582,38 @@ fn only_approval_and_input_count_as_needing_you_in_the_agents_card() {
 }
 
 #[test]
+fn a_managed_task_attention_projects_to_the_existing_pane_status() {
+    let state = json!({"rows":[{"pane":"p1","process_status":"idle",
+        "process_status_source":"agent_report",
+        "agent":{"agent":"worker","state":"idle","wait":null,"run_id":"run-7","parent_run_id":"run-6","root_run_id":"run-1","driver":"custom",
+            "current_task":{"id":"task-7","status":"queued","parent":"task-6","needs_attention":{"kind":"approval","since_ms":1000}}}}]});
+    let row = pane_rows(&state).remove(0);
+    assert_eq!(row.agent_status(), Some(Status::Approval));
+    assert_eq!(
+        row.agent
+            .as_ref()
+            .and_then(|agent| agent.task_id.as_deref()),
+        Some("task-7")
+    );
+    assert!(
+        row.process_description(false, true)
+            .unwrap()
+            .contains("Task task-7 · queued · follows task task-6")
+    );
+    assert!(
+        row.process_description(false, true)
+            .unwrap()
+            .contains("Run run-7 · parent run run-6 · root run run-1 · driver custom")
+    );
+
+    let activity = super::super::activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker","kind":"custom","state":"idle","pane":"p1","tab":"t1","workspace":"w1",
+        "current_task":{"id":"task-7","needs_attention":{"kind":"approval","since_ms":1000}},"subagents":[]}]}}));
+    assert_eq!(activity.agents[0].dot, super::super::Dot::Approval);
+    assert_eq!(activity.blocked, 1);
+}
+
+#[test]
 fn a_failed_agent_shows_a_failed_mark_that_is_not_a_need_for_you() {
     use super::super::super::agent_ui::Dot;
     assert_eq!(Dot::of("failed", false), Dot::Failed);

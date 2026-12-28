@@ -9,6 +9,8 @@ Keep an editor or coding agent in one pane and tests or logs in another. Click a
 
 Click **Jump to anything** when shown in the title bar or press **Cmd+Shift+P** (**Ctrl+Shift+P** on Linux) to open the action palette. Release 2026.12.16 can show an icon in place of the field when space is tight. On the development branch the field sits before the bell and hides when the window is too narrow for it, or when title-bar tabs would otherwise scroll or lose the new-tab button. Scrolling the tabs or a title changing never brings it back. (**Not in release 2026.12.16** applies to the new placement and hiding behavior.)
 
+**Not in release 2026.12.16.** Keep a short objective with a pane using **Set Pane Objective…** in the action palette or a pane’s menu. **View Objective** reads it and **Clear Objective** removes it. Objectives stay with their pane through layout changes and remain available after scrollback is gone; they are saved locally only when you explicitly set them. Jump searches the retained text and shows a short excerpt with the matching pane. After a cold restore the objective is marked historical. A pane’s objective is separate from its title and does not change what runs in the terminal. When Core can link one unambiguous managed task to the pane, its task ID and reported attention are included in the accessible pane description; run parentage remains separate.
+
 ## Switch the sidebar view
 
 Open the action palette with **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux. Search for **Sidebar** and choose a view. These are the views in release 2026.12.16; the development branch replaces them with the three in [Place the tabs](#place-the-tabs-not-in-release-20261216).

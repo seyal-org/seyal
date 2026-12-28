@@ -455,7 +455,7 @@ enum UserEvent {
     FilesReady(String, backend::CallResult),
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
-    PanelChanges(String, Value),
+    PanelChanges(u64, String, Value),
     PanelState(Value),
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),

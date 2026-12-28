@@ -395,6 +395,16 @@ impl App {
             .as_ref()
             .and_then(|r| r.repo.clone())
             .unwrap_or_default();
+        let focused_pane = self.panels.focused_row().map(|row| row.pane.as_str());
+        if self.panels.loading.is_some()
+            && self.panels.changes_request_pane.as_deref() != focused_pane
+        {
+            // Let the newly focused pane start its own request immediately. Any response from
+            // the previous selection carries the old ticket and cannot replace this view.
+            self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
+            self.panels.loading = None;
+            self.panels.changes_request_pane = None;
+        }
         if repo.is_empty() {
             if !self.panels.changes.repo.is_empty() || !self.panels.changes.files.is_empty() {
                 self.panels.changes = Default::default();
@@ -596,29 +606,48 @@ impl App {
     }
 
     fn request_changes(&mut self, repo: String) {
+        if self.panels.changes.repo != repo {
+            // The panel belongs to the selected worktree. Clear the previous checkout as soon
+            // as the selection changes; the new repository name and its files land together.
+            self.panels.changes = Default::default();
+            self.panels.selected = 0;
+            self.panels.first = 0;
+            self.force_dirty = true;
+        }
         self.panels.loading = Some(repo.clone());
         self.request_changes_with(repo.clone(), json!({"path":repo}));
     }
 
     /// Asks Core for changes (`params`); the answer comes back under `repo`.
     fn request_changes_with(&mut self, repo: String, params: Value) {
+        self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
+        let ticket = self.panels.changes_request_id;
+        self.panels.changes_request_pane = self.panels.focused_row().map(|row| row.pane.clone());
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let value = rt
                     .call_background("changes.get", params)
                     .unwrap_or_else(|e| json!({"error":{"message":e.message}}));
-                let _ = proxy.send_event(UserEvent::PanelChanges(repo, value));
+                let _ = proxy.send_event(UserEvent::PanelChanges(ticket, repo, value));
             });
         } else {
             let value = self.call("changes.get", params);
-            self.apply_changes(repo, value);
+            self.apply_changes_response(ticket, repo, value);
         }
     }
 
     /// A reading of the repository's changes arrived.
-    pub(super) fn apply_changes(&mut self, repo: String, value: Value) {
+    pub(super) fn apply_changes_response(&mut self, ticket: u64, repo: String, value: Value) {
+        if ticket != self.panels.changes_request_id {
+            return;
+        }
         self.panels.loading = None;
+        if self.panels.changes_request_pane.as_deref()
+            != self.panels.focused_row().map(|row| row.pane.as_str())
+        {
+            return;
+        }
         if self.panels.agent_changes.is_some() {
             self.apply_agent_changes(&repo, &value);
             return;
