@@ -339,10 +339,28 @@ impl App {
         }
         self.panels.refreshing = true;
         let rt = self.rt.clone();
+        let load_runs = self.panels.mode == RightMode::Activity
+            && self.panels.right_shown()
+            && self.panels.activity_runs_supported != Some(false);
+        let runs_ticket = if load_runs {
+            self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+            self.panels.activity_runs_ticket
+        } else {
+            0
+        };
         std::thread::spawn(move || {
-            let state = rt
-                .call_background("panel.state", json!({}))
+            let mut conn = None;
+            let mut state = rt
+                .call_background_with(&mut conn, "panel.state", json!({}))
                 .unwrap_or_default();
+            if load_runs {
+                let runs = rt.call_background_with(&mut conn, "run.list", json!({"limit":20}));
+                state["_activity_runs"] = match runs {
+                    Ok(value) => json!({"ok":value}),
+                    Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
+                };
+                state["_activity_ticket"] = json!(runs_ticket);
+            }
             let _ = proxy.send_event(UserEvent::PanelState(state));
         });
     }
@@ -372,16 +390,33 @@ impl App {
             self.retile(&mut rows);
             let mut activity = parse_activity(&state);
             activity.runs.clone_from(&self.panels.activity.runs);
-            if self.panels.mode == RightMode::Activity
-                && self
-                    .panels
-                    .activity_run_at
-                    .is_none_or(|at| at.elapsed() >= REFRESH_HIDDEN)
-                && self.action_accepts_param("run.list", "limit")
+            activity
+                .runs_notice
+                .clone_from(&self.panels.activity.runs_notice);
+            if let Some(reply) = state.get("_activity_runs")
+                && self.panels.mode == RightMode::Activity
+                && state["_activity_ticket"].as_u64() == Some(self.panels.activity_runs_ticket)
             {
-                activity.runs =
-                    super::panels::parse_runs(&self.call("run.list", json!({"limit": 20})));
+                if let Some(value) = reply.get("ok") {
+                    activity.runs = super::panels::parse_runs(value);
+                    activity.runs_notice = None;
+                    self.panels.activity_runs_supported = Some(true);
+                } else {
+                    let code = reply["error"]["code"].as_str().unwrap_or("");
+                    self.panels.activity_runs_supported =
+                        (code == "unknown_method").then_some(false);
+                    activity.runs_notice = Some(if code == "unknown_method" {
+                        "Run history is unavailable on this service".into()
+                    } else {
+                        "Run history unavailable · retry by reopening Activity".into()
+                    });
+                }
                 self.panels.activity_run_at = Some(Instant::now());
+            } else if self.proxy.is_none() && self.panels.mode == RightMode::Activity {
+                // Deterministic in-process scenes have no event loop worker. Keep their local
+                // fallback while real windows always use the asynchronous panel worker above.
+                let value = self.call("run.list", json!({"limit":20}));
+                activity.runs = super::panels::parse_runs(&value);
             }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
