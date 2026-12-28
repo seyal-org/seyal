@@ -56,6 +56,7 @@ mod task_limits;
 mod task_ready;
 mod task_shape;
 mod task_store;
+mod task_verify;
 mod task_table;
 mod task_watch;
 pub(crate) mod team;

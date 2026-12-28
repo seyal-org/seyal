@@ -49,6 +49,24 @@ impl std::fmt::Display for TaskStoreError {
 }
 
 impl Runtime {
+    fn task_record(&self, id: &str) -> Option<Value> {
+        self.x_team(|i| {
+            let t = i.tasks.get(id)?;
+            let e = t.ext.as_ref()?;
+            Some(json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
+                "child": t.child, "child_session": t.child_session, "status": t.status,
+                "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
+                "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
+                "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
+                "cwd": e.cwd, "root": e.root, "kind": t.kind, "run_id": e.run_id,
+                "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
+                "request_scope": e.request_scope, "requested_target": e.requested_target,
+                "submission": e.submission,
+                "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
+                "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))}))
+        })
+    }
+
     fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
             .dir
@@ -68,12 +86,18 @@ impl Runtime {
         // Only the runtime that owns the state directory writes to it.
         if !self.owns_state_dir() {
             return if self.st.dir.is_none() {
+                if let Some(record) = self.task_record(id) {
+                    self.run_task_receipt(&record);
+                }
                 Ok(()) // genuinely in-memory runtime
             } else {
                 Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None))
             };
         }
         let Some(file) = self.tasks_file() else {
+            if let Some(record) = self.task_record(id) {
+                self.run_task_receipt(&record);
+            }
             return Ok(());
         };
         if self.x_team(|i| !i.tasks.get(id).is_some_and(|t| t.ext.is_some())) {
@@ -99,21 +123,7 @@ impl Runtime {
             }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
-            let record = self.x_team(|i| {
-                let Some(t) = i.tasks.get(id) else { return None };
-                let Some(e) = t.ext.as_ref() else { return None };
-                Some(json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
-                    "child": t.child, "child_session": t.child_session, "status": t.status,
-                    "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
-                    "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
-                    "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
-                    "cwd": e.cwd, "root": e.root, "kind": t.kind, "run_id": e.run_id,
-                    "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
-                    "request_scope": e.request_scope, "requested_target": e.requested_target,
-                    "submission": e.submission,
-                    "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
-                    "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))}))
-            });
+            let record = self.task_record(id);
             let Some(record) = record else { return Ok(()); };
             let line = format!("{record}\n");
             if line.len() as u64 > MAX_TASK_FILE / 4 {
