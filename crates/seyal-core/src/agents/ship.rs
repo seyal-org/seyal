@@ -286,9 +286,20 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no plan {id}")))
     }
 
+    fn optional_run_id(p: &Value) -> Result<Option<String>, crate::proto::ErrorBody> {
+        match p.get("run_id") {
+            None => Ok(None),
+            Some(Value::String(id)) if crate::agents::runs::valid_id(id) => {
+                Ok(Some(id.clone()))
+            }
+            Some(Value::String(_)) => Err(err("invalid_params", "run_id must be a Core run id")),
+            Some(_) => Err(err("invalid_params", "run_id must be a string")),
+        }
+    }
+
     fn x_ship_preview(self: &Arc<Self>, p: &Value) -> CallResult {
+        let run_id = Self::optional_run_id(p)?;
         let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
-        let run_id = p["run_id"].as_str().map(str::to_owned);
         if let Some(run_id) = &run_id {
             self.validate_run_checkout(run_id, &path)?;
         }
@@ -396,7 +407,13 @@ impl Runtime {
         }
         // Hooks and filters of this repository run here, so it must be one the user trusts.
         crate::security::gittrust::require_publishable(self, &path)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         super::git_out_publish(&path, &["add", "-A"]).map_err(ge)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         super::git_out_publish(&path, &["commit", "-q", "-m", &msg])
             .map_err(|e| err("commit_failed", sanitize(&e, 2000, true)))?;
         let (ndg, head, _) = digest(&path).map_err(ge)?;
@@ -475,6 +492,9 @@ impl Runtime {
                     "a push to this local destination is refused (it defines code a push would run there, or git cannot resolve it to a plain repository): {runs:?}"
                 ),
             ));
+        }
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
         }
         let mut push = crate::gitsafe::command(&path, crate::gitsafe::Profile::Publish);
         push.args([
