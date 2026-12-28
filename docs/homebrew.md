@@ -65,3 +65,36 @@ versions, Apple's notarization submission ID, and results of the signature, tick
 Gatekeeper checks on the re-extracted ZIP. Earlier releases do not have this receipt.
 It is an audit record, not a cryptographic build attestation; issue #26 also tracks signed
 provenance and independent installation qualification.
+
+### Verify public release evidence
+
+A public beta or stable release produced by the attestation-enabled pipeline includes
+`SBOM.cdx.json`, `THIRD_PARTY_NOTICES.txt`, and `PROVENANCE.sigstore.json` alongside
+the signed ZIP, checksum, and release verification receipt. The SBOM is a platform-filtered
+Cargo dependency inventory plus the pinned native engine and build tools; it is not a
+claim that every listed component appears in the final executable. The GitHub-hosted
+attestation job binds the exact ZIP, SBOM, notices and receipt bytes to the release workflow
+and source commit. It does not claim SLSA Build Level 3.
+
+From a directory containing the files downloaded from the official release page,
+with a current authenticated GitHub CLI, substitute the release tag and ZIP name:
+
+```sh
+(
+set -eu
+tag=v0.0.0-beta.0 # example only; replace with the actual published tag
+zip="Seyal-${tag#v}-darwin-arm64.app.zip"
+commit=$(gh api "repos/seyal-org/seyal/commits/$tag" --jq .sha)
+printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$'
+shasum -a 256 -c SHA256SUMS
+for f in "$zip" SBOM.cdx.json THIRD_PARTY_NOTICES.txt RELEASE-VERIFICATION.json; do
+  gh attestation verify "$f" --repo seyal-org/seyal --bundle PROVENANCE.sigstore.json \
+    --signer-workflow seyal-org/seyal/.github/workflows/release.yml \
+    --source-digest "$commit" --source-ref refs/heads/main --deny-self-hosted-runners
+done
+)
+```
+
+Do not install an archive if verification fails. Earlier releases without these files
+cannot be retrospectively claimed to carry this evidence. For macOS install/upgrade and
+Gatekeeper qualification, follow the [release verification checklist](qualification/release-verification.md).
