@@ -248,15 +248,21 @@ seyal --ctl run.scan '{"run_id":"<run-id>"}'
 seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 ```
 
-In the desktop **Activity** panel, open any live or retained run to see its identity, source,
-lineage, task status and retained timeline in the existing **Changes** panel. This works for
-ACP and runs without Git evidence too. Press **N** for current state and context, **T** for the
-timeline, **K** for task receipts and pending approvals, and **C** for recorded worktree changes.
-Press **Page Down** for older timeline events; if the bounded history has a gap, the panel says
-so. Press **R** to refresh Git evidence for the selected worktree. For a live run, this explicitly
-scans first. Use the left and right arrows to choose another recorded worktree. Ended runs are
-read-only. Any text shown in the timeline comes only from text Core retained under its configured
-privacy policy; the panel does not reopen a transcript.
+In **Activity**, open a live or retained run. Check the agent name and short run ID above the rows. You can inspect a run while a different pane has focus. The panel also works for ACP and for runs without a Git snapshot.
+
+| While the run panel has keyboard focus | What happens |
+| --- | --- |
+| **N** | Show current state, driver and task context. |
+| **V** | Show the latest available reply. Press again to return to current state. |
+| **T** | Show the timeline. **Page Down** loads another page when available. Press **T** again for changes. |
+| **K** | Show task receipts and pending approvals. Use ↑ and ↓ to select a row. **Enter** inspects it. Opening an approval leaves the decision pending. |
+| **C** | Show recorded Git changes. Use ← and → to switch between recorded worktrees. |
+| **R** | Refresh Git evidence. A live run scans first. An ended run uses its saved snapshot. |
+| **Space** | Pin or unpin this run. |
+| **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. |
+| **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. |
+
+The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
 
 A scan refreshes the live run’s checkout snapshots. Automatic additions require an OS-verified agent or descendant directory inside the launch directory or an owner-configured root captured at launch. A non-Git launch can therefore gain a checkout link later when its process enters an authorized Git directory. Hook, ACP, and terminal-reported paths remain inert receipts. To accept one additional checkout, supply its exact path with `candidate` in `run.scan`; the path must be inside a currently configured owner root. The scan records that root’s identity, and removing the root or replacing its directory prevents later scans. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 
