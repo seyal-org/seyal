@@ -17,6 +17,7 @@ use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, a11y_ids, contains, pa
 use crate::app::backend::CallResult;
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState};
+use crate::app::rules;
 use crate::app::{chrome, tokens};
 
 #[cfg(test)]
@@ -190,6 +191,10 @@ pub(in crate::app) struct State {
     seen: HashMap<(String, u64), String>,
     /// The button `Tab` moved to, on the card of one pane's one end; the first one otherwise.
     button: Option<(String, u64, usize)>,
+    /// When each card, by pane and end, was first drawn.
+    pub(in crate::app) drawn: rules::Drawn<(String, u64)>,
+    /// The card a key has already been taken by: it waits no more.
+    armed: Option<(String, u64)>,
     /// The key list was asked for, to copy a public key from: the pane and its button.
     picking: Option<(String, UiRect)>,
     /// The known-hosts path was asked for.
@@ -596,6 +601,7 @@ impl App {
         let Some((card, at)) = self.recovery_shown(pane) else {
             return;
         };
+        self.cx.recovery.drawn.show((pane.to_owned(), card.at_ms));
         let colors = self.chrome_colors();
         let focused = pane == self.focused && self.overlay == Overlay::None && !self.cx_open();
         kit::popover_surface(scene, at.card, kit::Radius::HoverCard, colors);
@@ -759,8 +765,18 @@ impl App {
         }
         let pane = self.focused.clone();
         let Some((card, at)) = self.recovery_shown(&pane) else {
-            return false;
+            // A card that is out of sight still keeps the key from the ended program.
+            return self.recovery_card(&pane).is_some();
         };
+        // The card appeared by itself: a key on its way to the program goes nowhere.
+        let this = (pane.clone(), card.at_ms);
+        if self.cx.recovery.armed.as_ref() != Some(&this) {
+            let shown = self.cx.recovery.drawn.since(&this);
+            if !rules::seen_long_enough(shown, self.typed_before, Instant::now()) {
+                return true;
+            }
+            self.cx.recovery.armed = Some(this);
+        }
         let on = self.recovery_button(&pane, &card);
         let shift = self.modifiers.shift_key();
         let plain = self.modifiers.is_empty();

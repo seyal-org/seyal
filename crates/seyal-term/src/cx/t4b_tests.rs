@@ -392,6 +392,8 @@ fn a_passed_test_shows_four_steps_and_recorded_in_activity() {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(text.contains("Ran one read-only command there: uname,"));
+    // The keyboard moved to Connect as the answer arrived: it waits a moment.
+    app.cx.sheets.moved.age();
     named(&mut app, NamedKey::Enter);
     assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
     assert_eq!(app.overlay, Overlay::None);
@@ -1066,3 +1068,6 @@ fn the_wheel_leaves_the_lit_row_of_a_picker_in_sight() {
         picker.first
     );
 }
+
+#[path = "rules_cards_tests.rs"]
+mod rules_cards;

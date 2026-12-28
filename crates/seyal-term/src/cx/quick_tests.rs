@@ -804,3 +804,6 @@ mod reuse;
 
 #[path = "gaps_tests.rs"]
 mod gaps;
+
+#[path = "rules_quick_tests.rs"]
+mod rules_quick;

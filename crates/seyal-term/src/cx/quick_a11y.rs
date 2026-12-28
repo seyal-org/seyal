@@ -66,7 +66,7 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
                         out.push((
                             id + 1 + k as u64,
                             format!("{}: {}", button.label(), row.title),
-                            here && focus == Some(k) && link.is_none(),
+                            here && focus == row.buttons.get(k).copied() && link.is_none(),
                         ));
                     }
                 }

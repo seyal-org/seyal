@@ -178,7 +178,9 @@ pub(in crate::app) struct State {
     /// A row the pointer selected and left whose buttons still show (see `draw::expanded`).
     held: Option<Target>,
     /// The button of the selected row that has the keyboard.
-    focus: Option<usize>,
+    focus: Option<rows::Button>,
+    /// Whether the lit row or button changed by itself (`rules`).
+    pub(in crate::app) moved: crate::app::rules::Moved,
     /// The keyboard is on one of the card's own controls ([`links`]), not on a row.
     link: Option<usize>,
     /// The first line of the list that shows.
@@ -598,6 +600,8 @@ fn keep_default(app: &mut App) {
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
 /// nowhere else: a missing kubectl or an address that does not read is no error to report.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    // A list that was slow to arrive may put another row under Return: that one waits.
+    let before = matches!(name, "kube.contexts" | IMPORT_DRY_RUN).then(|| lit(app));
     if name == "kube.contexts" && app.cx.quick.awaiting_contexts {
         keep_default(app);
     }
@@ -670,6 +674,10 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if matches!(name, "kube.contexts" | IMPORT_DRY_RUN) {
         // The Return that waited for this answer acts on the list as it is now.
         flow::refresh(app);
+        if let Some(before) = before {
+            let after = lit(app);
+            app.cx.quick.moved.by_itself(before, after);
+        }
         press_held_return(app);
         super::view::exact_read(app);
     }
@@ -678,6 +686,35 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         window.request_redraw();
     }
     true
+}
+
+/// What Return would act on now, in the card or in a pill's list: the row and what it does.
+type Lit = Option<(Target, Option<&'static str>)>;
+
+fn lit(app: &App) -> Lit {
+    let row = if app.overlay == Overlay::QuickConnect {
+        selected(app, &items(app)).map(|(_, row)| row.clone())
+    } else if app.overlay == Overlay::Palette && app.scopes.pilled() {
+        flow::row_at(app, app.selected).cloned()
+    } else {
+        None
+    };
+    row.map(|row| (row.target, row.action))
+}
+
+/// Something other than the person changed what is listed: the lit row stays the one it was,
+/// and where it cannot, or it now does something else, it waits (`rules`).
+pub(super) fn refreshed(app: &mut App, change: impl FnOnce(&mut App)) {
+    let before = lit(app);
+    // Kept by identity, not by its place in the list.
+    let state = &mut app.cx.quick;
+    if app.overlay == Overlay::QuickConnect && !state.opening && state.picked.is_none() {
+        state.picked = before.as_ref().map(|(target, _)| target.clone());
+    }
+    app.scopes.defaulted = None;
+    change(app);
+    let after = lit(app);
+    app.cx.quick.moved.by_itself(before, after);
 }
 
 /// A `host.*` event: what is listed may have changed.
@@ -699,14 +736,16 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
     }
     // The palette reads its lists once; this one is out of date.
     app.scopes.hosts_read = false;
-    if app.overlay == Overlay::QuickConnect {
-        read_hosts(app);
-        read_typed(app);
-        app.force_dirty = true;
-    } else if app.scopes.pilled() {
-        app.scopes.loaded = false;
-        flow::refresh(app);
-    }
+    refreshed(app, |app| {
+        if app.overlay == Overlay::QuickConnect {
+            read_hosts(app);
+            read_typed(app);
+            app.force_dirty = true;
+        } else if app.scopes.pilled() {
+            app.scopes.loaded = false;
+            flow::refresh(app);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- the list
@@ -820,7 +859,16 @@ fn default_line(app: &App, items: &[Item]) -> Option<usize> {
     } else {
         Some(&Read::Nothing)
     };
-    rows::default_row(items, &data, flow::field(app), read)
+    let typed = flow::field(app);
+    if app.scopes.pills.level() == Some(&super::scopes::Level::Contexts)
+        && !crate::app::form::trim_spaces(typed).is_empty()
+        && !rows::rows(items).any(|(_, row)| {
+            row.target == Target::Context(crate::app::form::trim_spaces(typed).to_owned())
+        })
+    {
+        return None;
+    }
+    rows::default_row(items, &data, typed, read)
 }
 
 fn announce_troubles(app: &mut App) {
@@ -936,7 +984,9 @@ fn tab_key(app: &mut App, back: bool) {
     }
     let at = match (app.cx.quick.link, app.cx.quick.focus) {
         (Some(link), _) => Some(first_link + link),
-        (None, Some(button)) => Some(1 + button),
+        (None, Some(button)) => row
+            .and_then(|row| row.buttons.iter().position(|b| *b == button))
+            .map(|at| 1 + at),
         (None, None) => row.map(|_| 0),
     };
     let next = match at {
@@ -945,7 +995,9 @@ fn tab_key(app: &mut App, back: bool) {
         None => 0,
     };
     app.cx.quick.link = next.checked_sub(first_link);
-    app.cx.quick.focus = next.checked_sub(1).filter(|button| *button < buttons);
+    app.cx.quick.focus = next
+        .checked_sub(1)
+        .and_then(|at| row.and_then(|row| row.buttons.get(at).copied()));
     if let Some(row) = row {
         app.cx.quick.picked = Some(row.target.clone());
         draw::reveal(app, &items);
@@ -965,8 +1017,14 @@ fn enter(app: &mut App) {
         return hold_return(app, how);
     };
     let target = row.target.clone();
-    if let Some(button) = app.cx.quick.focus.and_then(|at| row.buttons.get(at)) {
-        press_button(app, &target, *button);
+    if let Some(button) = app.cx.quick.focus {
+        // Only the very button the keyboard was put on: where it is gone, or its row is, the
+        // Return does nothing.
+        if app.cx.quick.picked.as_ref() == Some(&target) && row.buttons.contains(&button) {
+            press_button(app, &target, button);
+        } else {
+            app.cx.quick.focus = None;
+        }
         return;
     }
     connect(app, &target, how);
@@ -1027,6 +1085,9 @@ fn chord_on_host(app: &mut App, key: &WinitKey) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
+    if !app.cx.quick.moved.key(key, app.modifiers) {
+        return true;
+    }
     if app.cx.quick.link.is_some()
         && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
     {

@@ -69,6 +69,8 @@ impl App {
             toast_mode: notices::Mode::Important,
             notices: Default::default(),
             last_typed_at: None,
+            typed_before: None,
+            confirm_arrived: None,
             paste_summary: None,
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,

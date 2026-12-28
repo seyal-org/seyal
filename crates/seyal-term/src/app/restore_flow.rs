@@ -239,6 +239,8 @@ impl App {
             Some(card) => {
                 self.confirm = Some(card);
                 self.set_overlay(Overlay::Confirm);
+                // It appears by itself: a key on its way to the pane answers nothing.
+                self.confirm_arrived = Some(Instant::now());
             }
             None => self.restore_offer = None,
         }

@@ -237,6 +237,8 @@ mod row_actions_flow;
 #[cfg(test)]
 #[path = "app/row_actions_tests.rs"]
 mod row_actions_tests;
+#[path = "app/rules.rs"]
+mod rules;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -556,6 +558,10 @@ struct App {
     notices: notices::Notices,
     /// The last key that went to a terminal: a card never takes keyboard focus while typing.
     last_typed_at: Option<Instant>,
+    /// `last_typed_at` as it was before the key now being handled.
+    typed_before: Option<Instant>,
+    /// When the question now up appeared, if it did so by itself.
+    confirm_arrived: Option<Instant>,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
     paste_focus: request_layout::Target,

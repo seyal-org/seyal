@@ -180,6 +180,10 @@ fn resume_after_restart_cancels_with_esc_and_accepts_with_tab_enter_or_a_click()
     assert!(!ran.exists(), "Esc started the program");
 
     let (mut app, ran) = resume_card();
+    // The card appeared by itself: it has been up for a moment when the person answers it.
+    app.confirm_arrived = app
+        .confirm_arrived
+        .and_then(|at| at.checked_sub(rules::SETTLED));
     named(&mut app, NamedKey::Tab);
     named(&mut app, NamedKey::Enter);
     assert!(nothing_asking(&app));
