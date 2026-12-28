@@ -451,6 +451,15 @@ impl Runtime {
                 "warning": "the lead is still working in this folder; changes may be mixed"}),
             );
         }
+        if !self.claim_task_launch(&id) {
+            if let Some(yes) = &budget.spent {
+                self.pane_spawn_refund(yes);
+            }
+            return Err(err(
+                "cancelled",
+                format!("task {id} was cancelled before launch"),
+            ));
+        }
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
@@ -515,6 +524,12 @@ impl Runtime {
                     (to.to_string(), s, false)
                 }
                 (None, None, true) => {
+                    if !self.task_launch_active(&id) {
+                        return Err(err(
+                            "cancelled",
+                            format!("task {id} was cancelled before launch"),
+                        ));
+                    }
                     let mut sp = p["new"].clone();
                     sp["driver"] = json!(driver.label());
                     if let Some(canonical) = &canonical_target {
@@ -572,6 +587,15 @@ impl Runtime {
                     ));
                 }
             };
+            if !self.task_launch_active(&id) {
+                if created {
+                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
+                }
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
+                ));
+            }
             if cwd.is_none() {
                 cwd = super::task_scope::target_cwd(self, &to, &to_session);
             }
@@ -631,7 +655,10 @@ impl Runtime {
                 ));
             }
             self.x_team(|i| {
-                if let Some(t) = i.tasks.get_mut(&id) {
+                if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
+                    t.status == "reserving"
+                        && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
                     if let Some(e) = t.ext.as_mut() {
@@ -653,6 +680,15 @@ impl Runtime {
                     format!(
                         "task {id} was not delivered because its run correlation could not be synced: {why}"
                     ),
+                ));
+            }
+            if !self.task_launch_active(&id) {
+                if created {
+                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
+                }
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
                 ));
             }
             if let Some(c) = &unrecorded {
@@ -702,7 +738,10 @@ impl Runtime {
                 {
                     return Some(c);
                 }
-                if let Some(t) = i.tasks.get_mut(&id) {
+                if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
+                    t.status == "reserving"
+                        && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
                     t.kind = shape.label();
@@ -760,6 +799,15 @@ impl Runtime {
                 return Err(err(
                     "would_deadlock",
                     format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
+                ));
+            }
+            if !self.task_active_after_launch(&id) {
+                if created {
+                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
+                }
+                return Err(err(
+                    "cancelled",
+                    format!("task {id} was cancelled during launch"),
                 ));
             }
             // The receiver may mail its result back even when it is not the sender's child.
@@ -866,7 +914,12 @@ impl Runtime {
         if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_team(|i| {
-                i.tasks.remove(&id);
+                if i.tasks
+                    .get(&id)
+                    .is_some_and(|task| task.status != "cancelled")
+                {
+                    i.tasks.remove(&id);
+                }
             });
             if let Some(yes) = &budget.spent
                 && !started.get()
@@ -883,7 +936,11 @@ impl Runtime {
             }
         } else if res.is_err() {
             self.x_team(|i| {
-                if let Some(t) = i.tasks.get_mut(&id) {
+                if let Some(t) = i
+                    .tasks
+                    .get_mut(&id)
+                    .filter(|task| task.status != "cancelled")
+                {
                     t.status = "uncertain".into();
                     t.delivery = "uncertain".into();
                 }
@@ -894,25 +951,6 @@ impl Runtime {
     }
 
     // ------------------------------------------------------------------ driving one task
-
-    fn spawn_task_driver(self: &Arc<Self>, id: String, results: Vec<String>) {
-        let weak = Arc::downgrade(self);
-        self.life.spawn("seyal-task", move |life| {
-            loop {
-                let Some(rt) = weak.upgrade() else { return };
-                if let Ok(admission) = life.admit() {
-                    let _scope = admission.enter();
-                    if rt.tick_task(&id, &results) {
-                        return;
-                    }
-                }
-                drop(rt);
-                if !life.sleep(Duration::from_millis(250)) {
-                    return;
-                }
-            }
-        });
-    }
 
     pub(super) fn suspend_task(&self, id: &str) {
         self.discard_task_screen_reply(id);
@@ -980,7 +1018,7 @@ impl Runtime {
     }
 
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
-    fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
+    pub(super) fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
         if self.pack_state("teamwork") == crate::packs::PackState::Off {
             self.suspend_task(id);
             return true;
