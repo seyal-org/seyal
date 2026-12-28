@@ -118,8 +118,9 @@ pub(crate) struct AgentStateView {
     lifecycle: (State, Source),
     rule: Option<String>,
     evidence: StateEvidence,
-    /// The current submission ended with an accepted stamped terminal report and the live
-    /// view shows no new work or question. Independent of the report's display freshness.
+    /// The current submission ended with an accepted stamped terminal report, or recognized
+    /// same-submission work returned to a stable observed idle prompt. Unstamped hints alone
+    /// cannot settle it; the live view must show no new work or question.
     submission_settled: bool,
     approval_guarded: bool,
 }
@@ -564,11 +565,14 @@ impl Runtime {
             .as_ref()
             .is_some_and(|r| r.is_fresh(now, lim));
         ag.turn_record.observe_acceptance(busy, live, report_fresh);
+        let observed_turn_settled = (action_state, action_source)
+            == (State::Idle, Source::Observed)
+            && ag.turn_record.activity();
         let submission_settled = generation != 0
             && live
             && !busy
             && ag.approval_guard.is_none()
-            && ag.turn_record.settled();
+            && (ag.turn_record.settled() || observed_turn_settled);
         let correlated_terminal = ag
             .submission_report
             .as_ref()
@@ -606,8 +610,7 @@ impl Runtime {
                 // A submitted turn reads observed idle only after fresh evidence and a settled
                 // prompt; it finishes once any reader recognised work or a question for it, the
                 // same record the prompt waiter reads, whatever the settle window showed.
-                (action_state, action_source) == (State::Idle, Source::Observed)
-                    && ag.turn_record.activity()
+                observed_turn_settled
             };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {

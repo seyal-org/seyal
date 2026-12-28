@@ -429,10 +429,9 @@ fn a_prompt_redrawn_without_work_still_cannot_settle_the_turn() {
         json!({"agents": ["stale"], "until": ["idle"], "timeout_ms": 1500}),
     );
     assert_eq!(wait["satisfied"], false, "{wait}");
-    assert_eq!(
-        ok(&r, "agent.get", json!({"agent": "stale"}))["lifecycle_state"],
-        "working"
-    );
+    let pending = ok(&r, "agent.get", json!({"agent": "stale"}));
+    assert_eq!(pending["lifecycle_state"], "working", "{pending}");
+    assert_eq!(pending["submission_settled"], false, "{pending}");
     assert!(finished_turns(&r, after).is_empty());
 }
 
@@ -667,10 +666,9 @@ fn assert_echo_was_not_work(r: &Arc<Runtime>, name: &str, after: u64) {
         json!({"agents": [name], "until": ["idle"], "timeout_ms": 1500}),
     );
     assert_eq!(wait["satisfied"], false, "{wait}");
-    assert_eq!(
-        ok(r, "agent.get", json!({"agent": name}))["lifecycle_state"],
-        "working"
-    );
+    let pending = ok(r, "agent.get", json!({"agent": name}));
+    assert_eq!(pending["lifecycle_state"], "working", "{pending}");
+    assert_eq!(pending["submission_settled"], false, "{pending}");
     let finished = finished_turns(r, after);
     assert!(finished.is_empty(), "{finished:?}");
 }

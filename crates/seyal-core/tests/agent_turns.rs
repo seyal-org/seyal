@@ -445,8 +445,23 @@ fn newer_unstamped_work_revokes_idle_readiness_until_correlated_idle() {
     report(&r, "working", &Value::Null, None);
     let current = submission(&r, "late", &stamp);
     report(&r, "idle", &stamp, None);
-    report(&r, "done", &Value::Null, None);
-    assert_eq!(lifecycle(), "working");
+    report(
+        &r,
+        "done",
+        &Value::Null,
+        Some("uncorrelated hints cannot publish this reply"),
+    );
+    let live = ok(&r, "agent.get", json!({"agent":"late"}));
+    assert_eq!(live["lifecycle_state"], "working", "{live}");
+    assert_eq!(
+        live["submission_settled"], false,
+        "uncorrelated terminal hint: {live}"
+    );
+    assert_eq!(
+        ok(&r, "thread.get", json!({"agent":"late", "role":"reply"}))["entries"],
+        json!([]),
+        "an uncorrelated terminal hint has no reply authority"
+    );
     ok(
         &r,
         "agent.mail_policy",
@@ -456,6 +471,10 @@ fn newer_unstamped_work_revokes_idle_readiness_until_correlated_idle() {
     assert_eq!(wake()["reason"], "busy");
     report(&r, "idle", &current, None);
     assert_eq!(lifecycle(), "idle");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent":"late"}))["submission_settled"],
+        true
+    );
     assert_eq!(wake()["woken"], true);
 }
 
