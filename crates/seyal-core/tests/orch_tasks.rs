@@ -332,11 +332,59 @@ fn a_child_that_goes_away_without_a_result_is_orphaned_and_a_deadline_ends_a_tas
 }
 
 #[test]
+fn verify_refuses_a_replacement_checkout_at_the_same_path() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("swap-lead"));
+    let repo = git_repo("swap-source");
+    let original = repo.with_file_name("original-worker-dir");
+    let mut worker = tab_child("swap-worker");
+    worker["cwd"] = json!(repo);
+    let t = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"swap-lead", "new":worker,"task":"check current tree",
+        "verify":{"command":"printf checked"}}),
+    );
+    let id = t["task"].as_str().unwrap();
+    until("worker received task", || {
+        screen(&rt, "swap-worker")
+            .contains("got: Task")
+            .then_some(())
+    });
+    std::fs::rename(&repo, &original).unwrap();
+    let replaced = git_repo("swap-source");
+    assert!(replaced.is_dir());
+    report(&rt, &sock, "swap-worker", id, "worker result");
+    let reply = await_rt(&rt, id, 10000);
+    assert_eq!(reply["status"], "done", "{reply}");
+    assert_eq!(reply["verify"]["ran"], false, "{reply}");
+    assert!(reply["verify"]["candidate_tree"].is_null(), "{reply}");
+    assert!(
+        reply["verify"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("checkout"),
+        "{reply}"
+    );
+}
+
+#[test]
 fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     ok(&rt, "agent.start", tab_child("boss8"));
     let clean = git_repo("orch-clean");
+    // The disposable verification commit must never require a person's Git identity.
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&clean)
+            .args(["config", "user.useConfigOnly", "true"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let dirty = git_repo("orch-dirty");
     std::fs::write(dirty.join("wip.txt"), "unsaved").unwrap();
     let mk = |name: &str, dir: &Path, verify: Value| {

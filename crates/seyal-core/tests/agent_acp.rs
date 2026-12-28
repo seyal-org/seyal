@@ -12,6 +12,7 @@ use std::{
 
 const ADAPTER: &str = r#"#!/bin/sh
 set -eu
+fail_close=0
 emit() { printf '%s\n' "$1"; }
 reply() { emit "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}"; }
 update() { emit "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"test-session\",\"update\":$1}}"; }
@@ -23,10 +24,11 @@ while IFS= read -r line; do
         reply '{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{},"close":{}}}}' ;;
       *'"method":"session/new"'*) echo new >> requests; reply '{"sessionId":"test-session"}' ;;
       *'"method":"session/resume"'*) echo resume >> requests; reply '{}' ;;
-      *'"method":"session/close"'*) echo close >> requests; reply '{}' ;;
+      *'"method":"session/close"'*) echo close >> requests; if [ "$fail_close" = 1 ]; then exit 13; fi; reply '{}' ;;
       *'"method":"session/prompt"'*)
         echo prompt >> requests
         case "$line" in
+          *close-failure*) fail_close=1 ;;
           *permission-fixture*)
             emit '{"jsonrpc":"2.0","id":"tool-a","method":"session/request_permission","params":{"sessionId":"test-session","toolCall":{"toolCallId":"fixture-operation","title":"Inspect synthetic file","kind":"read"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
             IFS= read -r answer
@@ -304,6 +306,76 @@ fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
     submit(&rt, "second");
     wait(&rt, "idle");
     assert_eq!(count(&dir, "prompt"), 2);
+    close(&rt);
+}
+
+#[test]
+fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    submit(&rt, "slow-fixture");
+    wait(&rt, "working");
+    let takeover = json!({"run_id":first["run_id"],"agent":"structured"});
+    assert!(rt.call("run.takeover", takeover.clone()).is_err());
+    assert_eq!(count(&dir, "takeover"), 0);
+    let cancel = call(
+        &rt,
+        "agent.cancel",
+        json!({"agent":"structured","wait_ms":0}),
+    );
+    assert_eq!(cancel["requested"], true);
+    wait(&rt, "idle");
+    assert!(
+        rt.call(
+            "run.takeover",
+            json!({"run_id":first["run_id"],"agent":"other"}),
+        )
+        .is_err()
+    );
+    assert_eq!(count(&dir, "close"), 0);
+
+    let resumed = call(&rt, "run.takeover", takeover.clone());
+    assert_eq!(resumed["driver"], "pty");
+    assert_eq!(resumed["run_id"], first["run_id"]);
+    assert_ne!(resumed["session"], first["session"]);
+    assert!(resumed["argv"].is_null());
+    assert_eq!(count(&dir, "close"), 1);
+    assert_eq!(count(&dir, "takeover"), 1);
+    assert!(rt.call("run.takeover", takeover).is_err());
+    let saved = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
+    assert_eq!(saved["driver"], "pty");
+    assert_eq!(saved["session"], resumed["session"]);
+    assert_eq!(saved["root_run_id"], first["root_run_id"]);
+    assert_eq!(saved["parent_run_id"], first["parent_run_id"]);
+    let timeline = call(&rt, "run.timeline", json!({"run_id":first["run_id"]}));
+    let events = timeline["items"].as_array().unwrap();
+    let position = |kind: &str| {
+        events
+            .iter()
+            .position(|event| event["kind"] == kind)
+            .unwrap()
+    };
+    assert!(position("writer_stopped") < position("takeover_claimed"));
+    assert!(position("takeover_claimed") < position("driver_changed"));
+    assert_eq!(count(&dir, "prompt"), 1);
+    close(&rt);
+}
+
+#[test]
+fn takeover_uses_confirmed_group_stop_when_session_close_fails() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    submit(&rt, "close-failure");
+    wait(&rt, "idle");
+    let resumed = call(
+        &rt,
+        "run.takeover",
+        json!({"run_id":first["run_id"],"agent":"structured"}),
+    );
+    assert_eq!(resumed["driver"], "pty");
+    assert_eq!(resumed["run_id"], first["run_id"]);
+    assert_eq!(count(&dir, "close"), 1);
+    assert_eq!(count(&dir, "takeover"), 1);
     close(&rt);
 }
 

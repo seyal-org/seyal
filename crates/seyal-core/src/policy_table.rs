@@ -489,6 +489,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.delegate",
             "agent.start",
             "agent.start_preset",
+            "run.takeover",
             "approval.run",
             "block.run",
             "compat.call",

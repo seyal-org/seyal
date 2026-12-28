@@ -83,6 +83,8 @@ An incoming `generic` entry merges rules by ID and its explicit rules take prece
 
 If you leave the service running when you close the window, open the same named runtime to reattach to your agents. After a service restart, expect fresh shells in restored panes. If your provider supports resuming a saved conversation, use its resume command with the corresponding provider session ID. See [integrations](/agents/integrations/) for reporting and supported resume forms.
 
+For a structured ACP run with a qualified `takeover` profile command, an owner can call `run.takeover` between turns to continue the same run in a PTY. Seyal closes the provider session when supported, confirms the adapter process group has stopped, then starts the validated profile command with the exact saved provider session. The run keeps its ID and history; the PTY does not receive the previous prompt again. Takeover is refused while a prompt is active, when the saved session or working directory no longer matches, or when process shutdown cannot be confirmed. It is a one-use transition, so retry only after inspecting `run.get`.
+
 ## Let an agent orchestrate
 
 A pane started by an app with a state directory has `seyalctl` on its `PATH` and `$SEYAL_CLI` set to a path that stays valid when the app moves or updates (without a state directory `$SEYAL_CLI` is the program's own path and `PATH` is unchanged). An agent in a pane can start and drive other agents with the pane token alone, for the panes and agents it started. `seyalctl skill --short` prints a short, version-matched guide for it (start, prompt, wait, read, close, errors and scope rules).

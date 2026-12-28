@@ -91,6 +91,7 @@ struct Projection {
     links: Vec<Link>,
     events: Vec<(&'static str, Value)>,
     final_scan: bool,
+    discovered: Vec<(usize, Vec<PathBuf>)>,
 }
 
 impl Projection {
@@ -111,7 +112,7 @@ impl Projection {
 }
 
 impl Runtime {
-    fn publish_evidence(&self, id: &str, project: Projection) -> Result<(), ErrorBody> {
+    fn publish_evidence(&self, id: &str, project: &Projection) -> Result<(), ErrorBody> {
         if project.links.len() > MAX_LINKS || !project.links.iter().all(Link::valid) {
             return Err(err("limit", "Git evidence exceeded its bound"));
         }
@@ -195,8 +196,9 @@ impl Runtime {
             links: vec![link],
             events: vec![("worktree", event)],
             final_scan: false,
+            discovered: Vec::new(),
         };
-        if let Err(error) = self.publish_evidence(id, project) {
+        if let Err(error) = self.publish_evidence(id, &project) {
             self.git_problem(id, &error.message);
         }
     }
@@ -204,39 +206,52 @@ impl Runtime {
     /// Propagate an ambiguous newly discovered checkout to all live runs sharing this
     /// repository. A candidate is never treated as an authorized working directory.
     fn share_candidates(&self, run: &str, anchor: &git::Anchor, dirs: &[PathBuf]) {
-        let mut book = self.runs.locked();
-        for other in book
-            .rows
-            .values_mut()
-            .filter(|r| r.is_live() && r.run_id != run && !r.pruning)
-        {
-            let lock = other.git_scan.clone();
-            let Ok(_guard) = lock.try_lock() else {
+        // Collect peers under the book lock. Wait for a concurrent scan only AFTER
+        // releasing both the book and our own scan lock. No two runs wait on each
+        // other, and a can't-lock-now observation is never silently lost.
+        let peers = {
+            let book = self.runs.locked();
+            book.rows
+                .values()
+                .filter(|r| {
+                    r.is_live()
+                        && r.run_id != run
+                        && !r.pruning
+                        && r.worktrees
+                            .iter()
+                            .filter_map(|l| l.anchor.as_ref())
+                            .any(|a| a.same_repo(anchor))
+                })
+                .map(|r| (r.run_id.clone(), r.git_scan.clone()))
+                .collect::<Vec<_>>()
+        };
+        for (peer, lock) in peers {
+            let _guard = lock.locked();
+            let mut book = self.runs.locked();
+            let Some(other) = book.rows.get_mut(&peer).filter(|r| !r.pruning) else {
                 continue;
             };
-            if other
-                .worktrees
-                .iter()
-                .filter_map(|l| l.anchor.as_ref())
-                .any(|a| a.same_repo(anchor))
-            {
-                for path in dirs {
-                    if other.worktrees.len() >= MAX_LINKS
-                        || other.worktrees.iter().any(|l| l.path == *path)
-                    {
-                        continue;
-                    }
-                    other.worktrees.push(Link {
-                        path: path.clone(),
-                        kind: Kind::Candidate,
-                        anchor: None,
-                    });
-                    other.append(
-                        Source::Observed,
-                        "worktree",
-                        json!({"path":path,"link_kind":"candidate"}),
-                    );
+            let before = other.worktrees.len();
+            for path in dirs {
+                if other.worktrees.len() >= MAX_LINKS
+                    || other.worktrees.iter().any(|l| l.path == *path)
+                {
+                    continue;
                 }
+                other.worktrees.push(Link {
+                    path: path.clone(),
+                    kind: Kind::Candidate,
+                    anchor: None,
+                });
+                other.append(
+                    Source::Observed,
+                    "worktree",
+                    json!({"path":path,"link_kind":"candidate"}),
+                );
+            }
+            if other.worktrees.len() != before {
+                drop(book);
+                self.flush_run(&peer);
             }
         }
     }
@@ -319,11 +334,8 @@ impl Runtime {
                 }
             }
         }
-        for (index, dirs) in discovered {
-            if let Some(a) = links[index].anchor.as_ref() {
-                self.share_candidates(&row.run_id, a, &dirs);
-            }
-            for path in dirs {
+        for (_, dirs) in &discovered {
+            for path in dirs.iter().cloned() {
                 if links.len() >= MAX_LINKS || links.iter().any(|l| l.path == path) {
                     continue;
                 }
@@ -342,6 +354,7 @@ impl Runtime {
             links,
             events,
             final_scan,
+            discovered,
         })
     }
 
@@ -353,7 +366,7 @@ impl Runtime {
                 "Git evidence requires opt-in and the service state lock",
             ));
         }
-        let _guard = if final_scan {
+        let guard = if final_scan {
             row.git_scan.locked()
         } else {
             row.git_scan
@@ -376,7 +389,16 @@ impl Runtime {
                     "could not obtain a consistent snapshot of the verified checkout",
                 )
             })
-            .and_then(|projection| self.publish_evidence(id, projection));
+            .and_then(|projection| {
+                self.publish_evidence(id, &projection)?;
+                drop(guard);
+                for (index, dirs) in &projection.discovered {
+                    if let Some(anchor) = projection.links[*index].anchor.as_ref() {
+                        self.share_candidates(id, anchor, dirs);
+                    }
+                }
+                Ok(())
+            });
         if let Err(error) = &result {
             self.git_problem(id, &error.message);
         }
@@ -443,5 +465,84 @@ impl Runtime {
             let _scope = admission.enter();
             let _ = rt.refresh_evidence(&id, final_scan);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_busy_peer_cannot_lose_an_ambiguous_checkout() {
+        let dir = crate::test_support::unique_dir("busy-git-peer");
+        let repo = dir.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        vcs::git(&repo, &["init", "-q"], None).unwrap();
+        vcs::git(&repo, &["commit", "--allow-empty", "-m", "base"], None).unwrap();
+        let rt = Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
+        rt.call(
+            "settings.set",
+            json!({"key":"runs.git_evidence","value":true}),
+        )
+        .unwrap();
+        let launch = |name: &str| {
+            rt.call(
+                "agent.start",
+                json!({"kind":"generic","argv":["/bin/cat"],"name":name,"cwd":repo}),
+            )
+            .unwrap()["run_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let source = launch("one");
+        let peer = launch("two");
+        let extra = dir.join("worktrees/new");
+        vcs::git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                extra.to_str().unwrap(),
+                "HEAD",
+            ],
+            None,
+        )
+        .unwrap();
+        let lock = rt.run_record(&peer).unwrap().git_scan;
+        let guard = lock.locked();
+        std::thread::scope(|threads| {
+            let scan = threads.spawn(|| rt.refresh_evidence(&source, false));
+            let end = Instant::now() + Duration::from_secs(20);
+            while !rt
+                .run_record(&source)
+                .unwrap()
+                .worktrees
+                .iter()
+                .any(|l| l.path == extra)
+            {
+                if scan.is_finished() || Instant::now() >= end {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            drop(guard);
+            scan.join().unwrap().unwrap();
+        });
+        let target = rt.run_record(&peer).unwrap();
+        assert_eq!(
+            target
+                .worktrees
+                .iter()
+                .filter(|l| l.path == extra && l.kind == Kind::Candidate && l.anchor.is_none())
+                .count(),
+            1
+        );
+        for name in ["one", "two"] {
+            rt.call("agent.close", json!({"agent":name,"confirm":true}))
+                .unwrap();
+        }
     }
 }
