@@ -43,6 +43,7 @@ pub(crate) const TERMINAL: &[&str] = &[
     "cancelled",
     "deadline",
     "dependency_failed",
+    "suspended",
 ];
 const MAX_AWAIT_TASKS: usize = 16;
 const AWAIT_DEFAULT_MS: u64 = 60_000;
@@ -53,6 +54,7 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
+static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]
@@ -72,8 +74,12 @@ pub(crate) struct TaskExt {
     pub close: String,
     pub deadline_ms: Option<u64>,
     pub verify: Option<(String, u64)>,
+    /// Survives restart without retaining the command, so dependencies fail closed.
+    pub verify_required: bool,
     /// The grant that created the task with `verify`: the command runs only while it stands.
     pub verify_grant: Option<String>,
+    /// In-memory authority for the caller-chosen verification command; never persisted.
+    pub verify_caller: Option<crate::access::Caller>,
     pub verified: Option<Value>,
     pub text: String,
     pub delivery_secs: u64,
@@ -498,13 +504,12 @@ impl Runtime {
                     ));
                 }
             };
-            let run_id = if created {
-                self.ext_call("agent.get", json!({"agent": to})).ok()
-                    .and_then(|v| v["run_id"].as_str().map(String::from))
-            } else {
-                self.ext_call("agent.get", json!({"agent": to})).ok()
-                    .and_then(|v| v["run_id"].as_str().map(String::from))
-            };
+            let run_id = self.agents.locked().get(&to)
+                .filter(|agent| agent.session == to_session)
+                .map(|agent| agent.run.id.clone());
+            if run_id.is_none() {
+                return Err(err("agent_replaced", format!("task {id} target {to} no longer matches session {to_session}; no prompt was sent")));
+            }
             self.x_team(|i| if let Some(t) = i.tasks.get_mut(&id) {
                 t.child = to.clone();
                 t.child_session = to_session.clone();
@@ -589,7 +594,9 @@ impl Runtime {
                     e.close = close.into();
                     e.deadline_ms = deadline_ms;
                     e.verify = verify.clone();
+                    e.verify_required = verify.is_some();
                     e.verify_grant = verify.as_ref().and(Self::grant_token());
+                    e.verify_caller = verify.as_ref().map(|_| crate::access::current());
                     e.delivery_secs = secs;
                     e.cwd = cwd.clone();
                     e.wake = p["wake"] != false;
@@ -730,8 +737,77 @@ impl Runtime {
         });
     }
 
+    pub(super) fn suspend_task(&self, id: &str) {
+        let changed = self.x_team(|i| {
+            let Some(t) = i.tasks.get_mut(id) else { return false };
+            if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
+            t.status = "suspended".into();
+            if let Some(e) = t.ext.as_mut() {
+                e.finished = false;
+                e.close_note = Some(json!({"why": "Teamwork was switched off. Existing worker effects were left alone; delivery will not resume automatically. Re-enable Teamwork and submit an explicit follow-up with thread, or reconcile the worker manually."}));
+            }
+            true
+        });
+        if changed {
+            self.persist_task(id);
+            self.emit("agent.task_suspended", json!({"task": id, "reason": "teamwork_off"}));
+        }
+    }
+
+    pub(crate) fn suspend_teamwork_tasks(&self) {
+        let ids = self.x_team(|i| i.tasks.iter()
+            .filter(|(_, t)| !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed"))
+            .map(|(id, _)| id.clone()).collect::<Vec<_>>());
+        for id in ids { self.suspend_task(&id); }
+    }
+
+    /// A verification gate accepts only a successful check bound to this exact predecessor
+    /// task, worker occupancy, and submission generation, while the source tree still matches.
+    fn dependency_evidence(&self, id: &str) -> Result<(), String> {
+        let Some((required, verified, cwd, run_id, session, submission)) = self.x_team(|i| {
+            i.tasks.get(id).map(|t| {
+                let e = t.ext.as_ref();
+                (
+                    e.is_some_and(|e| e.verify_required || e.verify.is_some()),
+                    e.and_then(|e| e.verified.clone()),
+                    e.and_then(|e| e.cwd.clone()),
+                    e.and_then(|e| e.run_id.clone()),
+                    t.child_session.clone(),
+                    e.and_then(|e| e.submission),
+                )
+            })
+        }) else { return Err(format!("{id} is gone")); };
+        if !required { return Ok(()); }
+        let Some(verified) = verified else { return Err(format!("{id} has no verification result")); };
+        if verified["passed"] != true {
+            return Err(format!("{id} verification did not pass"));
+        }
+        let Some(tree) = verified["candidate_tree"].as_str() else {
+            return Err(format!("{id} verification has no immutable candidate identity"));
+        };
+        if verified["task"] != id || verified["run_id"].as_str() != run_id.as_deref()
+            || verified["session"].as_str() != Some(session.as_str())
+            || verified["submission_generation"].as_u64() != submission
+        {
+            return Err(format!("{id} verification belongs to a different run or turn"));
+        }
+        let Some(cwd) = cwd else { return Err(format!("{id} candidate directory is unknown")); };
+        let root = crate::vcs::root_of(std::path::Path::new(&cwd))
+            .map_err(|e| format!("{id} candidate root is unavailable: {e}"))?;
+        let current = crate::vcs::snapshot_tree(&root)
+            .map_err(|e| format!("{id} current candidate cannot be inspected: {e}"))?;
+        if current != tree {
+            return Err(format!("{id} candidate changed after verification"));
+        }
+        Ok(())
+    }
+
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
     fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
+        if self.pack_state("teamwork") == crate::packs::PackState::Off {
+            self.suspend_task(id);
+            return true;
+        }
         if self
             .x_team(|i| i.tasks.get(id).map(|t| t.kind))
             .is_some_and(|k| k != "task")
@@ -835,7 +911,12 @@ impl Runtime {
             let mut all_done = true;
             for dep in &ext.after {
                 match self.x_team(|i| i.tasks.get(dep).map(|t| t.status.clone())) {
-                    Some(s) if s == "done" => {}
+                    Some(s) if s == "done" => {
+                        if let Err(why) = self.dependency_evidence(dep) {
+                            self.set_status(id, "dependency_failed", Some(&why));
+                            return false;
+                        }
+                    }
                     Some(s) if is_terminal(&s) => {
                         self.set_status(id, "dependency_failed", Some(&format!("{dep} ended {s}")));
                         return false;
@@ -998,11 +1079,11 @@ impl Runtime {
     /// non-terminal until the verification has run, so an await never sees `done` early; a cancel
     /// that arrives meanwhile wins.
     fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        let Some((verify, cwd, grant)) = self.x_team(|i| {
+        let Some((verify, cwd, grant, caller, run_id, submission, child, child_session)) = self.x_team(|i| {
             i.tasks.get_mut(id).map(|t| {
                 let e = t.ext.get_or_insert_with(Default::default);
                 e.source = source.into();
-                (e.verify.clone(), e.cwd.clone(), e.verify_grant.clone())
+                (e.verify.clone(), e.cwd.clone(), e.verify_grant.clone(), e.verify_caller.clone(), e.run_id.clone(), e.submission, t.child.clone(), t.child_session.clone())
             })
         }) else {
             return;
@@ -1014,7 +1095,29 @@ impl Runtime {
                 return json!({"passed": null, "ran": false, "cancelled": true, "revoked": true,
                     "reason": "revoked: the grant that created this task no longer stands, so the verify command did not run"});
             }
-            self.run_verify(id, &cmd, secs, cwd.as_deref())
+            let current = self.agents.locked().get(&child).is_some_and(|a| {
+                a.session == child_session
+                    && run_id.as_ref().is_none_or(|run| &a.run.id == run)
+                    && submission.is_some_and(|generation| a.submission_generation == generation)
+            });
+            if !current {
+                return json!({"passed": null, "ran": false,
+                    "reason": "the task's worker run or turn changed before verification"});
+            }
+            match caller.as_ref() {
+                Some(caller) => self.run_verify(id, &cmd, secs, cwd.as_deref(), caller),
+                None => json!({"passed": null, "ran": false,
+                    "reason": "the caller authority for verification is no longer available"}),
+            }
+        });
+        let verified = verified.map(|mut result| {
+            if let Some(object) = result.as_object_mut() {
+                object.insert("task".into(), json!(id));
+                object.insert("run_id".into(), json!(run_id));
+                object.insert("session".into(), json!(child_session));
+                object.insert("submission_generation".into(), json!(submission));
+            }
+            result
         });
         self.x_team(|i| {
             if let Some(t) = i.tasks.get_mut(id) {
@@ -1044,68 +1147,117 @@ impl Runtime {
         })
     }
 
-    /// Runs `command` in the child's directory and reports what happened, bound to the tree it
-    /// saw. The result is `verified:false` rather than an error when it cannot run. The command
-    /// is polled in short slices, so a cancel or a deadline stops it instead of waiting it out.
+    /// Snapshot the child's tracked and non-ignored untracked files, then run the check in a
+    /// detached worktree of that exact tree. The source worktree is never the check's write
+    /// target. Ignored files, host state, environment and network inputs remain outside the
+    /// candidate identity and are reported as scope limits.
     fn run_verify(
         self: &Arc<Self>,
         id: &str,
         command: &str,
         secs: u64,
         cwd: Option<&str>,
+        caller: &crate::access::Caller,
     ) -> Value {
         let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) else {
             return json!({"passed": null, "ran": false,
                 "reason": "the child's working directory is not known, so nothing was checked"});
         };
-        let tree = |wt: &std::path::Path| {
-            super::git_out(wt, &["status", "--porcelain"])
-                .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]))
-        };
         let path = std::path::Path::new(dir);
-        let before = tree(path);
-        let end = std::time::Instant::now() + Duration::from_secs(secs);
-        let mut interrupted = false;
-        let run = crate::access::as_embedding(|| -> CallResult {
-            let started = self.call(
-                "job.start",
-                json!({"argv": ["/bin/sh", "-c", command], "cwd": dir}),
-            )?;
-            let job = started["job"].as_str().unwrap_or("").to_string();
-            loop {
-                let _ = self.call("job.wait", json!({"job": job, "timeout_ms": 500}));
-                let j = self.call("job.get", json!({"job": job}))?;
-                if j["state"] != "running" {
-                    return Ok(j);
-                }
-                if std::time::Instant::now() >= end || self.task_stopped(id) {
-                    interrupted = self.task_stopped(id);
-                    let _ = self.call("job.cancel", json!({"job": job}));
-                    return Ok(j);
-                }
-            }
-        });
-        match run {
-            Ok(j) => {
-                let after = tree(path);
-                let tail = j["output"]
-                    .as_str()
-                    .or_else(|| j["tail"].as_str())
-                    .map(|t| {
-                        let lines: Vec<&str> = t.lines().collect();
-                        bounded(&lines[lines.len().saturating_sub(40)..].join("\n"))
-                    });
-                json!({"passed": j["state"] == "succeeded", "exit": j["exit"], "ran": true,
-                    "timed_out": j["state"] == "running" && !interrupted,
-                    "interrupted": interrupted.then_some("the task was cancelled or reached its deadline while the command ran"),
-                    "output_tail": tail, "tree": before,
-                    "void": (before != after).then_some("the worktree changed while the command ran"),
-                    "source": "observed"})
-            }
-            Err(e) => json!({"passed": null, "ran": false, "reason": e.message}),
+        let root = match crate::vcs::root_of(path) {
+            Ok(root) => root,
+            Err(e) => return json!({"passed": null, "ran": false, "reason": format!("repository root is unknown: {e}")}),
+        };
+        let candidate_tree = match crate::vcs::snapshot_tree(&root) {
+            Ok(tree) => tree,
+            Err(e) => return json!({"passed": null, "ran": false, "reason": format!("could not snapshot candidate: {e}")}),
+        };
+        let serial = VERIFY_WORKTREE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let parent = std::env::temp_dir().join(format!("seyal-verify-{}-{id}-{}-{serial}", std::process::id(), now_ms()));
+        if let Err(e) = std::fs::create_dir(&parent) {
+            return json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
+                "reason": format!("could not create private candidate directory: {e}")});
         }
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700));
+        }
+        let candidate = parent.join("candidate");
+        let candidate_text = candidate.to_string_lossy().into_owned();
+        let repo = root.to_string_lossy().into_owned();
+        // A linked worktree checks out a commit, so pin the captured tree in an unreferenced
+        // commit object. This does not move HEAD or any branch/ref.
+        let pin = (|| -> Result<String, String> {
+            let parent_commit = super::git_out(&root, &["rev-parse", "HEAD"]).ok();
+            let mut args = vec!["commit-tree", candidate_tree.as_str()];
+            if let Some(parent_commit) = parent_commit.as_deref() {
+                args.extend(["-p", parent_commit]);
+            }
+            args.extend(["-m", "seyal immutable task verification candidate"]);
+            super::git_out(&root, &args)
+        })();
+        let added = match pin {
+            Ok(commit) => super::git_out(&root, &["worktree", "add", "--detach", &candidate_text, &commit]),
+            Err(e) => Err(e),
+        };
+        let outcome = if let Err(e) = added {
+            json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
+                "reason": format!("could not materialize immutable candidate: {e}")})
+        } else {
+            let actual = super::git_out(&candidate, &["rev-parse", "HEAD^{tree}"]);
+            if actual.as_deref() != Ok(candidate_tree.as_str()) {
+                json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
+                    "reason": "materialized worktree did not match the recorded candidate tree"})
+            } else {
+                let relative = path.strip_prefix(&root).unwrap_or(std::path::Path::new(""));
+                let cwd = if relative.as_os_str().is_empty() { candidate.clone() } else { candidate.join(relative) };
+                let cwd_text = cwd.to_string_lossy().into_owned();
+                let end = std::time::Instant::now() + Duration::from_secs(secs);
+                let mut interrupted = false;
+                let run = crate::access::with_caller(Some(caller.clone()), || -> CallResult {
+                    let started = self.call("job.start", json!({"argv": ["/bin/sh", "-c", command], "cwd": cwd_text}))?;
+                    let job = started["job"].as_str().unwrap_or("").to_string();
+                    loop {
+                        let _ = self.call("job.wait", json!({"job": job, "timeout_ms": 500}));
+                        let mut j = self.call("job.get", json!({"job": job}))?;
+                        if j["state"] != "running" {
+                            j["task_output_tail"] = self.call("job.output", json!({"job": job, "tail_bytes": 8192})).unwrap_or(Value::Null)["text"].clone();
+                            return Ok(j);
+                        }
+                        if std::time::Instant::now() >= end || self.task_stopped(id) {
+                            interrupted = self.task_stopped(id);
+                            let _ = self.call("job.cancel", json!({"job": job}));
+                            j["task_output_tail"] = self.call("job.output", json!({"job": job, "tail_bytes": 8192})).unwrap_or(Value::Null)["text"].clone();
+                            return Ok(j);
+                        }
+                    }
+                });
+                match run {
+                    Ok(j) => {
+                        let after = crate::vcs::snapshot_tree(&candidate).ok();
+                        let changed = after.as_deref() != Some(candidate_tree.as_str());
+                        let tail = j["task_output_tail"].as_str().map(|t| {
+                            let lines: Vec<&str> = t.lines().collect();
+                            bounded(&lines[lines.len().saturating_sub(40)..].join("\n"))
+                        });
+                        json!({"passed": (j["state"] == "succeeded" && !changed).then_some(true)
+                                .or_else(|| (j["state"] != "running" && !changed).then_some(false)),
+                            "exit": j["exit"], "ran": true, "command": bounded(command),
+                            "timed_out": j["state"] == "running" && !interrupted,
+                            "interrupted": interrupted.then_some("the task was cancelled or reached its deadline while the command ran"),
+                            "output_tail": tail, "candidate_tree": candidate_tree,
+                            "candidate_changed_by_check": changed, "candidate_scope": "tracked and non-ignored untracked files",
+                            "scope_limits": ["ignored files", "external dependencies", "host environment", "network inputs"],
+                            "repo": repo, "source": "observed"})
+                    }
+                    Err(e) => json!({"passed": null, "ran": false, "candidate_tree": candidate_tree, "reason": e.message}),
+                }
+            }
+        };
+        // This directory was created uniquely above and contains only the detached candidate.
+        let _ = super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
+        let _ = std::fs::remove_dir_all(parent);
+        outcome
     }
 
     /// Closing steps once a task has ended: the optional clean close, the wake notice and the
@@ -1290,11 +1442,12 @@ impl Runtime {
         });
         let mut row = json!({
             "task": id, "status": shown, "from": parent, "to": child, "run": child,
+            "run_id": ext.run_id,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
             "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at,
-                "task": id, "submission": ext.submission.map(|g| json!({"session": child_session, "generation": g}))})),
+                "task": id, "submission": ext.submission.map(|g| json!({"run_id": ext.run_id, "session": child_session, "generation": g}))})),
             "ignored_reports": ext.ignored_reports,
             "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
                 "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),

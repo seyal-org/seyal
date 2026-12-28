@@ -11,6 +11,43 @@ use super::{
 };
 use crate::{runs_io, runtime::Runtime};
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum TaskStoreOperation {
+    NotOwner,
+    OwnershipChanged,
+    CreateDirectory,
+    Compact,
+    Open,
+    Inspect,
+    Read,
+    RepairTail,
+    Append,
+    SyncRecord,
+    SyncDirectory,
+    OversizedRecord,
+    OversizedStore,
+}
+
+#[derive(Debug)]
+pub(super) struct TaskStoreError {
+    pub operation: TaskStoreOperation,
+    pub detail: Option<String>,
+}
+
+impl TaskStoreError {
+    fn new(operation: TaskStoreOperation, detail: impl Into<Option<String>>) -> Self {
+        Self { operation, detail: detail.into() }
+    }
+}
+
+impl std::fmt::Display for TaskStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.operation)?;
+        if let Some(detail) = &self.detail { write!(f, ": {detail}")?; }
+        Ok(())
+    }
+}
+
 impl Runtime {
     fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
@@ -27,13 +64,13 @@ impl Runtime {
 
     /// Persist a task snapshot with a durable append. Admissions use the checked form before
     /// effects; a configured but unavailable state directory must not look like durability.
-    pub(super) fn persist_task_checked(&self, id: &str) -> Result<(), String> {
+    pub(super) fn persist_task_checked(&self, id: &str) -> Result<(), TaskStoreError> {
         // Only the runtime that owns the state directory writes to it.
         if !self.owns_state_dir() {
             return if self.st.dir.is_none() {
                 Ok(()) // genuinely in-memory runtime
             } else {
-                Err("task state directory is not owned by this runtime".into())
+                Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None))
             };
         }
         let Some(file) = self.tasks_file() else {
@@ -44,21 +81,21 @@ impl Runtime {
         }
         use std::io::Write;
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let Some(dir) = file.parent() else { return Err("task store has no parent directory".into()) };
-        runs_io::exclusive(|| -> Result<(), String> {
+        let Some(dir) = file.parent() else { return Err(TaskStoreError::new(TaskStoreOperation::CreateDirectory, Some("task store has no parent directory".into()))) };
+        runs_io::exclusive(|| -> Result<(), TaskStoreError> {
             // Ownership can change while this waits for the writer (a handoff took the directory).
             if !self.owns_state_dir() {
-                return Err("task state directory ownership changed".into());
+                return Err(TaskStoreError::new(TaskStoreOperation::OwnershipChanged, None));
             }
             if std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(dir)
                 .is_err() {
-                return Err(format!("could not create task state directory {}", dir.display()));
+                return Err(TaskStoreError::new(TaskStoreOperation::CreateDirectory, Some(dir.display().to_string())));
             }
             if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
-                Self::compact_tasks(&file).map_err(|e| format!("could not compact task store: {e}"))?;
+                Self::compact_tasks(&file).map_err(|e| TaskStoreError::new(TaskStoreOperation::Compact, Some(e.to_string())))?;
             }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
@@ -74,13 +111,13 @@ impl Runtime {
                     "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
                     "request_scope": e.request_scope, "requested_target": e.requested_target,
                     "submission": e.submission,
-                    "delivery": t.delivery, "verify": e.verify, "verify_grant": e.verify_grant,
+                    "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
                     "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))}))
             });
             let Some(record) = record else { return Ok(()); };
             let line = format!("{record}\n");
             if line.len() as u64 > MAX_TASK_FILE / 4 {
-                return Err("task record exceeds the bounded durable record size".into());
+                return Err(TaskStoreError::new(TaskStoreOperation::OversizedRecord, None));
             }
             let created = !file.exists();
             let mut f = std::fs::OpenOptions::new()
@@ -89,25 +126,25 @@ impl Runtime {
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW)
                 .open(&file)
-                .map_err(|e| format!("could not open task store: {e}"))?;
+                .map_err(|e| TaskStoreError::new(TaskStoreOperation::Open, Some(e.to_string())))?;
             // A failed prior append may leave a partial last line. It is safe to discard only
             // that suffix; no effect can follow a failed admission append.
-            let len = f.metadata().map_err(|e| format!("could not inspect task store: {e}"))?.len();
+            let len = f.metadata().map_err(|e| TaskStoreError::new(TaskStoreOperation::Inspect, Some(e.to_string())))?.len();
             if len > MAX_TASK_FILE {
-                return Err("task store remains over its size bound after compaction".into());
+                return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, None));
             }
             if len > 0 {
-                let bytes = std::fs::read(&file).map_err(|e| format!("could not read task store: {e}"))?;
+                let bytes = std::fs::read(&file).map_err(|e| TaskStoreError::new(TaskStoreOperation::Read, Some(e.to_string())))?;
                 if bytes.last() != Some(&b'\n') {
                     let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
-                    f.set_len(end as u64).map_err(|e| format!("could not repair task store tail: {e}"))?;
+                    f.set_len(end as u64).map_err(|e| TaskStoreError::new(TaskStoreOperation::RepairTail, Some(e.to_string())))?;
                 }
             }
-            f.write_all(line.as_bytes()).map_err(|e| format!("could not append task admission: {e}"))?;
-            f.sync_all().map_err(|e| format!("could not sync task admission: {e}"))?;
+            f.write_all(line.as_bytes()).map_err(|e| TaskStoreError::new(TaskStoreOperation::Append, Some(e.to_string())))?;
+            f.sync_all().map_err(|e| TaskStoreError::new(TaskStoreOperation::SyncRecord, Some(e.to_string())))?;
             if created {
                 std::fs::File::open(dir).and_then(|d| d.sync_all())
-                    .map_err(|e| format!("could not sync task store directory: {e}"))?;
+                    .map_err(|e| TaskStoreError::new(TaskStoreOperation::SyncDirectory, Some(e.to_string())))?;
             }
             self.run_task_receipt(&record);
             Ok(())
@@ -203,6 +240,7 @@ impl Runtime {
                     request_scope: r["request_scope"].as_str().map(String::from),
                     requested_target: r["requested_target"].as_str().map(String::from),
                     submission: r["submission"].as_u64(),
+                    verify_required: r["verify_requested"] == true,
                     verified: r["verified"].as_object().map(|_| r["verified"].clone()),
                     finished: true,
                     ..Default::default()

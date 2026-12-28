@@ -33,6 +33,8 @@ const LIVE_TASK: &[&str] = &[
     "waiting",
     "blocked",
     "needs_attention",
+    "uncertain",
+    "suspended",
 ];
 
 pub(crate) struct Queued {
@@ -176,10 +178,12 @@ impl TeamState {
                 continue;
             }
             if t.child_session == session {
-                t.status = "closed".into();
+                t.status = if t.status == "suspended" { "orphaned" } else { "closed" }.into();
+                if let Some(e) = t.ext.as_mut() { e.finished = true; }
                 out.as_child.push(json!({"task": id, "parent": t.parent}));
             } else if t.parent_session == session {
-                t.status = "parent_closed".into();
+                t.status = if t.status == "suspended" { "orphaned" } else { "parent_closed" }.into();
+                if let Some(e) = t.ext.as_mut() { e.finished = true; }
                 out.as_parent.push(json!({"task": id, "child": t.child}));
             }
         }

@@ -239,6 +239,21 @@ impl Runtime {
             let mut last_state = String::from("unknown");
             let mut draft_since: Option<std::time::Instant> = None;
             let mut waiting = false;
+            let same_run = |rt: &Runtime| match &task {
+                None => true,
+                Some(t) => {
+                    let expected = rt.x_team(|i| i.tasks.get(t).map(|x| {
+                        (x.child_session.clone(), x.ext.as_ref().and_then(|e| e.run_id.clone()))
+                    }));
+                    let current = rt.agents.locked().get(&agent).map(|a| (a.session.clone(), a.run.id.clone()));
+                    expected.as_ref().is_some_and(|(expected_session, run)| {
+                        current.as_ref().is_some_and(|(now_session, now_run)| {
+                            expected_session == now_session && *expected_session == session
+                                && run.as_ref().is_none_or(|id| id == now_run)
+                        })
+                    })
+                }
+            };
             loop {
                 let Some(rt) = weak.upgrade() else { return };
                 let Ok(admission) = life.admit() else {
@@ -250,6 +265,14 @@ impl Runtime {
                 };
                 let scope = admission.enter();
                 if !still_wanted(&rt) {
+                    return;
+                }
+                if rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                    if let Some(t) = &task { rt.suspend_task(t); }
+                    return;
+                }
+                if !same_run(&rt) {
+                    if task.is_some() { mark(&rt, "undelivered", "agent_replaced"); }
                     return;
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
@@ -304,6 +327,15 @@ impl Runtime {
                 // while a person's text is in the way.
                 if idle && !human_busy && !draft {
                     if !claim(&rt) {
+                        return;
+                    }
+                    if rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                        if let Some(t) = &task { rt.suspend_task(t); }
+                        return;
+                    }
+                    if !same_run(&rt) {
+                        unclaim(&rt);
+                        if task.is_some() { mark(&rt, "undelivered", "agent_replaced"); }
                         return;
                     }
                     if let Some(t) = &task

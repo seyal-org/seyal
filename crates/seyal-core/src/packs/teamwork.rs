@@ -211,7 +211,7 @@ impl PackHooks for TeamworkPack {
         let mut out: Vec<Value> = i
             .tasks
             .iter()
-            .filter(|(_, t)| !is_terminal(&t.status))
+            .filter(|(_, t)| !is_terminal(&t.status) || t.status == "suspended")
             .map(|(id, t)| {
                 let kind = match (&t.ext, t.kind) {
                     (Some(_), _) => "task",
