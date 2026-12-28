@@ -312,6 +312,24 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let work2 = repo.parent().unwrap().join("term-run-worktree-two");
+    let out = Command::new("git")
+        .args([
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "run-ui-two",
+            work2.to_str().unwrap(),
+        ])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let state = crate::test_support::unique_dir("term-run-evidence-state").join("layout.json");
     let rt = Runtime::try_with_state(Some(state)).unwrap();
     let mut app = App::with_runtime(None, rt);
@@ -328,8 +346,10 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "settings.set",
         json!({"key":"runs.git_evidence","value":true}),
     );
-    let started = app.call("agent.start", json!({"name":"run-changes-ui","kind":"generic","argv":["/bin/cat"],"placement":"split","cwd":work}));
+    let started = app.call("agent.start", json!({"name":"run-changes-ui","kind":"generic","argv":["/bin/sh","-c",format!("cd {} && sleep 30", work2.display())],"placement":"split","cwd":work}));
     assert!(started.get("error").is_none(), "{started}");
+    std::thread::sleep(Duration::from_millis(100));
+    app.call("agent.get", json!({"agent":"run-changes-ui"}));
     std::fs::write(work.join("tracked.txt"), "after\n").unwrap();
     let list = app.call("run.list", json!({"limit":20}));
     let run_id = list["items"]
@@ -348,14 +368,43 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         app.panels
             .run_evidence
             .as_ref()
-            .is_some_and(|run| run.run_id == run_id && !run.stale)
+            .is_some_and(|run| run.run_id == run_id && !run.stale && !run.timeline.is_empty())
     );
+    assert!(app.panel_key(&WinitKey::Character("t".into())));
+    assert!(app.panels.run_evidence.as_ref().unwrap().timeline_view);
+    assert!(
+        panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids,)[0]
+            .label
+            .contains("Run timeline")
+    );
+    assert!(app.panel_key(&WinitKey::Character("t".into())));
+    assert!(!app.panels.run_evidence.as_ref().unwrap().timeline_view);
     assert!(
         app.panels
             .changes
             .files
             .iter()
             .any(|file| file.path == "tracked.txt")
+    );
+    let worktrees = app.panels.run_evidence.as_ref().unwrap().worktrees;
+    assert!(worktrees >= 2, "run.get recorded multiple worktrees");
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.panels.run_evidence.as_ref().unwrap().worktree, 1);
+    assert_ne!(app.panels.changes.repo, work);
+
+    crate::clipboard::RealClipboard::reset();
+    app.set_panel("activity", true, true);
+    app.panels.act_sel = app
+        .panels
+        .act_rows()
+        .iter()
+        .position(|row| row.run_id.as_deref() == Some(&run_id))
+        .unwrap();
+    assert!(app.panel_key(&WinitKey::Character("e".into())));
+    assert!(
+        crate::clipboard::RealClipboard::peek()
+            .as_deref()
+            .is_some_and(|markdown| markdown.contains(&run_id))
     );
 }
 
