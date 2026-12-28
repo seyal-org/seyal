@@ -686,7 +686,9 @@ fn names_a_password(method: &str, p: &serde_json::Value, depth: usize) -> bool {
         }
         "clipboard.policy"
             if p["set"]["hosts"].as_object().is_some_and(|hosts| {
-                hosts.keys().any(|host| crate::redact::carries_password(host))
+                hosts
+                    .keys()
+                    .any(|host| crate::redact::carries_password(host))
             }) =>
         {
             return true;
@@ -696,7 +698,10 @@ fn names_a_password(method: &str, p: &serde_json::Value, depth: usize) -> bool {
     match p {
         Value::Object(all) => {
             // Approvals, schedules and forwarded calls carry the action beside its parameters.
-            let nested = p["action"].as_str().or_else(|| p["method"].as_str()).unwrap_or("");
+            let nested = p["action"]
+                .as_str()
+                .or_else(|| p["method"].as_str())
+                .unwrap_or("");
             all.iter().any(|(key, v)| {
                 let jumps = JUMP_PARAMS.contains(&key.as_str());
                 let method = if key == "params" { nested } else { "" };

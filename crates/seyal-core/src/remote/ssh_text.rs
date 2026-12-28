@@ -632,7 +632,9 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
         // An explicit local control socket path can have colons in its directories.
         // Check the socket name itself, and check address-shaped values as a whole.
         let checked = if option.letter == 'S'
-            && ["/", "~/", "./", "../"].iter().any(|prefix| value.starts_with(prefix))
+            && ["/", "~/", "./", "../"]
+                .iter()
+                .any(|prefix| value.starts_with(prefix))
             && !value.contains("://")
         {
             value.rsplit('/').next().unwrap_or(value)
