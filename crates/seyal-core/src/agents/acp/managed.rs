@@ -29,6 +29,7 @@ pub(crate) enum Status {
     Blocked,
     Settled,
     CancelRequested,
+    TakingOver,
     Cancelled,
     Refused,
     AdapterError,
@@ -51,7 +52,7 @@ impl Status {
     }
     fn projected(self) -> &'static str {
         match self {
-            Self::Working | Self::CancelRequested => "working",
+            Self::Working | Self::CancelRequested | Self::TakingOver => "working",
             Self::Idle => "idle",
             Self::Blocked => "blocked",
             Self::Settled => "idle",
@@ -103,8 +104,12 @@ struct PromptAcp {
 struct ResumeAcp {
     run_id: String,
     agent: Option<String>,
-    #[serde(default)]
-    takeover: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakeoverAcp {
+    run_id: String,
+    agent: Option<String>,
 }
 
 impl Runtime {
@@ -686,10 +691,6 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn cancel_acp(&self, name: &str, expected: Option<&str>) -> CallResult {
-        self.cancel_acp_turn(name, expected, None)
-    }
-
     pub(crate) fn cancel_acp_turn(
         &self,
         name: &str,
@@ -788,6 +789,145 @@ impl Runtime {
         Ok(json!({"closed":true,"run_id":run,"session":session}))
     }
 
+    pub(crate) fn takeover_acp(self: &Arc<Self>, p: &Value) -> CallResult {
+        let args: TakeoverAcp = params(p.clone())?;
+        let run_id = args.run_id.as_str();
+        if !crate::agents::runs::valid_id(run_id) {
+            return Err(err("invalid_params", "run_id must be a Core run id"));
+        }
+        if args
+            .agent
+            .as_deref()
+            .is_some_and(|name| !crate::agent::valid_name(name))
+        {
+            return Err(err("invalid_params", "agent name is invalid"));
+        }
+        let (name, session, kind) = {
+            let agents = self.agents.locked();
+            let agent = agents
+                .values()
+                .find(|a| a.run.id == run_id)
+                .ok_or_else(|| err("not_found", "live ACP run is not attached"))?;
+            if args.agent.as_deref().is_some_and(|n| n != agent.name) {
+                return Err(err(
+                    "agent_replaced",
+                    "agent name no longer matches the run",
+                ));
+            }
+            (
+                agent.name.clone(),
+                agent.session.clone(),
+                agent.kind.clone(),
+            )
+        };
+        let info = self.run_call("run.get", &json!({"run_id":run_id}))?;
+        if info["session"].as_str() != Some(session.as_str())
+            || info["agent"].as_str() != Some(name.as_str())
+            || info["kind"].as_str() != Some(kind.as_str())
+        {
+            return Err(err(
+                "agent_replaced",
+                "the saved run no longer matches its live ACP occupancy",
+            ));
+        }
+        let saved_generation = info["submission_generation"]
+            .as_u64()
+            .ok_or_else(|| err("invalid_state", "saved submission generation is missing"))?;
+        let cwd = info["home"]["path"]
+            .as_str()
+            .ok_or_else(|| {
+                err(
+                    "unsupported_capability",
+                    "run has no verified working directory",
+                )
+            })?
+            .to_owned();
+        let provider_session = info["provider_session"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 1024)
+            .ok_or_else(|| {
+                err(
+                    "unsupported_capability",
+                    "run has no saved provider session",
+                )
+            })?
+            .to_owned();
+        let profile = self
+            .acp_profile(&kind)
+            .ok_or_else(|| err("unsupported_driver", "kind has no ACP profile"))?;
+        profile
+            .validate()
+            .map_err(|e| err("invalid_profile", e.to_string()))?;
+        let takeover = profile
+            .takeover
+            .as_ref()
+            .ok_or_else(|| err("unsupported_capability", "profile has no takeover command"))?;
+        let mut argv = takeover
+            .iter()
+            .map(|part| part.replace("{session}", &provider_session))
+            .collect::<Vec<_>>();
+        validate_resolved_argv(&argv)?;
+        argv[0] = self.resolve_program(&argv[0])?;
+        let control = self
+            .acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .get(run_id)
+            .filter(|m| {
+                m.session == session
+                    && m.provider_session == provider_session
+                    && m.generation == saved_generation
+            })
+            .map(|m| m.control.clone())
+            .ok_or_else(|| err("agent_replaced", "ACP source changed"))?;
+        let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+        let (driver, provider) = {
+            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let m = registry
+                .by_run
+                .get_mut(run_id)
+                .filter(|m| {
+                    m.session == session
+                        && m.provider_session == provider_session
+                        && m.generation == saved_generation
+                })
+                .ok_or_else(|| err("agent_replaced", "ACP source changed"))?;
+            if !m.status.can_prompt() {
+                return Err(err("busy", "takeover requires a settled turn"));
+            }
+            m.status = Status::TakingOver;
+            (m.driver.clone(), m.provider_session.clone())
+        };
+        // A rejected, timed out or unsupported close is not a stop proof. Still kill and confirm
+        // the whole process group, then use that stronger proof to decide whether takeover may run.
+        let _close_result = driver.close(&provider);
+        if let Err(stopped) = driver.stop_and_confirm() {
+            self.mark_error(run_id, 0);
+            return Err(driver_error(stopped));
+        }
+        self.confirm_stopped(run_id);
+        self.acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .remove(run_id);
+        self.agent_session_ended(&session);
+        self.claim_takeover(run_id, &provider)?;
+        let started = self.ext_start_made_with_run(
+            json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
+            Some(run_id),
+        )?;
+        let new_session = started["session"]
+            .as_str()
+            .ok_or_else(|| err("invalid_state", "PTY continuation did not return a session"))?;
+        let pane = started["pane"].as_str();
+        self.complete_acp_takeover(run_id, new_session, pane)?;
+        Ok(
+            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","resumed":true}),
+        )
+    }
+
     /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
     /// refused here because this slice has no full, deduplicated provider replay log.
     pub(crate) fn resume_acp(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -858,24 +998,6 @@ impl Runtime {
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
-        if args.takeover {
-            let template = profile.takeover.as_ref().ok_or_else(|| {
-                err(
-                    "unsupported_capability",
-                    "profile has no qualified takeover command",
-                )
-            })?;
-            let mut argv = template
-                .iter()
-                .map(|part| part.replace("{session}", provider_session))
-                .collect::<Vec<_>>();
-            validate_resolved_argv(&argv)?;
-            argv[0] = self.resolve_program(&argv[0])?;
-            return Ok(
-                json!({"takeover":true,"driver":"pty","argv":argv,"cwd":cwd_text,"agent":name,"kind":kind,
-                "prior_run_id":prior_run,"parent_run_id":prior_run,"root_run_id":prior_root}),
-            );
-        }
         {
             let agents = self.agents.locked();
             if agents.contains_key(name) {

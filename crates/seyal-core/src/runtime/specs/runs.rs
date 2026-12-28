@@ -45,6 +45,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{run_id, agent?}",
     },
     ActionSpec {
+        name: "run.takeover",
+        description: "Continue a stopped structured run in its validated PTY profile after confirming the provider process has ended",
+        scope: "control",
+        params: "{run_id, agent?}",
+    },
+    ActionSpec {
         name: "run.pin",
         description: "Keep a run and its private refs through retention pruning",
         scope: "control",
