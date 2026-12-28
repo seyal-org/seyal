@@ -679,4 +679,19 @@ impl Runtime {
         out["pane"] = json!(ag.pane);
         Ok(out)
     }
+
+    /// Revocation cleanup uses the recorded session so a reused name can never be closed.
+    pub(crate) fn close_owned_agent(
+        self: &Arc<Self>,
+        name: &str,
+        expected_session: &str,
+    ) -> CallResult {
+        if self.is_acp(name) {
+            return self.revoke_acp_agent(name, expected_session);
+        }
+        self.x_close(
+            &json!({"agent":name,"confirm":true}),
+            Some(expected_session),
+        )
+    }
 }
