@@ -324,9 +324,10 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
 
 /// Names that mean different things on different actions (`agent.rename {to}` is the new name,
 /// `pane.split {pane, ...}` is the pane to split), so the action decides.
-const BY_ACTION: [(&str, &str, &str); 16] = [
+const BY_ACTION: [(&str, &str, &str); 17] = [
     ("agent.handover", "from", "agent"),
     ("agent.handover", "to", "agent"),
+    ("agent.handover.preview", "agent", "agent"),
     ("agent.mail_send", "from", "agent"),
     ("agent.mail_send", "to", "agent"),
     ("agent.mail_grant", "from", "agent"),
@@ -506,6 +507,7 @@ mod tests {
         for (action, name) in [
             ("agent.handover", "from"),
             ("agent.handover", "to"),
+            ("agent.handover.preview", "agent"),
             ("agent.mail_send", "to"),
             ("agent.mail_grant", "from"),
         ] {
