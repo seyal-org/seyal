@@ -142,12 +142,6 @@ fn active_agent_task_erasure_is_refused_and_request_retry_keeps_original_id() {
     let first = Runtime::try_with_state(Some(state.clone())).unwrap();
     let created = first.call("agent.task", request.clone()).unwrap();
     let original = created["task"].as_str().unwrap().to_owned();
-    first
-        .call(
-            "agent.close",
-            json!({"agent":"once-only-child","confirm":true}),
-        )
-        .unwrap();
     let erased = first
         .call(
             "privacy.delete",
@@ -156,6 +150,22 @@ fn active_agent_task_erasure_is_refused_and_request_retry_keeps_original_id() {
         .unwrap();
     assert_eq!(erased["complete"], false);
     assert_eq!(erased["failed"][0]["what"], "agent_tasks");
+    first
+        .call(
+            "agent.close",
+            json!({"agent":"once-only-child","confirm":true}),
+        )
+        .unwrap();
+    until("task to settle after close", || {
+        let result = first
+            .call("agent.await", json!({"tasks":[original],"timeout_ms":100}))
+            .ok()?;
+        (result["done"]
+            .as_array()?
+            .iter()
+            .any(|row| row["task"] == original))
+        .then_some(())
+    });
     let file = dir.join("runs/tasks.jsonl");
     let stored = std::fs::read_to_string(&file).unwrap();
     assert!(stored.contains("opaque private task text"));
