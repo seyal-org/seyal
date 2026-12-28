@@ -711,15 +711,22 @@ impl Runtime {
             .collect();
         // Needs the person first, then finished-unseen, then working, then the rest; ranked
         // before the cap so the cap never hides what needs attention.
-        items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true, x["current_task"]["needs_attention"].is_object()) {
-            (Some("blocked"), _, _) | (_, _, true) => 0,
-            (Some("failed"), _, _) | (_, true, _) => 1,
-            (Some("working"), _, _) => 2,
-            _ => 3,
+        items.sort_by_key(|x| {
+            match (
+                x["state"].as_str(),
+                x["unseen"] == true,
+                x["current_task"]["needs_attention"].is_object(),
+            ) {
+                (Some("blocked"), _, _) | (_, _, true) => 0,
+                (Some("failed"), _, _) | (_, true, _) => 1,
+                (Some("working"), _, _) => 2,
+                _ => 3,
+            }
         });
         let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|x| f(x)).count();
         let agent_total = items.len();
-        let blocked = count(&|x| x["state"] == "blocked" || x["current_task"]["needs_attention"].is_object());
+        let blocked =
+            count(&|x| x["state"] == "blocked" || x["current_task"]["needs_attention"].is_object());
         let unseen = count(&|x| x["unseen"] == true);
         let subagent_total: usize = items
             .iter()
