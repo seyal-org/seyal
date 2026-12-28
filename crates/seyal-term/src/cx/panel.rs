@@ -304,6 +304,20 @@ pub(super) fn closed(app: &mut App) {
     }
 }
 
+/// Drops what belongs to hosts that are gone: a draft, the field being typed in, the menu.
+pub(super) fn forget_gone(app: &mut App, gone: &[String]) {
+    let panel = &mut app.cx.panel;
+    panel.drafts.drop_hosts(gone);
+    if panel.active.as_ref().is_some_and(|(h, _)| gone.contains(h)) {
+        panel.active = None;
+        panel.stop = Stop::None;
+    }
+    if panel.shown.as_ref().is_some_and(|h| gone.contains(h)) {
+        panel.stop = Stop::None;
+        panel.menu = None;
+    }
+}
+
 /// Saves what is typed in `field`, or says why not and keeps it.
 fn commit(app: &mut App, host: &str, field: Field) {
     let Some(draft) = app.cx.panel.drafts.get(host, field) else {
@@ -884,7 +898,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
 /// Backspace (or Delete) in a text field; on an empty field that adds, the last one goes.
 fn erase(app: &mut App, record: &Record, field: Field, forward: bool) {
     let mut chars: Vec<char> = text_of(app, record, field).chars().collect();
-    if chars.is_empty() && field.adds() && !forward {
+    if chars.is_empty() && field.adds() && !forward && !app.cx.held_key {
         let params = match field {
             Field::Tags if !record.tags.is_empty() => {
                 json!({"tags": record.tags[..record.tags.len() - 1]})

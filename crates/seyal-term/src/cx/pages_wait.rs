@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{App, changed, launch, launch_asked, panels};
+use super::{App, changed, launch_asked, panels};
 
 /// The host is read again [`WAIT_READS`] times, then the rules are dropped: a forward never
 /// opens on some later connect.
@@ -57,11 +57,7 @@ pub(super) fn read_again(app: &mut App, value: &Value) {
     changed(app);
     for rule in rules.unwrap_or_default() {
         if up {
-            launch(
-                app,
-                "forward.open",
-                json!({"host_id": host, "rule_id": rule}),
-            );
+            super::open_forward(app, host, &rule);
         } else {
             not_turned_on(app, why.as_deref());
         }

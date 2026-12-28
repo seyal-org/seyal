@@ -709,13 +709,15 @@ fn toggle_forward(app: &mut App, rule_id: &str) {
     if !rule.open && !crate::app::cx::panel::settle(app, &host_id) {
         return;
     }
+    // A rule's id is its host's own: the target names both, as the Forwards page does.
+    let target = format!("{host_id} {}", rule.id);
     match (rule.open, rule.forward_id) {
-        (true, Some(id)) => ask_once(app, "forward.close", &rule.id, json!({"forward_id": id})),
+        (true, Some(id)) => ask_once(app, "forward.close", &target, json!({"forward_id": id})),
         (true, None) => {}
         (false, _) => ask_once(
             app,
             "forward.open",
-            &rule.id,
+            &target,
             json!({"host_id": host_id, "rule_id": rule.id}),
         ),
     }

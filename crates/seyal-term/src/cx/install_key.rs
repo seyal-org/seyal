@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::panel::fields::leaf;
 use super::super::view;
-use super::{App, Ctl, Pen, UiRect, UiScene, card_column, card_surface, words};
+use super::{App, Ctl, Pen, UiRect, UiScene, card_layout, words};
 use crate::app::gpu::UiText;
 use crate::app::kit::{self, ButtonKind, Weight};
 use crate::app::tokens;
@@ -278,7 +278,7 @@ const LINE: f32 = 19.0;
 /// The most lines of the command shown at once; the wheel reaches the rest.
 const COMMAND_SHOWN: usize = 14;
 
-fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
+pub(super) fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     let Some(install) = app.cx.sheets.install.as_ref() else {
         return 0.0;
     };
@@ -444,16 +444,7 @@ pub(super) fn scroll(app: &mut App, by: f32) {
 }
 
 pub(super) fn layout(app: &App, scene: Option<&mut UiScene>) -> Vec<(UiRect, Ctl)> {
-    let column = card_column(app);
-    let height = place(app, &mut Pen::new(app, None), column);
-    let mut pen = Pen::new(app, scene);
-    let rect = card_surface(app, &mut pen, height);
-    let start = pen.scene.as_deref().map_or(0, UiScene::len);
-    place(app, &mut pen, rect);
-    if let Some(scene) = pen.scene.as_deref_mut() {
-        scene.clip_from(start, rect);
-    }
-    pen.hits
+    card_layout(app, scene, place)
 }
 
 pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {

@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::super::view::{self, How};
-use super::{App, Card, Ctl, Pen, UiRect, UiScene, card_column, card_surface, words};
+use super::{App, Card, Ctl, Pen, UiRect, UiScene, card_layout, words};
 use crate::app::appearance::Status;
 use crate::app::gpu::UiColor;
 use crate::app::kit::{self, ButtonKind, Weight};
@@ -409,7 +409,7 @@ fn title_of(app: &App) -> String {
 const SIDE: f32 = 18.0;
 const TEXT_AT: f32 = 46.0;
 
-fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
+pub(super) fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     let (steps, failed) = steps(app);
     let ink = pen.colors.text;
     let second = pen.second();
@@ -562,16 +562,7 @@ fn spinner(app: &App, pen: &mut Pen<'_>, [x, y]: [f32; 2]) {
 }
 
 pub(super) fn layout(app: &App, scene: Option<&mut UiScene>) -> Vec<(UiRect, Ctl)> {
-    let column = card_column(app);
-    let height = place(app, &mut Pen::new(app, None), column);
-    let mut pen = Pen::new(app, scene);
-    let rect = card_surface(app, &mut pen, height);
-    let start = pen.scene.as_deref().map_or(0, UiScene::len);
-    place(app, &mut pen, rect);
-    if let Some(scene) = pen.scene.as_deref_mut() {
-        scene.clip_from(start, rect);
-    }
-    pen.hits
+    card_layout(app, scene, place)
 }
 
 pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {

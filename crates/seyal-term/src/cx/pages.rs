@@ -26,6 +26,8 @@ use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
 
 #[path = "pages_lines.rs"]
 mod listed;
+#[path = "pages_open.rs"]
+mod open;
 #[path = "pages_draw.rs"]
 mod paint;
 #[path = "pages_popup.rs"]
@@ -34,6 +36,8 @@ mod popup;
 mod reads;
 #[path = "pages_scroll.rs"]
 mod scrolling;
+pub(super) use open::turn_on;
+use open::{close_forward, connected, launch_once, open_forward, release};
 #[path = "pages_wait.rs"]
 mod wait;
 pub(super) use popup::{close_popup, popup_wheel};
@@ -411,10 +415,6 @@ fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult
     app.rt.call(name, params)
 }
 
-fn launch(app: &mut App, name: &str, params: Value) {
-    launch_asked(app, name, params, Value::Null);
-}
-
 fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.pages.0.borrow_mut().stub.as_mut() {
@@ -474,6 +474,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
 /// A connect to `host` was cancelled: it is no longer running, and nothing follows it.
 pub(super) fn forget_connect(app: &mut App, host: &str) {
     app.conn.connecting.remove(host);
+    release(app, "host.connect", host);
     {
         let mut state = app.cx.pages.0.borrow_mut();
         state.pending.retain(|(h, _)| h != host);
@@ -500,119 +501,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
     }
     false
-}
-
-/// A `host.connect` answered: for the host it was launched for, and only when nothing newer was
-/// launched for that host since. The reply itself names no host; what went with the launch does.
-fn connected(app: &mut App, value: &Value) {
-    let asked = super::requests::asked(value);
-    let hosts: Vec<String> = {
-        let mut state = app.cx.pages.0.borrow_mut();
-        match asked["host"].as_str() {
-            Some(host) => {
-                if state.attempts.get(host).copied() != asked["n"].as_u64() {
-                    return;
-                }
-                state.attempts.remove(host);
-                vec![host.to_owned()]
-            }
-            // Only a test's hand-made reply has no tag: it stands for whatever is waiting.
-            None if cfg!(test) => state.pending.iter().map(|(h, _)| h.clone()).collect(),
-            None => Vec::new(),
-        }
-    };
-    let pending = {
-        let mut state = app.cx.pages.0.borrow_mut();
-        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut state.pending)
-            .into_iter()
-            .partition(|(h, _)| hosts.contains(h));
-        state.pending = others;
-        mine
-    };
-    for host in &hosts {
-        app.conn.connecting.remove(host);
-    }
-    changed(app);
-    if value.get("error").is_some() || pending.is_empty() {
-        return;
-    }
-    let data = current(app);
-    for (host, rule) in pending {
-        let up = data.hosts.iter().any(|h| h.id == host && h.connected);
-        let open = data.forwards.iter().any(|(id, rows)| {
-            *id == host
-                && rows.iter().any(|r| {
-                    r.rule_id.as_deref() == Some(rule.as_str()) && r.state == forwards::State::Open
-                })
-        });
-        if !up {
-            let mut state = app.cx.pages.0.borrow_mut();
-            let wait = state.waiting.entry(host).or_insert_with(|| Wait {
-                rules: Vec::new(),
-                reads: 0,
-                next: Instant::now() + wait::WAIT_EVERY,
-                asked: None,
-            });
-            wait.rules.push(rule);
-        } else if !open {
-            launch(
-                app,
-                "forward.open",
-                json!({"host_id": host, "rule_id": rule}),
-            );
-        }
-    }
-}
-
-/// Opens a saved rule, signing in to its host first when it is not connected. The press is the
-/// person asking again, so a host whose sign-in failed is tried again (`force`; it trusts
-/// nothing).
-pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
-    if !super::panel::settle(app, host) {
-        return;
-    }
-    if current(app)
-        .hosts
-        .iter()
-        .any(|h| h.id == host && h.connected)
-    {
-        launch(
-            app,
-            "forward.open",
-            json!({"host_id": host, "rule_id": rule}),
-        );
-    } else {
-        {
-            let mut state = app.cx.pages.0.borrow_mut();
-            state.pending.retain(|(h, r)| h != host || r != rule);
-            state.pending.push((host.to_owned(), rule.to_owned()));
-            // This press is this rule's request now; the others' stand.
-            if let Some(wait) = state.waiting.get_mut(host) {
-                wait.rules.retain(|r| r != rule);
-                if wait.rules.is_empty() {
-                    state.waiting.remove(host);
-                }
-            }
-        }
-        let failed = current(app).hosts.iter().any(|h| h.id == host && h.failed);
-        let params = if failed {
-            json!({"host_id": host, "force": true})
-        } else {
-            json!({"host_id": host})
-        };
-        app.conn.connecting.insert(host.to_owned());
-        let n = super::requests::next();
-        app.cx
-            .pages
-            .0
-            .borrow_mut()
-            .attempts
-            .insert(host.to_owned(), n);
-        let mut asked = super::requests::tag("connect", n);
-        asked["host"] = json!(host);
-        launch_asked(app, "host.connect", params, asked);
-    }
-    app.force_dirty = true;
 }
 
 /// A read that failed is due again: the next look makes it.
@@ -1359,7 +1247,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
     app.cx.pages.0.borrow_mut().error = None;
     match cmd {
         Cmd::Open { host, rule } => turn_on(app, &host, &rule),
-        Cmd::Close(id) => launch(app, "forward.close", json!({"forward_id": id})),
+        Cmd::Close(id) => close_forward(app, &id),
         Cmd::ForwardMenu { host, row } => {
             let edit = Cmd::Edit {
                 host: host.clone(),
@@ -1405,9 +1293,10 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                 );
             }
         }
-        Cmd::RemoveRule { host, rule } => launch(
+        Cmd::RemoveRule { host, rule } => launch_once(
             app,
             "forward.rule_remove",
+            &format!("{host} {rule}"),
             json!({"host_id": host, "rule_id": rule}),
         ),
         Cmd::Browser(port) => {

@@ -542,6 +542,7 @@ impl App {
             return;
         }
         self.typed_before = self.last_typed_at;
+        self.cx.held_key = input.repeat;
         if self.overlay == Overlay::None {
             self.last_typed_at = Some(Instant::now());
         }

@@ -1027,6 +1027,13 @@ impl App {
             return false;
         }
         let [_, _, width, height] = self.geometry().viewport;
+        let by = self.wheel_points(delta, ROW);
+        if let Some(form) = self.form.as_mut()
+            && crate::app::cx::forward_form::wheel(form, width, height, by)
+        {
+            self.force_dirty = true;
+            return true;
+        }
         let point = self.logical_pointer();
         let Some((at, first, shown)) =
             super::popover::form_wheel_target(self, width, height, point)

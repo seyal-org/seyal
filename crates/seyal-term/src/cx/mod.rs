@@ -117,6 +117,9 @@ pub(super) struct State {
     pub quick: quick::State,
     /// The launches not answered yet: one per action and target (`rules`).
     pub once: crate::app::rules::Once,
+    /// The key being handled is a repeat of a held one: a held Backspace empties a field and
+    /// removes nothing more.
+    pub held_key: bool,
     /// The connects launched, so that a disconnect also stops one still queued.
     pub connects: queued::Connects,
     pub view: view::State,

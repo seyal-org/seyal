@@ -25,12 +25,15 @@ use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
 mod a11y;
+#[path = "kube_choice.rs"]
+mod choice;
 #[path = "kube_labels.rs"]
 mod env_labels;
 #[path = "kube_places.rs"]
 mod layout;
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
+use choice::{chosen_is_gone, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
@@ -62,6 +65,8 @@ pub(in crate::app) const FORWARD_HELP: &str =
     "Opens a pane that holds the port. Close the pane and the port closes.";
 
 const DEFAULT: &str = "Your default";
+/// No pod is chosen.
+const NO_POD: usize = usize::MAX;
 const NO_MATCH: &str = "No context matches.";
 const ROW: f32 = 52.0;
 const POD: f32 = 48.0;
@@ -124,11 +129,15 @@ struct Inner {
     /// context it was typed for: it is never used for another one.
     typed: Option<(String, String)>,
     error: Option<&'static str>,
-    suggesting: Option<usize>,
+    /// The lit namespace of the open suggestions, by name.
+    suggesting: Option<String>,
     pods: Option<Pods>,
     /// The context, namespace and request number a read is on its way for.
     loading: Option<(String, String, u64)>,
+    /// The lit pod's row; [`NO_POD`] when the one chosen is gone.
     pod: usize,
+    /// The lit pod's name, kept over a read that failed.
+    kept_pod: Option<String>,
     focus: Focus,
     ring: bool,
     list_first: f32,
@@ -142,10 +151,6 @@ struct Inner {
 
 #[derive(Default)]
 pub(in crate::app) struct State(RefCell<Inner>);
-
-fn launch(app: &mut App, name: &str, params: Value) {
-    launch_asked(app, name, params, Value::Null);
-}
 
 fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
@@ -194,7 +199,12 @@ fn take_contexts(app: &App, value: &Value) {
         let said = value["error"]["message"].as_str()?;
         Some(panels::plain(said, 200))
     });
+    // What the panel was about stays what it is about, by name.
+    let here = selected(app).map(|c| c.name);
     let mut state = app.cx.kube.0.borrow_mut();
+    if state.selected.is_none() {
+        state.selected = here;
+    }
     // Core's words for a program the system does not have.
     state.missing = value["error"]["code"] == "unavailable"
         && value["error"]["message"]
@@ -207,6 +217,10 @@ fn take_contexts(app: &App, value: &Value) {
     }
     state.contexts = Some(listing.contexts);
     state.omitted = listing.omitted;
+    if chosen_is_gone(&state) {
+        state.focus = Focus::List;
+        state.suggesting = None;
+    }
     state.problem = problem;
     state.recent = recent;
 }
@@ -260,15 +274,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     {
         let mut state = app.cx.kube.0.borrow_mut();
-        // The selection stays with its pod, not with its row number.
-        let was = state
-            .pods
-            .as_ref()
-            .filter(|p| p.context == read.context && p.namespace == read.namespace)
-            .and_then(|p| p.rows.get(state.pod))
-            .map(|row| row.name.clone());
-        let found = was.and_then(|name| read.rows.iter().position(|r| r.name == name));
-        state.pod = found.unwrap_or_else(|| state.pod.min(read.rows.len().saturating_sub(1)));
+        keep_pod(&mut state, &read);
         state.pods = Some(read);
     }
     app.force_dirty = true;
@@ -276,6 +282,35 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         window.request_redraw();
     }
     true
+}
+
+/// The selection stays with its pod, not with its row number: one that is gone leaves nothing
+/// chosen.
+fn keep_pod(state: &mut Inner, read: &Pods) {
+    let before = state
+        .pods
+        .as_ref()
+        .filter(|p| p.context == read.context && p.namespace == read.namespace);
+    let same = before.is_some();
+    let lit = before.and_then(|p| p.rows.get(state.pod));
+    let was = lit.map(|r| r.name.clone()).or(state.kept_pod.take());
+    if read.problem.is_some() {
+        state.kept_pod = was.filter(|_| same);
+        return;
+    }
+    state.pod = match was.filter(|_| same) {
+        Some(name) => read
+            .rows
+            .iter()
+            .position(|r| r.name == name)
+            .unwrap_or(NO_POD),
+        None if same && state.pod == NO_POD => NO_POD,
+        None if state.pod == NO_POD => 0,
+        None => state.pod.min(read.rows.len().saturating_sub(1)),
+    };
+    if state.pod == NO_POD && matches!(state.focus, Focus::Pods(_)) {
+        state.focus = Focus::Load;
+    }
 }
 
 fn none_title(app: &App) -> &'static str {
@@ -288,72 +323,6 @@ fn none_title(app: &App) -> &'static str {
 
 fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTag> {
     labels.iter().find(|(c, _)| c == context).map(|(_, t)| t)
-}
-
-/// The contexts the search leaves, in kubeconfig order.
-fn shown(app: &App) -> Vec<Context> {
-    let query = crate::app::form::fold(crate::app::form::trim_spaces(app.cx_view_query()));
-    let state = app.cx.kube.0.borrow();
-    state
-        .contexts
-        .iter()
-        .flatten()
-        .filter(|c| {
-            [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|word| crate::app::form::fold(word).contains(&query))
-        })
-        .cloned()
-        .collect()
-}
-
-/// The namespace a context starts with.
-fn own_namespace(context: &Context) -> &str {
-    context
-        .namespace
-        .as_deref()
-        .filter(|n| pods::namespace_ok(n))
-        .unwrap_or("default")
-}
-
-/// The context the panel is about: the one chosen, else the one `connections.show` named, else
-/// the current one, else the first.
-fn selected(app: &App) -> Option<Context> {
-    // An unusable context is listed and nothing more.
-    let shown: Vec<Context> = shown(app)
-        .into_iter()
-        .filter(|c| c.unusable.is_none())
-        .collect();
-    let kept = app.cx.kube.0.borrow().selected.clone();
-    let asked = app
-        .cx
-        .request
-        .as_ref()
-        .into_iter()
-        .flat_map(|r| [r.group.as_deref(), r.text.as_deref()])
-        .flatten()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    // The very name; else one `connections.show` passed that only one context's name equals but
-    // for upper and lower case.
-    let found = kept
-        .iter()
-        .chain(&asked)
-        .find_map(|name| shown.iter().find(|c| c.name == *name))
-        .or_else(|| {
-            asked.iter().find_map(|name| {
-                let lower = name.to_ascii_lowercase();
-                let mut close = shown
-                    .iter()
-                    .filter(|c| c.name.to_ascii_lowercase() == lower);
-                close.next().filter(|_| close.next().is_none())
-            })
-        });
-    found
-        .or_else(|| shown.iter().find(|c| c.current))
-        .or_else(|| shown.first())
-        .cloned()
 }
 
 /// Whether `context` is the selected one: never an unusable row that only reads like it.
@@ -901,7 +870,7 @@ fn draw_panel(
             _ => {}
         }
     }
-    let suggesting = app.cx.kube.0.borrow().suggesting;
+    let suggesting = app.cx.kube.0.borrow().suggesting.clone();
     if let (Some(lit), Some(first), Some(last)) =
         (suggesting, at.suggest.first(), at.suggest.last())
     {
@@ -912,13 +881,13 @@ fn draw_panel(
             last.1[1] + last.1[3] - first.1[1] + 8.0,
         ];
         kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        for ((i, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
+        for ((_, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
             let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
             let spec = kit::RowSpec {
                 hint: Some(&note),
                 ..kit::RowSpec::new(&name)
             };
-            let state = if *i == lit || contains(row, app.logical_pointer()) {
+            let state = if name == lit || contains(row, app.logical_pointer()) {
                 kit::RowState::Selected
             } else {
                 kit::RowState::Normal
@@ -1014,20 +983,34 @@ fn redraw(app: &mut App) {
 fn follow_search(app: &App) {
     let query = app.cx_view_query().to_owned();
     let mut state = app.cx.kube.0.borrow_mut();
-    if state.query != query {
-        state.query = query;
-        state.list_first = 0.0;
-        state.focus = Focus::List;
+    if state.query == query {
+        return;
     }
+    // A search is a newer choice than the context chosen before it.
+    if !crate::app::form::trim_spaces(&query).is_empty() || chosen_is_gone(&state) {
+        state.selected = None;
+    }
+    state.query = query;
+    state.list_first = 0.0;
+    state.focus = Focus::List;
 }
 
 fn choose(app: &App, name: &str) {
     let mut state = app.cx.kube.0.borrow_mut();
+    // An unusable context is listed and nothing more.
+    let usable = state.contexts.iter().flatten();
+    if !usable
+        .filter(|c| c.unusable.is_none())
+        .any(|c| c.name == name)
+    {
+        return;
+    }
     if state.selected.as_deref() != Some(name) {
         state.selected = Some(name.to_owned());
         state.typed = None;
         state.error = None;
         state.pod = 0;
+        state.kept_pod = None;
         state.scroll = 0.0;
     }
     state.suggesting = None;
@@ -1039,11 +1022,16 @@ fn focus_on(app: &App, focus: Focus) {
     state.suggesting = None;
 }
 
-/// The namespace to use, when the field holds one; else the rule shows and nothing is asked.
-fn checked_namespace(app: &App, context: &Context) -> Option<String> {
+/// The namespace to use, when the field holds one; else the rule shows and is said, the field
+/// has the keyboard and nothing is asked.
+fn checked_namespace(app: &mut App, context: &Context) -> Option<String> {
     let value = namespace(app, context);
     let ok = pods::namespace_ok(&value);
     app.cx.kube.0.borrow_mut().error = (!ok).then_some(NAMESPACE_RULE);
+    if !ok {
+        focus_on(app, Focus::Namespace);
+        app.announce(NAMESPACE_RULE.to_owned());
+    }
     ok.then_some(value)
 }
 
@@ -1071,7 +1059,14 @@ fn open_shell(app: &mut App, split: bool) {
     } else {
         params["tab"] = json!(true);
     }
-    launch(app, "kube.open_pane", params);
+    launch_once(app, "kube.open_pane", params);
+}
+
+/// Asks for `action` unless the very same is out already.
+fn launch_once(app: &mut App, action: &str, params: Value) {
+    if let Some(asked) = app.cx.once.begin(action, &params.to_string(), Value::Null) {
+        launch_asked(app, action, params, asked);
+    }
 }
 
 /// One read of the selected namespace's pods, unless one is on its way.
@@ -1136,7 +1131,7 @@ fn run(app: &mut App, act: Act, split: bool) {
     if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
         // The new pane would be hidden under the view.
         app.cx_close();
-        launch(app, name, params);
+        launch_once(app, name, params);
     }
 }
 
@@ -1147,7 +1142,8 @@ fn stops(app: &App) -> Vec<Focus> {
         return out;
     };
     out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
-    if listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
+    let chosen = app.cx.kube.0.borrow().pod != NO_POD;
+    if chosen && listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
         out.extend((0..pods::ACTS.len()).map(Focus::Pods));
     }
     out
@@ -1158,14 +1154,15 @@ fn move_context(app: &App, down: bool) {
         .into_iter()
         .filter(|c| c.unusable.is_none())
         .collect();
-    let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
-    let Some(at) = at else {
+    if contexts.is_empty() {
         return;
-    };
-    let next = if down {
-        (at + 1).min(contexts.len() - 1)
-    } else {
-        at.saturating_sub(1)
+    }
+    let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
+    // With nothing chosen an arrow chooses.
+    let next = match at {
+        Some(at) if down => (at + 1).min(contexts.len() - 1),
+        Some(at) => at.saturating_sub(1),
+        None => 0,
     };
     choose(app, &contexts[next].name);
     // The list's own place of it, unusable rows included.
@@ -1194,29 +1191,39 @@ fn move_pod(app: &App, down: bool) {
     let area = app.cx.kube.0.borrow().area;
     let below = places(app, area).below;
     let mut state = app.cx.kube.0.borrow_mut();
-    state.pod = if down {
-        (state.pod + 1).min(count - 1)
-    } else {
-        state.pod.saturating_sub(1)
+    state.pod = match state.pod {
+        NO_POD => 0,
+        at if down => (at + 1).min(count - 1),
+        at => at.saturating_sub(1),
     };
     let room = (area[1] + area[3] - below).max(POD);
     let top = state.pod as f32 * POD;
     state.scroll = state.scroll.clamp((top + POD - room).max(0.0), top);
 }
 
+/// Opens the suggestions with the first lit.
+fn open_suggestions(app: &App) {
+    let first = selected(app).and_then(|c| suggestions(app, &c).into_iter().next());
+    app.cx.kube.0.borrow_mut().suggesting = first.map(|s| s.0);
+}
+
 fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
-    let Some(at) = app.cx.kube.0.borrow().suggesting else {
+    let Some(lit) = app.cx.kube.0.borrow().suggesting.clone() else {
         return false;
     };
     let Some(context) = selected(app) else {
         return false;
     };
     let all = suggestions(app, &context);
+    // A lit name that is no longer offered: nothing is lit until an arrow lights one.
+    let at = all.iter().position(|s| s.0 == lit);
+    let name = |at: usize| all.get(at).map(|s| s.0.clone());
+    let last = all.len().saturating_sub(1);
     let next = match key {
-        WinitKey::Named(NamedKey::ArrowDown) => Some((at + 1).min(all.len() - 1)),
-        WinitKey::Named(NamedKey::ArrowUp) => Some(at.saturating_sub(1)),
+        WinitKey::Named(NamedKey::ArrowDown) => name(at.map_or(0, |at| (at + 1).min(last))),
+        WinitKey::Named(NamedKey::ArrowUp) => name(at.map_or(last, |at| at.saturating_sub(1))),
         WinitKey::Named(NamedKey::Enter) => {
-            pick(app, all.get(at).map(|s| s.0.clone()));
+            pick(app, at.and_then(name));
             return true;
         }
         WinitKey::Named(NamedKey::Escape) => None,
@@ -1279,8 +1286,11 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
             match focus {
                 Focus::List => move_context(app, down),
                 Focus::Pods(_) => move_pod(app, down),
-                Focus::Namespace if down => {
-                    app.cx.kube.0.borrow_mut().suggesting = Some(0);
+                Focus::Namespace if down => open_suggestions(app),
+                // With no pod chosen, an arrow from the buttons above the list chooses one.
+                Focus::Open | Focus::Load if app.cx.kube.0.borrow().pod == NO_POD => {
+                    app.cx.kube.0.borrow_mut().pod = 0;
+                    focus_on(app, Focus::Pods(0));
                 }
                 _ => {}
             }
@@ -1382,7 +1392,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
         }
     } else if inside(at.field) {
         focus_on(app, Focus::Namespace);
-        app.cx.kube.0.borrow_mut().suggesting = Some(0);
+        open_suggestions(app);
     } else if inside(at.open) {
         focus_on(app, Focus::Open);
         open_shell(app, app.modifiers.alt_key());
@@ -1438,7 +1448,7 @@ fn keep_lit_in_view(app: &App) {
     let count = selected(app)
         .and_then(|c| listed(app, &c))
         .map_or(0, |p| p.rows.len());
-    if count > 0 {
+    if count > 0 && pod != NO_POD {
         app.cx.kube.0.borrow_mut().pod = pod.clamp(first, past - 1).min(count - 1);
     }
 }

@@ -250,18 +250,6 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "cx/pages.rs",
-        "forward.close",
-        1,
-        "an open forward's switch pressed",
-    ),
-    (
-        "cx/pages.rs",
-        "forward.open",
-        2,
-        "a forward's switch pressed, or Save and Turn On: the open, and the open after that sign-in",
-    ),
-    (
-        "cx/pages.rs",
         "host.connect",
         2,
         "a switch pressed on a host that is not connected, and the answer's handling",
@@ -291,10 +279,22 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Show Hosts Using These Keys pressed on the SSH Keys page: `ssh -G` per saved host, no connection",
     ),
     (
-        "cx/pages_wait.rs",
+        "cx/pages_open.rs",
+        "forward.close",
+        1,
+        "an open forward's switch pressed",
+    ),
+    (
+        "cx/pages_open.rs",
         "forward.open",
         1,
-        "the open a person's press asked for, once the host they signed in to shows as up",
+        "a forward's switch pressed, or Save and Turn On; and the open after that sign-in, once the host shows as up",
+    ),
+    (
+        "cx/pages_open.rs",
+        "host.connect",
+        3,
+        "a switch pressed on a host that is not connected: asked once, its guard released by the answer",
     ),
     (
         "cx/pages_wait.rs",

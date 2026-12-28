@@ -27,6 +27,7 @@ pub(super) fn read_hosts(app: &mut App) {
         }
     };
     let data = &mut app.cx.view.data;
+    let before: Vec<String> = data.hosts.iter().map(|h| h.id.clone()).collect();
     data.hosts_failures = 0;
     data.hosts = hosts::hosts_from(&reply);
     data.records = reply
@@ -60,6 +61,7 @@ pub(super) fn read_hosts(app: &mut App) {
     {
         app.cx.view.page = Page::All;
     }
+    release_gone(app, &before);
     trim_marks(app);
 }
 

@@ -475,6 +475,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
     if !ours || (app.overlay != Overlay::ConnectionsView && !app.cx_is_under()) {
         return;
     }
+    let lit = menus::lit(app);
     if kind.starts_with("token.") {
         read_grants(app);
     } else {
@@ -487,6 +488,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
             forget_typed(app, id);
         }
     }
+    menus::relight(app, lit);
     panel::sync(app);
     app.force_dirty = true;
 }
@@ -847,6 +849,22 @@ fn toggle(app: &mut App, key: &str, open: Option<bool>) {
     app.cx.view.marked.retain(|id| !gone.contains(id));
 }
 
+/// What the person was on is gone: nothing is chosen, and the keyboard goes to the list. What
+/// was typed for it goes too, so that it can be saved on nothing else.
+fn release_gone(app: &mut App, before: &[String]) {
+    let listed = |id: &String| app.cx.view.data.hosts.iter().any(|h| h.id == *id);
+    let removed: Vec<String> = before.iter().filter(|id| !listed(id)).cloned().collect();
+    panel::forget_gone(app, &removed);
+    let Some(cursor) = &app.cx.view.cursor else {
+        return;
+    };
+    if list::gone(app, cursor) && app.cx.view.focus == Column::Panel {
+        back_to_list(app);
+    } else if list::gone(app, cursor) {
+        app.cx.view.panel_up = false;
+    }
+}
+
 /// Keeps of the hosts selected together those still there and shown.
 fn trim_marks(app: &mut App) {
     if app.cx.view.marked.is_empty() {
@@ -969,6 +987,7 @@ fn mark(app: &mut App, id: &str, range: bool) {
         view.anchor = Some(id.to_owned());
     }
     view.cursor = Some(Cursor::Host(id.to_owned()));
+    trim_marks(app);
 }
 
 /// Shift+Up and Shift+Down.

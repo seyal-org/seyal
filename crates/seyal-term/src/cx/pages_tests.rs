@@ -902,6 +902,10 @@ fn a_switch_in_a_host_tab_is_reached_by_tab_and_toggled_by_key() {
     );
     view_key(&mut app, NamedKey::Enter);
     assert_eq!(opened_rules(&app), 1, "{:?}", launched(&app));
+    // Answered, the switch may be pressed again.
+    let mut reply = json!({});
+    crate::app::cx::requests::attach(&mut reply, &json!({"once": "forward.open h1 r2"}));
+    app.cx_answered("forward.open", &reply);
     view_key(&mut app, NamedKey::Space);
     assert_eq!(opened_rules(&app), 2);
     // Tab goes on to the row's menu, the footer button, and out of the tab.
@@ -1071,27 +1075,6 @@ fn a_failed_connect_leaves_the_other_hosts_connecting_and_their_rules_pending() 
             json!({"host_id": "h1", "rule_id": "r2"})
         )
     );
-}
-
-/// Cancel, then the same switch on again at once: what the first attempt still says is not about
-/// the second.
-#[test]
-fn the_first_attempts_cancel_does_not_clear_the_second() {
-    let mut app = two_down();
-    turn_on(&mut app, "h2", "r2");
-    let cancelled = json!({"error": {"code": "cancelled", "message": "the connect was cancelled"}});
-    let first = connect_reply(&app, "h2", cancelled);
-    super::super::quick::cancel_connect(&mut app, "h2");
-    turn_on(&mut app, "h2", "r2");
-    app.cx_event(&json!({"kind": "host.state",
-        "data": {"host_id": "h2", "state": "disconnected", "cancelled": true}}));
-    app.cx_answered("host.connect", &first);
-    assert!(app.conn.connecting.contains("h2"));
-    assert_eq!(app.cx.pages.0.borrow().pending.len(), 1);
-    now_up(&app, "h2");
-    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
-    app.cx_answered("host.connect", &reply);
-    assert_eq!(launched(&app).last().unwrap().0, "forward.open");
 }
 
 #[test]
@@ -1496,3 +1479,7 @@ mod popup;
 #[path = "pages_probe_tests.rs"]
 mod probe;
 pub(in crate::app::cx) use probe::{activity_probe, forwards_probe, keys_probe, wheel_probe};
+
+/// Pages of the Forwards switch: one press, one request.
+#[path = "pages_once_tests.rs"]
+mod once;

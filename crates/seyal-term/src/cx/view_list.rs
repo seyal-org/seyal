@@ -157,7 +157,31 @@ pub(super) fn nothing_saved(app: &App) -> bool {
     data.hosts_known && data.hosts.is_empty() && app.cx.view.page != Page::Recent
 }
 
-fn on_page(page: &Page, host: &Host) -> bool {
+/// The host the person is on: it stays listed wherever it went, until they move on.
+fn kept(app: &App) -> Option<&str> {
+    match &app.cx.view.cursor {
+        Some(Cursor::Host(id)) if app.cx.view.marked.is_empty() => Some(id),
+        _ => None,
+    }
+}
+
+/// Whether what `cursor` names no longer exists. Nothing else is chosen in its place.
+pub(super) fn gone(app: &App, cursor: &Cursor) -> bool {
+    let data = &app.cx.view.data;
+    match cursor {
+        Cursor::Host(id) => data.hosts_known && !data.hosts.iter().any(|h| h.id == *id),
+        Cursor::Typed(id) => data.typed_known && !data.typed.iter().any(|t| t.id == *id),
+        Cursor::Header(key) => {
+            data.hosts_known
+                && !data
+                    .hosts
+                    .iter()
+                    .any(|h| group_key(h.group.as_deref()) == *key)
+        }
+    }
+}
+
+pub(super) fn on_page(page: &Page, host: &Host) -> bool {
     match page {
         Page::Favorites => host.favorite,
         Page::Recent => host.last_opened_ms.is_some(),
@@ -194,10 +218,17 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     }
     let query = crate::app::form::trim_spaces(&view.query);
     let all = current_hosts(app);
+    let kept = kept(app);
+    let is_kept = |h: &Host| kept == Some(h.id.as_str());
     let mut shown: Vec<Host> = hosts::search(all.iter().filter(|h| on_page(&view.page, h)), query)
         .into_iter()
         .map(|(_, h)| h.clone())
         .collect();
+    if let Some(host) = all.iter().find(|h| is_kept(h))
+        && !shown.iter().any(is_kept)
+    {
+        shown.push(host.clone());
+    }
     let decided = match decision(app) {
         Decision::Pick { target, .. }
         | Decision::AsTyped(Some(target))
@@ -238,7 +269,9 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     } else {
         for (key, name, members) in groups(&shown) {
             // A search opens every group it finds something in.
-            let open = !query.is_empty() || !view.collapsed.contains(&key);
+            let open = !query.is_empty()
+                || !view.collapsed.contains(&key)
+                || members.iter().any(|h| is_kept(h));
             // The lock is the group's, not only of what matched.
             let whole: Vec<&Host> = all
                 .iter()
@@ -405,6 +438,7 @@ fn cursor_in(app: &App, lines: &[Line]) -> Option<Cursor> {
     let mut all = lines.iter().filter_map(cursor_of);
     match &app.cx.view.cursor {
         Some(cursor) if all.any(|c| c == *cursor) => Some(cursor.clone()),
+        Some(cursor) if gone(app, cursor) => None,
         _ => preferred(app, lines),
     }
 }

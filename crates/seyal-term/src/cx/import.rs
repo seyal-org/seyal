@@ -219,7 +219,7 @@ pub(super) fn stops(app: &App) -> Vec<Ctl> {
                 }
             }
             out.push(Ctl::Cancel);
-            if app.ssh_import_page_picked() > 0 {
+            if app.ssh_import_page_picked() > 0 || app.ssh_import_page_refused() {
                 out.push(Ctl::SaveHosts);
             }
             out
@@ -384,9 +384,14 @@ pub(super) fn activate(app: &mut App, ctl: Ctl) {
                 return;
             };
             let (group, n) = (crate::app::form::trim_spaces(group).to_owned(), *asked);
-            if let Some(params) = app.ssh_import_page_request(&group) {
-                let asked = super::super::requests::tag("import", n);
-                view::panel_launch_asked(app, IMPORT, params, asked);
+            // One save at a time, the page closed and opened again too.
+            let tag = super::super::requests::tag("import", n);
+            let Some(asked) = app.cx.once.begin(IMPORT, "save", tag) else {
+                return;
+            };
+            match app.ssh_import_page_request(&group) {
+                Some(params) => view::panel_launch_asked(app, IMPORT, params, asked),
+                None => app.cx.once.end(&asked),
             }
         }
         Ctl::Copy => {

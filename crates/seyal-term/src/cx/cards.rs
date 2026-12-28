@@ -104,6 +104,9 @@ pub(in crate::app) struct State {
     pub(super) picker: Option<Picker>,
     /// The control of a card or page that has the keyboard.
     pub(super) focus: Option<Ctl>,
+    /// Where the wheel left a card taller than its room; `None`: the focused control is kept
+    /// in sight.
+    low_scroll: Option<f32>,
     /// Whether the focused button changed by itself (`rules`).
     pub(in crate::app) moved: crate::app::rules::Moved,
 }
@@ -126,6 +129,7 @@ impl App {
         super::pages::close_popup(self);
         self.cx.card = Some(card.clone());
         self.cx.sheets.picker = None;
+        self.cx.sheets.low_scroll = None;
         match card {
             Card::Test { host_id } => test_card::start(self, host_id),
             Card::InstallKey { host_id, key } => install_key::start(self, host_id, key),
@@ -229,6 +233,7 @@ pub(super) fn focused(app: &App) -> Option<Ctl> {
 
 pub(super) fn focus(app: &mut App, ctl: Ctl) {
     app.cx.sheets.focus = Some(ctl);
+    app.cx.sheets.low_scroll = None;
     new_host::reveal(app);
     install_key::reveal(app, ctl);
     app.force_dirty = true;
@@ -495,9 +500,15 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
         MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
     };
     match surface(app) {
-        Some(Surface::Test) => true,
+        Some(Surface::Test) => {
+            scroll_low_card(app, by);
+            true
+        }
         Some(Surface::Install) => {
-            install_key::scroll(app, by);
+            // A card taller than its room is scrolled first, then what scrolls inside it.
+            if !scroll_low_card(app, by) {
+                install_key::scroll(app, by);
+            }
             install_key::keep_row_in_view(app);
             true
         }
@@ -963,6 +974,88 @@ pub(super) fn card_surface(app: &App, pen: &mut Pen<'_>, height: f32) -> UiRect 
         kit::popover_surface(scene, rect, kit::Radius::Dialog, colors);
     }
     rect
+}
+
+/// The height of a card's foot: the line and the buttons under it, which always show.
+const CARD_FOOT: f32 = 58.0;
+
+/// How far the body of a card `height` tall is scrolled in `room`: where the wheel left it, else
+/// far enough for the control with the keyboard.
+fn low_offset(app: &App, hits: &[(UiRect, Ctl)], top: f32, height: f32, room: f32) -> f32 {
+    let most = (height - room).max(0.0);
+    let body = room - CARD_FOOT;
+    let wanted = app.cx.sheets.low_scroll.unwrap_or_else(|| {
+        let focused = hits.iter().find(|(_, c)| Some(*c) == app.cx.sheets.focus);
+        // A button of the foot shows wherever the body is.
+        focused
+            .filter(|(r, _)| r[1] - top < height - CARD_FOOT)
+            .map_or(0.0, |(r, _)| (r[1] + r[3] + 8.0 - top - body).max(0.0))
+    });
+    wanted.clamp(0.0, most)
+}
+
+/// The wheel over a card that does not fit. False where it fits, or cannot go further.
+fn scroll_low_card(app: &mut App, by: f32) -> bool {
+    let Some(on) = surface(app) else {
+        return false;
+    };
+    let column = card_column(app);
+    let measure = |app: &App| {
+        let mut pen = Pen::new(app, None);
+        let height = match on {
+            Surface::Test => test_card::place(app, &mut pen, column),
+            Surface::Install => install_key::place(app, &mut pen, column),
+            _ => 0.0,
+        };
+        (height, pen.hits)
+    };
+    let (height, hits) = measure(app);
+    if height <= column[3] {
+        return false;
+    }
+    let now = low_offset(app, &hits, column[1], height, column[3]);
+    let next = (now + by).clamp(0.0, height - column[3]);
+    app.cx.sheets.low_scroll = Some(next);
+    app.force_dirty = true;
+    next != now
+}
+
+/// Lays a card out on its surface. One taller than its room keeps its foot and scrolls the rest.
+pub(super) fn card_layout(
+    app: &App,
+    scene: Option<&mut UiScene>,
+    place: fn(&App, &mut Pen<'_>, UiRect) -> f32,
+) -> Vec<(UiRect, Ctl)> {
+    let column = card_column(app);
+    let mut measure = Pen::new(app, None);
+    let height = place(app, &mut measure, column);
+    let mut pen = Pen::new(app, scene);
+    let rect = card_surface(app, &mut pen, height);
+    let start = pen.scene.as_deref().map_or(0, UiScene::len);
+    let [x, y, w, tall] = rect;
+    if height <= tall {
+        place(app, &mut pen, rect);
+        if let Some(scene) = pen.scene.as_deref_mut() {
+            scene.clip_from(start, rect);
+        }
+        return pen.hits;
+    }
+    let up = low_offset(app, &measure.hits, column[1], height, tall);
+    let body = [x, y, w, (tall - CARD_FOOT).max(0.0)];
+    let foot = [x, y + body[3], w, tall - body[3]];
+    // The body from where it is scrolled to, then the foot from the card's end.
+    let mut hits = Vec::new();
+    for (area, up) in [(body, up), (foot, height - tall)] {
+        let from = pen.scene.as_deref().map_or(0, UiScene::len);
+        let first = pen.hits.len();
+        place(app, &mut pen, [x, y - up, w, height]);
+        if let Some(scene) = pen.scene.as_deref_mut() {
+            scene.clip_from(from, area);
+        }
+        let seen = |r: &UiRect| r[1] >= area[1] - 0.5 && r[1] + r[3] <= area[1] + area[3] + 0.5;
+        hits.extend(pen.hits[first..].iter().filter(|(r, _)| seen(r)).copied());
+    }
+    hits
 }
 
 /// `text` wrapped at spaces to `width` as it is measured; a longer word is split.

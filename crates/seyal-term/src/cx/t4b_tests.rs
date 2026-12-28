@@ -8,8 +8,8 @@ use winit::keyboard::{ModifiersState, NamedKey};
 use super::{App, Card, Ctl, Overlay, rect_of};
 use crate::app::cx::Show;
 use crate::app::cx::view::tests::{
-    Stub, app_at, fleet_hosts, host, launched, manage, named, opened_with, sent, sent_named,
-    spoken_rows, stub_with,
+    Stub, app_at, fleet_hosts, host, launched, manage, named, opened_with, press_key, primary_mod,
+    sent, sent_named, spoken_rows, stub_with,
 };
 
 /// The reply Core's own reader gives for `text`.
@@ -1069,5 +1069,141 @@ fn the_wheel_leaves_the_lit_row_of_a_picker_in_sight() {
     );
 }
 
+#[test]
+fn a_refused_save_says_why_at_the_field_even_when_it_is_folded_away() {
+    let cases: [(Ctl, &str, &str); 2] = [
+        (Ctl::Port, "70000", "Port must be 1 to 65535."),
+        (Ctl::Name, "", "Name"),
+    ];
+    for (bad, text, why) in cases {
+        for how in ["return", "chord"] {
+            let mut app = typed(stub(), "web.example.com");
+            press(&mut app, Ctl::More);
+            retype(&mut app, bad, text);
+            press(&mut app, Ctl::More);
+            press(&mut app, Ctl::Address);
+            match how {
+                "return" => named(&mut app, NamedKey::Enter),
+                _ => press_key(
+                    &mut app,
+                    primary_mod(),
+                    winit::keyboard::Key::Named(NamedKey::Enter),
+                    None,
+                ),
+            }
+            assert!(acted(&app).is_empty(), "{bad:?} {how}: {:?}", acted(&app));
+            assert_eq!(app.cx.sheets.focus, Some(bad), "{bad:?} {how}");
+            assert!(rect_of(&app, bad).is_some(), "{bad:?} {how}: shown");
+            let said = app.announcement_now();
+            assert!(said.contains(why), "{bad:?} {how}: {said:?}");
+        }
+    }
+}
+
+#[test]
+fn a_saved_host_is_listed_and_chosen_from_every_page() {
+    for page in ["favorites", "open", "recent", "hosts"] {
+        let mut all = fleet_hosts();
+        let stub = stub_with(all.clone())
+            .with("host.add", json!({"host_id": "h9"}))
+            .with("host.read_address", read_by_core("web.example.com"));
+        let show = Show {
+            page: Some(page.into()),
+            new_host: true,
+            ..manage()
+        };
+        let mut app = app_at(1488, stub, show);
+        app.cx_text("web.example.com");
+        all.push(host("h9", "web-new", None, json!({})));
+        let stub = app.cx.view.stub.as_mut().unwrap();
+        stub.replies
+            .insert("host.list".into(), Ok(Value::Array(all)));
+        press(&mut app, Ctl::Save);
+        assert_eq!(app.cx_selected_host().as_deref(), Some("h9"), "{page}");
+        assert!(page_says(&app, "web-new"), "{page}: {:?}", drawn(&app));
+    }
+}
+
+fn page_says(app: &App, word: &str) -> bool {
+    drawn(app).iter().any(|t| t == word)
+}
+
 #[path = "rules_cards_tests.rs"]
 mod rules_cards;
+
+#[test]
+fn a_held_backspace_removes_no_tag_of_a_new_host() {
+    let mut app = typed(stub(), "web.example.com");
+    press(&mut app, Ctl::More);
+    press(&mut app, Ctl::Tags);
+    app.cx_text("web,");
+    let tagged = |app: &App| spoken_rows(app).iter().any(|w| w == "Tag web");
+    assert!(tagged(&app), "{:?}", spoken_rows(&app));
+    let key = winit::keyboard::Key::Named(NamedKey::Backspace);
+    app.handle_key(&crate::app::keyboard::KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: true,
+    });
+    assert!(tagged(&app), "the tag stays");
+}
+
+#[test]
+fn an_import_that_is_out_is_not_asked_again() {
+    let mut app = opened_with(stub());
+    let import = "host.import_ssh_config";
+    let dry_run = json!({"path": "/c", "dry_run": true, "candidates": [{"alias": "a",
+        "status": "new", "effective": {"hostname": "a.example", "user": "me", "port": 22}}]});
+    for _ in 0..2 {
+        crate::app::cx::cards::import::open_import(&mut app);
+        app.cx_answered(import, &dry_run);
+        press(&mut app, Ctl::SaveHosts);
+        named(&mut app, NamedKey::Escape);
+    }
+    let asked = launched(&app);
+    let saves = asked
+        .iter()
+        .filter(|(n, p)| n == import && p["confirm"] == true);
+    assert_eq!(saves.count(), 1, "{asked:?}");
+}
+
+/// In a low window every control of a card can be reached and seen.
+#[test]
+fn a_card_in_a_low_window_shows_the_control_with_the_keyboard() {
+    for height in [360u32, 420, 480] {
+        for card in ["test", "install"] {
+            let mut app = opened_with(stub());
+            let keys: Vec<Value> = (0..12)
+                .map(|i| json!({"file": format!("/k/key_{i:02}"), "in_agent": false}))
+                .collect();
+            app.cx_answered("sshkey.list", &json!({ "keys": keys }));
+            app.viewport_size = (900, height);
+            app.cx_card(match card {
+                "test" => Card::Test {
+                    host_id: "h1".into(),
+                },
+                _ => Card::InstallKey {
+                    host_id: "h2".into(),
+                    key: None,
+                },
+            });
+            let bottom = height as f32;
+            let mut seen = 0;
+            for _ in 0..24 {
+                named(&mut app, NamedKey::Tab);
+                let Some(focus) = app.cx.sheets.focus else {
+                    continue;
+                };
+                let at = rect_of(&app, focus)
+                    .unwrap_or_else(|| panic!("{card} {height}: {focus:?} is not shown"));
+                assert!(
+                    at[1] >= 0.0 && at[1] + at[3] <= bottom,
+                    "{card} {height} {at:?}"
+                );
+                seen += 1;
+            }
+            assert!(seen > 0, "{card} {height}");
+        }
+    }
+}

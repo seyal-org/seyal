@@ -17,6 +17,8 @@ use crate::app::tokens;
 pub(super) const TITLE: &str = "New Host";
 pub(super) const ADDRESS_HELP: &str =
     "An address, a name from your SSH config, or a whole ssh command.";
+const ADDRESS_NEEDED: &str = "Type a host name or address.";
+const NAME_NEEDED: &str = "Name the host before it is saved.";
 pub(super) const NAME_HELP: &str = "Suggested from the address. Change it if you like.";
 pub(super) const DISCLOSURE: &str = "Group, key, jump host and more";
 pub(super) const NOT_SAVED_OPTIONS: &str = "Other options are not saved with the host.";
@@ -344,9 +346,44 @@ fn params(add: &State) -> Option<Value> {
     Some(params)
 }
 
+/// Why the form cannot be saved: the first field that is in the way, and its rule.
+fn first_bad(add: &State) -> Option<(Ctl, String)> {
+    let said = |ctl: Ctl, why: &str| Some((ctl, why.to_owned()));
+    if let Some(Err(why)) = &add.read {
+        return said(Ctl::Address, why);
+    }
+    if found(add).is_none() {
+        return said(Ctl::Address, ADDRESS_NEEDED);
+    }
+    if value(add, Ctl::Name).trim().is_empty() {
+        return said(Ctl::Name, NAME_NEEDED);
+    }
+    [Ctl::Port, Ctl::User, Ctl::Tags]
+        .into_iter()
+        .find_map(|ctl| Some((ctl, rule(add, ctl)?.to_owned())))
+}
+
+/// A save that is refused says why at the field: it is unfolded, gets the keyboard and is said.
+fn say_why(app: &mut App) {
+    let Some((ctl, why)) = first_bad(&app.cx.sheets.add) else {
+        return;
+    };
+    let add = &mut app.cx.sheets.add;
+    if matches!(ctl, Ctl::Port | Ctl::User | Ctl::Tags) {
+        add.draft.more = true;
+    } else if ctl == Ctl::Name {
+        // No rule stands under this field, so the reason stands over the buttons.
+        add.refusal = Some(why.clone());
+    }
+    add.caret = value(add, ctl).chars().count();
+    super::focus(app, ctl);
+    app.announce(why);
+    app.force_dirty = true;
+}
+
 fn save(app: &mut App, connect: bool) {
     let Some(params) = params(&app.cx.sheets.add) else {
-        return;
+        return say_why(app);
     };
     // A key the address named is never dropped: it is chosen, or left to ssh in so many words.
     if relative_key(&app.cx.sheets.add) {
@@ -651,7 +688,9 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
             let mut chars: Vec<char> = value(add, ctl).chars().collect();
             let mut caret = add.caret.min(chars.len());
             if ctl == Ctl::Tags && chars.is_empty() && *named == NamedKey::Backspace {
-                app.cx.sheets.add.draft.tags.pop();
+                if !app.cx.held_key {
+                    app.cx.sheets.add.draft.tags.pop();
+                }
                 return;
             }
             if *named == NamedKey::Backspace {

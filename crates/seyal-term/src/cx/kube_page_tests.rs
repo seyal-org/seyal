@@ -830,3 +830,158 @@ pub(super) fn pods_probe() -> (String, bool) {
     let seen = !acted.is_empty() && shown.iter().any(|t| t.contains(&acted));
     (acted, seen)
 }
+
+/// `prod-eu` is the default and listed first; `prod` is typed exactly.
+#[test]
+fn a_context_typed_exactly_leads_and_is_the_one_opened() {
+    for default_first in [true, false] {
+        let list = json!({"contexts": [
+            {"name": "prod-eu", "cluster": "a", "namespace": "x", "current": default_first},
+            {"name": "prod", "cluster": "b", "namespace": "y", "current": false}],
+            "omitted": 0, "recent": []});
+        let mut app = app_with(list);
+        // Chosen before the search: the exact name typed is a newer choice.
+        choose(&app, "prod-eu");
+        app.cx.view.query = "prod".into();
+        follow_search(&app);
+        assert_eq!(selected(&app).unwrap().name, "prod", "{default_first}");
+        assert_eq!(shown(&app)[0].name, "prod", "an exact name is listed first");
+        press(&mut app, NamedKey::Enter);
+        assert_eq!(launched(&app)[0].1["context"], "prod");
+    }
+}
+
+#[test]
+fn a_chosen_context_that_is_gone_is_not_replaced() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    let mut left = contexts();
+    left["contexts"].as_array_mut().unwrap().remove(1);
+    take_contexts(&app, &left);
+    assert_eq!(selected(&app).map(|c| c.name), None);
+    text(&mut app, "web");
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty(), "{:?}", launched(&app));
+}
+
+#[test]
+fn the_context_in_the_panel_stays_when_the_default_changes() {
+    let app = app();
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+    focus_on(&app, Focus::Namespace);
+    let mut list = contexts();
+    list["contexts"][2]["current"] = json!(false);
+    list["contexts"][0]["current"] = json!(true);
+    take_contexts(&app, &list);
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+}
+
+#[test]
+fn open_shell_is_asked_once_until_it_is_answered() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    for _ in 0..4 {
+        press(&mut app, NamedKey::Enter);
+    }
+    assert_eq!(launched(&app).len(), 1, "{:?}", launched(&app));
+    let target = launched(&app)[0].1.to_string();
+    let mut reply = json!({});
+    let asked = json!({"once": format!("kube.open_pane {target}")});
+    crate::app::cx::requests::attach(&mut reply, &asked);
+    app.cx_answered("kube.open_pane", &reply);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(launched(&app).len(), 2);
+}
+
+#[test]
+fn a_refused_namespace_takes_the_keyboard_to_the_field_and_is_said() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    text_in_namespace(&mut app, "Web_1");
+    focus_on(&app, Focus::Open);
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty());
+    assert_eq!(app.cx.kube.0.borrow().focus, Focus::Namespace);
+    assert_eq!(app.announcement_now(), NAMESPACE_RULE);
+}
+
+#[test]
+fn part_of_a_name_is_a_search_whose_first_match_is_lit() {
+    let mut app = app();
+    // `dev-local` is the default and `staging-eu` was chosen: a search is a newer choice.
+    pick_context(&mut app, "staging-eu");
+    app.cx.view.query = "eu".into();
+    follow_search(&app);
+    assert_eq!(selected(&app).unwrap().name, "prod-eu");
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(launched(&app)[0].1["context"], "prod-eu");
+}
+
+fn pod_list(names: &[&str]) -> Value {
+    let pods: Vec<Value> = names
+        .iter()
+        .map(|n| json!({"name": n, "status": "Running"}))
+        .collect();
+    json!({"pods": pods, "omitted": 0, "as_of": "14:20"})
+}
+
+#[test]
+fn a_selected_pod_that_vanishes_leaves_nothing_chosen() {
+    for failed_first in [false, true] {
+        let mut app = app();
+        pick_context(&mut app, "staging-eu");
+        load(&mut app);
+        answered(&mut app, "kube.pods", &pod_list(&["a", "b", "c"]));
+        focus_on(&app, Focus::Pods(0));
+        press(&mut app, NamedKey::ArrowDown);
+        load(&mut app);
+        if failed_first {
+            let failed = json!({"error": {"code": "timeout", "message": "slow"}});
+            answered(&mut app, "kube.pods", &failed);
+            load(&mut app);
+        }
+        answered(&mut app, "kube.pods", &pod_list(&["a", "c"]));
+        let context = selected(&app).unwrap();
+        let rows = listed(&app, &context).unwrap().rows;
+        assert!(
+            rows.get(app.cx.kube.0.borrow().pod).is_none(),
+            "{failed_first}"
+        );
+        assert!(places(&app, AREA).buttons.is_empty());
+        assert!(!said(&app).iter().any(|w| w.starts_with("Shell: ")));
+        // Nothing acts, and Tab does not land on a pod's button.
+        for _ in 0..6 {
+            press(&mut app, NamedKey::Tab);
+            assert!(!matches!(app.cx.kube.0.borrow().focus, Focus::Pods(_)));
+        }
+        // An arrow from Refresh chooses.
+        focus_on(&app, Focus::Load);
+        press(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.cx.kube.0.borrow().focus, Focus::Pods(0));
+        assert_eq!(app.cx.kube.0.borrow().pod, 0);
+    }
+}
+
+#[test]
+fn a_namespace_suggestion_stays_the_one_lit_when_the_list_moves() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::ArrowDown);
+    let context = selected(&app).unwrap();
+    // The context's own, then `web`, then `ledger`: `web` is lit.
+    assert_eq!(suggestions(&app, &context)[1].0, "web");
+    let mut list = contexts();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    list["recent"] = json!([
+        {"context": "staging-eu", "namespace": "ledger", "last_ms": now},
+        {"context": "staging-eu", "namespace": "web", "last_ms": now - 1000}
+    ]);
+    take_contexts(&app, &list);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(namespace(&app, &context), "web");
+}
