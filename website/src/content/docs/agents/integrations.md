@@ -93,3 +93,23 @@ For access limited to a specific client, issue a scoped token. See [MCP setup an
 Seyal knows launch forms for Claude Code and Codex when you supply a provider session ID to `agent.start` as `resume`. Use the ID from the agent provider, which differs from Seyal's agent name, pane ID, and terminal session ID. Live provider resume is unverified. Keep the provider's own resume instructions available when recovering after a service restart.
 
 **Not in release 2026.12.16.** Set `hooks.opt_in_events` to the hook events installed only when `agent.hook_post_tool` is on. The default is `["PostToolUse"]`. An empty list installs all profile events regardless of that setting.
+
+## Use an ACP adapter from a profile
+
+An ACP command is opt-in in your local agent profile. Copy the complete built-in profile to `<config>/agents/codex.toml` or `<config>/agents/claude.toml`, then add one of these blocks. The block alone is not a full profile; a profile file replaces that kind's complete profile.
+
+For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
+
+```toml
+[drivers.acp]
+command = ["npx", "-y", "@agentclientprotocol/codex-acp"]
+```
+
+For Claude, the [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) publishes a `claude-agent-acp` executable:
+
+```toml
+[drivers.acp]
+command = ["claude-agent-acp"]
+```
+
+Select `driver: "acp"` for an ACP run. The regular terminal launch remains the default. These examples do not install an adapter or authenticate it; each adapter uses its own documented authentication flow. If the command is elsewhere on your system, use its absolute executable path or your own wrapper command in the argv array. There is no preferred ACP provider or forced default.

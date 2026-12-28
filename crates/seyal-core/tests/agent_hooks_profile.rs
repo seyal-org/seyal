@@ -167,6 +167,38 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
 }
 
 #[test]
+fn bob_hook_snippet_and_dry_run_are_global_bounded_and_do_not_enable_approval() {
+    let r = Runtime::new();
+    let target = home().join(".bob/settings/settings.json");
+    assert!(!target.exists(), "test home is isolated");
+
+    let snippet = ok(&r, "integration.hook_snippet", json!({"kind": "bob"}));
+    assert_eq!(snippet["target_hint"], "~/.bob/settings/settings.json");
+    assert_eq!(snippet["verified"], false);
+    for event in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PreCompact",
+        "PostCompact",
+        "Stop",
+        "SessionEnd",
+    ] {
+        assert!(snippet["content"]["hooks"].get(event).is_some(), "{event}");
+    }
+    let commands = snippet["content"].to_string();
+    assert!(!commands.contains("--trust"));
+    assert!(!commands.contains("--auto-approve"));
+    assert!(!commands.contains("--accept-license"));
+
+    let plan = ok(&r, "hooks.install", json!({"agent": "bob"}));
+    assert_eq!(plan["would_change"], true, "{plan}");
+    assert_eq!(plan["applied"], false, "{plan}");
+    assert!(!target.exists(), "a dry run writes no Bob settings");
+}
+
+#[test]
 fn two_kinds_sharing_a_settings_file_keep_each_others_hooks() {
     let r = Runtime::new();
     let dir = settings_dir("shared");
@@ -563,6 +595,8 @@ fn hook(sock: &PathBuf, pane: &str, kind: &str, event: &str, stdin: &[u8]) -> (i
     let mut child = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .env("SEYAL_SOCKET", sock)
         .env("SEYAL_PANE", pane)
+        .env("SEYAL_PANE_CHANNEL", seyal_client::channel::DIR)
+        .env_remove("SEYAL_SESSION")
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_TOKEN")
         .args(["agent", "hook", kind, event])
