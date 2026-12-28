@@ -78,7 +78,6 @@ pub(crate) fn snapshot_for_sessions(
             if per.holder.is_some()
                 || per.token.len() != 32
                 || !per.token.bytes().all(|b| b.is_ascii_hexdigit())
-                || per.child_pid.is_none()
                 || per.report_path.is_none()
                 || per.control_path.is_none()
             {
@@ -87,6 +86,9 @@ pub(crate) fn snapshot_for_sessions(
                     "agent report identity is held or incomplete",
                 ));
             }
+            let child_pid = per
+                .child_pid
+                .ok_or_else(|| err("handoff_failed", "agent process identity is unavailable"))?;
             candidates.push((
                 agent.name.clone(),
                 agent.kind.clone(),
@@ -97,7 +99,7 @@ pub(crate) fn snapshot_for_sessions(
                 agent.lifetime,
                 agent.submission_generation,
                 agent.submission_seq,
-                per.child_pid.expect("checked above"),
+                child_pid,
                 per.token.clone(),
                 per.report_seq,
                 per.report_append_seq,
