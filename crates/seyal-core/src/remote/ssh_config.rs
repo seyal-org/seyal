@@ -73,6 +73,17 @@ pub struct Listing {
     pub stamp: u64,
 }
 
+impl Listing {
+    fn problem(&mut self, message: String) {
+        // A read failure can change the preview even when the files read are the same.
+        self.stamp = stamp_bytes(
+            self.stamp,
+            [0xff].into_iter().chain(message.bytes()).chain([0]),
+        );
+        self.problems.push(message);
+    }
+}
+
 /// The values written under a `Host` line that names an alias, with no wildcard on that line and
 /// no token in the value. ssh may make something else of the alias; only `ssh -G` says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -222,7 +233,7 @@ impl Walk {
         self.listing.files.push(file.clone());
         'lines: for (n, raw) in text.lines().enumerate() {
             let Some((key, args)) = split_line(raw) else {
-                self.listing.problems.push(format!(
+                self.listing.problem(format!(
                     "{file}:{}: unterminated quote, line ignored",
                     n + 1
                 ));
@@ -272,7 +283,7 @@ impl Walk {
                     for arg in args {
                         let global = matches!(scope, Scope::Global);
                         if depth + 1 > MAX_DEPTH {
-                            self.listing.problems.push(format!(
+                            self.listing.problem(format!(
                                 "{file}:{}: Include nested deeper than {MAX_DEPTH}, not followed",
                                 n + 1
                             ));
@@ -282,9 +293,8 @@ impl Walk {
                             continue;
                         }
                         let (paths, complete) = expand_include(&arg, home);
-                        self.listing.stamp = stamp_bytes(self.listing.stamp, [u8::from(complete)]);
                         if !complete {
-                            self.listing.problems.push(format!(
+                            self.listing.problem(format!(
                                 "{file}:{}: Include could not be fully listed",
                                 n + 1
                             ));
@@ -294,7 +304,7 @@ impl Walk {
                         }
                         for inc in paths {
                             if self.listing.files.len() >= MAX_FILES {
-                                self.listing.problems.push(format!(
+                                self.listing.problem(format!(
                                     "more than {MAX_FILES} files, the rest not read"
                                 ));
                                 if global {
@@ -311,7 +321,7 @@ impl Walk {
                             match read_capped(&inc) {
                                 Ok(t) => self.file(&inc, &t, home, depth + 1, inner),
                                 Err(e) => {
-                                    self.listing.problems.push(e.0);
+                                    self.listing.problem(e.0);
                                     if global {
                                         self.taken |= PREVIEW_FIELDS;
                                     }
@@ -392,7 +402,7 @@ fn host_pattern(pat: String, file: &str, walk: &mut Walk) {
     } else {
         if l.aliases.len() >= MAX_ALIASES {
             if !l.problems.iter().any(|p| p.contains("aliases, the rest")) {
-                l.problems.push(format!(
+                l.problem(format!(
                     "more than {MAX_ALIASES} aliases, the rest not listed"
                 ));
             }

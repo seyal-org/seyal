@@ -929,6 +929,48 @@ fn changing_an_included_file_invalidates_an_alias_page() {
     assert_eq!(changed["candidates"], json!([]));
 }
 
+#[test]
+fn losing_an_include_read_error_invalidates_an_alias_page() {
+    let (r, d) = rt("names-include-error-change");
+    let config = d.join("config");
+    let include = d.join("include");
+    std::fs::write(
+        &config,
+        format!(
+            "Include {}\nHost first\nHost second\n  Port 2222\n",
+            include.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(&include, vec![b' '; 2 << 20]).unwrap();
+    let first = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": config, "limit": 1}),
+    );
+    assert_eq!(first["next"], "first");
+    assert_eq!(first["problems"], 1);
+    std::fs::remove_file(include).unwrap();
+    let changed = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": config, "after": first["next"],
+               "stamp": first["stamp"], "limit": 1}),
+    );
+    assert_eq!(changed["changed"], true);
+    assert_eq!(changed["candidates"], json!([]));
+    let restarted = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": config}),
+    );
+    assert_eq!(restarted["problems"], 0);
+    assert_eq!(
+        by_alias(&restarted, "second")["written"],
+        json!({"port": 2222})
+    );
+}
+
 /// What an earlier wildcard or `Match` block, or an `Include` in the block, could set is not
 /// shown as the alias's own; a huge file is read at once.
 #[test]
