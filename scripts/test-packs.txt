@@ -243,6 +243,8 @@ lib agents::handover_preview::tests::preview_refuses_grants_changed_turns_and_re
 lib agents::handover_preview::tests::preview_uses_only_exact_settled_source_and_consumes_exact_confirmation_once teamwork subject
 lib agents::handover_preview::tests::task_claim_rechecks_the_consumed_source_occupant_and_reply teamwork subject
 lib agents::integ::occupant_tests::a_pane_read_is_decided_for_the_record_it_returns teamwork fixture
+lib agents::task_reply::tests::task_reply_preserves_exact_task_identity_and_untrusted_source teamwork subject
+lib agents::task_reply::tests::task_selector_rejects_unknown_fields teamwork subject
 lib agents::task_watch::claim_tests::turn_inference_is_not_exposed_as_done_before_the_claim teamwork subject
 lib agents::workflow::tests::a_late_acknowledgement_leaves_a_successor_of_the_same_name_alone teamwork subject
 lib agents_api::readiness_tests::a_pending_sample_retains_the_agent_and_does_not_repeat_child_settlement teamwork fixture
