@@ -111,7 +111,9 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
         (events, oldest, last) = rt.event_window(after, Duration::ZERO);
     }
     let reason = GapReason::detect(boot, &rt.st.boot, after, oldest, last);
-    let filtered = caller.restricted();
+    // A non-person stream also filters `run.updated`, even when it has no target allowlist.
+    // Mark it filtered so its cursor accepts the hidden sequence number without a false gap.
+    let filtered = caller.restricted() || !run_owner;
     let poll = match reason {
         Some(r) => EventPoll::gap(r, last, &rt.st.boot, filtered),
         None => {
@@ -191,5 +193,32 @@ mod tests {
         assert_eq!(value.len(), 1, "{value:?}");
         assert_eq!(value[0].kind, "run.updated");
         assert_eq!(value[0].data, json!({"run_id":"run-wake"}));
+    }
+
+    #[test]
+    fn limited_scope_stream_marks_hidden_run_events_filtered_for_cursor() {
+        let rt = Arc::new(Runtime::new());
+        rt.emit("ordinary.before", json!({}));
+        rt.queue_run_update("run-hidden");
+        let _ = poll_as(&rt, &json!({"after":1}), &Caller::full()).unwrap();
+        rt.emit("ordinary.after", json!({}));
+
+        let limited = Caller {
+            scopes: vec!["read".into()],
+            ..Caller::full()
+        };
+        assert!(!limited.restricted());
+        let result = poll_as(&rt, &json!({"after":1}), &limited).unwrap();
+        assert_eq!(result["filtered"], true);
+        assert_eq!(result["events"].as_array().unwrap().len(), 1, "{result}");
+        assert_eq!(result["events"][0]["kind"], "ordinary.after");
+
+        let mut cursor = Cursor {
+            last: 1,
+            boot: Some(rt.st.boot.clone()),
+        };
+        let applied = cursor.apply(&result);
+        assert!(!applied.gap);
+        assert_eq!(cursor.last, 3);
     }
 }
