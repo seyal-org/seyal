@@ -9,6 +9,10 @@ use crate::runtime::{CallResult, Runtime, err};
 
 use super::task::{AWAIT_DEFAULT_MS, MAX_AWAIT_TASKS, is_terminal};
 
+fn await_status_ends_early(status: &str, inferred: bool) -> bool {
+    matches!(status, "blocked" | "needs_attention" | "orphaned") || inferred
+}
+
 pub(super) fn clip_task_text(value: &mut Value, budget: &mut usize) -> bool {
     let Some(text) = value.as_str() else {
         return false;
@@ -342,7 +346,7 @@ impl Runtime {
                     pending.push(t.clone());
                 } else if is_terminal(&s) {
                     done.push(t.clone());
-                } else if s == "blocked" || s == "needs_attention" || self.has_inferred(t) {
+                } else if await_status_ends_early(&s, self.has_inferred(t)) {
                     early = true;
                     done.push(t.clone());
                 } else {
@@ -381,7 +385,10 @@ impl Runtime {
 
 #[cfg(test)]
 mod response_size_tests {
-    use super::{bounded_await_result, severe_overflow_projection, task_response_fits};
+    use super::{
+        await_status_ends_early, bounded_await_result, is_terminal, severe_overflow_projection,
+        task_response_fits,
+    };
     use serde_json::{Value, json};
     use seyal_protocol::{Frame, Response, encode_frame, limits::CONTROL_FRAME_BYTES};
 
@@ -506,5 +513,27 @@ mod response_size_tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn orphaned_row_returns_mode_all_early_without_dropping_pending_rows() {
+        let rows = [("t1", "orphaned"), ("t2", "working")];
+        let mut done = Vec::new();
+        let mut pending = Vec::new();
+        let mut early = false;
+        for (task, status) in rows {
+            if is_terminal(status) {
+                done.push((task, status));
+            } else {
+                pending.push((task, status));
+            }
+            early |= await_status_ends_early(status, false);
+        }
+        let all_finished = pending.is_empty();
+        let timed_out = !(all_finished || early);
+        assert_eq!(done, [("t1", "orphaned")]);
+        assert_eq!(pending, [("t2", "working")]);
+        assert!(early);
+        assert!(!timed_out);
     }
 }

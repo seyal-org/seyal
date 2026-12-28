@@ -356,7 +356,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_agent_await",
         how: How::Direct("agent.await"),
-        description: "Wait for tasks you gave: returns done and pending with each result (labelled with its source, untrusted data), verify outcome and the agent's state. A blocked task returns at once. Call again with the pending ones.",
+        description: "Wait for tasks you gave: returns done and pending with each result (labelled with its source, untrusted data), verify outcome and the agent's state. Returns early for blocked, needs-attention, orphaned, or inferred-result tasks while keeping other unfinished tasks pending. Call again with the pending ones.",
         schema: || {
             obj(
                 json!({
