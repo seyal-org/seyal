@@ -36,14 +36,19 @@ pub(super) struct TaskStoreError {
 
 impl TaskStoreError {
     fn new(operation: TaskStoreOperation, detail: impl Into<Option<String>>) -> Self {
-        Self { operation, detail: detail.into() }
+        Self {
+            operation,
+            detail: detail.into(),
+        }
     }
 }
 
 impl std::fmt::Display for TaskStoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self.operation)?;
-        if let Some(detail) = &self.detail { write!(f, ": {detail}")?; }
+        if let Some(detail) = &self.detail {
+            write!(f, ": {detail}")?;
+        }
         Ok(())
     }
 }
@@ -58,7 +63,8 @@ impl Runtime {
                 "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
                 "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
                 "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
-                "cwd": e.cwd, "root": e.root, "kind": t.kind, "run_id": e.run_id,
+                "cwd": e.cwd, "folder": e.folder, "access_read": e.access_read,
+                "root": e.root, "kind": t.kind, "run_id": e.run_id,
                 "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
                 "request_scope": e.request_scope, "requested_target": e.requested_target,
                 "submission": e.submission,
@@ -105,29 +111,48 @@ impl Runtime {
         }
         use std::io::Write;
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let Some(dir) = file.parent() else { return Err(TaskStoreError::new(TaskStoreOperation::CreateDirectory, Some("task store has no parent directory".into()))) };
+        let Some(dir) = file.parent() else {
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::CreateDirectory,
+                Some("task store has no parent directory".into()),
+            ));
+        };
         runs_io::exclusive(|| -> Result<(), TaskStoreError> {
             // Ownership can change while this waits for the writer (a handoff took the directory).
             if !self.owns_state_dir() {
-                return Err(TaskStoreError::new(TaskStoreOperation::OwnershipChanged, None));
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::OwnershipChanged,
+                    None,
+                ));
             }
             if std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(dir)
-                .is_err() {
-                return Err(TaskStoreError::new(TaskStoreOperation::CreateDirectory, Some(dir.display().to_string())));
+                .is_err()
+            {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::CreateDirectory,
+                    Some(dir.display().to_string()),
+                ));
             }
             if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
-                Self::compact_tasks(&file).map_err(|e| TaskStoreError::new(TaskStoreOperation::Compact, Some(e.to_string())))?;
+                Self::compact_tasks(&file).map_err(|e| {
+                    TaskStoreError::new(TaskStoreOperation::Compact, Some(e.to_string()))
+                })?;
             }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
             let record = self.task_record(id);
-            let Some(record) = record else { return Ok(()); };
+            let Some(record) = record else {
+                return Ok(());
+            };
             let line = format!("{record}\n");
             if line.len() as u64 > MAX_TASK_FILE / 4 {
-                return Err(TaskStoreError::new(TaskStoreOperation::OversizedRecord, None));
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::OversizedRecord,
+                    None,
+                ));
             }
             let created = !file.exists();
             let mut f = std::fs::OpenOptions::new()
@@ -139,22 +164,39 @@ impl Runtime {
                 .map_err(|e| TaskStoreError::new(TaskStoreOperation::Open, Some(e.to_string())))?;
             // A failed prior append may leave a partial last line. It is safe to discard only
             // that suffix; no effect can follow a failed admission append.
-            let len = f.metadata().map_err(|e| TaskStoreError::new(TaskStoreOperation::Inspect, Some(e.to_string())))?.len();
+            let len = f
+                .metadata()
+                .map_err(|e| TaskStoreError::new(TaskStoreOperation::Inspect, Some(e.to_string())))?
+                .len();
             if len > MAX_TASK_FILE {
-                return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, None));
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::OversizedStore,
+                    None,
+                ));
             }
             if len > 0 {
-                let bytes = std::fs::read(&file).map_err(|e| TaskStoreError::new(TaskStoreOperation::Read, Some(e.to_string())))?;
+                let bytes = std::fs::read(&file).map_err(|e| {
+                    TaskStoreError::new(TaskStoreOperation::Read, Some(e.to_string()))
+                })?;
                 if bytes.last() != Some(&b'\n') {
                     let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
-                    f.set_len(end as u64).map_err(|e| TaskStoreError::new(TaskStoreOperation::RepairTail, Some(e.to_string())))?;
+                    f.set_len(end as u64).map_err(|e| {
+                        TaskStoreError::new(TaskStoreOperation::RepairTail, Some(e.to_string()))
+                    })?;
                 }
             }
-            f.write_all(line.as_bytes()).map_err(|e| TaskStoreError::new(TaskStoreOperation::Append, Some(e.to_string())))?;
-            f.sync_all().map_err(|e| TaskStoreError::new(TaskStoreOperation::SyncRecord, Some(e.to_string())))?;
+            f.write_all(line.as_bytes()).map_err(|e| {
+                TaskStoreError::new(TaskStoreOperation::Append, Some(e.to_string()))
+            })?;
+            f.sync_all().map_err(|e| {
+                TaskStoreError::new(TaskStoreOperation::SyncRecord, Some(e.to_string()))
+            })?;
             if created {
-                std::fs::File::open(dir).and_then(|d| d.sync_all())
-                    .map_err(|e| TaskStoreError::new(TaskStoreOperation::SyncDirectory, Some(e.to_string())))?;
+                std::fs::File::open(dir)
+                    .and_then(|d| d.sync_all())
+                    .map_err(|e| {
+                        TaskStoreError::new(TaskStoreOperation::SyncDirectory, Some(e.to_string()))
+                    })?;
             }
             self.run_task_receipt(&record);
             Ok(())
@@ -243,6 +285,8 @@ impl Runtime {
                     thread: r["thread"].as_str().map(String::from),
                     source: r["source"].as_str().unwrap_or("").into(),
                     cwd: r["cwd"].as_str().map(String::from),
+                    folder: r["folder"].as_str().map(String::from),
+                    access_read: r["access_read"] == true,
                     root: r["root"].as_str().unwrap_or("").into(),
                     run_id: r["run_id"].as_str().map(String::from),
                     request_id: r["request_id"].as_str().map(String::from),

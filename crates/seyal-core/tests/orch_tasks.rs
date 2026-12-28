@@ -24,6 +24,7 @@ const STANDIN: &str = "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL
 const BUSY: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    let p = synthetic_read_intent(m, p);
     r.call(m, p)
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
@@ -100,8 +101,17 @@ fn orchestrator(rt: &Arc<Runtime>, sock: &Path) -> Client {
     c
 }
 fn call(c: &mut Client, m: &str, p: Value) -> Value {
+    let p = synthetic_read_intent(m, p);
     c.call(m, p.clone())
         .unwrap_or_else(|e| panic!("{m} {p}: {e}"))
+}
+/// These stand-ins only echo prompts and report results; test calls declare that they read files.
+/// The dedicated writer admission test covers the default write policy separately.
+fn synthetic_read_intent(m: &str, mut p: Value) -> Value {
+    if m == "agent.task" && p["access"].is_null() {
+        p["access"] = json!("read");
+    }
+    p
 }
 /// The child reports a result with its own pane token, as `seyalctl agent result` does.
 fn report(rt: &Arc<Runtime>, sock: &Path, agent: &str, task: &str, text: &str) {
@@ -219,7 +229,10 @@ fn a_task_goes_to_a_new_visible_agent_is_awaited_and_followed_up_on_the_same_one
         .to_string();
     assert!(e.starts_with("denied"), "{e}");
     let e = c
-        .call("agent.task", json!({"to":"stranger","task":"x"}))
+        .call(
+            "agent.task",
+            json!({"to":"stranger","task":"x","access":"read"}),
+        )
         .unwrap_err()
         .to_string();
     assert!(e.starts_with("denied"), "{e}");
@@ -953,7 +966,7 @@ fn parallel_turns_are_reserved_so_a_race_cannot_exceed_the_limit() {
             thread::spawn(move || {
                 r.call(
                     "agent.task",
-                    json!({"from":"rb","to":format!("rk{n}"),"task":"go"}),
+                    json!({"from":"rb","to":format!("rk{n}"),"task":"go","access":"read"}),
                 )
             })
         })
@@ -986,7 +999,7 @@ fn a_persons_yes_lets_the_identical_retry_through_once() {
         "agent.task",
         json!({"new": new_child("one"), "task": "a"}),
     );
-    let second = json!({"new": new_child("two"), "task": "b"});
+    let second = json!({"new": new_child("two"), "task": "b", "access":"read"});
     let e = c
         .call("agent.task", second.clone())
         .unwrap_err()
@@ -1005,7 +1018,7 @@ fn a_persons_yes_lets_the_identical_retry_through_once() {
     let e = c
         .call(
             "agent.task",
-            json!({"new": new_child("three"), "task": "c"}),
+            json!({"new": new_child("three"), "task": "c", "access":"read"}),
         )
         .unwrap_err()
         .to_string();
@@ -1557,7 +1570,7 @@ fn a_yes_is_not_given_back_once_a_program_ran() {
     );
     // The program starts, then the call fails (a file that is not there cannot be packed).
     let call = json!({"from":"bossa","new": tab_with("runner", BUSY), "task":"x",
-        "context": {"files": ["/nonexistent/seyal-orch-file"]}});
+        "share": true, "context": {"files": ["/nonexistent/seyal-orch-file"]}});
     let e = rt.call("agent.task", call.clone()).unwrap_err();
     assert_eq!(e.code, "approval_required");
     ok(
@@ -1599,7 +1612,7 @@ fn a_pane_over_both_limits_is_asked_once_and_the_retry_goes_through() {
         "agent.task",
         json!({"new": new_child("l1"), "task": "a"}),
     );
-    let second = json!({"new": new_child("l2"), "task": "b"});
+    let second = json!({"new": new_child("l2"), "task": "b", "access":"read"});
     let e = c
         .call("agent.task", second.clone())
         .unwrap_err()

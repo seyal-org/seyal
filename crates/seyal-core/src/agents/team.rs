@@ -166,6 +166,8 @@ pub(crate) struct TeamState {
     pub fans: HashMap<String, Fan>,
     /// IDs being admitted by `fan.start`, before worktree creation begins.
     pub fan_starts: HashSet<String>,
+    /// Folders for which the lead/first-child shared-folder warning was already emitted.
+    pub writer_warnings: HashSet<String>,
 }
 
 impl TeamState {

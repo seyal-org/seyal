@@ -55,7 +55,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.handover",
         description: "Hand a task from one agent to another (existing `to`, or `new` agent started like agent.start). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender",
         scope: "control",
-        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
+        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
     },
     ActionSpec {
         name: "agent.handovers",
@@ -71,9 +71,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.task",
-        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
+        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. Concurrent writers in one owning folder are refused with shared_writer; choose access:read, worktree:true, or share:true. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
         scope: "control",
-        params: "{to?, new?, thread?, task, request_id?, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+        params: "{to?, new?, thread?, task, request_id?, access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
     },
     ActionSpec {
         name: "agent.await",
