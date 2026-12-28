@@ -188,9 +188,10 @@ fn preflight_candidate(root: &Path, deadline: Instant) -> Result<(String, Vec<St
         args.extend(paths.iter().map(String::as_str));
         let attrs = verify_git(root, &args, None, deadline, VERIFY_GIT_OUTPUT)?;
         let values = attrs.split_terminator('\0').collect::<Vec<_>>();
-        if values.len() % 3 != 0
-            || values
-                .chunks_exact(3)
+        let (attributes, remainder) = values.as_chunks::<3>();
+        if !remainder.is_empty()
+            || attributes
+                .iter()
                 .any(|item| item[2] != "unspecified" && item[2] != "unset")
         {
             return Err("candidate selects a Git content filter".into());
@@ -1034,7 +1035,7 @@ mod materialization_tests {
             summary: "task".into(),
             delivery: "delivered".into(),
             kind: "task",
-            ext: Some(Box::new(Default::default())),
+            ext: Some(Box::default()),
         };
         let pass = Some(json!({"passed":true,"candidate_tree":"tree"}));
         let mut cancelled = task();
