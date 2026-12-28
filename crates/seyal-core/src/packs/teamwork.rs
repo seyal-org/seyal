@@ -206,6 +206,20 @@ impl PackHooks for TeamworkPack {
         }
     }
 
+    fn privacy_delete(&self, kind: &str) -> Option<Vec<String>> {
+        if kind != "agent_tasks" {
+            return None;
+        }
+        Some(match self.runtime() {
+            Some(rt) => rt
+                .erase_task_bodies_preserving_requests()
+                .err()
+                .map(|e| vec![format!("tasks: could not erase task bodies safely ({e})")])
+                .unwrap_or_default(),
+            None => vec!["tasks: Teamwork runtime is unavailable".into()],
+        })
+    }
+
     fn live_objects(&self) -> Vec<Value> {
         let i = self.team.locked();
         let mut out: Vec<Value> = i
