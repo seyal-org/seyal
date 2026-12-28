@@ -86,6 +86,19 @@ fn handover_core_row(row: &Value) -> Value {
     core
 }
 
+fn handover_minimal_row(row: &Value) -> Value {
+    let mut core = json!({
+        "task": row["task"], "from": row["from"], "to": row["to"],
+        "status": row["status"], "delivery": row["delivery"], "truncated": true
+    });
+    if row["result_pending_settlement"] == true
+        && let Some(fields) = core.as_object_mut()
+    {
+        fields.insert("result_pending_settlement".into(), json!(true));
+    }
+    core
+}
+
 fn bounded_handovers(mut rows: Vec<Value>) -> Option<Value> {
     let mut result = Value::Array(rows.clone());
     if super::task_await::task_response_fits(&result) {
@@ -102,6 +115,10 @@ fn bounded_handovers(mut rows: Vec<Value>) -> Option<Value> {
         return Some(result);
     }
     result = Value::Array(rows.iter().map(handover_core_row).collect());
+    if super::task_await::task_response_fits(&result) {
+        return Some(result);
+    }
+    result = Value::Array(rows.iter().map(handover_minimal_row).collect());
     if super::task_await::task_response_fits(&result) {
         return Some(result);
     }
@@ -1000,7 +1017,19 @@ mod handover_size_tests {
 
     #[test]
     fn empty_body_page_of_maximum_task_count_uses_recoverable_core_rows() {
-        let original = (0..256).map(|id| row(id, "")).collect::<Vec<_>>();
+        let original = (0..256)
+            .map(|id| {
+                let mut row = row(id, "short summary");
+                row["task"] = json!(format!("t{id}"));
+                row["from"] = json!("f".repeat(32));
+                row["to"] = json!("w".repeat(32));
+                row["status"] = json!("result_ready");
+                row["result_pending_settlement"] = json!(true);
+                row["result"] = json!({"text":"", "at_ms": 1_700_000_000_000u64,
+                    "source":"claimed", "untrusted":true});
+                row
+            })
+            .collect::<Vec<_>>();
         let before = original.clone();
         let Value::Array(rows) = bounded_handovers(original).unwrap() else {
             panic!("aggregate stays an array")
@@ -1012,6 +1041,8 @@ mod handover_size_tests {
             assert_eq!(row["to"], before[index]["to"]);
             assert_eq!(row["status"], before[index]["status"]);
             assert_eq!(row["delivery"], before[index]["delivery"]);
+            assert_eq!(row["result_pending_settlement"], true);
+            assert_eq!(row["truncated"], true);
         }
         assert!(encoded_len(Value::Array(rows)) <= CONTROL_FRAME_BYTES + 4);
     }

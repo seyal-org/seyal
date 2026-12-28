@@ -110,26 +110,40 @@ fn cancel_summary(cancel: &Value) -> Value {
     if cancel.is_null() {
         return Value::Null;
     }
-    let ids = |key: &str| {
-        cancel[key]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .take(8)
-                    .map(|item| short_value(item, 96))
-                    .collect::<Vec<_>>()
+    let items = |key: &str, count_key: &str| {
+        let original = cancel[key].as_array();
+        let count = cancel[count_key]
+            .as_u64()
+            .or_else(|| original.map(|items| items.len() as u64))
+            .unwrap_or(0);
+        let sample = original
+            .into_iter()
+            .flatten()
+            .take(8)
+            .map(|item| {
+                if item.is_object() {
+                    json!({
+                        "agent": short_value(&item["agent"], 96),
+                        "confirmed": item["confirmed"],
+                        "task_count": item["tasks"].as_array().map_or(0, Vec::len),
+                        "tasks": item["tasks"].as_array().map(|tasks| tasks.iter().take(4)
+                            .map(|task| short_value(task, 64)).collect::<Vec<_>>())
+                    })
+                } else {
+                    short_value(item, 96)
+                }
             })
-            .unwrap_or_default()
+            .collect::<Vec<_>>();
+        (count, sample)
     };
+    let (order_count, order) = items("order", "order_count");
+    let (left_alone_count, left_alone) = items("left_alone", "left_alone_count");
     json!({
         "why": short_value(&cancel["why"], 96),
         "changed": cancel["changed"], "confirmed": cancel["confirmed"],
         "cleanup_pending": cancel["cleanup_pending"], "deadline_ms": cancel["deadline_ms"],
-        "order_count": cancel["order"].as_array().map_or(0, Vec::len),
-        "order": ids("order"),
-        "left_alone_count": cancel["left_alone"].as_array().map_or(0, Vec::len),
-        "left_alone": ids("left_alone")
+        "order_count": order_count, "order": order,
+        "left_alone_count": left_alone_count, "left_alone": left_alone
     })
 }
 
@@ -367,7 +381,7 @@ impl Runtime {
 
 #[cfg(test)]
 mod response_size_tests {
-    use super::{bounded_await_result, task_response_fits};
+    use super::{bounded_await_result, severe_overflow_projection, task_response_fits};
     use serde_json::{Value, json};
     use seyal_protocol::{Frame, Response, encode_frame, limits::CONTROL_FRAME_BYTES};
 
@@ -458,6 +472,10 @@ mod response_size_tests {
         for id in 1..=16 {
             let mut row = row(id, "reply", "done");
             row["verify"]["repo"] = json!("r".repeat(6_000));
+            row["cancel"] = json!({"why":"cancelled", "order": (0..32).map(|worker| {
+                json!({"agent":format!("worker-{worker}"), "confirmed":true,
+                    "tasks":[format!("t{worker}"), format!("t{}", worker + 100)]})
+            }).collect::<Vec<_>>(), "left_alone": []});
             rows.push(row);
         }
         let result = json!({"done": rows, "pending": [], "mode": "all", "timed_out": false});
@@ -474,7 +492,19 @@ mod response_size_tests {
             assert_eq!(row["status"], "done");
             assert_eq!(row["verify"]["passed"], Value::Null);
             assert_eq!(row["verify"]["ran"], true);
+            assert_eq!(row["cancel"]["order_count"], 32);
+            assert_eq!(row["cancel"]["order"][0]["agent"], "worker-0");
             assert_eq!(row["truncated"], true);
         }
+        let mut second_projection = bounded.clone();
+        severe_overflow_projection(&mut second_projection);
+        assert_eq!(second_projection["done"][0]["cancel"]["order_count"], 32);
+        assert!(
+            encode_frame(
+                &Frame::Response(Response::success(u64::MAX, second_projection)),
+                CONTROL_FRAME_BYTES
+            )
+            .is_ok()
+        );
     }
 }
