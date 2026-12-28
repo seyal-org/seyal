@@ -794,3 +794,80 @@ fn large_import_replies_fit_their_frame_class() {
     assert_eq!(got["imported"].as_array().unwrap().len(), 1);
     assert_eq!(got["not_imported"].as_array().unwrap().len(), 999);
 }
+
+#[test]
+fn names_only_lists_what_is_written_and_starts_nothing() {
+    let Some(w) = under_wrapper("names_only_lists_what_is_written_and_starts_nothing") else {
+        return;
+    };
+    let (r, d) = rt("names");
+    let config = d.join("names");
+    std::fs::write(
+        &config,
+        "User early\nHost one two\n  HostName one.example\n  User ops\n  User later\n  Port 2222\n  \
+         ProxyJump me@jump.example\nHost three\n  HostName %h.example\n  User $WHO\n  \
+         ProxyJump none\nHost wide *.example\n  User wildcard\nHost *\n  User everyone\n\
+         Match host x\n  User matched\nHost last\n  Port 22\n",
+    )
+    .unwrap();
+    let path = config.display().to_string();
+    ok(
+        &r,
+        "host.add",
+        json!({"label": "kept", "host": "unrelated.example"}),
+    );
+    let p = json!({"path": path, "confirm": true, "select": ["last"]});
+    ok(&r, "host.import_ssh_config", p);
+    let before = std::fs::read_to_string(w.join("log"))
+        .unwrap_or_default()
+        .len();
+    let got = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": path}),
+    );
+    assert_eq!(
+        std::fs::read_to_string(w.join("log"))
+            .unwrap_or_default()
+            .len(),
+        before,
+        "a process was started"
+    );
+    let row = |alias: &str, status: &str, written: Value| json!({"alias": alias, "file": path, "status": status, "written": written});
+    let full = json!({"hostname": "one.example", "user": "ops", "port": 2222,
+        "proxy_jump": "me@jump.example"});
+    assert_eq!(
+        got["candidates"],
+        json!([
+            row("one", "new", full.clone()),
+            row("two", "new", full),
+            row("three", "new", json!({})),
+            row("wide", "new", json!({})),
+            row("last", "saved", json!({"port": 22})),
+        ])
+    );
+    assert_eq!(got["names_only"], true);
+    assert_eq!(got["total"], 5);
+    assert_eq!(got["next"], Value::Null);
+    assert_eq!(got["match_blocks"], 1);
+    let page = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": path, "after": 1, "limit": 2}),
+    );
+    assert_eq!(page["next"], 3);
+    assert_eq!(page["candidates"][0]["alias"], "two");
+    for bad in [
+        json!({"confirm": true, "select": ["one"]}),
+        json!({"select": ["one"]}),
+        json!({"compact": true}),
+        json!({"group": "g"}),
+    ] {
+        let mut p = json!({"names_only": true, "path": path});
+        p.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let e = r.call("host.import_ssh_config", p).unwrap_err();
+        assert_eq!(common::code(e), "invalid_params", "{bad}");
+    }
+}

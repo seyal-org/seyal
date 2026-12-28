@@ -92,6 +92,16 @@ fn text(p: &Value, k: &str) -> String {
 }
 
 /// The exact command, API method or transfer for one call, before masking.
+/// A record as it is read: one written before passwords were masked in it is masked now.
+fn masked_passwords(mut record: Value) -> Value {
+    for field in record.as_object_mut().into_iter().flatten() {
+        if let Some(text) = field.1.as_str() {
+            *field.1 = Value::String(crate::redact::mask_passwords(text));
+        }
+    }
+    record
+}
+
 fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> String {
     match m {
         "host.exec" | "remote.exec" => text(p, "command"),
@@ -533,6 +543,7 @@ impl Runtime {
                 Some("agent") => v["caller"]["kind"] == "agent",
                 Some(g) => v["caller"]["grant"] == g || v["caller"]["approved_for"] == g,
             })
+            .map(masked_passwords)
             .collect();
         Ok((picked, damaged))
     }

@@ -127,7 +127,9 @@ fn host_id_shaped(entry: &str) -> bool {
 /// the `listed` ones or `none`, if only to look; `host_can`, `kube_can` and `destination_can` are
 /// what it can do there; `destinations` are the entries of its host list that are ssh destinations, each with the
 /// saved hosts on its machine, those of them it names as they are saved, and whether it is
-/// protected now (`protected`, the gate's own question).
+/// protected now (`protected`, the gate's own question). An entry shaped like a saved host's id
+/// that the grant may use as an ssh name is there too, marked `literal`, with `host_ids`,
+/// `own_ids` and `protected` left out where empty or false.
 pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> bool) -> Value {
     let view = grant.view();
     let mut caller = Caller::full();
@@ -156,6 +158,12 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
         .filter(|e| !is_saved(e) && !host_id_shaped(e) && valid_host(e))
         .collect();
     let has_saved = entries.iter().any(|e| is_saved(e) || host_id_shaped(e));
+    // An entry shaped like a saved host's id is also a name ssh can be given, and the gate
+    // lets it be used as one: the saved (or removed) host is one meaning, this is the other.
+    let literals: Vec<&String> = entries
+        .iter()
+        .filter(|e| host_id_shaped(e) && valid_host(e))
+        .collect();
     let contexts = caller.kube_contexts.as_ref().is_some_and(|l| !l.is_empty());
     // The words said for a listed target, or for every one.
     let can = |table: &[Word], listed: bool| -> Vec<&str> {
@@ -169,7 +177,15 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
             .collect()
     };
     let host_can = can(HOST, has_saved);
-    let destination_can = can(DESTINATION, !destinations.is_empty());
+    let destination_can = can(
+        DESTINATION,
+        !destinations.is_empty() || !literals.is_empty(),
+    );
+    let literals = if destination_can.is_empty() {
+        Vec::new()
+    } else {
+        literals
+    };
     let kube_can = can(KUBE, contexts);
     let (host_all, host_some) = reach("host", !entries.is_empty());
     let (kube_all, kube_some) = reach("kube_context", contexts);
@@ -180,7 +196,9 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
     };
     let destinations: Vec<Value> = destinations
         .into_iter()
-        .map(|to| {
+        .map(|to| (to, false))
+        .chain(literals.into_iter().map(|to| (to, true)))
+        .map(|(to, literal)| {
             let (user, host) = match to.rsplit_once('@') {
                 Some((user, host)) => (Some(user), host),
                 None => (None, to.as_str()),
@@ -194,7 +212,20 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
                     own.push(p.id.as_str());
                 }
             }
-            json!({"to": to, "host_ids": on, "own_ids": own, "protected": protected(to)})
+            let protected = protected(to);
+            if !literal {
+                return json!({"to": to, "host_ids": on, "own_ids": own, "protected": protected});
+            }
+            // Short, so that grants of many ids still fit one reply: what is empty is left out.
+            let mut entry = json!({"to": to, "literal": true});
+            if !on.is_empty() {
+                entry["host_ids"] = json!(on);
+                entry["own_ids"] = json!(own);
+            }
+            if protected {
+                entry["protected"] = json!(true);
+            }
+            entry
         })
         .collect();
     json!({"hosts": word(host_all, host_some),
@@ -329,7 +360,9 @@ mod tests {
             json!([
                 {"to": "ops@ONE.example.", "host_ids": ["h1"], "own_ids": [], "protected": false},
                 {"to": "OPS@one.example", "host_ids": ["h1"], "own_ids": [], "protected": false},
-                {"to": "ops@db.example", "host_ids": [], "own_ids": [], "protected": true}])
+                {"to": "ops@db.example", "host_ids": [], "own_ids": [], "protected": true},
+                {"to": "h1", "literal": true},
+                {"to": "h9", "literal": true}])
         );
     }
 }

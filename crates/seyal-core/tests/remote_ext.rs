@@ -770,15 +770,13 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
     assert!(fl[0].contains("-L 127.0.0.1:48411:127.0.0.1:3000"));
     assert!(!fl[0].contains("ClearAllForwardings") && fl[0].contains("-x"));
     // ...and it never reads the user's ssh config, whose LocalForward/RemoteForward/DynamicForward
-    // entries `ssh -O forward` would otherwise request too. Every other run still reads it.
+    // entries `ssh -O forward` would otherwise request too. A look at the held connection reads
+    // no config either (a `Match exec` of it would run); every other run still reads it.
     assert!(fl[0].contains("-F /dev/null"), "{}", fl[0]);
-    assert!(
-        log_lines("plain.ok")
-            .iter()
-            .filter(|l| !l.contains("-O forward"))
-            .all(|l| !l.contains("-F /dev/null")),
-        "only the forward request ignores the config"
-    );
+    for l in log_lines("plain.ok") {
+        let by_path = l.contains("-O forward") || l.contains("-O check");
+        assert_eq!(l.contains("-F /dev/null"), by_path, "{l}");
+    }
     // Agent forwarding is the profile's explicit opt-in, and only that.
     let a = add(&r, "agent", "agentfwd.ok", json!({"forward_agent": true}));
     ok(&r, "host.connect", json!({"host_id": a}));

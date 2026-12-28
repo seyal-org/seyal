@@ -365,8 +365,12 @@ impl Runtime {
     fn sshkey_list(self: &Arc<Self>, p: Value) -> CallResult {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct List {}
-        let _: List = crate::runtime::params(if p.is_null() { json!({}) } else { p })?;
+        struct List {
+            /// `false`: which saved hosts use a key is not asked, so no `ssh` is started.
+            usage: Option<bool>,
+        }
+        let asked: List = crate::runtime::params(if p.is_null() { json!({}) } else { p })?;
+        let usage = asked.usage.unwrap_or(true);
         let started = Instant::now();
         let skipped = Cell::new(false);
         let in_budget = || {
@@ -377,7 +381,11 @@ impl Runtime {
         let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
         let ssh_add = self.tool("remote.ssh_add_path", "ssh-add");
         let dir = self.key_dir()?;
-        let profiles: Vec<Profile> = self.rx().hosts.locked().profiles.clone();
+        let profiles: Vec<Profile> = if usage {
+            self.rx().hosts.locked().profiles.clone()
+        } else {
+            Vec::new()
+        };
 
         // Hosts: what the local ssh config makes of each profile (no connection is made).
         let mut hosts: Vec<(Profile, Option<HostAuth>)> = Vec::with_capacity(profiles.len());
@@ -509,6 +517,7 @@ impl Runtime {
             .collect();
         Ok(json!({
             "dir": dir.to_string_lossy(),
+            "usage": usage,
             "keys": keys,
             "omitted": omitted,
             "incomplete": skipped.get(),

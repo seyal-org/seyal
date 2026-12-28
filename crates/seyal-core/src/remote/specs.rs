@@ -85,9 +85,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "remote.open_typed",
-        "Open a pane running the ssh command line or address you typed (only a leading ~/ of a -F or -E file written out in full) (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh as written, and an ssh option can start a local program",
+        "Open a pane running the ssh command line or address you typed (only a leading ~/ of a -F or -E file written out in full) (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. With reuse, panes whose ssh, still running, was given exactly the same user, host, port, HostName, jump, key and config file, and nothing else, are answered as {existing:[pane]} and nothing is opened. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh as written, and an ssh option can start a local program",
         "control",
-        "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+        "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down', reuse?:bool}",
     ),
     spec(
         "remote.reopen_session",
@@ -237,9 +237,9 @@ pub const SPECS: &[ActionSpec] = &[
     // OpenSSH config import and export (#447).
     spec(
         "host.import_ssh_config",
-        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only. names_only:true (with path, after and limit only) starts no process: it lists each alias with its file, new or saved, and what its own Host block says literally",
         "control",
-        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, limit?}",
+        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, limit?, names_only?:bool}",
     ),
     spec(
         "host.export_ssh_config",
@@ -269,9 +269,9 @@ pub const SPECS: &[ActionSpec] = &[
     // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.
     spec(
         "sshkey.list",
-        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs",
+        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs. usage:false starts no ssh and lists no saved host",
         "read",
-        "{}",
+        "{usage?:bool}",
     ),
     spec(
         "sshkey.public_key",

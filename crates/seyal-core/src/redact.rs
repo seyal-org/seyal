@@ -100,6 +100,29 @@ pub fn strip_url_userinfo(text: &str) -> String {
     out
 }
 
+/// Masks a password in the user information of what may name a machine: written encoded
+/// (`user%3Apassword@host`, with or without a scheme), or plain in an `ssh://` word.
+pub(crate) fn mask_passwords(text: &str) -> String {
+    let words = text.split_inclusive(char::is_whitespace);
+    words.map(mask_password_word).collect()
+}
+
+fn mask_password_word(word: &str) -> String {
+    let Some(at) = word.rfind('@') else {
+        return word.to_owned();
+    };
+    let lower = word[..at].to_ascii_lowercase();
+    let scheme = lower.find("://").map(|i| i + 3);
+    let secret = lower.contains("%3a")
+        || lower
+            .find("ssh://")
+            .is_some_and(|i| lower[i + 6..].contains(':'));
+    if !secret {
+        return word.to_owned();
+    }
+    format!("{}***{}", &word[..scheme.unwrap_or(0)], &word[at..])
+}
+
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub fn sanitize_text(s: &str, max: usize, multiline: bool) -> String {
     let mut out = String::new();

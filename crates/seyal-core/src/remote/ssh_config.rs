@@ -15,6 +15,8 @@ pub const MAX_FILE_BYTES: u64 = 1 << 20;
 pub const MAX_FILES: usize = 256;
 /// Deepest `Include` nesting followed (OpenSSH's own limit).
 pub const MAX_DEPTH: usize = 16;
+/// The longest value a listing passes on as written.
+const MAX_WRITTEN: usize = 253;
 /// Most aliases one listing returns.
 pub const MAX_ALIASES: usize = 1024;
 
@@ -65,6 +67,51 @@ pub struct Listing {
     pub match_blocks: usize,
     /// Problems that did not stop the listing (an unreadable include, a bad line).
     pub problems: Vec<String>,
+    /// What each alias's own `Host` lines say below them, for showing only.
+    pub written: std::collections::HashMap<String, Written>,
+}
+
+/// The values written under a `Host` line that names an alias, with no wildcard on that line and
+/// no token in the value. ssh may make something else of the alias; only `ssh -G` says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Written {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_jump: Option<String>,
+}
+
+/// Takes one line of the block that names `aliases`; the first value written wins, as in ssh.
+fn note_written(l: &mut Listing, aliases: &[String], key: &str, args: &[String]) {
+    let [value] = args else { return };
+    if value.len() > MAX_WRITTEN
+        || value.contains(['%', '$'])
+        || value.chars().any(crate::remote::ssh_text::is_hidden)
+    {
+        return;
+    }
+    for alias in aliases {
+        let w = l.written.entry(alias.clone()).or_default();
+        let host = || crate::remote::typed_hosts::valid_host(value).then(|| value.clone());
+        match key {
+            "hostname" => w.hostname = w.hostname.take().or_else(host),
+            "user" => {
+                let user = || crate::remote::profile::valid_user(value).then(|| value.clone());
+                w.user = w.user.take().or_else(user);
+            }
+            "port" => w.port = w.port.or_else(|| value.parse().ok().filter(|p| *p != 0)),
+            "proxyjump" => {
+                let jump = || crate::remote::profile::valid_jump(value).then(|| value.clone());
+                let jump = || jump().filter(|j| !j.eq_ignore_ascii_case("none"));
+                w.proxy_jump = w.proxy_jump.take().or_else(jump);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Lists the concrete aliases of `path`. Only a missing or unreadable top file is an error;
@@ -92,6 +139,8 @@ fn read_capped(path: &Path) -> Result<String, ReadError> {
 fn walk(path: &Path, text: &str, home: &Path, depth: usize, l: &mut Listing) {
     let file = path.display().to_string();
     l.files.push(file.clone());
+    // The aliases the current `Host` line names by itself.
+    let mut block: Vec<String> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let Some((key, args)) = split_line(raw) else {
             l.problems.push(format!(
@@ -100,13 +149,25 @@ fn walk(path: &Path, text: &str, home: &Path, depth: usize, l: &mut Listing) {
             ));
             continue;
         };
-        match key.to_ascii_lowercase().as_str() {
+        let key = key.to_ascii_lowercase();
+        match key.as_str() {
             "host" => {
+                block = if args
+                    .iter()
+                    .any(|p| p.starts_with('!') || p.contains(['*', '?']))
+                {
+                    Vec::new()
+                } else {
+                    args.iter().filter(|p| valid_alias(p)).cloned().collect()
+                };
                 for pat in args {
                     host_pattern(pat, &file, l);
                 }
             }
-            "match" => l.match_blocks += 1,
+            "match" => {
+                l.match_blocks += 1;
+                block.clear();
+            }
             "include" => {
                 for arg in args {
                     if depth + 1 > MAX_DEPTH {
@@ -130,7 +191,7 @@ fn walk(path: &Path, text: &str, home: &Path, depth: usize, l: &mut Listing) {
                     }
                 }
             }
-            _ => {}
+            _ => note_written(l, &block, &key, &args),
         }
     }
 }
@@ -391,6 +452,18 @@ impl ExportHost {
     /// An imported host and what `ssh -G` said about its alias. Fields the person set win.
     pub fn resolved(mut profile: Profile, got: Result<Effective, String>) -> Self {
         match got {
+            // A password a config put in its jump host is not written out again.
+            Ok(e)
+                if e.proxy_jump
+                    .as_deref()
+                    .is_some_and(crate::remote::ssh_text::has_password) =>
+            {
+                Self {
+                    profile,
+                    identities: Vec::new(),
+                    unresolved: Some("its jump host carries a password".into()),
+                }
+            }
             Ok(e) => {
                 profile.host = e.hostname.clone();
                 profile.user = profile.user.or(Some(e.user));

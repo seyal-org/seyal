@@ -88,7 +88,7 @@ impl Route {
             && self.hostname.as_deref().is_none_or(valid_host)
     }
 
-    fn same(&self, o: &Route) -> bool {
+    pub(crate) fn same(&self, o: &Route) -> bool {
         // As written: an ssh alias is case-sensitive.
         self.host == o.host
             && (&self.user, self.port, &self.jump) == (&o.user, o.port, &o.jump)

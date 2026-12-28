@@ -162,6 +162,55 @@ impl crate::runtime::Runtime {
         })
     }
 
+    /// The panes whose `ssh`, still running, was given exactly what `words` (the program
+    /// left out) say: the same user, host, port, `HostName`, jump, key and config file, and no
+    /// option or command beyond those on either side.
+    pub(crate) fn panes_running(&self, words: &[String]) -> Vec<String> {
+        let home = crate::remote::ssh_config::home();
+        let route = |words: &[String]| {
+            let argv: Vec<String> = std::iter::once("ssh".to_owned())
+                .chain(words.iter().cloned())
+                .collect();
+            let read = fields(&argv, home.as_deref())?;
+            (!read.other).then_some(read.route)
+        };
+        let Some(asked) = route(words) else {
+            return Vec::new();
+        };
+        let panes: Vec<(String, String)> = {
+            let model = self.model.locked();
+            let panes = model.panes.iter();
+            panes.map(|p| (p.id.clone(), p.session.clone())).collect()
+        };
+        let runs = |id: &str| {
+            let session = self.sessions.locked().get(id).cloned()?;
+            if session.exit_recorded() {
+                return None;
+            }
+            // A pane Seyal opened on these words runs them, whatever the program is called.
+            if let Some(words) = self
+                .st
+                .meta
+                .locked()
+                .get(id)
+                .and_then(|m| m.ssh_words.clone())
+            {
+                return route(&words);
+            }
+            let pid = u32::try_from(session.pids().1?).ok()?;
+            let program = crate::platform::process::foreground_executable(pid, pid)?;
+            if program.rsplit('/').next() != Some("ssh") {
+                return None;
+            }
+            route(crate::platform::process::argv(pid)?.get(1..)?)
+        };
+        panes
+            .into_iter()
+            .filter(|(_, session)| runs(session).is_some_and(|there| there.same(&asked)))
+            .map(|(pane, _)| pane)
+            .collect()
+    }
+
     /// Writes what `panel.state` found, after its rows are built.
     pub(super) fn remember_typed_ssh(&self, fronts: &[Front]) {
         for front in fronts {

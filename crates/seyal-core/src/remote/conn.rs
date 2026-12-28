@@ -228,7 +228,7 @@ impl Runtime {
         };
         // census: host.connect, host.status, host.check
         let mut cmd = crate::childenv::command(ssh::program());
-        cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
+        cmd.args(ssh::argv_check(p, &c, 5));
         succeeds(cmd, stop)
     }
 

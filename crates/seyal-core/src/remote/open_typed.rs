@@ -79,6 +79,9 @@ impl Runtime {
             pane: String,
             placement: String,
             dir: Option<String>,
+            /// Go to a pane that runs this already, where there is one.
+            #[serde(default)]
+            reuse: bool,
         }
         let a: Open = crate::runtime::params(p)?;
         if a.pane.is_empty() {
@@ -111,11 +114,17 @@ impl Runtime {
             }
         };
         let placement = PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
+        if a.reuse {
+            let existing = self.panes_running(&words);
+            if !existing.is_empty() {
+                return Ok(json!({"existing": existing}));
+            }
+        }
         let (_handoff, session) = self.placed_session_ready(&a.pane)?;
         let environment = self.protected_destination(&to);
         // census: remote.open_typed
         let mut argv = vec![super::ssh::program()];
-        argv.extend(words);
+        argv.extend(words.iter().cloned());
         let result = self.spawn_placed_session(
             &session,
             &argv,
@@ -124,6 +133,7 @@ impl Runtime {
                 host: Some(display.clone()),
                 environment,
                 typed_open: true,
+                ssh_words: Some(words),
                 ..Default::default()
             },
         )?;

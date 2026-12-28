@@ -679,6 +679,63 @@ mod tests {
             assert_eq!(shown, 0, "{text}");
         }
 
+        /// Restored lines leave a save by where they are: what the program prints afterwards
+        /// stays, reading the same or not, and so does a copy of the marks.
+        #[test]
+        fn own_lines_that_read_like_restored_ones_are_saved() {
+            let e = ended("own-after-restore", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let other = e.running("cat");
+            let p = json!({"session": other, "from": first});
+            ok(&e.r, "history.restore", p);
+            let screen = screen_with(&e.r, &other, "end of restored history");
+            let marks: Vec<&str> = screen
+                .lines()
+                .filter(|l| l.contains("restored history"))
+                .collect();
+            e.type_line(&other, "zebra-a");
+            for mark in &marks {
+                e.type_line(&other, mark.trim_end());
+            }
+            e.type_line(&other, "own-last");
+            screen_with(&e.r, &other, "own-last");
+            e.save(&other);
+            let got = ok(&e.r, "history.get", json!({"session": other}));
+            let lines = got["lines"].as_array().unwrap();
+            let count = |want: &str| lines.iter().filter(|l| l.as_str() == Some(want)).count();
+            // Typed once: the terminal's echo and what `cat` wrote.
+            assert_eq!(count("zebra-a"), 2, "{got}");
+            assert_eq!(count("own-last"), 2, "{got}");
+            for mark in &marks {
+                assert_eq!(count(mark.trim_end()), 2, "{got}");
+            }
+        }
+
+        /// Once nothing of restored lines is left on the screen, they are forgotten.
+        #[test]
+        fn restored_lines_that_are_gone_are_no_longer_noted() {
+            let e = ended("forgotten", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let other =
+                e.running("sleep 1; cat; printf '\\033[H\\033[2J\\033[3Jwiped\\n'; sleep 30");
+            for _ in 0..3 {
+                let p = json!({"session": other, "from": first});
+                ok(&e.r, "history.restore", p);
+            }
+            screen_with(&e.r, &other, "restored history: #3,");
+            e.save(&other);
+            assert_eq!(e.r.history.blocks_len(), 3);
+            let p = json!({"session": other, "key": "d", "ctrl": true});
+            ok(&e.r, "session.send_key", p);
+            screen_with(&e.r, &other, "wiped");
+            e.save(&other);
+            assert_eq!(e.r.history.blocks_len(), 0);
+        }
+
         #[test]
         fn a_cleared_or_deleted_session_stays_so_for_its_whole_life() {
             for what in ["clear", "all", "delete"] {

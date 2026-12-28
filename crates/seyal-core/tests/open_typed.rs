@@ -568,3 +568,220 @@ fn joiners_inside_a_name_are_kept_and_nowhere_else() {
         assert!(r.call("host.add", p).is_err(), "{field}");
     }
 }
+
+/// Every file below `dir`, joined.
+fn files_below(dir: &Path) -> String {
+    let mut out = String::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.push_str(&files_below(&path));
+        } else {
+            out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+        }
+    }
+    out
+}
+
+/// `ssh://` user information is read as ssh reads it, so a password written encoded is a
+/// password: refused, and kept nowhere.
+#[test]
+fn an_encoded_password_is_refused_and_kept_nowhere() {
+    let (r, d) = runtime("encoded");
+    let (pane, _) = anchor(&r);
+    let secret = "hunter2";
+    for line in [
+        "ssh ssh://me%3Ahunter2@h.example",
+        "ssh ssh://me%3ahunter2@h.example:22",
+        "ssh://me%3Ahunter2@h.example",
+        "ssh -J ssh://me%3Ahunter2@j.example h.example",
+        "ssh -J a.example,ssh://me%3Ahunter2@j.example h.example",
+        "ssh -o ProxyJump=ssh://me%3Ahunter2@j.example h.example",
+        "ssh -o HostName=ssh://me%3Ahunter2@j.example h.example",
+    ] {
+        for (action, p) in [
+            ("host.read_address", json!({"text": line})),
+            (
+                "remote.open_typed",
+                json!({"text": line, "pane": pane, "placement": "split"}),
+            ),
+        ] {
+            let e = r.call(action, p).expect_err(line);
+            common::not_locked(&format!("{}: {}", e.code, e.message));
+            assert_eq!(e.code, "invalid_params", "{action} {line}");
+            assert!(
+                e.message.contains("password"),
+                "{action} {line}: {}",
+                e.message
+            );
+            assert!(
+                !e.message.contains(secret),
+                "{action} {line}: {}",
+                e.message
+            );
+        }
+        let shown = r.call("connections.show", json!({"view": "quick", "text": line}));
+        assert!(shown.is_err(), "{line}");
+    }
+    // What a failed call of another action was given is recorded masked.
+    for p in [
+        json!({"host": "ssh://me%3Ahunter2@h.example", "command": "id"}),
+        json!({"host": "me%3Ahunter2@h.example", "command": "id"}),
+    ] {
+        assert!(r.call("remote.exec", p).is_err());
+    }
+    let listed = ok(&r, "activity.remote_list", json!({})).to_string();
+    let exported = ok(&r, "activity.remote_export", json!({})).to_string();
+    let events = ok(&r, "events.poll", json!({"after": 0})).to_string();
+    for (what, text) in [
+        ("list", listed),
+        ("export", exported),
+        ("events", events),
+        ("files", files_below(&d)),
+    ] {
+        assert!(!text.contains(secret), "{what}: {text}");
+    }
+    // A record written before this is masked when it is read.
+    let old = r#"{"seq":9000,"time_ms":99999999999999,"action":"remote.exec","caller":{"kind":"person"},"host":"me%3Ahunter2@old.example","command":"ssh ssh://me%3Ahunter2@old.example","outcome":"ok"}"#;
+    let file = d.join("more").join("remote-activity.jsonl");
+    let file = if file.exists() {
+        file
+    } else {
+        d.join("ext/remote-activity.jsonl")
+    };
+    let mut text = std::fs::read_to_string(&file).expect("a record file");
+    text.push_str(old);
+    text.push('\n');
+    std::fs::write(&file, text).unwrap();
+    for action in ["activity.remote_list", "activity.remote_export"] {
+        let got = ok(&r, action, json!({})).to_string();
+        assert!(got.contains("old.example"), "{action}: {got}");
+        assert!(!got.contains(secret), "{action}: {got}");
+    }
+}
+
+/// An encoded name that is no password is read as the name ssh would use, and runs as written.
+#[test]
+fn an_encoded_user_name_is_read_and_runs_as_written() {
+    let (r, _d) = runtime("encoded-name");
+    let read = ok(
+        &r,
+        "host.read_address",
+        json!({"text": "ssh://o%70s@named.example"}),
+    );
+    assert_eq!(read["user"], "ops", "{read}");
+    let (pane, _) = anchor(&r);
+    open(&r, "ssh ssh://o%70s@named.example", &pane);
+    assert_eq!(run_of("named.example"), ["ssh://o%70s@named.example"]);
+    for line in [
+        "ssh ssh://%2Dl@h.example",
+        "ssh ssh://a%20b@h.example",
+        "ssh ssh://a%2Fb@h.example",
+        "ssh ssh://a%00b@h.example",
+        "ssh ssh://a%zz@h.example",
+        "ssh ssh://a%E2%80%8Bb@h.example",
+    ] {
+        let e = r
+            .call("host.read_address", json!({"text": line}))
+            .expect_err(line);
+        assert_eq!(e.code, "invalid_params", "{line}");
+    }
+}
+
+fn open_reusing(r: &Arc<Runtime>, p: Value, pane: &str) -> Value {
+    let mut p = p;
+    for (key, value) in [("pane", json!(pane)), ("placement", json!("split"))] {
+        p[key] = value;
+    }
+    p["reuse"] = json!(true);
+    ok(r, "remote.open_typed", p)
+}
+
+#[test]
+fn reuse_finds_the_pane_that_runs_ssh_exactly_this_way() {
+    let (r, _d) = runtime("reuse");
+    let (pane, _) = anchor(&r);
+    let line = "ssh -p 2222 -J me@j.example -i ~/.ssh/k ops@reuse.example";
+    let first = open_reusing(&r, json!({"text": line}), &pane);
+    let there = first["pane"].clone();
+    assert!(there.is_string(), "{first}");
+    // Written another way, the same run.
+    for same in [
+        line,
+        "ssh ops@reuse.example -p 2222 -J me@j.example -i ~/.ssh/k",
+        "ssh -l ops -oPort=2222 -oProxyJump=me@j.example -i ~/.ssh/k reuse.example",
+    ] {
+        let got = open_reusing(&r, json!({"text": same}), &pane);
+        assert_eq!(got, json!({"existing": [there]}), "{same}");
+    }
+    // Anything else opens a pane of its own, the same line run again included once it differs.
+    for other in [
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k reuse.example",
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k admin@reuse.example",
+        "ssh -J me@j.example -i ~/.ssh/k ops@reuse.example",
+        "ssh -p 2222 -i ~/.ssh/k ops@reuse.example",
+        "ssh -p 2222 -J me@j.example ops@reuse.example",
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k -F /etc/x ops@reuse.example",
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k -oHostName=b ops@reuse.example",
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k ops@REUSE.example",
+        "ssh -v -p 2222 -J me@j.example -i ~/.ssh/k ops@reuse.example",
+        "ssh -p 2222 -J me@j.example -i ~/.ssh/k ops@reuse.example uptime",
+    ] {
+        let got = open_reusing(&r, json!({"text": other}), &pane);
+        assert!(
+            got["pane"].is_string() && got["existing"].is_null(),
+            "{other}: {got}"
+        );
+    }
+    // A pane whose line had another option is not one to go to.
+    let got = open_reusing(&r, json!({"text": "ssh -v only.example"}), &pane);
+    assert!(got["pane"].is_string(), "{got}");
+    let got = open_reusing(&r, json!({"text": "ssh only.example"}), &pane);
+    assert!(got["pane"].is_string(), "{got}");
+    // Without `reuse`, as before.
+    assert!(open(&r, line, &pane)["pane"].is_string());
+    let got = open_reusing(&r, json!({"text": line}), &pane);
+    assert_eq!(got["existing"].as_array().map(Vec::len), Some(2), "{got}");
+}
+
+#[test]
+fn reuse_does_not_go_to_an_ssh_that_has_ended() {
+    let (r, _d) = runtime("reuse-ended");
+    let (pane, _) = anchor(&r);
+    let first = open_reusing(&r, json!({"text": "ssh ops@ended.example"}), &pane);
+    let session = first["session"].as_str().unwrap().to_owned();
+    run_of("ended.example");
+    let p = json!({"session": session, "key": "c", "ctrl": true});
+    ok(&r, "session.send_key", p);
+    let p = json!({"session": session, "until_exit": true, "timeout_ms": 20000});
+    ok(&r, "session.wait", p);
+    let got = open_reusing(&r, json!({"text": "ssh ops@ended.example"}), &pane);
+    assert!(got["pane"].is_string(), "{got}");
+}
+
+/// An `ssh` the person typed themselves, here a program of that name that waits.
+#[test]
+fn reuse_finds_an_ssh_in_front_of_a_local_pane() {
+    let (r, d) = runtime("reuse-local");
+    let program = d.join("ssh");
+    std::fs::copy("/bin/cat", &program).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(d.join("local.example"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let script = format!("cd '{}' && exec ./ssh local.example", d.display());
+    let v = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+    let there = v["pane"].clone();
+    let session = v["session"].as_str().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let (pane, _) = anchor(&r);
+    loop {
+        let got = open_reusing(&r, json!({"text": "local.example"}), &pane);
+        if got == json!({"existing": [there]}) {
+            break;
+        }
+        assert!(Instant::now() < end, "{session}: {got}");
+        thread::sleep(Duration::from_millis(200));
+    }
+}

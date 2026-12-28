@@ -108,7 +108,8 @@ impl Runtime {
 
     /// One string through the same masking as `redact_value`.
     pub(crate) fn scrub_text(&self, s: &str) -> String {
-        self.redact_text(&crate::redact::scrub(s, &[]))
+        let s = crate::redact::mask_passwords(s);
+        self.redact_text(&crate::redact::scrub(&s, &[]))
     }
 
     /// Masks secrets in any JSON: values under secret-named keys, credential-shaped strings

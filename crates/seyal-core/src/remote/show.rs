@@ -104,7 +104,7 @@ fn ssh_line(text: &str) -> bool {
     };
     let target = read.target.and_then(ssh_text::split_target);
     !read.command
-        && target.is_some_and(|t| t.user.is_none_or(name) && machine(t.host))
+        && target.is_some_and(|t| t.user.as_deref().is_none_or(name) && machine(t.host))
         && read
             .options
             .iter()
@@ -161,7 +161,9 @@ fn hop(hop: &str) -> bool {
             (false, Some((h, p))) if !h.contains(':') || h.ends_with(']') => (h, Some(p)),
             _ => (t.host, t.port),
         };
-        t.user.is_none_or(name) && machine(host) && port.is_none_or(|p| p.parse::<u16>().is_ok())
+        t.user.as_deref().is_none_or(name)
+            && machine(host)
+            && port.is_none_or(|p| p.parse::<u16>().is_ok())
     })
 }
 

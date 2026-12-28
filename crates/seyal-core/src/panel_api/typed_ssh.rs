@@ -20,7 +20,19 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
     let target = split_target(read.target?)?;
     // A `:` would be a password in a URI: never repeat it.
-    if target.user.is_some_and(|name| name.contains(':')) {
+    if target
+        .user
+        .as_deref()
+        .is_some_and(|name| name.contains(':'))
+    {
+        return None;
+    }
+    // A URI says the user encoded; what is no name once read gives nothing.
+    if target.uri
+        && target.user.as_deref().is_some_and(|name| {
+            name.starts_with('-') || name.chars().any(|c| c.is_whitespace() || c == '/')
+        })
+    {
         return None;
     }
     // A `-p` or URI port that is no number: nothing is said at all.
