@@ -193,6 +193,7 @@ pub(in crate::app) enum ChipTone {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ActRow {
     pub key: Option<String>,
+    pub run_id: Option<String>,
     pub name: String,
     /// The program the tile stands for.
     pub tile: Option<String>,
@@ -276,6 +277,7 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
             };
             rows.push(ActRow {
                 key: Some(format!("agent:{name}")),
+                run_id: None,
                 tile: opt(&item["kind"], 48).or_else(|| Some(name.clone())),
                 chip,
                 // A row with a chip still shows how long the state has lasted in its subtitle.
@@ -315,6 +317,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
         let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
         ActRow {
             key: job.id.as_ref().map(|id| format!("background:{id}")),
+            run_id: None,
             tile: Some(job.program.clone())
                 .filter(|p| !p.is_empty())
                 .or_else(|| label.split_whitespace().next().map(str::to_owned)),
@@ -339,7 +342,7 @@ pub(in crate::app) enum ActItem {
 }
 
 /// The Activity list top to bottom: a caption, then its rows, for each group that has rows.
-pub(in crate::app) fn act_items(agents: usize, background: usize) -> Vec<ActItem> {
+pub(in crate::app) fn act_items(agents: usize, background: usize, runs: usize) -> Vec<ActItem> {
     let mut items = Vec::new();
     if agents > 0 {
         items.push(ActItem::Caption("Agents"));
@@ -348,6 +351,10 @@ pub(in crate::app) fn act_items(agents: usize, background: usize) -> Vec<ActItem
     if background > 0 {
         items.push(ActItem::Caption("Processes & jobs"));
         items.extend((agents..agents + background).map(ActItem::Row));
+    }
+    if runs > 0 {
+        items.push(ActItem::Caption("Recent runs"));
+        items.extend((agents + background..agents + background + runs).map(ActItem::Row));
     }
     items
 }
@@ -446,11 +453,50 @@ impl PanelsState {
             };
             row
         }));
+        rows.extend(self.activity.runs.iter().map(|run| {
+            ActRow {
+                key: None,
+                run_id: Some(run.run_id.clone()),
+                name: format!("{} · {}", run.agent, run.disposition),
+                tile: Some("agent".into()),
+                chip: Some((
+                    if run.needs_attention {
+                        "Needs attention"
+                    } else {
+                        run.state.as_str()
+                    }
+                    .to_owned(),
+                    if run.needs_attention {
+                        ChipTone::Need
+                    } else if run.state == "failed" {
+                        ChipTone::Bad
+                    } else {
+                        ChipTone::Work
+                    },
+                )),
+                age: None,
+                sub: [
+                    Some(run.activity.as_str()),
+                    Some(run.source.as_str()),
+                    run.pinned.then_some("Pinned"),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+                place: None,
+            }
+        }));
         rows
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(self.act_agents.len(), self.activity.background.len())
+        act_items(
+            self.act_agents.len(),
+            self.activity.background.len(),
+            self.activity.runs.len(),
+        )
     }
 }
 

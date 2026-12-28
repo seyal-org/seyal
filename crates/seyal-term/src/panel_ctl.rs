@@ -370,7 +370,19 @@ impl App {
         if state["rows"].is_array() {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
-            let activity = parse_activity(&state);
+            let mut activity = parse_activity(&state);
+            activity.runs.clone_from(&self.panels.activity.runs);
+            if self.panels.mode == RightMode::Activity
+                && self
+                    .panels
+                    .activity_run_at
+                    .is_none_or(|at| at.elapsed() >= REFRESH_HIDDEN)
+                && self.action_accepts_param("run.list", "limit")
+            {
+                activity.runs =
+                    super::panels::parse_runs(&self.call("run.list", json!({"limit": 20})));
+                self.panels.activity_run_at = Some(Instant::now());
+            }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
                 self.force_dirty = true;

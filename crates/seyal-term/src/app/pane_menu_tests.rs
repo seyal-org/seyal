@@ -55,11 +55,21 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
         actions
     };
     // Core keys the success, but the pane shows nothing for it: nothing to clear.
-    assert_eq!(open(&mut app, &worked), [RenamePane]);
+    assert_eq!(
+        open(&mut app, &worked),
+        [RenamePane, SetObjective, ViewObjective, ClearObjective]
+    );
     // "Failed (exit 2)" is in the header: it can be cleared.
     assert_eq!(
         open(&mut app, &failed),
-        [RenamePane, ClearStatus, SnoozeStatus]
+        [
+            RenamePane,
+            SetObjective,
+            ViewObjective,
+            ClearObjective,
+            ClearStatus,
+            SnoozeStatus
+        ]
     );
 }
 
@@ -104,13 +114,80 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
         assert!(app.overlay == Overlay::WorkspaceMenu);
         app.panels.workspace_menu.as_ref().unwrap().actions.clone()
     };
-    assert_eq!(open(&mut app), [RenamePane, ClearStatus, SnoozeStatus]);
+    assert_eq!(
+        open(&mut app),
+        [
+            RenamePane,
+            SetObjective,
+            ViewObjective,
+            ClearObjective,
+            ClearStatus,
+            SnoozeStatus
+        ]
+    );
     app.finish_workspace_menu(Some(1));
     assert!(core(&app).is_object(), "cleared in Core");
-    assert_eq!(open(&mut app), [RenamePane, RestoreStatus]);
+    assert_eq!(
+        open(&mut app),
+        [
+            RenamePane,
+            SetObjective,
+            ViewObjective,
+            ClearObjective,
+            RestoreStatus
+        ]
+    );
     app.finish_workspace_menu(Some(1));
     assert!(core(&app).is_null(), "shown again");
-    assert_eq!(open(&mut app), [RenamePane, ClearStatus, SnoozeStatus]);
+    assert_eq!(
+        open(&mut app),
+        [
+            RenamePane,
+            SetObjective,
+            ViewObjective,
+            ClearObjective,
+            ClearStatus,
+            SnoozeStatus
+        ]
+    );
     app.finish_workspace_menu(Some(2));
     assert!(core(&app)["until_ms"].as_u64().is_some(), "snoozed");
+}
+
+#[test]
+fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
+    let (mut app, tabs) = super::ui_tests::app_with_real_tabs(1);
+    app.refresh_panels();
+    app.panels.tree_depth = panels::TreeDepth::Panes;
+    app.refresh_navigator();
+    let pane = app
+        .panels
+        .rows
+        .iter()
+        .find(|row| row.tab == tabs[0])
+        .unwrap()
+        .pane
+        .clone();
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+    assert!(app.panels.workspace_menu.is_some());
+    app.finish_workspace_menu(Some(1));
+    assert_eq!(app.pending_action.as_deref(), Some("pane.objective.set"));
+    assert_eq!(app.param_values.get("pane"), Some(&json!(pane)));
+    app.workspace_rename_text("Review deployment notes");
+    app.finish_workspace_rename(true);
+    assert_eq!(
+        app.call("pane.objective.get", json!({"pane":pane}))["objective"],
+        "Review deployment notes"
+    );
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+    app.finish_workspace_menu(Some(2));
+    assert!(
+        app.notices
+            .latest()
+            .is_some_and(|notice| notice.text.contains("Objective")
+                && notice.text.contains("Review deployment notes"))
+    );
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+    app.finish_workspace_menu(Some(3));
+    assert!(app.call("pane.objective.get", json!({"pane":pane}))["objective"].is_null());
 }

@@ -804,7 +804,21 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
 }
 
 fn act_items_for(agents: usize, background: usize) -> Vec<right::ActItem> {
-    right::act_items(agents, background)
+    right::act_items(agents, background, 0)
+}
+
+#[test]
+fn recent_runs_are_bounded_and_keep_attention_source() {
+    let value = serde_json::json!({"items":[
+        {"run_id":"run-a","agent":"worker","state":"working","disposition":"live","source":"observed","activity":"Waiting","wait":{"kind":"approval"},"pinned":true},
+        {"run_id":"run-b","state":"done","disposition":"closed","source":"claimed"}
+    ]});
+    let runs = super::activity::parse_runs(&value);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].run_id, "run-a");
+    assert!(runs[0].needs_attention);
+    assert!(runs[0].pinned);
+    assert_eq!(runs[1].source, "claimed");
 }
 
 #[test]

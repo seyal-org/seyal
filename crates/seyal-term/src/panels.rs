@@ -34,6 +34,7 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
+pub(super) use activity::parse_runs;
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
 pub(in crate::app) use activity::*;
@@ -762,6 +763,9 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    SetObjective,
+    ViewObjective,
+    ClearObjective,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
@@ -813,6 +817,9 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::SetObjective => "Set Objective…",
+            Self::ViewObjective => "View Objective",
+            Self::ClearObjective => "Clear Objective",
             Self::ShowAgentChanges => "Show Changes",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
@@ -834,10 +841,14 @@ impl SidebarMenuAction {
             Self::CloseWorkspace => 2,
             Self::RenameTab
             | Self::RenamePane
+            | Self::SetObjective
+            | Self::ViewObjective
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges => 0,
-            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
+            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
+                2
+            }
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -1034,6 +1045,8 @@ pub(super) struct PanelsState {
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
+    /// Recent history loaded while the existing Activity panel is in use.
+    pub activity_run_at: Option<std::time::Instant>,
     /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
     pub act_agents: Vec<ActRow>,
     /// First item of the Activity list shown, and the selected row (agents, then background).
@@ -1106,6 +1119,7 @@ impl PanelsState {
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
+            activity_run_at: None,
             act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,
