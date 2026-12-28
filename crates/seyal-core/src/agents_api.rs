@@ -1022,110 +1022,122 @@ impl Runtime {
         Ok(json!({"applied": true}))
     }
 
+    pub(crate) fn start_agent(
+        self: &Arc<Self>,
+        p: Value,
+        launch: Option<crate::agents::launch::Resolved>,
+    ) -> CallResult {
+        self.grant_work_admit()?;
+        let a: Start = params(p)?;
+        if !valid_name(&a.name) {
+            return Err(err(
+                "invalid_params",
+                "name must match [a-z][a-z0-9_-]{0,31}",
+            ));
+        }
+        if self.agents.locked().contains_key(&a.name) {
+            return Err(err("conflict", format!("agent {} already exists", a.name)));
+        }
+        // The agent in the caller's own pane may have no record yet: it gets one below,
+        // once something started.
+        let own = self
+            .caller_agent()
+            .filter(|c| a.parent.as_ref() == Some(&c.name));
+        if let Some(parent) = &a.parent
+            && own.is_none()
+            && !self.agents.locked().contains_key(parent)
+        {
+            return Err(err("not_found", format!("no parent agent {parent}")));
+        }
+        let launch = match launch {
+            Some(resolved) => resolved,
+            None => {
+                let mut launch =
+                    self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?;
+                if launch.origin != crate::agents::launch::Origin::Explicit {
+                    launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                }
+                launch
+            }
+        };
+        let placed = self.place_agent(&a.name, &launch, &a.place)?;
+        let (sid, pane) = (placed.session, placed.pane);
+        let now = Instant::now();
+        // Detection may have recorded this program between its start and here. The one
+        // that was started on purpose is the record; the guess goes. Read before the
+        // agents lock is taken: detection takes these two locks in the other order.
+        let detected = self.observed_agents.locked().get(&sid).cloned();
+        // The guess ends like any other agent, before the new record shares its session.
+        let replaced = detected.filter(|n| self.finish_agent(n, &sid, "replaced").is_ok());
+        // Re-check the name where we insert; a concurrent start loses and cleans up.
+        let mut agents = self.agents.locked();
+        if agents.contains_key(&a.name) {
+            drop(agents);
+            match &pane {
+                Some(p) => {
+                    let _ =
+                        self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}));
+                }
+                None => self.end_session(&sid),
+            }
+            return Err(err("conflict", format!("agent {} already exists", a.name)));
+        }
+        let parent = match &own {
+            Some(c) => Some(crate::pane_env::add_pane_agent(
+                &mut agents,
+                &c.pane,
+                &c.session,
+            )),
+            None => a.parent,
+        };
+        agents.insert(
+            a.name.clone(),
+            Agent {
+                name: a.name.clone(),
+                kind: a.kind,
+                pane,
+                session: sid.clone(),
+                parent,
+                role: a.role,
+                lifetime: a.lifetime,
+                report: None,
+                submission_generation: 0,
+                report_generation: 0,
+                submission_report: None,
+                submission_seq: 0,
+                awaiting_reported_idle: false,
+                reported_work: None,
+                completion_emitted: false,
+                provider_session: None,
+                transcript: None,
+                created: now,
+                state_since: now,
+                observed_work_ended: None,
+                last_state: State::Unknown,
+                last_display_state: State::Unknown,
+                last_wait: None,
+                wait_since: now,
+                turn_record: Default::default(),
+                conversation: Default::default(),
+            },
+        );
+        drop(agents); // agent_json takes the same lock
+        if let Some(n) = replaced {
+            self.observed_agents.locked().remove(&sid);
+            self.emit(
+                "agent.removed",
+                json!({"agent": n, "source": "observed", "replaced_by": a.name}),
+            );
+        }
+        self.emit("agent.started", json!({"agent": a.name}));
+        let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
+        self.note_owned("agent", &a.name, session);
+        self.agent_json(&a.name, false, None)
+    }
+
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "agent.start" => {
-                self.grant_work_admit()?;
-                let a: Start = params(p)?;
-                if !valid_name(&a.name) {
-                    return Err(err(
-                        "invalid_params",
-                        "name must match [a-z][a-z0-9_-]{0,31}",
-                    ));
-                }
-                if self.agents.locked().contains_key(&a.name) {
-                    return Err(err("conflict", format!("agent {} already exists", a.name)));
-                }
-                // The agent in the caller's own pane may have no record yet: it gets one below,
-                // once something started.
-                let own = self
-                    .caller_agent()
-                    .filter(|c| a.parent.as_ref() == Some(&c.name));
-                if let Some(parent) = &a.parent
-                    && own.is_none()
-                    && !self.agents.locked().contains_key(parent)
-                {
-                    return Err(err("not_found", format!("no parent agent {parent}")));
-                }
-                let argv = self
-                    .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
-                    .argv;
-                let placed = self.place_agent(&a.name, &argv, &a.place)?;
-                let (sid, pane) = (placed.session, placed.pane);
-                let now = Instant::now();
-                // Detection may have recorded this program between its start and here. The one
-                // that was started on purpose is the record; the guess goes. Read before the
-                // agents lock is taken: detection takes these two locks in the other order.
-                let detected = self.observed_agents.locked().get(&sid).cloned();
-                // The guess ends like any other agent, before the new record shares its session.
-                let replaced = detected.filter(|n| self.finish_agent(n, &sid, "replaced").is_ok());
-                // Re-check the name where we insert; a concurrent start loses and cleans up.
-                let mut agents = self.agents.locked();
-                if agents.contains_key(&a.name) {
-                    drop(agents);
-                    match &pane {
-                        Some(p) => {
-                            let _ = self.call_implied(
-                                "pane.terminate",
-                                json!({"pane": p, "confirm": true}),
-                            );
-                        }
-                        None => self.end_session(&sid),
-                    }
-                    return Err(err("conflict", format!("agent {} already exists", a.name)));
-                }
-                let parent = match &own {
-                    Some(c) => Some(crate::pane_env::add_pane_agent(
-                        &mut agents,
-                        &c.pane,
-                        &c.session,
-                    )),
-                    None => a.parent,
-                };
-                agents.insert(
-                    a.name.clone(),
-                    Agent {
-                        name: a.name.clone(),
-                        kind: a.kind,
-                        pane,
-                        session: sid.clone(),
-                        parent,
-                        role: a.role,
-                        lifetime: a.lifetime,
-                        report: None,
-                        submission_generation: 0,
-                        report_generation: 0,
-                        submission_report: None,
-                        submission_seq: 0,
-                        awaiting_reported_idle: false,
-                        reported_work: None,
-                        completion_emitted: false,
-                        provider_session: None,
-                        transcript: None,
-                        created: now,
-                        state_since: now,
-                        observed_work_ended: None,
-                        last_state: State::Unknown,
-                        last_display_state: State::Unknown,
-                        last_wait: None,
-                        wait_since: now,
-                        turn_record: Default::default(),
-                        conversation: Default::default(),
-                    },
-                );
-                drop(agents); // agent_json takes the same lock
-                if let Some(n) = replaced {
-                    self.observed_agents.locked().remove(&sid);
-                    self.emit(
-                        "agent.removed",
-                        json!({"agent": n, "source": "observed", "replaced_by": a.name}),
-                    );
-                }
-                self.emit("agent.started", json!({"agent": a.name}));
-                let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
-                self.note_owned("agent", &a.name, session);
-                self.agent_json(&a.name, false, None)
-            }
+            "agent.start" => self.start_agent(p, None),
             "agent.list" => {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
