@@ -155,6 +155,8 @@ pub struct Runtime {
     /// The work store's writer is owned by the Review pack (`packs::review`).
     pub(crate) settings_w: crate::store_writer::Writer,
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
+    /// Core-owned ACP child processes, separate from the packed agent-domain state.
+    pub(crate) acp: Mutex<crate::agents::acp::managed::Registry>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
     pub(crate) sx: crate::runtime::scripting::State,
@@ -573,6 +575,7 @@ impl Runtime {
                 s.store.frozen.get_or_insert_with(|| POISONED.into());
             }),
             agents: Mutex::new(HashMap::new()),
+            acp: Mutex::new(Default::default()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
