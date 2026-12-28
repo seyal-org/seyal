@@ -1,6 +1,21 @@
 //! Durable and in-memory fields carried by a Teamwork task.
 
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Replay keys are permanent until the user explicitly erases task history. The bound leaves
+/// room for thousands of clients while keeping the private journal bounded.
+pub(crate) const MAX_REQUEST_RECEIPTS: usize = 2048;
+
+/// Metadata-only record retained after its task body is compacted or erased.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RequestReceipt {
+    pub fingerprint: String,
+    pub task_id: String,
+    pub outcome: String,
+}
+
+pub(crate) type RequestReceipts = BTreeMap<String, RequestReceipt>;
 
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]

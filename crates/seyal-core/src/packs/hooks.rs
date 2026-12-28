@@ -85,6 +85,8 @@ pub(crate) struct AgentClosed {
     pub as_child: Vec<Value>,
     /// Open work the agent had given.
     pub as_parent: Vec<Value>,
+    /// Exact task receipts changed by closure, including terminal writer holds.
+    pub persist_tasks: Vec<String>,
 }
 
 /// A live assignment tied to one exact worker. No submitted text or results cross this boundary.
@@ -455,6 +457,7 @@ impl PackRegistry {
                     .unwrap_or_default();
             all.as_child.extend(one.as_child);
             all.as_parent.extend(one.as_parent);
+            all.persist_tasks.extend(one.persist_tasks);
         }
         all
     }
