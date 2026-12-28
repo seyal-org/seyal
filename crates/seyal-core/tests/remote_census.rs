@@ -262,12 +262,6 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "cx/pages.rs",
-        "sshkey.list",
-        1,
-        "handling the answer to the view's own read for the keys page (calls nothing)",
-    ),
-    (
-        "cx/pages.rs",
         "token.revoke",
         3,
         "Stop Access pressed, then the card's own button; and the answer's handling; a third names its reply to say which panes were kept (calls nothing)",
@@ -331,12 +325,6 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "host.import_ssh_config",
         1,
         "a host that follows the SSH config is shown: a dry run with local `ssh -G`, no connection",
-    ),
-    (
-        "cx/panel.rs",
-        "sshkey.list",
-        1,
-        "the answer of the view's key list read by the panel (no call)",
     ),
     (
         "cx/panel_menu.rs",
@@ -546,13 +534,13 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "cx/view.rs",
         "sshkey.list",
         1,
-        "handling the answer of the keys read (calls nothing)",
+        "names the key list action and dispatches its reply by request owner (calls nothing)",
     ),
     (
         "cx/view_data.rs",
         "sshkey.list",
         1,
-        "the SSH Keys page entered, a Key list or New Host opened, or Install Key pressed: the keys are read once (local `ssh -G`, no connection)",
+        "the SSH Keys page entered, a Key list or New Host opened, or Install Key pressed: local key tools without `ssh -G` or a connection",
     ),
     (
         "cx/view_menus.rs",

@@ -368,7 +368,7 @@ The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SS
 
 ## Install a public key on a saved host
 
-**Install Key…** (on a host, a pane's chip, a failed test or a card), or `host.install_key`, adds one of your public keys to `~/.ssh/authorized_keys` on a saved host. That changes a file on the other machine, so Seyal shows you the command first and runs nothing until you confirm. (**Not in release 2026.12.16**)
+**Install Key…** (on a host, a pane's chip, a failed test or a card), or `host.install_key`, adds one of your public keys to `~/.ssh/authorized_keys` on a saved host. The picker keeps the selected key when the list refreshes. Seyal shows you the command first and runs nothing until you confirm. (**Not in release 2026.12.16**)
 
 ```sh
 # 1. Preview: the exact command, the host and the key's fingerprint. Nothing runs, no connection is made.
