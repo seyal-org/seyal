@@ -497,8 +497,9 @@ impl Runtime {
         // Opening and checking a private file may involve filesystem work. Do that before
         // taking the guards, then perform the single bounded append under them.
         let mut control = path.as_deref().map(open_cancel_channel).transpose()?;
+        let session = protected.then(|| self.get(&sid)).transpose()?;
         let mut adapter_turn = None;
-        let mut send_control = |screen: Option<(&crate::session::Session, u64)>| -> Result<bool, crate::proto::ErrorBody> {
+        let mut send_control = || -> Result<bool, crate::proto::ErrorBody> {
             let Some(file) = control.as_mut() else { return Ok(false) };
             self.x_inner(|i| {
                 let per = i.per.get_mut(name).filter(|per| {
@@ -509,8 +510,8 @@ impl Runtime {
                 use std::io::Write;
                 let mut send = || file.write_all(format!("{line}\n").as_bytes())
                     .map_err(|e| err("io", format!("control channel: {e}")));
-                match screen {
-                    Some((session, generation)) => session.with_current_screen(generation, send),
+                match &session {
+                    Some(session) => session.with_current_screen(evidence.screen_generation, send),
                     None => send()
                 }?;
                 per.cancel_acked = false;
@@ -519,8 +520,7 @@ impl Runtime {
                 Ok(true)
             })
         };
-        let via_adapter = if protected {
-            let session = self.get(&sid)?;
+        let via_adapter = if let Some(session) = &session {
             let agents = self.agents.locked();
             let agent = agents.get(name).ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             self.check_agent_session(name, &agent.session, Some(&sid))?;
@@ -530,7 +530,7 @@ impl Runtime {
                 return Err(err("foreground_changed", "discovered foreground changed"));
             }
             if path.is_some() {
-                send_control(Some((&session, evidence.screen_generation)))?
+                send_control()?
             } else {
                 session.try_submit_interrupt(KeyPress {
                     key: if hard { Key::Char('c') } else { Key::Escape },
@@ -540,7 +540,7 @@ impl Runtime {
                 false
             }
         } else {
-            let sent = send_control(None)?;
+            let sent = send_control()?;
             if !sent {
                 self.interrupt_session(&sid, hard)?;
             }

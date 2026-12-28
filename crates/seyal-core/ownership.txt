@@ -124,6 +124,7 @@ remote remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
+runtime/adoption.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel
