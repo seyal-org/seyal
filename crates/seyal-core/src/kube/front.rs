@@ -107,6 +107,7 @@ mod tests {
             cluster: Some("c-dev".into()),
             user: Some("u-dev".into()),
             namespace: Some("team-a".into()),
+            unusable: None,
         }
     }
 

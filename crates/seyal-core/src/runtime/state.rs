@@ -249,6 +249,8 @@ pub struct Fault {
 
 #[derive(Clone, Debug, Default)]
 pub struct SessMeta {
+    /// The line a reconnect wrote above this session's own output.
+    pub reconnect_line: Option<String>,
     /// `restored` (cold restart) or `resumed` (explicit request); absent means created.
     pub origin: Option<&'static str>,
     pub note: Option<String>,
@@ -271,6 +273,11 @@ pub struct SessMeta {
     pub endpoint_unknown: bool,
     /// The environment label the session was opened with (CONN-004), by name.
     pub environment: Option<String>,
+    /// Opened with `remote.open_typed`: its program is the `ssh` a person asked for, which is
+    /// remembered like one typed at a prompt.
+    pub typed_open: bool,
+    /// The words that pane's `ssh` was started with, for finding it again (`reuse`).
+    pub ssh_words: Option<Vec<String>>,
 }
 
 /// The opaque origin of a pane's program: the pack that launched it plus that pack's own identity
@@ -318,6 +325,8 @@ pub struct State {
     /// had when they were restored. The person's first input removes the entry and drops exactly
     /// those records (#147); records reported later are kept. Only shrinks after a restore.
     pub restored_untouched: Mutex<HashMap<String, Vec<String>>>,
+    /// One `remote.open_typed {reuse}` at a time.
+    pub reuse_gate: Mutex<()>,
     /// What became of the saved layout when it was loaded: see `lifecycle::layout_outcome`.
     pub layout_outcome: Value,
     /// Sessions of saved panes whose shell could not be started (#147). Readers keep only those
@@ -379,6 +388,7 @@ impl State {
             meta: Mutex::new(HashMap::new()),
             faults: Mutex::new(VecDeque::new()),
             restored_untouched: Mutex::new(Default::default()),
+            reuse_gate: Mutex::new(()),
             restore_failed: Mutex::new(Default::default()),
             recovered_programs: AtomicU64::new(0),
             side_writes: Mutex::new(Default::default()),

@@ -8,10 +8,10 @@ use super::{
     accessibility::NavigationTarget,
     appearance, chrome, links, panels,
     panels::{
-        NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit,
-        RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible, goto_actions,
-        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
-        parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
+        ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
+        RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
     workspaces,
@@ -79,12 +79,14 @@ impl App {
 
     pub(super) fn panel_plan(&self) -> PanelPlan {
         let window_width = self.viewport_size.0 as f32 / self.scale;
+        // The Connections view takes room from the sidebar in a smaller window.
+        let yields = self.cx_sidebar_yields(window_width);
         let planned = plan(
             window_width,
             PanelAsk {
-                sidebar: self.panels.sidebar_on,
+                sidebar: self.panels.sidebar_on && yields != Some(true),
                 // Dragging the rail out previews the full sidebar at the dragged width.
-                rail: self.panels.rail
+                rail: (self.panels.rail || yields.is_some())
                     && self
                         .sidebar_drag
                         .as_ref()
@@ -100,7 +102,7 @@ impl App {
                 pad: self.card_pad(),
             },
         );
-        self.panels.rail_fit.set(planned.rail);
+        self.panels.rail_fit.set(planned.rail || yields.is_some());
         planned
     }
 
@@ -365,7 +367,7 @@ impl App {
         }
     }
 
-    fn apply_panel_state(&mut self, state: Value) {
+    pub(super) fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
         if state["rows"].is_array() {
             let mut rows = pane_rows(&state);
@@ -376,7 +378,7 @@ impl App {
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
-                self.panels.replace_pane_rows(rows);
+                self.pane_rows_replaced(rows);
                 self.force_dirty = true;
             }
         }
@@ -524,7 +526,7 @@ impl App {
     pub(super) fn retile_panels(&mut self) {
         let mut rows = self.panels.rows.clone();
         if self.retile(&mut rows) {
-            self.panels.replace_pane_rows(rows);
+            self.pane_rows_replaced(rows);
             self.refresh_navigator();
             self.force_dirty = true;
         }
@@ -1074,10 +1076,6 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
-        // Every saved host: Open Pane beside the focused one, as in the Connections popover.
-        for host in &self.conn.hosts {
-            out.push(palette_rows::open_ssh_row(host, &self.focused));
-        }
         out.extend(self.transfer_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
@@ -1117,12 +1115,16 @@ impl App {
 
     /// Opens the palette: the form and query are cleared and the list is asked for.
     pub(super) fn reset_palette_items(&mut self) {
+        self.scopes_reset();
         self.form = None;
         self.pick = None;
         self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
+        // The person's own opening: what the rows before it were is nothing to compare with.
+        self.scopes.listed = String::from("\n");
+        self.cx.quick.moved.by_person();
         self.refilter();
     }
 
@@ -1396,20 +1398,6 @@ impl App {
             super::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
         self.force_dirty = true;
         self.sync();
-    }
-
-    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
-    pub(super) fn bell_wheel(&mut self, rows: isize) -> bool {
-        let [_, _, width, height] = self.geometry().viewport;
-        let entries = self.inbox_entries();
-        let layout = super::panels::inbox_layout(width, height, &entries, self.inbox_first);
-        if !contains(layout.frame, self.logical_pointer()) {
-            return false;
-        }
-        self.inbox_first = super::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
-        self.force_dirty = true;
-        self.sync();
-        true
     }
 
     /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the

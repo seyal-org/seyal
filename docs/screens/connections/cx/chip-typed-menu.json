@@ -1,0 +1,9 @@
+[
+  {"type": "text", "session": "focused", "text": "cd \"$HOME\" && clear && \"$HOME/typed/ssh\" deploy@10.0.4.40\n"},
+  {"wait_ms": 1500},
+  {"wait_ms": 800},
+  {"mouse": "down", "x": 413.0, "y": 80},
+  {"mouse": "up", "x": 413.0, "y": 80},
+  {"wait_ms": 200},
+  {"snapshot": "docs/screens/connections/cx/chip-typed-menu.png"}
+]

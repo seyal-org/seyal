@@ -39,6 +39,8 @@ mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod more_store;
+mod reopen_pane;
+pub(crate) use reopen_pane::local_time;
 #[cfg(test)]
 mod restore_no_shell_tests;
 pub mod scripting;
@@ -157,6 +159,8 @@ pub struct Runtime {
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
     pub(crate) sx: crate::runtime::scripting::State,
+    /// The `[palette.scopes.<id>]` words of the active TOML.
+    pub(crate) palette_words: Mutex<std::collections::BTreeMap<String, Vec<String>>>,
     pub(crate) more: Arc<crate::runtime::families::State>,
     next: Mutex<SessionIds>,
     /// Set when the persisted session-id mark is unreadable: no session is created (fail closed).
@@ -577,6 +581,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
+            palette_words: Mutex::default(),
             more: Arc::new(more),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
@@ -1067,7 +1072,7 @@ impl Runtime {
         crate::unpoison!(out,
             "sessions" => self.sessions, "requests" => self.requests,
             "agents" => self.agents, "next" => self.next,
-            "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
+            "undo_closed" => self.undo_closed, "palette_words" => self.palette_words, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
             "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,

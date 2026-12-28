@@ -334,6 +334,7 @@ const META: &[Meta] = &[
     // general: Connections (CONN-004): the one human switch; labels live in the config file.
     m("connections.revoke_close_panes", "general", "Connections", "Close agent panes on revoke", "Also close the panes an agent opened when its access ends."),
     m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
+    m("connections.remember_typed", "general", "Connections", "Remember hosts I type", "Hosts you reach by typing ssh wait in Recent, marked not saved."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),

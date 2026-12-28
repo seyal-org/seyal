@@ -206,6 +206,15 @@ impl Layout {
 }
 
 impl Confirm {
+    /// What the button that does nothing is called.
+    pub(crate) fn cancel_label(&self) -> &'static str {
+        if self.action == "host.typed_remove" && self.params["all"] == true {
+            "Keep Them"
+        } else {
+            "Cancel"
+        }
+    }
+
     /// The action button works: always, except while a word must be typed and does not match yet.
     pub(crate) fn accept_enabled(&self) -> bool {
         self.rich
@@ -214,18 +223,18 @@ impl Confirm {
             .is_none_or(Typed::matches)
     }
 
-    /// Adds text to the typed word (typing or paste): one line, no control characters.
-    pub(crate) fn type_text(&mut self, text: &str) {
+    /// Adds text to the typed word (typing, composing or paste). The word is taken as it is or not at all, since a match runs the action; the error says
+    /// why nothing was added.
+    pub(crate) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
+        let line = super::form::field_line(text)?;
         if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-            let room = 64usize.saturating_sub(t.input.chars().count());
-            t.input.extend(
-                super::confirm_generic::clean(text)
-                    .chars()
-                    .filter(|c| !c.is_whitespace() || *c == ' ')
-                    .take(room),
-            );
+            if t.input.chars().count() + line.chars().count() > 64 {
+                return Err(crate::app::cx::NOT_ADDED);
+            }
+            t.input.push_str(&line);
         }
         self.follow_typed();
+        Ok(())
     }
 
     /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
@@ -241,7 +250,8 @@ impl Confirm {
         if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
             match key {
                 WinitKey::Character(s) => {
-                    self.type_text(s);
+                    // A key's own text; one that cannot be shown adds nothing.
+                    let _ = self.type_text(s);
                     return Outcome::Pending;
                 }
                 // Enter does nothing until the word matches (Esc and Tab still reach Cancel).

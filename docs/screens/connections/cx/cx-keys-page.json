@@ -1,0 +1,8 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "group": "Production", "environment": "prod"}},
+  {"action": "host.add", "params": {"label": "staging-web", "host": "web.staging.example", "user": "deploy", "group": "Staging", "environment": "staging"}},
+  {"action": "host.add", "params": {"label": "bastion-eu", "host": "bastion.example", "user": "me"}},
+  {"action": "connections.show", "params": {"view": "manage", "page": "keys"}},
+  {"wait_ms": 1500},
+  {"snapshot": "docs/screens/connections/cx/cx-keys-page.png"}
+]

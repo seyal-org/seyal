@@ -175,6 +175,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. (Not in release 2026.12.16) |
 | `palette.actions_key` | `""` | The key that opens the actions menu of the highlighted row in the palette and its lists. Empty means **Cmd+K** on macOS and **Ctrl+K** elsewhere. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+k"`. It is never used in a terminal pane. (Not in release 2026.12.16) |
 
+**Scope words.** A table in the configuration file, `[palette.scopes.<id>]` with a `words` list, sets the words that narrow Quick Connect and the palette to one kind of thing. The scopes and their shipped words are `ssh` (`ssh`, `host`), `kubernetes` (`k8s`, `kube`, `kubectl`) and `forward` (`forward`, `fwd`). A list replaces that scope's words: up to 8 words of 1 to 24 lower-case letters, digits or `-`. `words = []` switches them off. A word belongs to the first scope that has it. See [Connecting machines](/terminal/connecting-machines/#words-that-narrow-the-list-ssh-k8s-forward). (**Not in release 2026.12.16**)
+
 ### Advanced
 
 | Key | Default | Use |
@@ -217,6 +219,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 | --- | --- | --- |
 | `connections.revoke_close_panes` | `false` | When you revoke an agent's grant (or it ends), also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because you may be working in one; the port forwards it opened always close. **Not in release 2026.12.16.** |
 | `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
+| `connections.remember_typed` | `true` | **Settings > General > Connections > Remember hosts I type.** On: an `ssh` you typed, or a host you opened by address, that stays for 30 seconds is remembered on this computer (user, host, port, jump host and the paths of a key or config file). Off records nothing and hides what was remembered; it deletes nothing. **Not in release 2026.12.16.** |
 
 ### Kubernetes
 
@@ -260,7 +263,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `remote.activity_max_bytes` | `4194304` | Largest size of the local record of what ran on other machines. The oldest entries go first. Typical: 4 MB. (Not in release 2026.12.16) |
 | `remote.transfer_max_bytes` | `4294967296` | The largest file one upload or download may move. A larger file is refused before anything is sent. Typical: 4 GB. (Not in release 2026.12.16) |
 | `remote.activity_max_days` | `90` | Days the local record of what ran on other machines keeps an entry. Typical: 90 days. (Not in release 2026.12.16) |
-| `remote.ssh_config_path` | `""` | The OpenSSH config file that **Import from SSH config** reads. Empty uses `~/.ssh/config`. Hosts imported from another file connect with `ssh -F <file>`. (Not in release 2026.12.16) |
+| `remote.ssh_config_path` | `""` | The OpenSSH config file that **Save Hosts from SSH Config…** reads; Quick Connect lists its aliases without running `ssh`. Empty uses `~/.ssh/config`. Hosts imported from another file connect with `ssh -F <file>`. (Not in release 2026.12.16) |
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
 | `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |
 | `term.scrollback_bytes` | `10000000` | How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB. |

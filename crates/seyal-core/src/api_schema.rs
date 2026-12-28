@@ -55,6 +55,7 @@ pub const ERROR_CODES: &[&str] = &[
     "auth_failed",
     "bad_token",
     "busy",
+    "cancelled",
     "commit_failed",
     "confirm_required",
     "conflict",

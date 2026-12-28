@@ -16,6 +16,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod clearance;
+
+use self::clearance::Clearance;
+use super::history_blocks;
+use super::history_owned::{self, Lines, PRESENTATION};
+use crate::engine::vt::history::{self as cell_history, Span};
 use crate::platform::clip;
 use crate::platform::now_ms;
 use crate::private::write_durable;
@@ -110,7 +116,7 @@ pub fn handles(m: &str) -> bool {
 
 const MAX_RECORDS: usize = 128;
 const MAX_TTL_MS: u64 = 7 * 24 * 3600 * 1000;
-const MAX_LINE: usize = 400;
+pub(super) const MAX_LINE: usize = 400;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Policy {
@@ -202,7 +208,11 @@ fn history_deleted_through(rt: &Runtime) -> Option<PathBuf> {
 }
 
 fn session_number(session: &str) -> Option<u64> {
-    session.strip_prefix('s')?.parse().ok()
+    let digits = session.strip_prefix('s')?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn deleted_through(rt: &Runtime) -> std::io::Result<u64> {
@@ -229,6 +239,30 @@ pub(crate) struct History {
 struct HistoryWrites {
     handed_off: bool,
     epoch: u64,
+    /// Sessions whose history was cleared or deleted, and all up to this number. For its whole
+    /// life such a session is not saved automatically, and a Reconnect carries nothing of it.
+    cleared: Clearance,
+    cleared_through: u64,
+}
+
+impl HistoryWrites {
+    /// Whether the history of `session` was cleared or deleted.
+    fn is_gone(&self, session: &str, deleted_through: u64) -> bool {
+        session_number(session).is_none_or(|n| self.source_gone(n, deleted_through))
+    }
+
+    fn source_gone(&self, source: u64, deleted_through: u64) -> bool {
+        source <= deleted_through.max(self.cleared_through) || self.cleared.contains(source)
+    }
+
+    fn remember_cleared(&mut self, session: u64) -> bool {
+        session <= self.cleared_through || self.cleared.insert(session)
+    }
+
+    fn clear_through(&mut self, last: u64) {
+        self.cleared_through = self.cleared_through.max(last);
+        self.cleared.drop_through(self.cleared_through);
+    }
 }
 
 impl History {
@@ -247,6 +281,14 @@ impl History {
             guard.epoch = guard.epoch.wrapping_add(1);
         }
     }
+
+    /// Serialize the installed redaction patterns with history publication. Any save that
+    /// already captured text under older patterns must take a fresh snapshot.
+    pub(crate) fn update_redactions(&self, update: impl FnOnce()) {
+        let mut history = self.gate.locked();
+        update();
+        history.epoch = history.epoch.wrapping_add(1);
+    }
 }
 
 impl Runtime {
@@ -259,6 +301,7 @@ impl Runtime {
             .map_err(|e| std::io::Error::other(e.message))?;
         let max_assigned = self.last_assigned_session_id();
         history.epoch = history.epoch.wrapping_add(1);
+        history.clear_through(max_assigned);
         let Some(marker) = history_deleted_through(self) else {
             return Ok(());
         };
@@ -287,11 +330,310 @@ impl Runtime {
 
 /// Control characters (including ESC) never reach the emulator from stored text.
 fn sanitize(line: &str) -> String {
-    clip(
-        &line.chars().filter(|c| !c.is_control()).collect::<String>(),
-        MAX_LINE,
-    )
+    line.chars().filter(|c| !c.is_control()).collect()
 }
+
+/// A line as saved history keeps it: at most `MAX_LINE` characters.
+fn bounded(line: &str) -> String {
+    clip(line, MAX_LINE)
+}
+
+/// The one masking of a line that is kept or shown again: the built-in secret shapes and the
+/// person's patterns over the whole line, then no control characters.
+fn masked(line: &str, literals: &[String]) -> String {
+    sanitize(&scrub(line.trim_end(), literals))
+}
+
+/// What a live handoff passes on.
+#[derive(Serialize, Deserialize)]
+struct Handed {
+    cleared: std::collections::BTreeSet<u64>,
+    cleared_through: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cleared_ranges: Option<Vec<[u64; 2]>>,
+    /// By session, read one at a time: one that cannot be read concerns that session only.
+    others: std::collections::HashMap<String, Value>,
+}
+
+impl Handed {
+    fn clearance(&self) -> Option<Clearance> {
+        if let Some(ranges) = &self.cleared_ranges {
+            return if self.cleared.is_empty() {
+                Clearance::from_ranges(ranges, self.cleared_through)
+            } else {
+                None
+            };
+        }
+        let mut clearance = Clearance::default();
+        for &id in &self.cleared {
+            if id > self.cleared_through && !clearance.insert(id) {
+                return None;
+            }
+        }
+        Some(clearance)
+    }
+}
+
+/// Clearance does not live in the terminal; it passes separately from the marked replay.
+pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
+    let history = rt.history.gate.locked();
+    let (cleared, cleared_ranges) = match history.cleared.ids() {
+        Some(ids) => (ids, None),
+        None => (Default::default(), Some(history.cleared.ranges())),
+    };
+    json!(Handed {
+        cleared,
+        cleared_through: history.cleared_through,
+        cleared_ranges,
+        others: Default::default(),
+    })
+}
+
+/// Development builds used row positions in place of cell owners. A stored position cannot
+/// distinguish an adopted cell from output that repaints it, so it requires a cold restart.
+pub(super) fn supports_handoff_history(message: &Value, extended: bool) -> bool {
+    let Some(wire) = message.get("history") else {
+        return !extended;
+    };
+    if wire.get("cleared_ranges").is_some() != extended {
+        return false;
+    }
+    Handed::deserialize(wire).is_ok_and(|handed| {
+        handed.cleared_ranges.is_some() == extended
+            && handed.clearance().is_some()
+            && handed.others.values().all(empty_legacy_blocks)
+    })
+}
+
+fn empty_legacy_blocks(blocks: &Value) -> bool {
+    blocks.as_array().is_some_and(Vec::is_empty)
+}
+
+/// A message without the history field comes from an older predecessor and holds nothing
+/// back. Clearance that cannot be read is treated as cleared.
+pub(crate) fn history_from_wire(rt: &Runtime, message: &Value, adopted: &[String]) {
+    let Some(wire) = message.get("history") else {
+        return;
+    };
+    let handed = Handed::deserialize(wire)
+        .ok()
+        .and_then(|handed| handed.clearance().map(|clearance| (handed, clearance)));
+    let mut history = rt.history.gate.locked();
+    let metadata = handed.map(|(handed, clearance)| {
+        history.cleared = clearance;
+        history.cleared_through = handed.cleared_through;
+        handed.others
+    });
+    for id in adopted {
+        let unknown = metadata.as_ref().is_none_or(|entries| {
+            entries
+                .get(id)
+                .is_some_and(|blocks| !empty_legacy_blocks(blocks))
+        });
+        if unknown && let Some(number) = session_number(id) {
+            history.remember_cleared(number);
+        }
+    }
+}
+
+/// The newest `max` of `lines`.
+fn newest(mut lines: Vec<String>, max: usize) -> Vec<String> {
+    lines.drain(..lines.len().saturating_sub(max));
+    lines
+}
+
+/// A line as the screen shows it, to be found again.
+fn shown(line: &str) -> String {
+    sanitize(line.trim_end())
+}
+
+/// The lines of the scrollback and screen of a session, oldest first, as shown (a line wrapped
+/// over several rows is read as one). They are masked before any of them is kept or shown again.
+#[derive(Default)]
+struct ScreenText {
+    lines: Vec<String>,
+    owned: Option<Lines>,
+}
+
+fn own_lines(session: &str, text: ScreenText) -> Vec<String> {
+    let Some(owned) = text.owned else {
+        return text.lines;
+    };
+    let current = session_number(session);
+    history_owned::keep(owned, |source| Some(source) != current)
+        .iter()
+        .map(|line| history_owned::text(line))
+        .collect()
+}
+
+/// `None` when the terminal does not answer.
+fn raw_lines(
+    session: &crate::session::Session,
+) -> Result<Option<ScreenText>, crate::session::EngineTimeout> {
+    Ok(session.shown()?.map(|read| ScreenText {
+        lines: read.text.lines().map(shown).collect(),
+        owned: read.owned,
+    }))
+}
+
+/// `lines` as a saved history holds them.
+fn saved_lines(lines: Vec<String>, literals: &[String], max: usize) -> Vec<String> {
+    newest(masked_all(lines, literals), max)
+        .iter()
+        .map(|l| history_blocks::unmarked(&bounded(l)))
+        .collect()
+}
+
+/// `lines` masked, without the empty ones at the end.
+fn masked_all(lines: Vec<String>, literals: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = lines.iter().map(|l| masked(l, literals)).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
+/// The ended screen's eligible lines and the policy in force when it was captured.
+pub(crate) struct OldLines {
+    current: u64,
+    through: u64,
+    max: usize,
+    literals: Vec<String>,
+    lines: Lines,
+}
+
+impl OldLines {
+    fn prepare(self, rt: &Runtime, history: &HistoryWrites) -> Lines {
+        let mut literals = self.literals;
+        for literal in rt.redactions() {
+            if !literals.contains(&literal) {
+                literals.push(literal);
+            }
+        }
+        let lines = owned_to_carry(history, self.current, self.through, self.lines);
+        history_owned::prepare(lines, self.current, &literals, self.max)
+    }
+}
+
+fn owned_to_carry(history: &HistoryWrites, current: u64, through: u64, lines: Lines) -> Lines {
+    if history.source_gone(current, through) {
+        Vec::new()
+    } else {
+        history_owned::keep(lines, |source| history.source_gone(source, through))
+    }
+}
+
+/// Reads the ended screen before replacing its session. If the screen or deletion state cannot
+/// be read, leave the ended pane available for retry.
+pub(crate) fn old_lines(
+    rt: &Runtime,
+    id: &str,
+    session: &crate::session::Session,
+) -> Result<OldLines, crate::proto::ErrorBody> {
+    let max = rt
+        .more
+        .core
+        .d
+        .locked()
+        .restore
+        .policy
+        .max_lines
+        .clamp(1, 20_000);
+    let literals = rt.redactions();
+    let all = raw_lines(session)?.ok_or_else(|| {
+        err(
+            "unavailable",
+            "could not read the ended pane's terminal history",
+        )
+    })?;
+    let current = session_number(id).unwrap_or_default();
+    let (through, lines) = {
+        let history = rt.history.gate.locked();
+        let through = deleted_through(rt).map_err(|_| {
+            err(
+                "io",
+                "could not read the history deletion state; the ended pane was kept",
+            )
+        })?;
+        let owned = all.owned.unwrap_or_else(|| {
+            all.lines
+                .into_iter()
+                .map(|text| vec![Span { source: None, text }])
+                .collect()
+        });
+        (through, owned_to_carry(&history, current, through, owned))
+    };
+    if !lines.is_empty() && !cell_history::ready() {
+        return Err(err(
+            "unavailable",
+            "could not preserve terminal history; the ended pane was kept",
+        ));
+    }
+    Ok(OldLines {
+        current,
+        through,
+        max,
+        literals,
+        lines,
+    })
+}
+
+/// The line a Reconnect draws under the old lines, with a value of its own.
+pub(crate) fn reconnect_line(time: &str) -> String {
+    history_blocks::reconnected(time, &history_blocks::tag())
+}
+
+/// What a Reconnect puts on the new screen: the old lines, dim, and its line.
+fn reconnect_text(lines: &[String], line: &str) -> Vec<u8> {
+    let mut out = String::new();
+    for l in lines {
+        out.push_str("\x1b[2m");
+        out.push_str(l);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
+    out.into_bytes()
+}
+
+fn reconnect_owned(lines: &Lines, line: &str, current: u64) -> Vec<u8> {
+    let mut out = String::new();
+    for row in lines {
+        out.push_str("\x1b[2m");
+        for span in row {
+            cell_history::push(&mut out, &span.text, span.source.unwrap_or(current));
+        }
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str("\x1b[7m");
+    cell_history::push(&mut out, line, PRESENTATION);
+    out.push_str("\x1b[0m\r\n");
+    out.into_bytes()
+}
+
+/// Puts prior output above the held program's first output. Apply clears and any new patterns
+/// from startup without discarding output from unaffected sources.
+pub(crate) fn show_old_lines(
+    rt: &Runtime,
+    session: &crate::session::Session,
+    old: OldLines,
+    line: &str,
+) -> usize {
+    // The durable deletion boundary was checked before replacement. This runtime's later
+    // deletions advance `cleared_through` under the same gate, even if the disk write fails.
+    let history = rt.history.gate.locked();
+    if !cell_history::ready() {
+        session.release(reconnect_text(&[], line));
+        return 0;
+    }
+    let current = old.current;
+    let lines = old.prepare(rt, &history);
+    session.inject_history(reconnect_owned(&lines, line, current));
+    session.release(Vec::new());
+    lines.len()
+}
+
+const SUPPRESSED: &str =
+    "automatic history saving is suppressed after history of this session was cleared or deleted";
 
 fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let (enabled, max) = {
@@ -307,31 +649,20 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
             "history is off; enable with history.policy {enabled:true}",
         ));
     }
-    let epoch = rt.history.write()?.epoch;
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
-    if !explicit && session_number(session).is_some_and(|n| n <= through) {
-        return Err(err(
-            "disabled",
-            "automatic history saving is suppressed after privacy deletion",
-        ));
-    }
+    let epoch = {
+        let history = rt.history.write()?;
+        if !explicit && history.is_gone(session, through) {
+            return Err(err("disabled", SUPPRESSED));
+        }
+        history.epoch
+    };
     let file = hist_file(rt, session)?;
     // Scrollback and screen, oldest first; the newest `max` lines are kept.
-    let text = rt
-        .get(session)?
-        .history_text(0, usize::MAX, false, true)?
-        .map(|t| t.0)
+    let session_now = rt.get(session)?;
+    let screen = raw_lines(&session_now)?
         .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
-    let literals = rt.redactions();
-    let mut lines: Vec<String> = text
-        .lines()
-        .map(|l| sanitize(&scrub(l.trim_end(), &literals)))
-        .collect();
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-    let skip = lines.len().saturating_sub(max);
-    let lines: Vec<String> = lines.into_iter().skip(skip).collect();
+    let lines = saved_lines(own_lines(session, screen), &rt.redactions(), max);
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
     commit_history(
         rt,
@@ -360,11 +691,8 @@ fn commit_history(
         return Err(err("conflict", "history changed during save"));
     }
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
-    if !explicit && session_number(session).is_some_and(|n| n <= through) {
-        return Err(err(
-            "disabled",
-            "automatic history saving is suppressed after privacy deletion",
-        ));
+    if !explicit && history.is_gone(session, through) {
+        return Err(err("disabled", SUPPRESSED));
     }
     write_durable(file, bytes).map_err(|e| err("io", e.to_string()))
 }
@@ -374,29 +702,83 @@ fn load(file: &Path) -> Option<Value> {
     (v["schema"] == 1).then_some(v)
 }
 
+fn remove_snapshot(path: &Path) -> std::io::Result<u32> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(1),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+fn remove_snapshots(dir: &Path) -> std::io::Result<u32> {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.try_fold(0, |n, entry| Ok(n + remove_snapshot(&entry?.path())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+/// What a restore puts on a screen: the lines, dim, between two marks.
+fn restored_text(lines: &[String], saved_at_ms: &Value, tag: &str, source: Option<u64>) -> Vec<u8> {
+    let mut out = "\r\n\x1b[7m".to_owned();
+    let put = |out: &mut String, text: &str, owner| match owner {
+        Some(owner) => cell_history::push(out, text, owner),
+        None => out.push_str(text),
+    };
+    let presentation = source.map(|_| PRESENTATION);
+    let title = format!(
+        "{} {} lines saved at {saved_at_ms} ms (read-only; nothing here is run) ──",
+        history_blocks::head(tag),
+        lines.len(),
+    );
+    put(&mut out, &title, presentation);
+    out.push_str("\x1b[0m\r\n");
+    for l in lines {
+        out.push_str("\x1b[2m");
+        put(&mut out, l, source);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str("\x1b[7m");
+    let end = format!("{} new shell output below ──", history_blocks::foot(tag));
+    put(&mut out, &end, presentation);
+    out.push_str("\x1b[0m\r\n");
+    out.into_bytes()
+}
+
 /// Shows saved history in `session` between boundary lines. Output only.
 pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
     let file = hist_file(rt, from)?;
+    let epoch = rt.history.gate.locked().epoch;
     let v =
         load(&file).ok_or_else(|| err("not_found", format!("no saved history for {session}")))?;
+    // Masked again: a pattern added since they were saved applies to them too.
+    let literals = rt.redactions();
     let lines: Vec<String> = v["lines"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|l| l.as_str().map(sanitize))
+        .filter_map(Value::as_str)
+        .map(|l| history_blocks::unmarked(&bounded(&masked(l, &literals))))
         .collect();
-    let mut out = format!(
-        "\r\n\x1b[7m── restored history: {} lines saved at {} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
-        lines.len(),
-        v["saved_at_ms"]
-    );
-    for l in &lines {
-        out.push_str("\x1b[2m");
-        out.push_str(l);
-        out.push_str("\x1b[0m\r\n");
+    let tag = history_blocks::tag();
+    let source = session_number(from)
+        .filter(|_| cell_history::ready())
+        .ok_or_else(|| {
+            err(
+                "unavailable",
+                "cannot identify the source of restored history",
+            )
+        })?;
+    let out = restored_text(&lines, &v["saved_at_ms"], &tag, Some(source));
+    let target = rt.get(session)?;
+    {
+        // Under the gate: a clear since the file was read puts nothing on screen.
+        let history = rt.history.write()?;
+        if history.epoch != epoch {
+            return Err(err("conflict", "history changed during restore"));
+        }
+        target.inject_history(out);
     }
-    out.push_str("\x1b[7m── end of restored history; new shell output below ──\x1b[0m\r\n");
-    rt.get(session)?.inject_output(out.into_bytes());
     rt.emit(
         "history.restored",
         json!({"session": session, "lines": lines.len()}),
@@ -594,6 +976,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let all = v["lines"].as_array().cloned().unwrap_or_default();
             let offset = (p["offset"].as_u64().unwrap_or(0) as usize).min(all.len());
             let limit = (p["limit"].as_u64().unwrap_or(2000) as usize).clamp(1, 5000);
+            let literals = rt.redactions();
             let mut lines = vec![];
             let mut bytes = 0usize;
             for l in all.iter().skip(offset).take(limit) {
@@ -601,7 +984,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if bytes > 2 * 1024 * 1024 && !lines.is_empty() {
                     break;
                 }
-                lines.push(l.clone());
+                let l = l
+                    .as_str()
+                    .map_or_else(|| l.clone(), |l| json!(bounded(&masked(l, &literals))));
+                lines.push(l);
             }
             let more = offset + lines.len() < all.len();
             Ok(
@@ -635,21 +1021,37 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if p["confirm"] != "clear" {
                 return Err(err("confirm_required", "repeat with confirm:\"clear\""));
             }
-            let mut history = rt.history.write()?;
-            history.epoch = history.epoch.wrapping_add(1);
-            let mut n = 0;
-            if p["all"].as_bool() == Some(true) {
-                if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
-                    && let Ok(rd) = std::fs::read_dir(d)
-                {
-                    for e in rd.flatten() {
-                        n += std::fs::remove_file(e.path()).is_ok() as u32;
-                    }
-                }
+            let all = p["all"].as_bool() == Some(true);
+            let named = if all {
+                None
             } else {
-                n = std::fs::remove_file(hist_file(rt, str_arg(&p, "session")?)?).is_ok() as u32;
+                Some(str_arg(&p, "session")?.to_owned())
+            };
+            let last = rt.last_assigned_session_id();
+            let mut history = rt.history.write()?;
+            let deleted = if all {
+                history.epoch = history.epoch.wrapping_add(1);
+                history.clear_through(last);
+                rt.st.dir.as_ref().map_or(Ok(0), |dir| {
+                    remove_snapshots(&dir.join("more").join("history"))
+                })
+            } else {
+                let session = named.unwrap_or_default();
+                let file = hist_file(rt, &session)?;
+                // Only an id that was given out is remembered.
+                if let Some(id) = session_number(&session).filter(|&id| id <= last)
+                    && !history.remember_cleared(id)
+                {
+                    return Err(err(
+                        "too_large",
+                        "too many separate history clears to track in this service run",
+                    ));
+                }
+                history.epoch = history.epoch.wrapping_add(1);
+                remove_snapshot(&file)
             }
-            Ok(json!({"deleted": n}))
+            .map_err(|e| err("io", e.to_string()))?;
+            Ok(json!({"deleted": deleted}))
         }
         "resume.agent" => {
             if p["trust"] != true {
@@ -950,3 +1352,19 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl History {
+    pub(crate) fn cleared_len(&self) -> usize {
+        self.gate.locked().cleared.len()
+    }
+
+    /// As a successor process starts: nothing remembered.
+    pub(crate) fn forget(&self) {
+        *self.gate.locked() = Default::default();
+    }
+}
+
+#[cfg(test)]
+#[path = "history_property.rs"]
+mod property;

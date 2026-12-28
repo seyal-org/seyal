@@ -11,9 +11,15 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "actions.search",
-        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason); catalogued:true leaves out actions the catalogue has no entry for (the palette lists only those); row:<kind> instead lists the menu of a row of that kind (layout, agent, tab, pane, workspace), in menu order: each result carries row {title, description, param (the parameter the row fills), preset, destructive}",
+        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason); catalogued:true leaves out actions the catalogue has no entry for (the palette lists only those); row:<kind> instead lists the menu of a row of that kind (layout, agent, tab, pane, workspace, host), in menu order: each result carries row {title, description, param (the parameter the row fills), preset, destructive}",
         scope: "read",
-        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}, available?, visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
+        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?, host_id?}, available?, visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
+    },
+    ActionSpec {
+        name: "palette.scopes",
+        description: "The words that narrow the palette to one kind of thing (SSH, Kubernetes, Forward), as they apply now: the shipped words, or those of the config file's [palette.scopes.<id>] tables",
+        scope: "read",
+        params: "{}",
     },
     ActionSpec {
         name: "core.restrict",

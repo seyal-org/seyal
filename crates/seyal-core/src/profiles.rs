@@ -105,12 +105,17 @@ const NEVER: &[&str] = &[
     "host.edit",
     "host.import_ssh_config",
     "host.remove",
+    "host.rename_group",
+    "host.typed_remove",
     // Saved forward rules are host administration too (an auto-start rule opens on connect).
     "forward.rule_add",
     "forward.rule_edit",
     "forward.rule_remove",
     "host.api",
     "remote.open_session",
+    "remote.open_typed",
+    "remote.reopen_session",
+    "connections.show",
     "host.install_key",
 ];
 

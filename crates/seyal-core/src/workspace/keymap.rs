@@ -611,15 +611,18 @@ impl Runtime {
         if why.is_none() {
             for arg in crate::schema::parse(spec.params) {
                 if arg.required
-                    && matches!(arg.name.as_str(), "pane" | "tab" | "session" | "workspace")
+                    && matches!(
+                        arg.name.as_str(),
+                        "pane" | "tab" | "session" | "workspace" | "host_id"
+                    )
                     && subject != Some(arg.name.as_str())
                     && context.get(&arg.name).is_none_or(Value::is_null)
                 {
-                    why = Some((
-                        "needs_context",
-                        format!("needs a {}", arg.name),
-                        Some(arg.name.clone()),
-                    ));
+                    let reason = match arg.name.as_str() {
+                        "host_id" => "choose a host".to_owned(),
+                        name => format!("needs a {name}"),
+                    };
+                    why = Some(("needs_context", reason, Some(arg.name.clone())));
                     break;
                 }
             }

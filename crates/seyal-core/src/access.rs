@@ -43,6 +43,7 @@ pub const OPEN: &[&str] = &[
     "actions.list",
     "actions.search",
     "actions.describe",
+    "palette.scopes",
     "api.schema",
     "events.poll",
     "help",
@@ -171,6 +172,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" | "host.install_key" => HP,
+        "remote.open_typed" | "remote.reopen_session" => P,
         "pane.retile" => PT,
         "host.status"
         | "host.check"
@@ -186,6 +188,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "forward.rule_edit"
         | "forward.rule_remove"
         | "forward.rule_list"
+        | "host.known_hosts_path"
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"
@@ -440,6 +443,45 @@ impl Caller {
             Some(prev) => prev.into_iter().filter(|s| list.contains(s)).collect(),
             None => list,
         });
+    }
+
+    /// Binds this caller to the grant `core.auth` answered: its scopes, action list, targets and
+    /// families. Only ever narrows, but for the pane scope a grant was issued with, which a
+    /// caller that narrowed nothing yet takes on.
+    pub(crate) fn bind(&mut self, grant: &Value) {
+        let strings = |key: &str| -> Option<Vec<String>> {
+            grant[key].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+        };
+        let scopes = strings("scopes").unwrap_or_default();
+        let untouched = ALL_SCOPES
+            .iter()
+            .all(|s| self.scopes.iter().any(|c| c == s));
+        self.scopes.retain(|s| scopes.contains(s));
+        if untouched && scopes.iter().any(|s| s == SPAWN_SCOPE) {
+            self.scopes.push(SPAWN_SCOPE.into());
+        }
+        self.token = grant["token_id"].as_str().map(String::from);
+        if let Some(l) = strings("actions") {
+            self.actions = Some(match self.actions.take() {
+                Some(prev) => prev.into_iter().filter(|a| l.contains(a)).collect(),
+                None => l,
+            });
+        }
+        for (slot, key) in [
+            (&mut self.sessions, "sessions"),
+            (&mut self.panes, "panes"),
+            (&mut self.hosts, "hosts"),
+            (&mut self.kube_contexts, "kube_contexts"),
+            (&mut self.families, "families"),
+        ] {
+            if let Some(list) = strings(key) {
+                Caller::narrow(slot, list);
+            }
+        }
     }
 
     fn denied(&self, method: &str) -> ErrorBody {

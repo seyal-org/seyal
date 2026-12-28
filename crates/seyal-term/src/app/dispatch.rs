@@ -92,7 +92,7 @@ impl Drop for Dispatch {
 
 /// Stops several workers together: every one is signalled first, then all are waited for under
 /// one shared deadline, so a service that never answers costs one wait, not one per worker.
-pub(super) fn stop_all(workers: [&mut Option<Dispatch>; 5]) {
+pub(super) fn stop_all<const N: usize>(workers: [&mut Option<Dispatch>; N]) {
     let mut taken: Vec<Dispatch> = workers.into_iter().filter_map(Option::take).collect();
     for worker in &mut taken {
         worker.signal_stop();

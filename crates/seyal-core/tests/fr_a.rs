@@ -976,8 +976,9 @@ fn registry_wide_missing_or_ambiguous_targets_are_rejected_at_runtime() {
             continue;
         }
         // No target at all: must be an error, never a silent success.
-        // forward.list is a read that lists every forward when unrestricted.
-        if a.name != "forward.list" && r.call(a.name, json!({})).is_ok() {
+        // forward.list and forward.rule_list are reads that list everything when unrestricted.
+        let lists = matches!(a.name, "forward.list" | "forward.rule_list");
+        if !lists && r.call(a.name, json!({})).is_ok() {
             accepted.push(a.name);
         }
     }

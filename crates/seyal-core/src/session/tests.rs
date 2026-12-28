@@ -63,6 +63,31 @@ fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     }
 }
 
+/// A session still held at its start is disposed of like any other: the reader is let go.
+#[test]
+fn a_held_session_gives_its_slot_back_when_rejected_or_dropped() {
+    let held = || {
+        let argv = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned);
+        let start = Start {
+            hold: true,
+            ..Default::default()
+        };
+        Session::spawn_themed(&argv, 80, 24, None, &[], start, || {}).unwrap()
+    };
+    let cleaner = IsolatedRejectedCleaner::new();
+    cleaner.reserve().unwrap().dispose(held());
+    let until = Instant::now() + Duration::from_secs(10);
+    while cleaner.reserved() != 0 {
+        assert!(Instant::now() < until, "the held session kept its slot");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Dropped unreleased: the reader is joined, not left behind.
+    let session = held();
+    let began = Instant::now();
+    drop(session);
+    assert!(began.elapsed() < TEARDOWN_JOIN, "{:?}", began.elapsed());
+}
+
 #[test]
 fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
     let cleaner = IsolatedRejectedCleaner::new();
@@ -911,4 +936,39 @@ fn a_panic_in_the_engine_loop_ends_the_session_and_records_why() {
     assert!(session.has_exited(), "a dead engine must not look live");
     let why = session.engine_fault().expect("the fault is recorded");
     assert!(why.contains("engine fault for the test"), "{why}");
+}
+
+/// The program has printed before anything of it is read, and the reader is held until the text
+/// is given, so it shows up above what the program printed.
+#[test]
+fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
+    let d = crate::test_support::unique_dir("replay-first");
+    let file = d.join("printed");
+    std::fs::write(&file, "printed\n").unwrap();
+    // It stays after printing: macOS can drop the last output of a program that has ended.
+    let argv = ["cat", file.to_str().unwrap(), "-"].map(str::to_owned);
+    for _ in 0..3 {
+        let spawned = pty::spawn(&argv, 80, 24, None, &[]).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let start = Start {
+            hold: true,
+            ..Start::default()
+        };
+        let session = Session::from_spawned(spawned, false, (80, 24), &[], start, || {}).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!text(&session.snapshot().screen).contains("printed"));
+        session.release(b"already here\r\n".to_vec());
+        let until = Instant::now() + Duration::from_secs(20);
+        let shown = loop {
+            let snap = session.snapshot();
+            let shown = text(&snap.screen);
+            if shown.contains("printed") {
+                break shown;
+            }
+            assert!(Instant::now() < until, "nothing printed: {shown}");
+            session.wait_change(snap.generation, Duration::from_millis(200));
+        };
+        let at = |word: &str| shown.find(word).unwrap_or(usize::MAX);
+        assert!(at("already here") < at("printed"), "{shown}");
+    }
 }

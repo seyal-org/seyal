@@ -1,0 +1,5 @@
+# The first run drops; the next one (Reconnect) stays up.
+if [ -f "${0%/*}/once" ]; then printf 'second session up\r\n'; exec sleep 600; fi
+: > "${0%/*}/once"
+printf '%s\r\n' "deploy@web:~$ tail -f app.log" "client_loop: send disconnect: Broken pipe"
+exit 255

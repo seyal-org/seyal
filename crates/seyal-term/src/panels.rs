@@ -20,7 +20,7 @@ mod navigator;
 mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
-    ACT_ROW, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
+    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
     right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
@@ -279,7 +279,10 @@ const ARGV_WORD_CHARS: usize = 64;
 
 #[path = "panels/identity.rs"]
 mod identity;
+#[path = "panels/remote.rs"]
+mod remote;
 pub(crate) use identity::{Attention, Connection, Identity};
+pub(crate) use remote::{Ended, TypedSsh};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
@@ -328,6 +331,13 @@ pub(super) struct PaneRow {
     pub kube_tool: bool,
     pub identity: Identity,
     pub attention: Attention,
+    /// Where a typed `ssh` in this pane was told to go, in parts (`identity.typed`).
+    #[allow(dead_code, reason = "the host chip's menu reads it")]
+    pub typed_ssh: Option<TypedSsh>,
+    /// The ssh of a saved-host pane has exited, with any status (`exited`).
+    pub exited: bool,
+    /// Why the saved host's ssh in this pane likely ended (`ended`).
+    pub ended: Option<Ended>,
 }
 
 impl PaneRow {
@@ -408,6 +418,40 @@ pub(super) fn plain(text: &str, max: usize) -> String {
         .chars()
         .take(max)
         .collect()
+}
+
+// Values that are later run, opened, saved, compared or sent back to Core are never cut or
+// cleaned: one longer than anything Core allows, or holding what cannot be shown, is refused
+// whole (empty), and its row is left out or said to be unusable ([`intact`]). What does not fit
+// the screen is the drawing's business.
+
+/// A name: a label, user, host, group, id, context or alias.
+pub(super) fn name(text: &str) -> String {
+    within(text, 255)
+}
+
+/// A path, or a value that can hold one: a jump list, an address as written.
+pub(super) fn path(text: &str) -> String {
+    within(text, 1024)
+}
+
+fn within(text: &str, most: usize) -> String {
+    if text.chars().count() > most || crate::app::text_safe::clean(text) != text {
+        return String::new();
+    }
+    text.to_owned()
+}
+
+/// Why a row with such a value cannot be used.
+pub(super) const UNSHOWN: &str = "a name in it holds characters that cannot be shown";
+
+/// Whether every value `row` has under `keys` can be used as it is written.
+pub(super) fn intact(row: &Value, keys: &[&str]) -> bool {
+    keys.iter().all(|key| {
+        row[*key]
+            .as_str()
+            .is_none_or(|text| text.is_empty() || !path(text).is_empty())
+    })
 }
 
 fn opt(value: &Value, max: usize) -> Option<String> {
@@ -538,6 +582,9 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                     })
                 }),
                 kube: super::connections_kube::row_place(&row["kube"]),
+                typed_ssh: TypedSsh::parse(&row["identity"]["typed"]),
+                exited: row["exited"] == true,
+                ended: Ended::parse(&row["ended"]),
                 kube_tool: row["kube_tool"] == true,
             })
         })

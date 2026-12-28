@@ -174,7 +174,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
     button(
         scene,
         layout.cancel,
-        "Cancel",
+        card.cancel_label(),
         ButtonKind::Secondary,
         card.focus == 0,
         false,

@@ -194,7 +194,7 @@ pub(crate) fn program(args: &str) -> &str {
 
 /// Controls and invisible formatting characters (bidi overrides, isolates, zero-width marks):
 /// what a process printed may not reorder or hide text in a label.
-fn is_unsafe_char(c: char) -> bool {
+pub(crate) fn is_unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
@@ -246,7 +246,12 @@ pub(crate) fn redact(args: &str) -> String {
                 continue;
             }
         }
-        out.push(mask_url_password(w));
+        // A URL keeps its user name; anything else that carries a password is masked.
+        let url = mask_url_password(w);
+        out.push(match url == w {
+            true => crate::redact::mask_user_info(w),
+            false => url,
+        });
     }
     out.join(" ")
 }

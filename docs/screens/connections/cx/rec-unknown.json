@@ -1,0 +1,7 @@
+[
+  {"action": "host.add", "params": {"label": "build-runner-1", "host": "build-1.example", "user": "ci"}},
+  {"action": "remote.open_session", "params": {"host_id": "h1", "placement": "new_tab"}},
+  {"wait_ms": 2500},
+  {"wait_ms": 500},
+  {"snapshot": "docs/screens/connections/cx/rec-unknown.png"}
+]

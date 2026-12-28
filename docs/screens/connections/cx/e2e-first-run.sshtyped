@@ -1,0 +1,2 @@
+# A typed ssh: what was asked for, then it stays up.
+case " $* " in *" -G "*|*uname*|*" -tt "*) ;; *) printf 'typed ssh: %s\r\n' "$*"; exec sleep 600 ;; esac

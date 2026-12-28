@@ -365,6 +365,7 @@ pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
         "workspace" => Some("workspace"),
         "session" => Some("session"),
         "agent" => Some("agent"),
+        "host_id" => Some("host"),
         "cwd" | "folder" | "directory" | "root" => Some("folder"),
         _ => None,
     }

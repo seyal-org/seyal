@@ -43,8 +43,10 @@ pub(crate) enum Command {
     JumpToAttention,
     /// The bell's inbox: open it, or close it.
     ToggleInbox,
-    /// The Connections popover of the sidebar footer.
+    /// Quick Connect: open it, or close it.
     ToggleConnections,
+    /// The Connections view: open it, or close it.
+    OpenConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
     CompactSidebar,
     /// Shows or hides the sidebar.
@@ -138,6 +140,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('j')) => Some(JumpToAttention),
             (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, true, Key::Char('k')) => Some(ToggleConnections),
+            (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
@@ -198,6 +201,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         return match (mods.shift, key) {
             (true, Key::Up) => Some(PreviousPrompt),
             (true, Key::Down) => Some(NextPrompt),
+            (true, Key::Char('k')) => Some(OpenConnections),
             (false, Key::Char('0')) => Some(Activity),
             (false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, Key::Char('o')) => Some(PopOutPane),
@@ -228,11 +232,14 @@ fn command_action(
         Find => ("session.find", None),
         ReopenClosed => ("pane.reopen", None),
         ToggleBroadcast => ("tab.broadcast", None),
+        ToggleConnections => ("connections.show", Some(("view", "quick"))),
+        OpenConnections => ("connections.show", Some(("view", "manage"))),
         _ => return None,
     })
 }
 
-/// The default chord of `action` (with `dir` for a split), found by asking [`command`] itself, so
+/// The default chord of `action` (with `variant`: a split's `dir`, or the `view` of
+/// `connections.show`), found by asking [`command`] itself, so
 /// the table above stays the only source. Fewest modifiers first.
 pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Option<(Mods, Key)> {
     type Entry = (&'static str, Option<&'static str>, Mods, Key);

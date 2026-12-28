@@ -826,7 +826,9 @@ fn activity_refresh_preserves_wheel_scroll_and_keyboard_navigation_follows_selec
     );
     assert!(app.panel_wheel(25));
     assert_eq!(app.panels.act_first, 25);
-    assert_eq!(app.panels.act_sel, 0);
+    // The selection stays among the rows that show: Enter acts on it.
+    let selected = app.panels.act_sel;
+    assert!(selected > 0);
     app.apply_panel_state(state);
     assert_eq!(app.panels.act_first, 25);
 
