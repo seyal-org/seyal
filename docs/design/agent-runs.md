@@ -105,6 +105,14 @@ A run therefore links every repository it is seen working in, not only the one i
 - Limits: `runs.max_repos` (16) per run; past it a `truncated` marker, never a silent drop.
 - Never: walk the filesystem, watch arbitrary directories, or read files a source did not name.
 
+**Current authority boundary.** Hook, ACP-location, and pane-reported paths are retained as
+bounded, run/session/generation-correlated reported receipts. They do not trigger repository reads
+or create baselines. Process cwd comes from a live descendant in the exact terminal session and
+is rechecked against process lifetime; it may identify a repository for a later owner-authorized
+scan. Only an explicit owner `run.scan` may attach a newly observed repository, after the existing
+local-checkout and caller authorization checks. Background and final scans only refresh already
+anchored links. Arbitrary terminal commands are not parsed or executed to discover paths.
+
 ## Pushes and rewritten history (AGT-078)
 Commits are local evidence; a push is the moment work leaves the machine, so it is recorded.
 - **Reflog source.** `git push` to a named remote updates the remote-tracking ref and writes an
@@ -121,9 +129,11 @@ Commits are local evidence; a push is the moment work leaves the machine, so it 
   so the replaced commits stay viewable, and the run gets an attention item.
 - **What the reflog cannot show**: pushes to a URL instead of a named remote, remotes without a
   fetch refspec, repositories with `core.logAllRefUpdates=false`, and changes made through a
-  hosting service's API. These come only from tool events (an execute tool whose command is a
-  push, or a fetch tool to a hosting API), recorded as `how: reported` with whatever the command
-  names; the view says the evidence is reported, not observed.
+  hosting service's API. These can only be reported from explicit structured hook or ACP event
+  fields; command text and remote URLs are not parsed or retained.
+- Explicit structured hook or ACP push claims are retained as `push_reported` with bounded remote,
+  branch, old and new names, and are labelled reported. They do not pin refs. Missing or ambiguous
+  claims are omitted; command text and remote URLs are never parsed or stored.
 - Never: install git hooks, change `core.hooksPath`, set git config, or contact a remote.
 
 ## Retention and cleanup

@@ -155,6 +155,29 @@ impl Runtime {
         {
             self.note_agent_dir(name, session, &dir);
         }
+        self.observe_agent_descendants(name, session);
+    }
+
+    /// Observe working directories of live descendants in this exact terminal session. Both
+    /// session identity and the process table's start age are rechecked after reading cwd.
+    fn observe_agent_descendants(&self, name: &str, session_id: &str) {
+        let Some(session) = self.session(session_id) else { return };
+        let Some(root) = session.pids().0.map(|pid| pid as i32) else { return };
+        let Some(sid) = crate::platform::process::session_of(root) else { return };
+        let Some(table) = crate::activity::process_snapshot() else { return };
+        let before = table.iter().map(|r| (r.pid, r.secs)).collect::<std::collections::HashMap<_, _>>();
+        let descendants = crate::activity::Tree::new(&table).descendants(root, 32);
+        for child in descendants {
+            if crate::platform::process::session_of(child.pid) != Some(sid) { continue; }
+            let Some(dir) = crate::platform::process::cwd(child.pid as u32) else { continue };
+            let still_same = crate::activity::process_snapshot().is_some_and(|now| {
+                now.iter().any(|r| r.pid == child.pid && Some(&r.secs) == before.get(&child.pid))
+            });
+            if still_same && crate::platform::process::session_of(child.pid) == Some(sid) {
+                self.record_observed_process_path(name, session_id, child.pid, &dir);
+                self.note_agent_dir(name, session_id, &dir);
+            }
+        }
     }
 
     /// An agent's places for its view; empty when it has none yet.

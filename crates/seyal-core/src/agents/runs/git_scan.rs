@@ -256,7 +256,7 @@ impl Runtime {
         }
     }
 
-    fn scan_projection(&self, row: &Record, final_scan: bool) -> io::Result<Projection> {
+    fn scan_projection(&self, row: &Record, final_scan: bool, allow_new_links: bool) -> io::Result<Projection> {
         let mut links = row.worktrees.clone();
         let mut events = Vec::new();
         let mut discovered = Vec::new();
@@ -270,6 +270,7 @@ impl Runtime {
                 .filter_map(Value::as_str)
                 .take(MAX_LINKS)
             {
+                if !allow_new_links { continue; }
                 let path = Path::new(place);
                 let prior = links.iter().position(|l| l.path == path);
                 if prior.is_some_and(|i| links[i].anchor.is_some())
@@ -358,7 +359,10 @@ impl Runtime {
         })
     }
 
-    fn refresh_evidence(&self, id: &str, final_scan: bool) -> Result<(), ErrorBody> {
+    fn refresh_evidence(&self, id: &str, final_scan: bool, allow_new_links: bool) -> Result<(), ErrorBody> {
+        if allow_new_links {
+            self.require_run_owner()?;
+        }
         let row = self.run_record(id)?;
         if !self.git_enabled() {
             return Err(err(
@@ -382,7 +386,7 @@ impl Runtime {
             return Err(err("conflict", "run is no longer eligible for this scan"));
         }
         let result = self
-            .scan_projection(&current, final_scan)
+            .scan_projection(&current, final_scan, allow_new_links)
             .map_err(|_| {
                 err(
                     "evidence_unavailable",
@@ -413,13 +417,13 @@ impl Runtime {
             .get(id)
             .is_some_and(|r| !r.worktrees.is_empty() && !r.git_final)
         {
-            let _ = self.refresh_evidence(id, true);
+            let _ = self.refresh_evidence(id, true, false);
         }
     }
 
     pub(super) fn scan_action(&self, p: &Value, quiet: u64) -> CallResult {
         let a: Scan = params(p.clone())?;
-        self.refresh_evidence(&a.run_id, false)?;
+        self.refresh_evidence(&a.run_id, false, true)?;
         let saved = self.run_record(&a.run_id)?;
         Ok(self.redact_value(&saved.view(quiet)))
     }
@@ -463,7 +467,7 @@ impl Runtime {
                 return;
             };
             let _scope = admission.enter();
-            let _ = rt.refresh_evidence(&id, final_scan);
+            let _ = rt.refresh_evidence(&id, final_scan, false);
         });
     }
 }
@@ -514,7 +518,7 @@ mod tests {
         let lock = rt.run_record(&peer).unwrap().git_scan;
         let guard = lock.locked();
         std::thread::scope(|threads| {
-            let scan = threads.spawn(|| rt.refresh_evidence(&source, false));
+            let scan = threads.spawn(|| rt.refresh_evidence(&source, false, false));
             let end = Instant::now() + Duration::from_secs(20);
             while !rt
                 .run_record(&source)
@@ -544,5 +548,45 @@ mod tests {
             rt.call("agent.close", json!({"agent":name,"confirm":true}))
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn only_explicit_owner_scan_anchors_a_newly_observed_repository() {
+        let dir = crate::test_support::unique_dir("verified-run-paths");
+        let first = dir.join("first");
+        let second = dir.join("second");
+        for repo in [&first, &second] {
+            std::fs::create_dir(repo).unwrap();
+            vcs::git(repo, &["init", "-q"], None).unwrap();
+            vcs::git(repo, &["commit", "--allow-empty", "-m", "base"], None).unwrap();
+        }
+        let rt = Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
+        rt.call("settings.set", json!({"key":"runs.git_evidence","value":true})).unwrap();
+        let run = rt.call("agent.start", json!({"kind":"generic","argv":["/bin/sh","-c",format!("cd '{}' && sleep 30", second.display())],"name":"paths","cwd":first}))
+            .unwrap()["run_id"].as_str().unwrap().to_owned();
+        rt.refresh_evidence(&run, false, true).unwrap();
+        let before = rt.run_record(&run).unwrap().worktrees.len();
+
+        // A path receipt is inert and cannot make a baseline from an untrusted absolute hint.
+        let receipt = rt.run_record(&run).unwrap();
+        super::super::paths::append_hook(&rt, &run, &receipt.session, "metadata", &json!({"cwd":second}));
+        let after_receipt = rt.run_record(&run).unwrap();
+        assert_eq!(after_receipt.worktrees.len(), before);
+        assert!(after_receipt.events.iter().any(|event| {
+            event.kind == "path_receipt"
+                && event.data["event"] == "metadata"
+                && event.data["paths"][0]["path"] == second.to_str().unwrap()
+        }));
+
+        // A live descendant in a second repository is observed through its actual OS cwd, but
+        // the background scanner cannot attach a new repository using its ambient authority.
+        rt.observe_agent_dir("paths", &receipt.session);
+        assert!(rt.agent_places("paths", &receipt.session)["repos"].as_array().unwrap()
+            .iter().any(|p| p == second.to_str().unwrap()));
+        rt.refresh_evidence(&run, false, false).unwrap();
+        assert_eq!(rt.run_record(&run).unwrap().worktrees.len(), before);
+        rt.refresh_evidence(&run, false, true).unwrap();
+        assert!(rt.run_record(&run).unwrap().worktrees.iter().any(|l| l.path == second));
+        rt.call("agent.close", json!({"agent":"paths","confirm":true})).unwrap();
     }
 }

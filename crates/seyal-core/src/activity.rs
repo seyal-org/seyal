@@ -293,6 +293,21 @@ impl<'a> Tree<'a> {
         Tree { kids }
     }
 
+    /// Live descendants in process-table order, bounded for callers that inspect OS metadata.
+    pub(crate) fn descendants(&self, root: i32, limit: usize) -> Vec<Row> {
+        let (mut seen, mut stack, mut out) = (HashSet::from([root]), vec![root], Vec::new());
+        while let Some(pid) = stack.pop() {
+            for row in self.kids.get(&pid).into_iter().flatten() {
+                if !seen.insert(row.pid) { continue; }
+                stack.push(row.pid);
+                if !row.stat.starts_with('Z') && out.len() < limit {
+                    out.push((*row).clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The program holding the terminal in front of `shell`: the leader of the foreground process
     /// group when it is a live descendant that is neither the shell nor ignored. None at a
     /// prompt, or when the group's leader is not in the table.
@@ -1096,6 +1111,16 @@ mod tests {
             (elapsed("00:09"), elapsed("01:02:03"), elapsed("2-00:00:05")),
             (9, 3723, 172_805)
         );
+    }
+
+    #[test]
+    fn descendants_are_bounded_and_skip_zombies() {
+        let rows = parse_rows(TABLE);
+        let got = Tree::new(&rows).descendants(100, 8);
+        let pids = got.iter().map(|r| r.pid).collect::<Vec<_>>();
+        assert!(pids.contains(&200));
+        assert!(!pids.contains(&400));
+        assert!(Tree::new(&rows).descendants(100, 1).len() <= 1);
     }
 
     #[test]
