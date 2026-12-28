@@ -2,9 +2,11 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-The task examples using `agent.task`, `agent.await` and `agent.task_cancel` are implemented for pane (pty) children; `agent.reply`, `agent.grant` and headless (`acp`) drivers are proposed interfaces. (**Not in release 2026.12.16**)
+**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.reply` and `agent.grant` remain proposals. These additions are absent from release 2026.12.16.
 
-Implemented differences: task statuses reported are queued, working, blocked, done, orphaned, cancelled, deadline, dependency_failed, undelivered; result sources are `result` and `screen` (no protocol or hook source yet); `reply:turn` infers the reply from the settled screen; the parallel-turn limit (`agents.max_parallel_turns`) counts waiting, queued and running tasks per root, reserved in the same step as the count; children and depth are per root for callers outside a pane, and a tool in a pane keeps the per-pane limits of the pane-spawn gate (so AGT-070 per-root children/depth is partial for pane callers); approval is an error to repeat after the yes, and a call that fails before sending gives its yes back; `verify` needs the right to run a command; tasks persist to `runs/tasks.jsonl` (written and read back only by the runtime that owns the state directory (never after a handoff or a lost one; an embedder built with `with_state` or `with_default_state` claims nothing and so keeps no task file); bounded; unfinished records never dropped), are read at start before ids are issued, and in-flight ones read orphaned (queued deliveries do not resume; a restored task has no owning session, so only non-pane callers read it). AGT-060 is partial: no headless (acp) children; `agent.handover` and `agent.delegate` remain separate verbs.
+Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
+
+The service that owns the state directory stores bounded task history under `runs/tasks.jsonl`. In-memory embedders have no durable task file. At cold restart unresolved work becomes orphaned and queued prompts stay unsent. See [operator guidance](../../website/src/content/docs/agents/coordination.md) for current actions and limits. The remaining design examples describe the intended contract where they differ from the implementation.
 
 **Goal.** Claude, Codex, Bob or any profiled agent, from its own pane or headless, opens panes/tabs,
 starts the same or another kind, sends it work, gets the answer, follows up, and continues its own
@@ -73,13 +75,13 @@ same context, same pane). If that child was closed meanwhile, `agent.task {threa
 <run>}` starts the agent again with its earlier conversation (STATE-005 path, profile-driven).
 
 ## Result sources (labelled in every result)
-1. `protocol`: ACP turn reply (exact).
-2. `result`: explicit `agent.result` from the child.
-3. `hook`: profile `fields.reply` at turn end (e.g. Bob/`Stop.last_assistant_message`).
-4. `transcript`: profile selector over the reported transcript path (deferred until qualified).
-5. `screen`: reply extraction since the delivery mark (`inferred`; long-reply-recovery.md, implemented here).
-Bounded 16 KiB in await results (full text per `runs.reply_text` in the log), redacted, never
-executed or pasted anywhere automatically.
+1. `acp` identifies the negotiated protocol turn’s reply.
+2. `result` is the PTY child’s explicit `agent.result` for this task.
+3. `hook` requires a profile rule that correlates the provider’s reply to the submitted turn.
+4. `transcript` requires a qualified selector and the same provider session and turn.
+5. `screen` requires an opt-in wrapper, a one-use challenge and an intact frame for the same PTY input. Ordinary screen text cannot establish a reply.
+
+Core bounds task results to 16 KiB, redacts them and labels them untrusted. A cooperative frame has a separate 8 KiB limit. A settled turn without qualified text can report `unavailable`. A reply by itself cannot authorize input, settle a turn or certify verification.
 
 ## Safety (AGT-070)
 - **Budgets per root:** `agents.max_depth` (2, as the pane-token default), `agents.max_children`

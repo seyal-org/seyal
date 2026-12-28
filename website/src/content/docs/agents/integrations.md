@@ -57,7 +57,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 [[/seyal-reply:v1:<nonce>]]
 ```
 
-The frame is visible in the terminal. Keep it as the final output until the turn settles independently. A frame cannot settle the turn, grant permission or answer a prompt. A stronger source such as an explicit result, a correlated hook or a qualified transcript takes precedence. If Core cannot verify the process, profile, task or submission, the frame is unavailable.
+The frame is visible in the terminal. Keep it as the final output until the turn settles independently. If someone types or resizes the terminal after task submission, the frame can no longer supply the reply. A frame cannot settle the turn, grant permission or answer a prompt. A stronger source such as an explicit result, a correlated hook or a qualified transcript takes precedence. If Core cannot verify the process, profile, task or submission, the frame is unavailable.
 
 ## Add hooks for another agent kind
 

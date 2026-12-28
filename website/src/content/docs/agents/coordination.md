@@ -32,7 +32,7 @@ An accepted `agent.result` is recorded once; a repeated report is ignored. `acce
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
-**Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check.
+**Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
 **Unreleased.** A waiting `agent.prompt` returns `outcome: "blocked"` while a permission decision is outstanding, even when a later report claims the turn is over. Inspect the prompt before responding. An unresolved approval prevents another prompt and keeps the turn unsettled.
 

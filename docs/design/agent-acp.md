@@ -1,6 +1,6 @@
 # ACP driver (AGT-065, AGT-067, ADR-0008)
 
-The `run.takeover` and `drivers.acp.takeover` calls below are proposed interfaces. (**Not in release 2026.12.16**)
+**Development build.** `run.resume` and `run.takeover` are owner actions. The selected profile must support the requested continuation. Takeover also requires a confirmed stop of the earlier writer. `drivers.acp.takeover` remains a design name. See [the configured adapter workflow](../../website/src/content/docs/agents/integrations.md#use-an-acp-adapter-from-a-profile) and [qualification evidence](agent-recording.md). Release 2026.12.16 predates this driver.
 
 **Goal.** Run any ACP-speaking agent headless under Seyal with exact lifecycle, replies, tool calls,
 plans, usage and structured approvals; let a person take it over in its real TUI.
