@@ -89,6 +89,11 @@ pub fn run(
                 crate::persistence::live::serving(&mut conn)
             },
             |rt| {
+                // The socket is already ours: keep serving if cleanup panics, and leave the
+                // adoption supervisor gate closed because the method clears it only at the end.
+                crate::runtime::state::contain(rt, "handoff cleanup", || {
+                    rt.finish_adoption_startup();
+                });
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
                 crate::runtime::state::contain(rt, "cold restore", || {

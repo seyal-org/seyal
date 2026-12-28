@@ -64,6 +64,9 @@ pub struct ShutdownReport {
 pub(crate) struct Lifecycle {
     id: u64,
     phase: AtomicU8,
+    /// Stops fresh request admissions during the reversible live-handoff window. This is
+    /// independent of shutdown: rollback can reopen admission without changing lifecycle phase.
+    handoff_paused: AtomicBool,
     in_flight: AtomicUsize,
     /// Leaf lock for sleeps and drain waits; the data is the notification epoch.
     signal: Mutex<()>,
@@ -81,6 +84,7 @@ impl Lifecycle {
         Arc::new(Lifecycle {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             phase: AtomicU8::new(RUNNING),
+            handoff_paused: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             signal: Mutex::new(()),
             cv: Condvar::new(),
@@ -104,19 +108,69 @@ impl Lifecycle {
         // Increment first, then look at the phase: shutdown sets the phase, then reads the count,
         // so one of the two sides always sees the other.
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-        if self.stopping() {
+        if self.stopping() || self.handoff_paused.load(Ordering::SeqCst) {
             self.leave();
-            return Err(err(
-                "shutting_down",
-                "the runtime is shutting down; no new work is admitted",
-            ));
+            return Err(if self.stopping() {
+                err(
+                    "shutting_down",
+                    "the runtime is shutting down; no new work is admitted",
+                )
+            } else {
+                err("busy", "live handoff is in progress; retry this request")
+            });
         }
         Ok(Admission { life: self.clone() })
     }
 
+    /// Pauses fresh request admissions for the top-level handoff call and drains every other
+    /// admitted unit. The ambient call itself is the one remaining admission. Nested handoff
+    /// calls fail because only the first one can claim `handoff_paused`.
+    pub(crate) fn pause_for_handoff(
+        self: &Arc<Self>,
+        deadline: Instant,
+    ) -> Result<HandoffPause, ErrorBody> {
+        if !inside(self) {
+            return Err(err(
+                "unsupported",
+                "live handoff must run as an admitted runtime call",
+            ));
+        }
+        if self.stopping() {
+            return Err(err("shutting_down", "the runtime is shutting down"));
+        }
+        self.handoff_paused
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| err("busy", "another live handoff is already in progress"))?;
+        let mut g = self.signal.locked();
+        loop {
+            if self.in_flight.load(Ordering::SeqCst) == 1 {
+                if self.stopping() {
+                    self.handoff_paused.store(false, Ordering::SeqCst);
+                    self.cv.notify_all();
+                    return Err(err("shutting_down", "the runtime is shutting down"));
+                }
+                return Ok(HandoffPause {
+                    life: self.clone(),
+                    keep_paused: false,
+                });
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.handoff_paused.store(false, Ordering::SeqCst);
+                self.cv.notify_all();
+                return Err(err("busy", "runtime work did not drain for live handoff"));
+            }
+            g = self
+                .cv
+                .wait_timeout(g, left.min(Duration::from_millis(20)))
+                .unwrap_or_else(crate::sync::recover)
+                .0;
+        }
+    }
+
     fn leave(&self) {
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        if self.stopping() {
+        if self.stopping() || self.handoff_paused.load(Ordering::SeqCst) {
             let _g = self.signal.locked();
             self.cv.notify_all();
         }
@@ -307,6 +361,29 @@ impl Admission {
 impl Drop for Admission {
     fn drop(&mut self) {
         self.life.leave();
+    }
+}
+
+/// Reopens request admission on rollback; successful takeover keeps the old service paused until
+/// it exits. Callers arrange state-lock rollback before this value is dropped.
+pub(crate) struct HandoffPause {
+    life: Arc<Lifecycle>,
+    keep_paused: bool,
+}
+
+impl HandoffPause {
+    pub(crate) fn commit(&mut self) {
+        self.keep_paused = true;
+    }
+}
+
+impl Drop for HandoffPause {
+    fn drop(&mut self) {
+        if !self.keep_paused {
+            self.life.handoff_paused.store(false, Ordering::SeqCst);
+            let _g = self.life.signal.locked();
+            self.life.cv.notify_all();
+        }
     }
 }
 

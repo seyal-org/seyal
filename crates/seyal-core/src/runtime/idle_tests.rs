@@ -18,6 +18,20 @@ fn sweep(rt: &Runtime) {
     rt.sweep_auto_detect();
 }
 
+#[test]
+fn a_tentative_adoption_does_not_run_supervisor_passes_before_commit() {
+    let dir = crate::test_support::unique_dir("adoption-supervisor-gate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = Runtime::try_with_state_for_adoption(Some(dir.join("layout.json"))).unwrap();
+    rt.supervisor_tick(1);
+    assert!(rt.supervisor_ran.locked().is_empty());
+    rt.finish_adoption_startup();
+    rt.supervisor_tick(1);
+    assert!(!rt.supervisor_ran.locked().is_empty());
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..80 {
         if done() {

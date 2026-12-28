@@ -213,7 +213,13 @@ fn run_on_socket(
         socket.display()
     );
     // One writer per state directory: a second service on the same state is refused.
-    let rt = Runtime::try_with_state(Some(state_file_for(name.as_deref()))).map_err(|e| {
+    let state_file = Some(state_file_for(name.as_deref()));
+    let runtime = if adopt.is_some() {
+        Runtime::try_with_state_for_adoption(state_file)
+    } else {
+        Runtime::try_with_state(state_file)
+    };
+    let rt = runtime.map_err(|e| {
         ServiceError(format!(
             "{}; or start this one with --service --session <name>",
             e.message

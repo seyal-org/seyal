@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod actions;
+mod adoption;
 mod call;
 #[cfg(test)]
 mod call_path_tests;
@@ -208,6 +209,8 @@ pub struct Runtime {
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     pub(crate) observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
+    /// A tentative successor must not run background state passes before takeover commits.
+    pub(crate) adoption_pending: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -410,6 +413,7 @@ impl Runtime {
             state_file,
             None,
             crate::device_policy::PolicySources::system(),
+            false,
         )
     }
 
@@ -420,30 +424,14 @@ impl Runtime {
         state_file: Option<std::path::PathBuf>,
         policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
-        Self::build_with_state(state_file, None, policy)
-    }
-
-    /// A runtime on `state_file`'s directory. One writer per directory: if another live Seyal
-    /// process holds `state.lock` there, the result is a typed `busy` error and nothing is read
-    /// or written. The OS drops the lock when its owner exits, so a crash leaves nothing stale.
-    pub fn try_with_state(
-        state_file: Option<std::path::PathBuf>,
-    ) -> Result<Arc<Runtime>, ErrorBody> {
-        let claim = match state_file.as_ref().and_then(|f| f.parent()) {
-            Some(dir) => Some(crate::statelock::acquire(dir)?),
-            None => None,
-        };
-        Ok(Self::build_with_state(
-            state_file,
-            claim,
-            crate::device_policy::PolicySources::system(),
-        ))
+        Self::build_with_state(state_file, None, policy, false)
     }
 
     fn build_with_state(
         state_file: Option<std::path::PathBuf>,
         claim: Option<crate::statelock::Claim>,
         policy: crate::device_policy::PolicySources,
+        defer_handoff_cleanup: bool,
     ) -> Arc<Runtime> {
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
@@ -624,6 +612,7 @@ impl Runtime {
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
             timeline: Mutex::default(),
+            adoption_pending: std::sync::atomic::AtomicBool::new(defer_handoff_cleanup),
         });
         rt.limit_layout_ids();
         {
@@ -638,7 +627,7 @@ impl Runtime {
         rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
             // Only the directory's one writer may remove files an earlier run left.
-            if claimed {
+            if claimed && !defer_handoff_cleanup {
                 crate::agents::sweep_report_dir(d);
             }
             rt.sweep_expired_copies();
@@ -647,7 +636,9 @@ impl Runtime {
                 rt.restore_approvals();
             }
         }
-        rt.drop_stale_pane_tokens();
+        if !defer_handoff_cleanup {
+            rt.drop_stale_pane_tokens();
+        }
         rt.reap_stale_forwards();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
@@ -676,6 +667,12 @@ impl Runtime {
     /// One supervisor tick. Every pass runs under its own panic guard: a panic in one is
     /// recorded as a fault (`core.health`) and the others still run, now and on later ticks.
     pub(crate) fn supervisor_tick(self: &Arc<Self>, tick: u32) {
+        if self
+            .adoption_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
         let runtime = self;
         if tick.is_multiple_of(5) {
             runtime.supervisor_pass("agent states", || runtime.track_agent_states());

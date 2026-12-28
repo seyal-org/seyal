@@ -82,7 +82,7 @@ fn seyald(sock: &Path, args: &[&str]) -> (i32, String) {
 }
 
 /// A stand-in agent: prints its name and credentials, then echoes each line it is given.
-const STANDIN: &str = "printf 'ID=%s\\nPTOK=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\" \"$SEYAL_AGENT_TOKEN\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
+const STANDIN: &str = "printf 'ID=%s\\nPTOK=%s\\nTOK=%s\\nRPT=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\" \"$SEYAL_AGENT_TOKEN\" \"$SEYAL_AGENT_REPORT\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
 
 fn screen(c: &mut Client, agent: &str) -> String {
     c.call("agent.read", json!({"agent": agent, "redact": false}))
@@ -176,9 +176,9 @@ fn credential_works(sock: &Path, pane: &str, session: &str, token: &str) {
 
 /// F-A: a live update cuts agents off.
 ///
-/// Claim: `drop_stale_pane_tokens` (src/runtime/mod.rs:587) runs while `sessions` is still empty,
-/// before `daemon::run` adopts the panes, so every pane credential is retired and nothing
-/// reissues one. Verdict: CONFIRMED. Before the update `core.auth` with the agent's own
+/// Claim: live handoff does not transfer agent identity, so after a successful socket takeover
+/// the successor retires adopted pane credentials rather than assigning them without their agent
+/// state. Verdict: CONFIRMED. Before the update `core.auth` with the agent's own
 /// `SEYAL_PANE_TOKEN` is accepted; after it the successor answers `auth_failed: unknown token`
 /// (seyalctl exits 4). The agent's process survived with the same pid.
 #[test]
@@ -207,7 +207,7 @@ fn f_a_live_update_keeps_a_surviving_agents_pane_credential() {
 
     known_fault(
         "F-A",
-        "live update retires every pane credential before adoption (runtime/mod.rs:587), so a surviving agent's reports are refused",
+        "live handoff retires adopted pane credentials after socket takeover because agent identity was not transferred",
         AssertUnwindSafe(|| credential_works(&sock, &pane, &session, &token)),
     );
     stop(&sock);
@@ -230,12 +230,12 @@ fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
     wrapper
 }
 
-/// F-A2: the credential drop precedes adoption, so a handoff that fails *after* the successor
-/// started might leave the OLD service without its tokens (it shares the token store on disk).
+/// F-A2: tentative successor startup must not prune shared credentials or report paths before
+/// handoff commit; a failure after PTY adoption leaves the old service in charge.
 ///
-/// Verdict: DISPROVED. The old service keeps its tokens in memory: after a handoff that adopted
-/// the panes and then failed to bind, `core.auth` and `seyalctl` with the pane token still work
-/// on the old service. A plain guard test (no known-fault wrapper) keeps it so.
+/// A failed attempt preserves the exact token file and the active report path, and the old
+/// service continues to accept the credential. A retry can then complete the handoff and run
+/// post-commit cleanup. This is a plain guard test (no known-fault wrapper).
 #[test]
 fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     let dir = tmp("fa2");
@@ -244,21 +244,94 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     let mut c = Client::connect(&sock).unwrap();
     let (pane, session) = start_standin(&mut c, "a");
     let token = printed(&mut c, "a", "PTOK=");
+    let report_path = PathBuf::from(printed(&mut c, "a", "RPT="));
     credential_works(&sock, &pane, &session, &token);
+    let token_file = dir.join("ext/tokens.json");
+    let tokens_before = std::fs::read(&token_file).expect("pane tokens are persisted");
+    let report_before = b"tentative-handoff-report-marker\n";
+    std::fs::write(&report_path, report_before).expect("create the live agent report path");
+    assert_eq!(std::fs::read(&report_path).unwrap(), report_before);
     let log = dir.join("successor.log");
     let wrapper = successor_script(&dir, "mkdir \"$3.$$\"", &log);
     let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
     assert!(e.to_string().contains("handoff_failed"), "{e}");
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(said.contains("handoff adopted"), "{said}");
+    assert_eq!(
+        std::fs::read(&token_file).expect("token file survives failed tentative startup"),
+        tokens_before,
+        "a failed successor cannot durably prune the predecessor's credentials"
+    );
+    assert_eq!(
+        std::fs::read(&report_path).expect("live report path survives failed tentative startup"),
+        report_before,
+        "a failed successor cannot sweep the predecessor's report path"
+    );
     drop(c);
     // The old service still answers on the public path (precondition).
     let mut again = Client::connect(&sock).unwrap();
     assert!(again.call("session.list", json!({})).is_ok());
     drop(again);
     credential_works(&sock, &pane, &session, &token);
+    // A retry proves the failed tentative start left the service recoverable. The live handoff
+    // still does not restore agent identity: its committed startup retires old pane credentials
+    // and cold report paths after the socket has been taken over.
+    live_update(&sock, &mut d);
+    let mut retry = Client::connect(&sock).unwrap();
+    assert!(
+        retry
+            .call("session.read", json!({"session": session}))
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("standin-ready")
+    );
+    assert!(
+        !report_path.exists(),
+        "successful commit performs cold report cleanup"
+    );
     d.extra.clear();
     stop(&sock);
+}
+
+/// Fresh client requests are refused during tentative successor startup, then admitted again
+/// only after the predecessor has reclaimed its state claim on rollback.
+#[test]
+fn a_delayed_failed_handoff_pauses_other_clients_then_reopens_admission() {
+    let dir = tmp("handoff-admission");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let wrapper = successor_script(&dir, "sleep 1; mkdir \"$3.$$\"", &dir.join("successor.log"));
+    let handoff_sock = sock.clone();
+    let handoff = thread::spawn(move || {
+        let mut c = Client::connect(&handoff_sock).unwrap();
+        c.call("handoff.live", json!({"exe": wrapper}))
+    });
+
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut refused = None;
+    while Instant::now() < end && refused.is_none() {
+        if let Ok(mut c) = Client::connect(&sock)
+            && let Err(e) = c.call("session.list", json!({}))
+            && e.to_string().contains("busy")
+        {
+            refused = Some(e.to_string());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        refused.is_some(),
+        "a second client was never refused during handoff"
+    );
+    let result = handoff.join().unwrap();
+    assert!(
+        result.is_err(),
+        "the deliberately failed successor should roll back"
+    );
+    let mut after = Client::connect(&sock).unwrap();
+    assert!(after.call("session.list", json!({})).is_ok());
+    stop(&sock);
+    daemon.extra.clear();
 }
 
 /// F-B: bracketed paste is carried across handoff from the same engine snapshot as the screen.
