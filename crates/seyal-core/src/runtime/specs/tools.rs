@@ -133,7 +133,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "checkpoint.create",
         description: "Snapshot the working tree (incl. untracked, honoring ignores) under a private ref without touching index, HEAD or branches; discloses what was excluded; with agent it refuses mid-turn unless force and records the agent state",
         scope: "control",
-        params: "{path, label, agent?, force?}",
+        params: "{path, label, agent?, run_id?, force?}",
     },
     ActionSpec {
         name: "checkpoint.list",

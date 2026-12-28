@@ -41,6 +41,7 @@ struct At {
     a: Option<String>,
     b: Option<String>,
     agent: Option<String>,
+    run_id: Option<String>,
     #[serde(default)]
     force: bool,
     #[serde(default)]
@@ -191,6 +192,9 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             let mut a: At = params(p)?;
             a.path = rt.authorize_repo(&a.path)?;
             let label = need(&a.label, "label")?;
+            if let Some(run_id) = &a.run_id {
+                rt.validate_run_checkout(run_id, &a.path)?;
+            }
             // At a turn boundary only: an agent mid-turn is still writing.
             let mut note = String::new();
             let mut who = Value::Null;
@@ -206,6 +210,9 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                 note = who.to_string();
             }
             let id = vcs::checkpoint_create_noted(&a.path, label, &note).map_err(ge)?;
+            if let Some(run_id) = &a.run_id {
+                rt.record_run_artifact(run_id, &a.path, "checkpoint", json!({"id":id}));
+            }
             Ok(json!({"id": id, "taken_at": who, "excluded": vcs::worktree::excluded(&a.path)}))
         }
         "checkpoint.list" => {
