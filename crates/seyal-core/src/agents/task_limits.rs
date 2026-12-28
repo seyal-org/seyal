@@ -335,9 +335,22 @@ impl Runtime {
         let place = |rt: &Runtime,
                      check: Option<(usize, usize, usize)>|
          -> Result<(String, bool), PlacementError> {
+            // Resolve the verified OS CWD and its physical identity immediately before taking
+            // the admission locks. The locked phase below checks the exact agent incarnation
+            // and reply; it never performs filesystem IO.
+            let source_directory_matches = expected_source_identity.as_ref().is_none_or(|expected| {
+                let current = super::task_scope::target_cwd(
+                    rt,
+                    &expected.agent,
+                    &expected.session,
+                );
+                current.as_deref() == Some(expected.source_cwd.as_str())
+                    && current.as_deref().and_then(super::task_scope::physical_identity)
+                        == Some(expected.source_directory_identity)
+            });
             let agents = rt.agents.locked();
             rt.x_team(|i| {
-                if expected_source_identity
+                if !source_directory_matches || expected_source_identity
                     .as_ref()
                     .is_some_and(|expected| !source_identity_matches(expected, &agents, i))
                 {

@@ -683,6 +683,37 @@ fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
 }
 
 #[test]
+fn native_text_and_cmd_v_keep_multiline_content_for_the_utf8_limit_check() {
+    let mut app = opened();
+    app.form = Some(form::Form::new(
+        "agent.handover",
+        "Hand Off",
+        "Review",
+        vec![form::Field::new(
+            "task",
+            "Brief",
+            form::Control::Multiline {
+                max_bytes: 10,
+                rows: 3,
+            },
+        )],
+    ));
+    app.form_text("first line\n second");
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(
+        field.text, "",
+        "oversize native text is rejected as a whole"
+    );
+    assert!(field.error.as_deref().unwrap().contains("10 UTF-8 bytes"));
+
+    app.form.as_mut().unwrap().fields[0].text.clear();
+    app.form.as_mut().unwrap().fields[0].error = None;
+    app.fake_clipboard = Some("one\n  two".into());
+    press(&mut app, ch("v"), chord_mods());
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "one\n  two");
+}
+
+#[test]
 fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
     let mut app = opened();
     search_for(&mut app, "start agent");

@@ -1230,6 +1230,14 @@ impl App {
 
     /// The first line of the clipboard, cleaned and bounded.
     pub(super) fn clipboard_line(&self) -> Option<String> {
+        self.clipboard_text()
+            .map(|text| form::clean_line(&text, 1024))
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Full clipboard text for bounded multiline fields; their own UTF-8 byte check rejects
+    /// oversize content visibly instead of cutting it to one line or truncating it.
+    fn clipboard_text(&self) -> Option<String> {
         // Tests read a stand-in, never the person's clipboard.
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
@@ -1238,8 +1246,14 @@ impl App {
             use crate::clipboard::Clipboard;
             crate::clipboard::RealClipboard.get_text().ok()
         };
-        text.map(|t| form::clean_line(&t, 1024))
-            .filter(|t| !t.is_empty())
+        text.filter(|text| !text.is_empty())
+    }
+
+    fn form_is_multiline(&self) -> bool {
+        self.form
+            .as_ref()
+            .and_then(|form| form.fields.get(form.focus))
+            .is_some_and(|field| matches!(field.control, form::Control::Multiline { .. }))
     }
 
     /// Feeds one key to the form. A held Cmd or Ctrl makes a shortcut: V pastes, A selects the
@@ -1249,7 +1263,12 @@ impl App {
         let key = if self.chord_held() {
             match key {
                 WinitKey::Character(c) if c.eq_ignore_ascii_case("v") => {
-                    let Some(text) = self.clipboard_line() else {
+                    let text = if self.form_is_multiline() {
+                        self.clipboard_text()
+                    } else {
+                        self.clipboard_line()
+                    };
+                    let Some(text) = text else {
                         return;
                     };
                     FormKey::Paste(text)
@@ -1285,7 +1304,16 @@ impl App {
     /// Text from an input method goes to the focused field.
     pub(super) fn form_text(&mut self, text: &str) {
         let outcome = self.form.as_mut().map_or(Outcome::Nothing, |f| {
-            f.key(FormKey::Text(form::clean_line(text, 1024)))
+            let text = if f
+                .fields
+                .get(f.focus)
+                .is_some_and(|field| matches!(field.control, form::Control::Multiline { .. }))
+            {
+                text.to_owned()
+            } else {
+                form::clean_line(text, 1024)
+            };
+            f.key(FormKey::Text(text))
         });
         self.form_outcome(outcome);
     }
