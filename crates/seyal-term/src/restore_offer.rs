@@ -120,6 +120,7 @@ pub(crate) fn card(offer: &Offer, index: usize) -> Option<Confirm> {
                     .to_owned(),
             ),
             typed: None,
+            review: None,
         }),
     })
 }

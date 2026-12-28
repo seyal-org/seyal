@@ -136,6 +136,7 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
             ],
             note: Some("Worktrees and branches are never removed.".into()),
             typed: None,
+            review: None,
         }),
     }
 }

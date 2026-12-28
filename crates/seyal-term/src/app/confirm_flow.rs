@@ -171,6 +171,7 @@ impl App {
                 rows,
                 note: Some("Broadcast stays on until you turn it off.".to_owned()),
                 typed: None,
+                review: None,
             }),
         });
         self.announce(format!(
@@ -222,6 +223,7 @@ impl App {
             rows: vec![],
             note: None,
             typed: None,
+            review: None,
         });
         // The pane is shown by the name its header has, never by its id.
         let cwd = self

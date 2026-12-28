@@ -881,9 +881,16 @@ impl App {
             .unwrap_or("")
             .to_owned();
         let task = values.get("task").and_then(Value::as_str).unwrap_or("");
-        let task = handoff_text(task, 4096);
         let notes = values.get("notes").and_then(Value::as_str).unwrap_or("");
-        let notes = handoff_text(notes, 4096);
+        if task.len() > 4096 || notes.len() > 4096 {
+            self.failed(
+                "Couldn’t review hand-off",
+                "The brief and selected content must each be at most 4096 UTF-8 bytes.",
+            );
+            return;
+        }
+        let task = form::clean_multiline(task);
+        let notes = form::clean_multiline(notes);
         if kind.is_empty() || cwd.is_empty() || task.trim().is_empty() {
             return;
         }
@@ -893,7 +900,8 @@ impl App {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        let mut params = json!({"from":from,"new":{"kind":kind,"placement":"tab","cwd":cwd},"task":task,"reply":"result"});
+        let mut params =
+            json!({"from":from,"new":{"kind":kind,"placement":"tab","cwd":cwd},"task":task});
         if !notes.trim().is_empty() {
             params["context"] = json!({"notes":notes});
         }
@@ -905,9 +913,6 @@ impl App {
             return;
         };
         let mut preview_params = params.clone();
-        if let Some(object) = preview_params.as_object_mut() {
-            object.remove("reply");
-        }
         preview_params["preview_id"] = json!(preview_id);
         let preview = self.call("agent.handover.preview", preview_params);
         if preview["bound"] != true {
@@ -920,8 +925,8 @@ impl App {
         let canonical_cwd = preview["cwd"].as_str().unwrap_or(&cwd).to_owned();
         params["new"]["cwd"] = json!(canonical_cwd);
         params["preview_id"] = json!(preview_id);
-        let clean_task = super::text_safe::clean(&task);
-        let clean_notes = super::text_safe::clean(&notes);
+        let clean_task = task.clone();
+        let clean_notes = notes.clone();
         let mut rows = vec![
             ("Folder".into(), canonical_cwd.clone()),
             ("Agent kind".into(), kind.clone()),
@@ -961,6 +966,10 @@ impl App {
                 clean_notes
             },
         ));
+        rows.push((
+            "Scope".into(),
+            "Only the reviewed brief and notes are sent.".into(),
+        ));
         self.form = None;
         self.confirm = Some(super::confirm::Confirm {
             title: "Hand off work to another folder?".into(),
@@ -978,9 +987,13 @@ impl App {
             confirm_value: None,
             rich: Some(super::confirm::Rich {
                 lead: "Start a new agent in this folder.".into(),
-                rows,
-                note: Some("Only the reviewed brief and notes are sent.".into()),
+                rows: Vec::new(),
+                note: None,
                 typed: None,
+                review: Some(super::confirm::ReviewBody {
+                    sections: rows,
+                    scroll: 0,
+                }),
             }),
         });
         self.set_overlay(Overlay::Confirm);
@@ -1038,10 +1051,17 @@ impl App {
         folder.help = Some(
             "The receiving agent runs in this folder; nothing is written here by the form.".into(),
         );
-        let mut task = form::Field::new("task", "Brief", form::Control::Text);
+        let mut task = form::Field::new(
+            "task",
+            "Brief",
+            form::Control::Multiline {
+                max_bytes: 4096,
+                rows: 3,
+            },
+        );
         let qualified = preview["availability"] == "qualified";
         task.text = if qualified {
-            handoff_text(reply, 4096)
+            form::clean_multiline(reply)
         } else {
             String::new()
         };
@@ -1053,7 +1073,14 @@ impl App {
         } else {
             "No qualified settled reply is available. Enter a brief to continue.".into()
         });
-        let mut notes = form::Field::new("notes", "Selected content", form::Control::Text);
+        let mut notes = form::Field::new(
+            "notes",
+            "Selected content",
+            form::Control::Multiline {
+                max_bytes: 4096,
+                rows: 3,
+            },
+        );
         notes.optional = true;
         notes.help = Some(
             "Optional. Only content entered here is attached, bounded to 4096 UTF-8 bytes.".into(),
@@ -1402,18 +1429,6 @@ impl App {
         self.force_dirty = true;
         true
     }
-}
-
-fn handoff_text(value: &str, max_bytes: usize) -> String {
-    let clean = super::text_safe::clean(value);
-    let mut out = String::new();
-    for ch in clean.chars() {
-        if out.len() + ch.len_utf8() > max_bytes {
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn handoff_source_label(source: &str) -> &'static str {

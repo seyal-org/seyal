@@ -52,6 +52,43 @@ pub(crate) struct Rich {
     pub rows: Vec<(String, String)>,
     pub note: Option<String>,
     pub typed: Option<Typed>,
+    pub review: Option<ReviewBody>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReviewBody {
+    pub sections: Vec<(String, String)>,
+    pub scroll: usize,
+}
+
+impl ReviewBody {
+    pub(crate) fn lines(&self, width: f32) -> Vec<(bool, String)> {
+        let mut lines = Vec::new();
+        for (label, value) in &self.sections {
+            lines.push((true, label.clone()));
+            for paragraph in value.split('\n') {
+                if paragraph.is_empty() {
+                    lines.push((false, String::new()));
+                    continue;
+                }
+                let mut line = String::new();
+                let mut used = 0.0;
+                for character in paragraph.chars() {
+                    let advance = if character.is_ascii() { 7.4 } else { 13.0 };
+                    if used + advance > width && !line.is_empty() {
+                        lines.push((false, std::mem::take(&mut line)));
+                        used = 0.0;
+                    }
+                    line.push(character);
+                    used += advance;
+                }
+                if !line.is_empty() {
+                    lines.push((false, line));
+                }
+            }
+        }
+        lines
+    }
 }
 
 /// Typed confirmation: the exact word shown, and what has been typed so far.
@@ -110,6 +147,8 @@ pub(crate) struct Layout {
     pub checkbox: UiRect,
     /// The field the word is typed in (typed confirmation only).
     pub input: UiRect,
+    pub review_body: UiRect,
+    pub review_visible_lines: usize,
 }
 
 /// Widest the card of a registry-derived question gets.
@@ -129,6 +168,33 @@ impl Layout {
         match &card.rich {
             None => Self::new(width, height, &card.label),
             Some(rich) => {
+                if rich.review.is_some() {
+                    let w = (width - 2.0 * MARGIN).clamp(0.0, RICH_WIDTH);
+                    let h = (height - 2.0 * MARGIN).clamp(250.0, 520.0);
+                    let panel = [(width - w) * 0.5, (height - h) * 0.5, w, h];
+                    let row_y = panel[1] + panel[3] - PAD - BUTTON_HEIGHT;
+                    let accept_w =
+                        (card.label.chars().count() as f32 * 8.0 + 32.0).clamp(96.0, 220.0);
+                    let right = panel[0] + panel[2] - PAD;
+                    let accept = [right - accept_w, row_y, accept_w, BUTTON_HEIGHT];
+                    let cancel = [accept[0] - BUTTON_GAP - 96.0, row_y, 96.0, BUTTON_HEIGHT];
+                    let top = panel[1] + 18.0 + 34.0 + 30.0;
+                    let body = [
+                        panel[0] + 52.0,
+                        top,
+                        (panel[2] - 72.0).max(0.0),
+                        (row_y - top - 14.0).max(0.0),
+                    ];
+                    return Self {
+                        panel,
+                        cancel,
+                        accept,
+                        checkbox: [0.0; 4],
+                        input: [0.0; 4],
+                        review_body: body,
+                        review_visible_lines: (body[3] / 19.0).floor() as usize,
+                    };
+                }
                 let rows = rich.row_lines() as f32;
                 let note = rich.note.as_ref().map_or(0.0, |n| {
                     n.lines().count().min(MAX_NOTE_LINES) as f32 * 20.0 + 30.0
@@ -182,6 +248,8 @@ impl Layout {
             accept,
             checkbox,
             input,
+            review_body: [0.0; 4],
+            review_visible_lines: 0,
         }
     }
 
@@ -238,6 +306,36 @@ impl Confirm {
     }
 
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
+        if let Some(review) = self.rich.as_mut().and_then(|rich| rich.review.as_mut()) {
+            let max = review.lines(RICH_WIDTH - 72.0).len();
+            match key {
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    review.scroll = review.scroll.saturating_sub(1);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    review.scroll = (review.scroll + 1).min(max);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::PageUp) => {
+                    review.scroll = review.scroll.saturating_sub(12);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::PageDown) => {
+                    review.scroll = (review.scroll + 12).min(max);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::Home) => {
+                    review.scroll = 0;
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::End) => {
+                    review.scroll = max;
+                    return Outcome::Pending;
+                }
+                _ => {}
+            }
+        }
         if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
             match key {
                 WinitKey::Character(s) => {
@@ -304,6 +402,75 @@ impl Confirm {
             params = json!({});
         }
         params
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn review_body_wraps_unbroken_unicode_and_preserves_explicit_lines() {
+        let body = ReviewBody {
+            sections: vec![
+                ("Folder".into(), format!("/work/{}", "界".repeat(90))),
+                ("Brief".into(), "one\n  two".into()),
+            ],
+            scroll: 0,
+        };
+        let lines = body.lines(96.0);
+        assert!(lines.iter().filter(|(heading, _)| !heading).count() > 4);
+        assert!(lines.contains(&(false, "one".into())));
+        assert!(lines.contains(&(false, "  two".into())));
+        assert_eq!(lines[0], (true, "Folder".into()));
+    }
+
+    #[test]
+    fn review_scroll_keys_reach_the_bottom_and_return_to_the_top() {
+        let mut card = Confirm {
+            title: "Review hand-off".into(),
+            subject: String::new(),
+            detail: String::new(),
+            agents: None,
+            action: "agent.handover".into(),
+            params: json!({}),
+            label: "Hand Off".into(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: None,
+            rich: Some(Rich {
+                lead: "Review exact values".into(),
+                rows: vec![],
+                note: None,
+                typed: None,
+                review: Some(ReviewBody {
+                    sections: vec![("Brief".into(), "line ".repeat(500))],
+                    scroll: 0,
+                }),
+            }),
+        };
+        let layout = Layout::of(&card, 1280.0, 720.0);
+        assert!(
+            card.rich
+                .as_ref()
+                .unwrap()
+                .review
+                .as_ref()
+                .unwrap()
+                .lines(layout.review_body[2])
+                .len()
+                > layout.review_visible_lines
+        );
+        card.key(&WinitKey::Named(NamedKey::End), false);
+        assert!(card.rich.as_ref().unwrap().review.as_ref().unwrap().scroll > 0);
+        card.key(&WinitKey::Named(NamedKey::Home), false);
+        assert_eq!(
+            card.rich.as_ref().unwrap().review.as_ref().unwrap().scroll,
+            0
+        );
+        card.key(&WinitKey::Named(NamedKey::Tab), false);
+        assert_eq!(card.focus, 1);
     }
 }
 
