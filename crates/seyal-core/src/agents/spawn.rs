@@ -34,6 +34,7 @@ pub(crate) fn target_param(method: &str) -> Option<&'static str> {
         "agent.wait" => Some("agents"),
         "agent.handover" | "agent.task" => Some("to"),
         "agent.await" => Some("tasks"),
+        "agent.mail_read" | "agent.mail_ack" => Some("agent"),
         "agent.task_cancel" => Some("task"),
         _ => ON_DESCENDANT
             .iter()
@@ -51,6 +52,8 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.task"
             | "agent.await"
             | "agent.reply"
+            | "agent.mail_read"
+            | "agent.mail_ack"
             | "agent.task_cancel"
             | "agent.guide"
             | "agent.handovers"
@@ -97,6 +100,19 @@ impl Runtime {
         };
         match method {
             "agent.guide" => Some(Ok(())),
+            "agent.mail_read" | "agent.mail_ack" => {
+                let named = params["agent"].as_str();
+                let live = self.agents.locked().get(&me).is_some_and(|agent| {
+                    agent.session == session && agent.pane.as_deref() == Some(pane)
+                });
+                if named == Some(me.as_str()) && live {
+                    Some(Ok(()))
+                } else {
+                    denied(format!(
+                        "{method}: an agent pane may access only its own mailbox"
+                    ))
+                }
+            }
             "agent.await" | "agent.reply" | "agent.task_cancel" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]

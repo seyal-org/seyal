@@ -418,6 +418,16 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
+        if let Some(session) = view["session"].as_str() {
+            let facts = self.packs.agent_facts(self, name, session, None);
+            if let Some(mail) = facts.mail {
+                view["mail"] = json!({
+                    "unread_count": mail.unread_count,
+                    "unwoken_count": mail.unwoken_count,
+                    "last_unwoken_reason": mail.last_unwoken_reason,
+                });
+            }
+        }
         if view["driver"] == "acp" {
             self.add_initial_prompt(&mut view);
             return Ok(view);

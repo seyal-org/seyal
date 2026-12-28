@@ -1,5 +1,59 @@
 use super::*;
 
+#[test]
+fn agent_mail_summary_contains_only_counts_and_wake_reason() {
+    let mut team = TeamState::default();
+    team.mail.insert(
+        "copilot".into(),
+        std::collections::VecDeque::from([
+            Mail {
+                id: 1,
+                thread: "m1".into(),
+                from: "claude".into(),
+                verified: true,
+                kind: "message".into(),
+                subject: "one".into(),
+                body: "body is not projected".into(),
+                at_ms: 1,
+                seen: false,
+                wake: Some(MailWake {
+                    mode: "hook".into(),
+                    woken: false,
+                    reason: Some("hook_event_only".into()),
+                }),
+            },
+            Mail {
+                id: 2,
+                thread: "m2".into(),
+                from: "claude".into(),
+                verified: true,
+                kind: "message".into(),
+                subject: "two".into(),
+                body: "other body is not projected".into(),
+                at_ms: 2,
+                seen: false,
+                wake: Some(MailWake {
+                    mode: "idle".into(),
+                    woken: true,
+                    reason: None,
+                }),
+            },
+        ]),
+    );
+    team.mail_summary.insert(
+        "copilot".into(),
+        super::super::team::MailSummary {
+            unread_count: 2,
+            unwoken: [(1, "hook_event_only".into())].into_iter().collect(),
+        },
+    );
+    let facts = team.facts("copilot", "session", None);
+    let mail = facts.mail.unwrap();
+    assert_eq!(mail.unread_count, 2);
+    assert_eq!(mail.unwoken_count, 1);
+    assert_eq!(mail.last_unwoken_reason.as_deref(), Some("hook_event_only"));
+}
+
 struct GateRelease(Arc<super::super::team::FanTestGate>);
 
 impl Drop for GateRelease {

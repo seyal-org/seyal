@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::{
     Owner,
-    hooks::{AgentClosed, AgentFacts, InboxEntry, PackHooks, StoreStatus},
+    hooks::{AgentClosed, AgentFacts, PackHooks, StoreStatus},
     owner_of,
     slots::Slots,
     store_files::TeamworkData,
@@ -284,10 +284,6 @@ impl PackHooks for TeamworkPack {
         let i = self.team.locked();
         let t = i.tasks.get(task)?;
         Some((t.parent_session.clone(), t.child_session.clone()))
-    }
-
-    fn inbox_items(&self) -> Vec<InboxEntry> {
-        self.team.locked().unread_mail()
     }
 
     /// Task history is durable, but live drivers, private mail and dispatch are process-owned.

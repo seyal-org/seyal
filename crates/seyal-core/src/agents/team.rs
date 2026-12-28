@@ -10,7 +10,7 @@
 //! that is being delivered finds either the old occupant or the new name, never half of a change.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     time::Instant,
 };
 
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{Per, task, task_model::RequestReceipts};
 use crate::{
     packs::{
-        hooks::{AgentClosed, AgentFacts, CurrentTask, InboxEntry},
+        hooks::{AgentClosed, AgentFacts, CurrentTask, MailFacts},
         slots::Slots,
     },
     runtime::Runtime,
@@ -112,6 +112,20 @@ pub(crate) struct Mail {
     pub body: String,
     pub at_ms: u64,
     pub seen: bool,
+    pub wake: Option<MailWake>,
+}
+
+pub(crate) struct MailWake {
+    pub mode: String,
+    pub woken: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct MailSummary {
+    pub unread_count: usize,
+    /// Message id to bounded wake failure reason; pending delivery starts as `pending`.
+    pub unwoken: BTreeMap<u64, String>,
 }
 
 pub(crate) struct Task {
@@ -220,6 +234,8 @@ impl FanTestGate {
 pub(crate) struct TeamState {
     pub wait: std::sync::Arc<TeamWaitSignal>,
     pub mail: HashMap<String, VecDeque<Mail>>,
+    /// O(1) projection for `agent.list`/`agent.get`; never scans or copies mailbox bodies.
+    pub mail_summary: HashMap<String, MailSummary>,
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
     /// Permanent bounded request tombstones; task bodies can be evicted independently.
@@ -341,6 +357,7 @@ impl TeamState {
             }
         }
         self.mail.remove(name);
+        self.mail_summary.remove(name);
         out
     }
 
@@ -348,6 +365,9 @@ impl TeamState {
     pub(crate) fn agent_renamed(&mut self, from: &str, to: &str) {
         if let Some(v) = self.mail.remove(from) {
             self.mail.insert(to.to_string(), v);
+        }
+        if let Some(v) = self.mail_summary.remove(from) {
+            self.mail_summary.insert(to.to_string(), v);
         }
         for t in self.tasks.values_mut() {
             if t.parent == from {
@@ -434,9 +454,21 @@ impl TeamState {
         AgentFacts {
             current_task,
             unread_mail: self
-                .mail
+                .mail_summary
                 .get(name)
-                .map_or(0, |q| q.iter().filter(|m| !m.seen).count()),
+                .map_or(0, |summary| summary.unread_count),
+            mail: Some(
+                self.mail_summary
+                    .get(name)
+                    .map_or_else(MailFacts::default, |summary| MailFacts {
+                        unread_count: summary.unread_count,
+                        unwoken_count: summary.unwoken.len(),
+                        last_unwoken_reason: summary
+                            .unwoken
+                            .last_key_value()
+                            .map(|(_, reason)| reason.clone()),
+                    }),
+            ),
             queued_replies: slots
                 .and_then(|s| s.get::<TeamSlot>())
                 .map_or(0, TeamSlot::waiting),
@@ -450,26 +482,6 @@ impl TeamState {
                 .map(|(id, _)| id.clone())
                 .collect(),
         }
-    }
-
-    /// One inbox entry per agent with unread mail. Unread mail is information, not a request: its
-    /// own kind, keyed by the newest unread message so new mail is unread again. Counts only:
-    /// bodies are untrusted and never leave the mailbox through this.
-    pub(crate) fn unread_mail(&self) -> Vec<InboxEntry> {
-        self.mail
-            .iter()
-            .filter_map(|(agent, q)| {
-                let un: Vec<&Mail> = q.iter().filter(|m| !m.seen).collect();
-                let last = un.iter().max_by_key(|m| m.id)?;
-                Some(InboxEntry {
-                    key: format!("mail:{agent}:{}", last.id),
-                    kind: "mail",
-                    id: agent.clone(),
-                    title: format!("{} unread message(s) for agent {agent}", un.len()),
-                    at_ms: last.at_ms,
-                })
-            })
-            .collect()
     }
 }
 
