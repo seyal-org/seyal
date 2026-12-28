@@ -24,6 +24,10 @@ impl Runtime {
         if on { PackState::On } else { PackState::Off }
     }
 
+    pub(crate) fn teamwork_epoch(&self) -> u64 {
+        self.teamwork_epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// What pack `id` is running now (empty for a pack not moved onto hooks yet).
     pub(crate) fn pack_live_objects(&self, id: &str) -> Vec<serde_json::Value> {
         self.packs
@@ -39,6 +43,10 @@ impl Runtime {
             return;
         };
         let state = self.pack_state(id.id);
+        if id.id == "teamwork" {
+            self.teamwork_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         // Turning it off stops what it runs through its own shutdown path (the one service
         // shutdown uses); a person confirmed that, or it held nothing.
         if state == PackState::Off
