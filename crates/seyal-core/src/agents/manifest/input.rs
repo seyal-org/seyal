@@ -26,6 +26,27 @@ pub struct InputProfile {
     /// hint, not a draft. Dimmed text needs no entry here.
     #[serde(default)]
     pub placeholders: Vec<String>,
+    /// Optional profile-specific, style-bound placeholder geometry. It can only classify one
+    /// exact single-row hint; ordinary `placeholders` remain the text-only mechanism.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub styled: Option<StyledPlaceholder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StyledPlaceholder {
+    pub mark: String,
+    pub gap: u8,
+    pub prefix: String,
+    pub suffix: String,
+    pub quote: String,
+    pub mode_label: String,
+    pub rule: String,
+    pub rule_fill: String,
+    pub rule_fill_cells: u8,
+    pub footer_key: String,
+    pub footer_caption: String,
+    pub footer_right: u8,
 }
 
 impl InputProfile {
@@ -42,6 +63,7 @@ impl InputProfile {
             marks: pick(&self.marks, &base.marks),
             borders: pick(&self.borders, &base.borders),
             placeholders: pick(&self.placeholders, &base.placeholders),
+            styled: self.styled.clone().or_else(|| base.styled.clone()),
         }
     }
 
@@ -54,6 +76,35 @@ impl InputProfile {
             {
                 return Err("bad input profile");
             }
+        }
+        if self.styled.as_ref().is_some_and(|s| {
+            s.mark.is_empty()
+                || s.prefix.is_empty()
+                || s.suffix.is_empty()
+                || s.quote.is_empty()
+                || s.mode_label.is_empty()
+                || s.rule.is_empty()
+                || s.rule_fill.is_empty()
+                || s.footer_key.is_empty()
+                || s.footer_caption.is_empty()
+                || s.gap > 8
+                || usize::from(s.footer_right)
+                    < s.footer_key.chars().count() + s.footer_caption.chars().count()
+                || [
+                    &s.mark,
+                    &s.prefix,
+                    &s.suffix,
+                    &s.quote,
+                    &s.mode_label,
+                    &s.rule,
+                    &s.rule_fill,
+                    &s.footer_key,
+                    &s.footer_caption,
+                ]
+                .iter()
+                .any(|v| v.len() > 64 || v.chars().any(char::is_control))
+        }) {
+            return Err("bad styled input profile");
         }
         // A blank or one-character placeholder would turn every draft into a hint.
         if self
@@ -100,6 +151,11 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     if screen.scroll.offset != 0 {
         return (Draft::Unknown, String::new());
     }
+    if let Some(styled) = &profile.styled
+        && let Some(found) = styled_placeholder(screen, styled)
+    {
+        return (Draft::Absent, found);
+    }
     if let Some(cursor) = screen.cursor
         && let Some(found) = from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
     {
@@ -114,11 +170,249 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     (Draft::Unknown, String::new())
 }
 
+fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> {
+    let cursor = screen.cursor?;
+    if screen.scroll.offset != 0 || cursor.y as usize >= screen.rows.len() {
+        return None;
+    }
+    let row = cursor.y as usize;
+    let cells = screen.rows.get(row)?;
+    let marks: Vec<_> = cells
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.text == p.mark)
+        .map(|(i, _)| i)
+        .collect();
+    if marks.len() != 1 {
+        return None;
+    }
+    let anchor = marks[0];
+    let start = anchor.checked_add(1 + p.gap as usize)?;
+    if start >= cells.len() {
+        return None;
+    }
+    if cells[..anchor].iter().any(|c| !c.text.trim().is_empty())
+        || cells[anchor].flags != 0
+        || cells[anchor + 1..start]
+            .iter()
+            .any(|c| !c.text.trim().is_empty() || c.flags != 0)
+    {
+        return None;
+    }
+    let (candidate, end) = candidate_cells(cells, start)?;
+    if cursor.x as usize != start
+        || candidate.is_empty()
+        || !candidate.starts_with(&p.prefix)
+        || !candidate.ends_with(&p.suffix)
+    {
+        return None;
+    }
+    if candidate.len() < p.prefix.len() + p.suffix.len()
+        || candidate[p.prefix.len()..candidate.len() - p.suffix.len()].contains(&p.quote)
+        || candidate[p.prefix.len()..candidate.len() - p.suffix.len()]
+            .trim()
+            .is_empty()
+    {
+        return None;
+    }
+    if cells[end..].iter().any(|c| !c.text.trim().is_empty()) {
+        return None;
+    }
+    if cells
+        .iter()
+        .enumerate()
+        .any(|(i, c)| i != anchor && i >= start && i < end && c.flags != 0)
+    {
+        return None;
+    }
+    let color = cells.get(start)?.fg;
+    if cells[start..end]
+        .iter()
+        .any(|c| c.fg != color || c.flags != 0)
+    {
+        return None;
+    }
+    if screen
+        .wrapped
+        .get(row.wrapping_sub(1))
+        .copied()
+        .unwrap_or(false)
+        || screen.wrapped.get(row).copied().unwrap_or(false)
+    {
+        return None;
+    }
+    for (offset, expected) in [
+        (-1isize, p.mark.as_str()),
+        (1, p.mark.as_str()),
+        (2, p.mode_label.as_str()),
+    ] {
+        let target = row.checked_add_signed(offset)?;
+        let target_cells = screen.rows.get(target)?;
+        if offset == -1 || offset == 1 {
+            if !exact_row(target_cells, anchor, &p.mark) {
+                return None;
+            }
+        } else if !text_at(
+            target_cells,
+            anchor,
+            &format!("{}{}{}", p.mark, " ".repeat(p.gap as usize), expected),
+        ) {
+            return None;
+        }
+        if screen.wrapped.get(target).copied().unwrap_or(false) {
+            return None;
+        }
+    }
+    let rule_row = screen.rows.get(row.checked_add(3)?)?;
+    let rule_end = anchor
+        .checked_add(p.rule.chars().count())?
+        .checked_add(usize::from(p.rule_fill_cells))?;
+    if rule_end > rule_row.len()
+        || !text_at(
+            rule_row,
+            anchor,
+            &format!(
+                "{}{}",
+                p.rule,
+                p.rule_fill.repeat(usize::from(p.rule_fill_cells))
+            ),
+        )
+        || rule_row[rule_end..]
+            .iter()
+            .any(|c| !c.text.trim().is_empty() || c.flags != 0)
+        || screen.wrapped.get(row + 3).copied().unwrap_or(false)
+    {
+        return None;
+    }
+    let footer_row = screen.rows.get(row.checked_add(4)?)?;
+    if screen.wrapped.get(row + 4).copied().unwrap_or(false) {
+        return None;
+    }
+    let footer_start = (screen.cols as usize).checked_sub(p.footer_right as usize)?;
+    let key_end = footer_start + p.footer_key.chars().count();
+    let caption_start = key_end + 1;
+    let caption_end = caption_start + p.footer_caption.chars().count();
+    if caption_end > footer_row.len() {
+        return None;
+    }
+    if read_cells(footer_row, footer_start)? != p.footer_key
+        || read_cells(footer_row, caption_start)? != p.footer_caption
+    {
+        return None;
+    }
+    let key_color = footer_row.get(footer_start)?.fg;
+    let caption_color = footer_row.get(caption_start)?.fg;
+    if key_color == caption_color
+        || caption_color != color
+        || !footer_row
+            .get(key_end)
+            .is_some_and(|c| c.text.trim().is_empty() && c.flags == 0)
+        || footer_row[footer_start..key_end]
+            .iter()
+            .any(|c| c.fg != key_color || c.flags != 0)
+        || footer_row[caption_start..caption_end]
+            .iter()
+            .any(|c| c.fg != caption_color || c.flags != 0)
+        || screen
+            .rows
+            .iter()
+            .map(|row| row_text(row))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .matches(&format!("{} {}", p.footer_key, p.footer_caption))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn read_cells(cells: &[seyal_protocol::screen::Cell], start: usize) -> Option<String> {
+    let mut out = String::new();
+    for c in cells.get(start..)? {
+        if c.flags & WIDE != 0 || c.text.chars().count() > 1 {
+            return None;
+        }
+        if c.text.trim().is_empty() {
+            if out.is_empty() {
+                return None;
+            }
+            break;
+        }
+        out.push_str(&c.text);
+    }
+    Some(out)
+}
+
+fn candidate_cells(
+    cells: &[seyal_protocol::screen::Cell],
+    start: usize,
+) -> Option<(String, usize)> {
+    let end = cells
+        .get(start..)?
+        .iter()
+        .rposition(|c| !c.text.trim().is_empty())?
+        + start
+        + 1;
+    let mut text = String::new();
+    for cell in &cells[start..end] {
+        if cell.flags & WIDE != 0 || cell.text.chars().count() > 1 || cell.flags != 0 {
+            return None;
+        }
+        text.push_str(if cell.text.trim().is_empty() {
+            " "
+        } else {
+            &cell.text
+        });
+    }
+    Some((text, end))
+}
+
+fn text_at(cells: &[seyal_protocol::screen::Cell], start: usize, expected: &str) -> bool {
+    let chars: Vec<_> = expected.chars().collect();
+    let Some(range) = cells.get(start..start.saturating_add(chars.len())) else {
+        return false;
+    };
+    range.iter().zip(chars).all(|(cell, ch)| {
+        (if ch == ' ' {
+            cell.text.trim().is_empty()
+        } else {
+            cell.text == ch.to_string()
+        }) && cell.flags == 0
+    })
+}
+
+fn exact_row(cells: &[seyal_protocol::screen::Cell], start: usize, expected: &str) -> bool {
+    let chars: Vec<_> = expected.chars().collect();
+    if start + chars.len() > cells.len()
+        || cells.iter().take(start).any(|c| !c.text.trim().is_empty())
+    {
+        return false;
+    }
+    cells.iter().enumerate().all(|(i, c)| {
+        if !(start..start + chars.len()).contains(&i) {
+            return c.text.trim().is_empty() && c.flags == 0;
+        }
+        let want = chars[i - start];
+        (if want == ' ' {
+            c.text.is_empty() || c.text == " "
+        } else {
+            c.text == want.to_string()
+        }) && c.flags == 0
+    })
+}
+
 /// The input line only when the cursor itself is on it (a visible cursor on a row that starts
 /// with a mark): the strongest reading, used where a wrong guess would refuse an answer.
 pub fn cursor_line(screen: &Screen, profile: &InputProfile) -> Option<(Draft, String)> {
     if screen.scroll.offset != 0 {
         return None;
+    }
+    if let Some(styled) = &profile.styled
+        && let Some(found) = styled_placeholder(screen, styled)
+    {
+        return Some((Draft::Absent, found));
     }
     let cursor = screen.cursor?;
     from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
@@ -218,7 +512,179 @@ fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seyal_protocol::screen::Cell;
+    use seyal_protocol::screen::{Cell, Cursor, Rgb};
+
+    fn styled_profile() -> InputProfile {
+        InputProfile {
+            marks: vec!["┃".into()],
+            styled: Some(StyledPlaceholder {
+                mark: "┃".into(),
+                gap: 2,
+                prefix: "Ask anything… \"".into(),
+                suffix: "\"".into(),
+                quote: "\"".into(),
+                mode_label: "Build".into(),
+                rule: "╹".into(),
+                rule_fill: "▀".into(),
+                rule_fill_cells: 74,
+                footer_key: "ctrl+p".into(),
+                footer_caption: "commands".into(),
+                footer_right: 17,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn put(screen: &mut Screen, y: usize, x: usize, text: &str, fg: Rgb) {
+        for (offset, ch) in text.chars().enumerate() {
+            screen.rows[y][x + offset] = Cell {
+                text: ch.to_string(),
+                fg,
+                ..Default::default()
+            };
+        }
+    }
+
+    fn styled_screen(question: &str, hint: Rgb, key: Rgb) -> Screen {
+        let mut screen = Screen {
+            cols: 80,
+            rows: vec![
+                vec![
+                    Cell {
+                        text: " ".into(),
+                        ..Default::default()
+                    };
+                    80
+                ];
+                24
+            ],
+            wrapped: vec![false; 24],
+            ..Default::default()
+        };
+        for y in [12, 13, 14, 15] {
+            put(&mut screen, y, 3, "┃", Rgb(9, 9, 9));
+        }
+        put(
+            &mut screen,
+            13,
+            6,
+            &format!("Ask anything… \"{question}\""),
+            hint,
+        );
+        put(&mut screen, 15, 6, "Build", Rgb(5, 5, 5));
+        put(
+            &mut screen,
+            16,
+            3,
+            &format!("╹{}", "▀".repeat(74)),
+            Rgb(5, 5, 5),
+        );
+        put(&mut screen, 15, 14, " · model", Rgb(5, 5, 5));
+        put(&mut screen, 17, 63, "ctrl+p", key);
+        put(&mut screen, 17, 70, "commands", hint);
+        screen.cursor = Some(Cursor { x: 6, y: 13 });
+        screen
+    }
+
+    #[test]
+    fn styled_hint_requires_exact_shape_and_relative_foreground_relationships() {
+        let profile = styled_profile();
+        for (question, hint, key) in [
+            ("random question", Rgb(1, 2, 3), Rgb(8, 8, 8)),
+            ("another prompt", Rgb(30, 40, 50), Rgb(90, 80, 70)),
+        ] {
+            let screen = styled_screen(question, hint, key);
+            assert_eq!(
+                input_line(&screen, &profile),
+                (Draft::Absent, format!("Ask anything… \"{question}\""))
+            );
+            assert_eq!(
+                cursor_line(&screen, &profile),
+                Some((Draft::Absent, format!("Ask anything… \"{question}\"")))
+            );
+        }
+        let mut empty_blanks = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        for cell in empty_blanks.rows.iter_mut().flatten() {
+            if cell.text == " " {
+                cell.text.clear();
+            }
+        }
+        assert_eq!(read_draft(&empty_blanks, &profile), Draft::Absent);
+
+        let mut screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.cursor = Some(Cursor { x: 7, y: 13 });
+        assert_eq!(read_draft(&screen, &profile), Draft::Present);
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(1, 2, 3));
+        assert_eq!(read_draft(&screen, &profile), Draft::Present);
+        screen = styled_screen("random question", Rgb(8, 8, 8), Rgb(8, 8, 8));
+        for cell in &mut screen.rows[17][70..78] {
+            cell.fg = Rgb(1, 2, 3);
+        }
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "typed text matching the shortcut color is not a hint"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.scroll.offset = 1;
+        assert_eq!(read_draft(&screen, &profile), Draft::Unknown);
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        put(&mut screen, 14, 6, "typed text", Rgb(1, 2, 3));
+        assert_eq!(read_draft(&screen, &profile), Draft::Present);
+
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.rows[13][12].fg = Rgb(4, 4, 4);
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "mixed candidate colors are not a hint"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.cursor = None;
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "a hidden cursor cannot classify a hint"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.wrapped[12] = true;
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "soft wrapping into the candidate is ambiguous"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        put(&mut screen, 20, 63, "ctrl+p", Rgb(8, 8, 8));
+        put(&mut screen, 20, 70, "commands", Rgb(1, 2, 3));
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "a duplicate footer is ambiguous"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.rows[13][6].flags = 1;
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "styled candidate cells are rejected"
+        );
+        screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.rows[13][6].flags = WIDE;
+        assert_eq!(
+            read_draft(&screen, &profile),
+            Draft::Present,
+            "wide candidate cells are rejected"
+        );
+
+        screen = styled_screen("my unsent text", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        screen.rows[13][6..].fill(Cell::default());
+        put(&mut screen, 13, 6, "my unsent text", Rgb(1, 2, 3));
+        assert_eq!(
+            input_line(&screen, &profile).0,
+            Draft::Present,
+            "a failed hint check preserves local draft authority"
+        );
+    }
 
     #[test]
     fn row_text_keeps_plain_spaces_and_skips_wide_spacers_and_faint_cells() {
