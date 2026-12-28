@@ -215,7 +215,7 @@ impl Runtime {
         }
         let live = snap.screen.scroll.offset == 0;
         let observed = if live {
-            self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
+            self.observe_agent_live_screen(&agent.kind, &snap.screen, &screen_text(&snap.screen))
                 .0
         } else {
             State::Unknown

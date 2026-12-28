@@ -331,6 +331,35 @@ impl Runtime {
         (detection.observed(), detection.rule.map(|r| r.id), wait)
     }
 
+    /// Preserve full-viewport blocked/working rules, but require live idle evidence to reach the
+    /// exact cursor row (or an explicitly recognized empty composer from the manifest input map).
+    pub(crate) fn observe_agent_live_screen(
+        &self,
+        kind: &str,
+        screen: &seyal_protocol::screen::Screen,
+        text: &str,
+    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
+        let full = self.observe_agent_screen(kind, text);
+        if matches!(full.0, State::Blocked | State::Working) {
+            return full;
+        }
+        let detection =
+            self.x_inner(|inner| inner.manifest.active.detect_cursor_idle(kind, screen));
+        let wait = detection
+            .rule
+            .as_ref()
+            .and_then(|rule| rule.wait)
+            .map(|wait| match wait {
+                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
+                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
+            });
+        (
+            detection.observed(),
+            detection.rule.map(|rule| rule.id),
+            wait,
+        )
+    }
+
     /// Current status and actionable lifecycle projection for the same snapshot.
     /// `exited`: whether the process had exited in the snapshot the state was judged from, so a
     /// caller never pairs this state with a later look at the process. `report_ended`:
@@ -401,7 +430,7 @@ impl Runtime {
         let (raw_observed, rule, screen_wait) = if input_echo {
             (State::Unknown, None, None)
         } else {
-            self.observe_agent_screen(&kind, &text)
+            self.observe_agent_live_screen(&kind, &snap.screen, &text)
         };
         let settle_window = self.settle_window();
         let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);

@@ -12,6 +12,10 @@ use serde_json::{Value, json};
 
 use super::{now_ms, sha_hex};
 
+#[cfg(test)]
+#[path = "manifest/cursor_detection_tests.rs"]
+mod cursor_detection_tests;
+
 const MAX_KINDS: usize = 64;
 const MAX_RULES: usize = 64;
 const MAX_STR: usize = 256;
@@ -1434,6 +1438,75 @@ impl Loaded {
         }
     }
 
+    /// Detect an idle prompt from the live physical rows ending at the visible cursor.
+    /// Existing viewport detection remains authoritative for blocked and working states; this
+    /// narrower path only admits an idle rule that positively matches the cursor row itself.
+    pub(crate) fn detect_cursor_idle(
+        &self,
+        kind: &str,
+        screen: &seyal_protocol::screen::Screen,
+    ) -> Detection {
+        let unknown = || Detection {
+            state: "unknown",
+            rule: None,
+            scope: "none",
+            evidence: vec![],
+            fingerprint: String::new(),
+        };
+        if screen.scroll.offset != 0 {
+            return unknown();
+        }
+        let Some(cursor) = screen.cursor else {
+            return unknown();
+        };
+        let y = cursor.y as usize;
+        let x = cursor.x as usize;
+        if y >= screen.rows.len() || x > screen.rows[y].len() {
+            return unknown();
+        }
+        let rows: Vec<String> = screen.rows.iter().map(physical_row_text).collect();
+        // Some qualified terminal composers put a mode footer below their input row. Preserve
+        // those manifest-declared layouts only when the profile can locate the cursor's composer
+        // and positively classifies its contents as an empty placeholder.
+        let composer_empty = self
+            .detect(kind, &rows.join("\n"))
+            .rule
+            .is_some_and(|rule| {
+                rule.state == "idle"
+                    && !rule.contains.is_empty()
+                    && rule.last_line.is_empty()
+                    && cursor_line(screen, &self.manifest.input_for(kind))
+                        .is_some_and(|(draft, _)| draft == Draft::Absent)
+            });
+        if rows.iter().skip(y + 1).any(|row| !row.trim().is_empty())
+            || rows[y].chars().skip(x).any(|ch| !ch.is_whitespace())
+            || rows.iter().rposition(|row| !row.trim().is_empty()) != Some(y)
+        {
+            if composer_empty {
+                return self.detect(kind, &rows.join("\n"));
+            }
+            return unknown();
+        }
+        let mut cursor_row = rows[y].chars().take(x).collect::<String>();
+        cursor_row = cursor_row.trim().to_lowercase();
+        if cursor_row.is_empty() {
+            return unknown();
+        }
+        let detection = self.detect(kind, &rows[..=y].join("\n"));
+        let Some(rule) = detection.rule.as_ref().filter(|rule| rule.state == "idle") else {
+            return unknown();
+        };
+        let reaches_cursor = rule
+            .contains
+            .iter()
+            .any(|needle| cursor_row.contains(&needle.to_lowercase()))
+            || rule
+                .last_line
+                .iter()
+                .any(|line| cursor_row == line.to_lowercase());
+        if reaches_cursor { detection } else { unknown() }
+    }
+
     /// Whether any kind (or the shared rules) has a blocked rule with this id (and digest).
     pub fn knows_rule(&self, id: &str, digest: Option<&str>) -> bool {
         let mut kinds: Vec<&str> = self.manifest.kinds.keys().map(String::as_str).collect();
@@ -1475,4 +1548,22 @@ impl Loaded {
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {
         self.manifest.kinds.get(kind)
     }
+}
+
+fn physical_row_text(row: &seyal_protocol::screen::Row) -> String {
+    use seyal_protocol::screen::WIDE;
+    let mut text = String::new();
+    let mut skip_spacer = false;
+    for cell in row {
+        if std::mem::take(&mut skip_spacer) && cell.text.is_empty() {
+            continue;
+        }
+        skip_spacer = cell.flags & WIDE != 0;
+        text.push_str(if cell.text.is_empty() {
+            " "
+        } else {
+            &cell.text
+        });
+    }
+    text
 }
