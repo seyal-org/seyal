@@ -453,6 +453,7 @@ const META: &[Meta] = &[
     m("agents.approval_rules", "agents", "Agent panes", "Answer a child agent's prompts by rule", "Rules (JSON list) that answer an approval prompt of an agent started below another one, without asking. Everything else asks you.").hidden(),
     m("agents.command_path", "agents", "Agent panes", "Where to find agent programs", "Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports.").hidden(),
     m("agents.spawn_max_children", "agents", "Limits for tools inside a pane", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").hidden(),
+    m("agents.cross_workspace", "agents", "Limits for tools inside a pane", "Allow hand-offs to another folder", "A tool can request your approval to send a task to another folder. Turn this off to keep hand-offs within the sender's recorded folders.").hidden(),
     m("agents.max_parallel_turns", "agents", "Limits for tools inside a pane", "Tasks running at once", "Most tasks one orchestrating agent tree may have running at once. More needs your approval.").hidden(),
     m("agents.spawn_max_depth", "agents", "Limits for tools inside a pane", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval.").hidden(),
     m("agent.human_grace_secs", "agents", "Limits for tools inside a pane", "Wait after you type", "Automation waits this long after you last typed.").u("s").hidden(),

@@ -247,11 +247,49 @@ impl Drop for TempIndex {
     }
 }
 
+// Seed only the tracked entries in a private index. Starting empty would silently
+// drop tracked files matched by a later ignore rule. Rebuilding the entries keeps
+// staged additions and gitlinks but discards stat caches and assume-unchanged flags.
+// The NUL-delimited Git stream also handles paths that aren't Unicode.
+fn seed_tracked_files(root: &Path, idx: &TempIndex) -> std::io::Result<()> {
+    use crate::{childenv, gitsafe};
+    let mut list = gitsafe::command(root, gitsafe::Profile::Read);
+    list.args(["ls-files", "--stage", "-z"]);
+    let entries = childenv::run_output(list, childenv::LOCAL_TIMEOUT, childenv::OUTPUT_CAP)?;
+    if !entries.complete || !entries.success() {
+        return Err(std::io::Error::other(
+            "could not read all tracked Git paths",
+        ));
+    }
+    if entries.stdout.is_empty() {
+        return Ok(());
+    }
+    let input = idx.dir.join("tracked");
+    crate::private::write(&input, &entries.stdout)?;
+    drop(entries);
+    let mut seed = gitsafe::command(root, gitsafe::Profile::Read);
+    seed.env("GIT_INDEX_FILE", &idx.idx)
+        .args(["update-index", "-z", "--index-info"]);
+    let result = childenv::run_output_from(
+        seed,
+        std::fs::File::open(input)?.into(),
+        childenv::LOCAL_TIMEOUT,
+        8192,
+    )?;
+    if !result.complete || !result.success() {
+        return Err(std::io::Error::other(
+            "could not seed the private Git index",
+        ));
+    }
+    Ok(())
+}
+
 /// A tree of the full working directory (tracked + untracked, honoring ignores), built in a
 /// private index so the user's index is untouched.
 pub(crate) fn snapshot_tree(path: &Path) -> R<String> {
     let root = root_of(path).map_err(|e| e.to_string())?;
     let idx = TempIndex::new("index").map_err(|e| e.to_string())?;
+    seed_tracked_files(&root, &idx).map_err(|e| e.to_string())?;
     git(&root, &["add", "-A"], Some(&idx.idx))?;
     git(&root, &["write-tree"], Some(&idx.idx))
 }
@@ -615,6 +653,31 @@ mod tests {
             "the file the agent added at the root is removed"
         );
         let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn snapshot_keeps_dirty_tracked_and_staged_files_even_when_ignored() {
+        let r = repo();
+        fs::write(r.join("staged.txt"), "staged\n").unwrap();
+        git(&r, &["add", "staged.txt"], None).unwrap();
+        fs::write(r.join(".gitignore"), "*.txt\n").unwrap();
+        fs::write(r.join("a.txt"), "dirty tracked\n").unwrap();
+        fs::write(r.join("staged.txt"), "dirty staged\n").unwrap();
+        fs::write(r.join("private.txt"), "ignored\n").unwrap();
+        let original = fs::read(r.join(".git/index")).unwrap();
+        let tree = snapshot_tree(&r).unwrap();
+        assert_eq!(fs::read(r.join(".git/index")).unwrap(), original);
+        for (path, expected) in [("a.txt", "dirty tracked"), ("staged.txt", "dirty staged")] {
+            assert_eq!(
+                git(&r, &["show", &format!("{tree}:{path}")], None).unwrap(),
+                expected
+            );
+        }
+        assert!(git(&r, &["show", &format!("{tree}:private.txt")], None).is_err());
+        fs::remove_file(r.join("a.txt")).unwrap();
+        let deleted = snapshot_tree(&r).unwrap();
+        assert!(git(&r, &["show", &format!("{deleted}:a.txt")], None).is_err());
+        let _ = crate::test_support::remove_own(&r);
     }
 
     #[test]

@@ -113,7 +113,7 @@ impl Runtime {
         let repo = root.to_string_lossy().into_owned();
         // A linked worktree checks out a commit, so pin the captured tree in an unreferenced
         // commit object. This does not move HEAD or any branch/ref.
-        let pin = (|| -> Result<String, String> {
+        let pin = {
             let parent_commit = super::git_out(&root, &["rev-parse", "HEAD"]).ok();
             let mut args = vec!["commit-tree", candidate_tree.as_str()];
             if let Some(parent_commit) = parent_commit.as_deref() {
@@ -121,7 +121,7 @@ impl Runtime {
             }
             args.extend(["-m", "seyal immutable task verification candidate"]);
             super::git_out(&root, &args)
-        })();
+        };
         let added = match pin {
             Ok(commit) => super::git_out(
                 &root,

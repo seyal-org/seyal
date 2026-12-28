@@ -379,7 +379,7 @@ pub const DEFS: &[Def] = &[
         key: "agents.cross_workspace",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "Allow task hand-offs to an explicit working folder outside the sender's recorded run folders; agent-initiated hand-offs still need a person's exact-request approval",
+        description: "Allow task hand-offs outside the sender's recorded folders. A person must approve each agent-initiated request for another folder",
     },
     Def {
         key: "agents.max_parallel_turns",

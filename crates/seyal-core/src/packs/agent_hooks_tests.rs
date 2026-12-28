@@ -204,6 +204,12 @@ fn a_close_reaches_a_pack_that_is_off_and_marks_the_work_at_both_ends() {
     task(&rt, "gave", ("a", &sid), ("w", "s-w"));
     task(&rt, "other", ("boss", "s-boss"), ("w", "s-w"));
     off(&rt, &["teamwork"]);
+    // A confirmed shutdown suspends every outstanding turn while preserving the
+    // endpoints for close cleanup. A closed endpoint cannot resume that turn.
+    let status = |id: &str| rt.x_team(|t| t.tasks[id].status.clone());
+    for id in ["given", "gave", "other"] {
+        assert_eq!(status(id), "suspended");
+    }
     let mut open = rt.packs.agent_facts(&rt, "a", &sid, None).open_tasks;
     open.sort();
     assert_eq!(open, ["gave", "given"]);
@@ -216,10 +222,9 @@ fn a_close_reaches_a_pack_that_is_off_and_marks_the_work_at_both_ends() {
             "parent_closed": [{"task": "gave", "child": "w"}]})
     );
     assert_eq!(bodies(&rt, "a"), None);
-    let status = |id: &str| rt.x_team(|t| t.tasks[id].status.clone());
-    assert_eq!(status("given"), "closed");
-    assert_eq!(status("gave"), "parent_closed");
-    assert_eq!(status("other"), "running");
+    assert_eq!(status("given"), "orphaned");
+    assert_eq!(status("gave"), "orphaned");
+    assert_eq!(status("other"), "suspended");
 }
 
 /// What an agent opted into goes on with Review off, as it did when core held the directory.

@@ -149,6 +149,8 @@ version = 1
 # spawn_max_children = 4
 # Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval (whole number 1 to 4)
 # spawn_max_depth = 2
+# Allow task hand-offs outside the sender's recorded folders. A person must approve each agent-initiated request for another folder (true or false)
+# cross_workspace = true
 # Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval (whole number 1 to 32)
 # max_parallel_turns = 4
 # Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports (text)
