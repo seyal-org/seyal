@@ -63,6 +63,8 @@ mod agent_changes;
 mod outcomes;
 #[path = "panel_ctl/run_io.rs"]
 mod run_io;
+#[path = "panel_ctl/run_tasks.rs"]
+mod run_tasks;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
