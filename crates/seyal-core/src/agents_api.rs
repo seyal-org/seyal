@@ -1086,7 +1086,7 @@ impl Runtime {
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "agent.start" => self.start_agent_pty(p),
+            "agent.start" => self.start_agent_pty(p, None),
             "agent.list" => {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
