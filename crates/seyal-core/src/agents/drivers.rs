@@ -271,7 +271,7 @@ impl Runtime {
         {
             return Err(err("blocked", "this approval requires a person"));
         }
-        let mut sent = self.cancel_acp(name, Some(&sid))?;
+        let mut sent = self.cancel_acp_turn(name, Some(&sid), generation)?;
         let end = Instant::now()
             + Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(1500).min(15000));
         let mut confirmed = false;

@@ -76,6 +76,7 @@ pub(crate) const NAMES: &[&str] = &[
     "run.export",
     "run.pin",
     "run.resume",
+    "run.takeover",
     "run.prune",
     // wrapped existing actions (guards, report-file polling, env injection)
     "agent.start",
@@ -783,6 +784,10 @@ impl Runtime {
             self.require_run_owner()?;
             return self.resume_acp(&json!({"run_id":p["run_id"],"agent":p["agent"]}));
         }
+        if m == "run.takeover" {
+            self.require_run_owner()?;
+            return self.takeover_acp(&p);
+        }
         if m.starts_with("run.") {
             return self.run_call(m, &p);
         }
@@ -919,7 +924,15 @@ impl Runtime {
         started
     }
 
-    fn ext_start_made(self: &Arc<Self>, mut p: Value) -> CallResult {
+    fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
+        self.ext_start_made_with_run(p, None)
+    }
+
+    pub(crate) fn ext_start_made_with_run(
+        self: &Arc<Self>,
+        mut p: Value,
+        stable_run_id: Option<&str>,
+    ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
             .as_str()
@@ -965,7 +978,14 @@ impl Runtime {
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let run_id = runs::fresh_id()?;
+        let run_id = if let Some(id) = stable_run_id {
+            if !runs::valid_id(id) {
+                return Err(err("invalid_params", "run id is invalid"));
+            }
+            id.to_owned()
+        } else {
+            runs::fresh_id()?
+        };
         let mut env = vec![
             ("SEYAL_RUN".to_string(), run_id.clone()),
             ("SEYAL_AGENT_NAME".to_string(), name.clone()),
@@ -983,7 +1003,10 @@ impl Runtime {
         {
             env.push(("PATH".to_string(), path));
         }
-        let initial = self.prepare_run_git(&p);
+        let initial = stable_run_id
+            .is_none()
+            .then(|| self.prepare_run_git(&p))
+            .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
             self.agent_call("agent.start", p.clone())
@@ -999,7 +1022,9 @@ impl Runtime {
             per.child_pid = child;
         });
         self.note_agent_home(&name, &sid, &p);
-        self.install_run_git(&run_id, initial);
+        if let Some(initial) = initial {
+            self.install_run_git(&run_id, Some(initial));
+        }
         if ready_wait {
             r["ready"] = self.wait_ready(&name, &sid, ready_ms);
         }
