@@ -35,6 +35,7 @@ pub(crate) struct TaskExt {
     pub cwd: Option<String>,
     /// Canonical owning folder held by this task's writer reservation.
     pub folder: Option<String>,
+    pub folder_identity: Option<(u64, u64)>,
     pub access_read: bool,
     pub shared_writer: bool,
     pub mixed_changes: bool,
