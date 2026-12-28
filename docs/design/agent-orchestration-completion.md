@@ -110,7 +110,9 @@ These results describe local development builds. Each row names the revision whe
 | O5 | At `e4893fea`, an authenticated ACP adapter passed task execution, rejection and restart. At `f6ba39d5`, the experiment confirmed the previous writer stopped before a visible PTY took over the same run. Only the configured adapter and tested continuation command have this evidence. |
 | O6 | The run registry retains bounded, source-labelled events. Owner actions expose list, detail, timeline, export, pin and cleanup. Git evidence is opt-in. The 16 run tests passed at `8f14cf60` with snapshot-bound export paging and run-linked checkpoint and ship support. |
 
-The approved golden scenes remain unchanged. At `e51f3d0c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. Fourteen scenes exceeded the older reference tolerance on both revisions. The normal suite stops at the first discrepancy in each of three groups.
+At `8696f50c`, the local Git probe created two independent worker checkouts. Checkpoint and ship preview rejected the sibling’s run ID and the wrong checkout. A checkpoint, commit and push to a private disposable bare repository appeared on the right run and survived restart. Both actions rejected the closed run. JSON and Markdown exports each traversed eight pages and rejected a changed format, tree selection or out-of-range cursor. A subsequent probe found that a non-string ship preview run ID and a conflicting checkpoint agent could still be accepted.
+
+The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. Fourteen scenes exceeded the older reference tolerance on both revisions. The normal suite stops at the first discrepancy in each of three groups.
 
 Bob Shell and a third authenticated provider were unavailable. No provider installation, account or subscription was provisioned. The 300-session target exceeds the current cap. Keep the provider-specific, capacity and visual acceptance items open until directly verified. Raw session and screenshot evidence stays local.
 
