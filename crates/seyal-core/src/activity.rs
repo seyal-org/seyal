@@ -72,6 +72,8 @@ pub(crate) struct Obs {
     pub generation: u64,
     pub report_at: Option<Instant>,
     pub report_expired: bool,
+    /// The active approval and whether its screen evidence can now be considered.
+    approval: Option<(u64, bool)>,
     pub exited: bool,
     /// The screen has stood still for the settle window, so an unrecognised screen now reads
     /// idle: crossing it is a change worth one more look (a finished agent goes quiet).
@@ -439,16 +441,15 @@ impl Runtime {
     }
 
     /// One look per changed agent: reports waiting in files and in-band are applied, then each
-    /// agent whose screen generation, report age class or exit changed is sampled, so a turn
+    /// agent whose screen, report age, approval grace or exit changed is sampled, so a turn
     /// that ends is noticed even if nobody asked in that moment. Claims of sessions that no
     /// longer exist are dropped.
     pub(crate) fn track_agent_states(self: &Arc<Self>) {
         self.poll_reports();
         let lim = self.report_limits();
-        /// (when the agent's report was made, whether it no longer counts)
-        type Aged = Option<(Instant, bool)>;
+        let observed_at = Instant::now();
         let settle = self.settle_window();
-        let live: Vec<(String, String, Aged)> = self
+        let live: Vec<_> = self
             .agents
             .locked()
             .values()
@@ -458,17 +459,25 @@ impl Runtime {
                     a.session.clone(),
                     a.report
                         .as_ref()
-                        .map(|r| (r.at, !r.is_fresh(Instant::now(), lim))),
+                        .map(|r| (r.at, !r.is_fresh(observed_at, lim))),
+                    a.approval_guard.map(|guard| {
+                        (
+                            guard.report_id,
+                            observed_at.saturating_duration_since(guard.at)
+                                >= crate::agent::WAIT_GRACE,
+                        )
+                    }),
                 )
             })
             .collect();
-        for (name, session, report) in &live {
+        for (name, session, report, approval) in &live {
             let Ok(s) = self.get(session) else { continue };
             let now = Obs {
                 session: session.clone(),
                 generation: s.generation(),
                 report_at: report.map(|r| r.0),
                 report_expired: report.is_some_and(|r| r.1),
+                approval: *approval,
                 exited: s.has_exited(),
                 settled: s.quiet_for().is_none_or(|q| q >= settle),
             };

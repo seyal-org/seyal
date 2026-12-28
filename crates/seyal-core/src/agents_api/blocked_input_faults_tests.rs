@@ -560,7 +560,6 @@ fn approval_frame_then_answer(scroll_before_hook: bool) {
             .screen
             .is_some()
     );
-    backdate(&rt, 901);
 
     with_caller(Some(Caller::embedded()), || {
         rt.call("session.send_text", json!({"session":sid,"text":"yes\n"}))
@@ -572,8 +571,31 @@ fn approval_frame_then_answer(scroll_before_hook: bool) {
         json!({"agent":"gate","state":"idle","seq":2,"submission":sent["submission"]}),
     )
     .unwrap();
-    let agent = agent_until(&rt, |a| a["lifecycle_state"] == "idle");
-    assert_eq!(agent["lifecycle_state"], "idle", "{agent}");
+    let session = rt.get(&sid).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session
+        .quiet_for()
+        .is_some_and(|quiet| quiet < rt.settle_window())
+    {
+        assert!(Instant::now() < deadline, "the idle frame did not settle");
+        session.wait_change(session.generation(), Duration::from_millis(20));
+    }
+
+    // Let the tracker cache the idle frame and its report before approval grace elapses.
+    rt.track_agent_states();
+    {
+        let mut agents = rt.agents.locked();
+        let guard = agents
+            .get_mut("gate")
+            .unwrap()
+            .approval_guard
+            .as_mut()
+            .unwrap();
+        assert!(guard.at.elapsed() < crate::agent::WAIT_GRACE);
+        guard.at -= crate::agent::WAIT_GRACE;
+    }
+    // Only the approval age crossed a threshold. The tracker must clear it without agent.get.
+    rt.track_agent_states();
     assert!(rt.agents.locked()["gate"].approval_guard.is_none());
 }
 
