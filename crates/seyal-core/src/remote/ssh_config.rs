@@ -202,10 +202,10 @@ impl Walk {
     /// Reads one file in `scope`.
     fn file(&mut self, path: &Path, text: &str, home: &Path, depth: usize, mut scope: Scope) {
         let file = path.display().to_string();
-        for byte in file.bytes().chain([0]).chain(text.bytes()).chain([0]) {
-            self.listing.stamp =
-                (self.listing.stamp ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-        }
+        self.listing.stamp = stamp_bytes(
+            self.listing.stamp,
+            file.bytes().chain([0]).chain(text.bytes()).chain([0]),
+        );
         self.listing.files.push(file.clone());
         for (n, raw) in text.lines().enumerate() {
             let Some((key, args)) = split_line(raw) else {
@@ -287,6 +287,13 @@ impl Walk {
     }
 }
 
+/// Extends the change detector for a listing in a stable order.
+pub(super) fn stamp_bytes(stamp: u64, bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(stamp, |stamp, byte| {
+        (stamp ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
 /// Lists the concrete aliases of `path`. Only a missing or unreadable top file is an error;
 /// relative `Include` paths resolve under `<home>/.ssh`, as ssh does for a user config.
 pub fn list_aliases(path: &Path, home: &Path) -> Result<Listing, ReadError> {
@@ -323,7 +330,10 @@ fn host_pattern(pat: String, file: &str, walk: &mut Walk) {
         return;
     }
     let l = &mut walk.listing;
-    let reason = if pat.starts_with('!') {
+    let private = crate::redact::carries_password(&pat);
+    let reason = if private {
+        Some("alias carries a password")
+    } else if pat.starts_with('!') {
         Some("negated pattern")
     } else if pat.contains(['*', '?']) {
         Some("wildcard pattern: it names no single host")
@@ -334,7 +344,7 @@ fn host_pattern(pat: String, file: &str, walk: &mut Walk) {
     };
     if let Some(reason) = reason {
         l.skipped.push(Skipped {
-            pattern: pat,
+            pattern: if private { "***".into() } else { pat },
             file: file.into(),
             reason,
         });

@@ -629,8 +629,18 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
             break;
         };
         let value = option.value.unwrap_or_default();
+        // An explicit local control socket path can have colons in its directories.
+        // Check the socket name itself, and check address-shaped values as a whole.
+        let checked = if option.letter == 'S'
+            && ["/", "~/", "./", "../"].iter().any(|prefix| value.starts_with(prefix))
+            && !value.contains("://")
+        {
+            value.rsplit('/').next().unwrap_or(value)
+        } else {
+            value
+        };
         // The options that take a file, an address or a forward.
-        if "iFESbLRDwW".contains(option.letter) && carries_password(value) {
+        if "iFESbLRDwW".contains(option.letter) && carries_password(checked) {
             return Err(Refusal::Password);
         }
         match option.letter {

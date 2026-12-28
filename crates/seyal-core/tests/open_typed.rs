@@ -6,7 +6,7 @@ mod common;
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Barrier, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -130,6 +130,30 @@ fn the_pane_runs_exactly_the_words_typed() {
             "-l"
         ]
     );
+}
+
+#[test]
+fn a_user_on_ipv6_and_a_control_path_with_tokens_run_as_written() {
+    let (r, _d) = runtime("ipv6-control-path");
+    let (pane, _) = anchor(&r);
+    for (host, path) in [
+        ("2001:db8::f1", "~/.ssh/cm-%r@%h:%p"),
+        ("2001:db8::f3", "~/.ssh/region:lab/cm-%r@%h:%p"),
+    ] {
+        let target = format!("ops@{host}");
+        let line = format!("ssh -S {path} -o 'ProxyCommand=nc %h %p' {target}");
+        let read = ok(&r, "host.read_address", json!({"text": line}));
+        assert_eq!(read["host"], host);
+        assert_eq!(read["user"], "ops");
+        open(&r, &line, &pane);
+        assert_eq!(
+            run_of(&target),
+            ["-S", path, "-o", "ProxyCommand=nc %h %p", &target]
+        );
+    }
+
+    open(&r, "ops@[2001:db8::f2]:2222", &pane);
+    assert_eq!(run_of("2001:db8::f2"), ["-p", "2222", "ops@2001:db8::f2"]);
 }
 
 #[test]
@@ -765,25 +789,36 @@ fn reuse_finds_an_ssh_in_front_of_a_local_pane() {
     let (r, d) = runtime("reuse-local");
     let program = d.join("ssh");
     std::fs::copy("/bin/cat", &program).unwrap();
+    // macOS won't run a copy of a system binary until that copy is signed.
+    #[cfg(target_os = "macos")]
+    assert!(
+        std::process::Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&program)
+            .status()
+            .unwrap()
+            .success()
+    );
     let made = std::process::Command::new("mkfifo")
         .arg(d.join("local.example"))
         .status()
         .unwrap();
     assert!(made.success());
-    let script = format!("cd '{}' && exec ./ssh local.example", d.display());
+    let script = format!(
+        "cd '{}' || exit; (echo fixture-ready; exec sleep 60) > local.example & exec ./ssh local.example",
+        d.display()
+    );
     let v = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
     let there = v["pane"].clone();
     let session = v["session"].as_str().unwrap();
-    let end = Instant::now() + Duration::from_secs(20);
+    ok(
+        &r,
+        "session.wait",
+        json!({"session": session, "contains": "fixture-ready", "timeout_ms": 20000}),
+    );
     let (pane, _) = anchor(&r);
-    loop {
-        let got = open_reusing(&r, json!({"text": "local.example"}), &pane);
-        if got == json!({"existing": [there]}) {
-            break;
-        }
-        assert!(Instant::now() < end, "{session}: {got}");
-        thread::sleep(Duration::from_millis(200));
-    }
+    let got = open_reusing(&r, json!({"text": "local.example"}), &pane);
+    assert_eq!(got, json!({"existing": [there]}));
 }
 
 #[test]
@@ -796,18 +831,25 @@ fn going_to_an_open_pane_is_no_opened_ssh_and_callers_wait_for_each_other() {
             "reuse": true});
         r.call("remote.open_typed", p)
     };
+    let ready = Arc::new(Barrier::new(4));
     let racing: Vec<_> = (0..4)
         .map(|_| {
-            let (r, pane) = (r.clone(), pane.clone());
-            thread::spawn(move || open_in(&r, &pane).map_err(|e| e.message))
+            let (r, pane, ready) = (r.clone(), pane.clone(), ready.clone());
+            thread::spawn(move || {
+                ready.wait();
+                open_in(&r, &pane).map_err(|e| e.message)
+            })
         })
         .collect();
     let replies: Vec<Value> = racing
         .into_iter()
         .map(|t| t.join().unwrap().expect("no caller is turned away"))
         .collect();
-    let opened = replies.iter().filter(|v| v["pane"].is_string()).count();
-    assert_eq!(opened, 1, "{replies:?}");
+    let panes: Vec<_> = replies.iter().filter_map(|v| v["pane"].as_str()).collect();
+    assert_eq!(panes.len(), 1, "{replies:?}");
+    for reply in replies.iter().filter(|v| !v["pane"].is_string()) {
+        assert_eq!(*reply, json!({"existing": [panes[0]]}));
+    }
     open_reusing(&r, line, &pane);
     let records = ok(&r, "activity.remote_list", json!({}))["entries"].clone();
     assert_eq!(records.as_array().unwrap().len(), 1, "{records}");

@@ -156,6 +156,7 @@ pub fn valid_alias(a: &str) -> bool {
     !a.is_empty()
         && a.len() <= 255
         && !a.starts_with('-')
+        && !crate::redact::carries_password(a)
         && a.chars().all(|c| {
             c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '\'' | ',' | '*' | '?' | '!')
         })

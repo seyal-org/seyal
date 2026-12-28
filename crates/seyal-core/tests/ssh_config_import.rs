@@ -856,6 +856,22 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
     let second = page("one", &got["stamp"]);
     assert_eq!(second["next"], "three");
     assert_eq!(second["candidates"][0]["alias"], "two");
+    ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"path": path, "confirm": true, "select": ["two"]}),
+    );
+    let changed = page("one", &got["stamp"]);
+    assert_eq!(changed["changed"], true, "a saved alias changed: {changed}");
+    let first = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({
+            "names_only": true, "path": path, "limit": 1
+        }),
+    );
+    let second = page("one", &first["stamp"]);
+    assert_eq!(second["candidates"][0]["status"], "saved");
     // The first alias goes: what was read so far no longer holds.
     let text = std::fs::read_to_string(&config).unwrap();
     std::fs::write(&config, text.replace("Host one two", "Host two")).unwrap();
@@ -879,6 +895,38 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
         let e = r.call("host.import_ssh_config", p).unwrap_err();
         assert_eq!(common::code(e), "invalid_params", "{bad}");
     }
+}
+
+#[test]
+fn changing_an_included_file_invalidates_an_alias_page() {
+    let (r, d) = rt("names-include-change");
+    let config = d.join("config");
+    let include = d.join("include");
+    std::fs::write(
+        &config,
+        format!("Host first\nInclude {}\n", include.display()),
+    )
+    .unwrap();
+    std::fs::write(&include, "Host second\n").unwrap();
+    let first = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({
+            "names_only": true, "path": config, "limit": 1
+        }),
+    );
+    assert_eq!(first["next"], "first");
+    std::fs::write(&include, "Host second third\n").unwrap();
+    let changed = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({
+            "names_only": true, "path": config, "after": first["next"],
+            "stamp": first["stamp"], "limit": 1
+        }),
+    );
+    assert_eq!(changed["changed"], true);
+    assert_eq!(changed["candidates"], json!([]));
 }
 
 /// What an earlier wildcard or `Match` block, or an `Include` in the block, could set is not

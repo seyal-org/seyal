@@ -118,7 +118,7 @@ impl Runtime {
         };
         let _scope = admission.as_ref().map(|a| a.enter());
         // First: a call naming a machine with a password is stored, recorded and run nowhere.
-        if names_a_password(&p, 0) {
+        if names_a_password(method, &p, 0) {
             return Err(err(
                 "invalid_params",
                 "An address cannot carry a password. ssh will ask for it in the pane.",
@@ -664,8 +664,11 @@ const MACHINE_PARAMS: &[&str] = &[
 /// The parameters that are lists of jump hosts, comma-separated.
 const JUMP_PARAMS: &[&str] = &["proxy_jump", "jump"];
 
-fn names_a_password(p: &serde_json::Value, depth: usize) -> bool {
+fn names_a_password(method: &str, p: &serde_json::Value, depth: usize) -> bool {
     use serde_json::Value;
+    if depth >= 8 {
+        return false;
+    }
     let held = |v: &Value, jumps: bool| {
         let one = |s: &str| match jumps {
             true => s.split(',').any(crate::redact::carries_password),
@@ -677,14 +680,31 @@ fn names_a_password(p: &serde_json::Value, depth: usize) -> bool {
             _ => false,
         }
     };
-    depth < 8
-        && match p {
-            Value::Object(all) => all.iter().any(|(key, v)| {
-                let jumps = JUMP_PARAMS.contains(&key.as_str());
-                (jumps || MACHINE_PARAMS.contains(&key.as_str())) && held(v, jumps)
-                    || names_a_password(v, depth + 1)
-            }),
-            Value::Array(all) => all.iter().any(|v| names_a_password(v, depth + 1)),
-            _ => false,
+    match method {
+        "host.import_ssh_config" if held(&p["select"], false) || held(&p["after"], false) => {
+            return true;
         }
+        "clipboard.policy"
+            if p["set"]["hosts"].as_object().is_some_and(|hosts| {
+                hosts.keys().any(|host| crate::redact::carries_password(host))
+            }) =>
+        {
+            return true;
+        }
+        _ => {}
+    }
+    match p {
+        Value::Object(all) => {
+            // Approvals, schedules and forwarded calls carry the action beside its parameters.
+            let nested = p["action"].as_str().or_else(|| p["method"].as_str()).unwrap_or("");
+            all.iter().any(|(key, v)| {
+                let jumps = JUMP_PARAMS.contains(&key.as_str());
+                let method = if key == "params" { nested } else { "" };
+                (jumps || MACHINE_PARAMS.contains(&key.as_str())) && held(v, jumps)
+                    || names_a_password(method, v, depth + 1)
+            })
+        }
+        Value::Array(all) => all.iter().any(|v| names_a_password("", v, depth + 1)),
+        _ => false,
+    }
 }

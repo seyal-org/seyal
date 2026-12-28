@@ -318,7 +318,7 @@ impl Runtime {
         if a.names_only && (a.confirm || a.compact || a.select.is_some() || a.group.is_some()) {
             return Err(err(
                 "invalid_params",
-                "names_only reads the files alone: it takes path, after and limit",
+                "names_only takes path, after, stamp and limit",
             ));
         }
         if a.compact && a.confirm
@@ -553,7 +553,23 @@ impl Runtime {
         limit: Option<usize>,
     ) -> Value {
         let total = listing.aliases.len();
-        let stamp = format!("{:016x}", listing.stamp);
+        let saved: std::collections::HashSet<String> = self
+            .rx()
+            .hosts
+            .locked()
+            .profiles
+            .iter()
+            .filter(|x| x.source.as_deref() == Some(path))
+            .filter_map(|x| x.ssh_alias.clone())
+            .collect();
+        // All returned row fields must come from the same listing, including saved status.
+        let saved_aliases = listing
+            .aliases
+            .iter()
+            .filter(|alias| saved.contains(&alias.name))
+            .flat_map(|alias| alias.name.bytes().chain([0]));
+        let stamp = ssh_config::stamp_bytes(listing.stamp, saved_aliases);
+        let stamp = format!("{stamp:016x}");
         // A page goes on after an alias of the very files the last one read.
         let after = match after {
             None => Some(0),
@@ -566,15 +582,6 @@ impl Runtime {
             return json!({"path": path, "dry_run": true, "names_only": true, "changed": true,
                 "stamp": stamp, "candidates": [], "next": null, "total": total});
         };
-        let saved: std::collections::HashSet<String> = self
-            .rx()
-            .hosts
-            .locked()
-            .profiles
-            .iter()
-            .filter(|x| x.source.as_deref() == Some(path))
-            .filter_map(|x| x.ssh_alias.clone())
-            .collect();
         let mut page = Vec::new();
         let mut bytes = 0;
         let rows = limit.unwrap_or(100).clamp(1, PAGE_ROWS);

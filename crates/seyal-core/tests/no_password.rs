@@ -194,6 +194,74 @@ fn every_action_that_names_a_machine_refuses_a_password() {
     holds_nothing(&r, &d, "sweep");
 }
 
+fn refuses_machine_name(r: &Arc<Runtime>, action: &str, params: Value) {
+    for (method, p) in [
+        (action, params.clone()),
+        (
+            "approval.request",
+            json!({"action": action, "params": params}),
+        ),
+        ("schedule.add", json!({"action": action, "params": params})),
+    ] {
+        let Err(err) = r.call(method, p) else {
+            panic!("{method} accepted a machine name that held a password");
+        };
+        assert_eq!(err.code, "invalid_params", "{method}");
+        assert!(err.message.contains("password"), "{method}");
+        assert!(!err.message.contains(SECRET), "{method}");
+    }
+}
+
+#[test]
+fn selecting_config_aliases_checks_them_as_machine_names() {
+    let (r, d) = runtime("config-choice");
+    let config = d.join("config");
+    std::fs::write(&config, "Host ordinary\n").unwrap();
+    refuses_machine_name(
+        &r,
+        "host.import_ssh_config",
+        json!({"path": config, "confirm": true, "select": [FORMS[0]]}),
+    );
+    holds_nothing(&r, &d, "config choice");
+}
+
+#[test]
+fn config_reads_list_only_aliases_without_address_passwords() {
+    let (r, d) = runtime("config-read");
+    let config = common::root().join("config-read-source");
+    std::fs::write(&config, format!("Host ordinary\nHost {}\n", FORMS[0])).unwrap();
+    for mode in [
+        json!({"path": config, "names_only": true}),
+        json!({"path": config, "compact": true}),
+        json!({"path": config}),
+    ] {
+        let reply = ok(&r, "host.import_ssh_config", mode);
+        assert_eq!(reply["candidates"][0]["alias"], "ordinary");
+        assert_eq!(reply["candidates"].as_array().unwrap().len(), 1);
+        assert!(!reply.to_string().contains(SECRET));
+    }
+    holds_nothing(&r, &d, "config read");
+}
+
+#[test]
+fn clipboard_policy_keys_are_checked_as_machine_names() {
+    let (r, d) = runtime("clipboard-policy");
+    refuses_machine_name(
+        &r,
+        "clipboard.policy",
+        json!({"set": {"hosts": { (FORMS[0]): {"read": "deny", "write": "deny"} }}}),
+    );
+    let policy = ok(
+        &r,
+        "clipboard.policy",
+        json!({"set": {
+            "hosts": {"ordinary.example": {"read": "deny", "write": "ask"}}
+        }}),
+    );
+    assert_eq!(policy["hosts"]["ordinary.example"]["write"], "ask");
+    holds_nothing(&r, &d, "clipboard policy");
+}
+
 /// The lines a person types or pastes.
 #[test]
 fn a_typed_line_with_a_password_anywhere_is_refused() {
