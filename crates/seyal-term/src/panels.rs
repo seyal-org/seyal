@@ -1081,6 +1081,9 @@ pub(super) struct PanelsState {
     pub activity: Activity,
     /// Recent history loaded while the existing Activity panel is in use.
     pub activity_run_at: Option<std::time::Instant>,
+    /// Whether this service connection advertises retained run history.
+    pub activity_runs_supported: Option<bool>,
+    pub activity_runs_ticket: u64,
     /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
     pub act_agents: Vec<ActRow>,
     /// First item of the Activity list shown, and the selected row (agents, then background).
@@ -1156,6 +1159,8 @@ impl PanelsState {
             navigator: Vec::new(),
             activity: Activity::default(),
             activity_run_at: None,
+            activity_runs_supported: None,
+            activity_runs_ticket: 0,
             act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,

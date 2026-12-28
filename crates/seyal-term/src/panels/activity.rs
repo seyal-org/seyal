@@ -55,11 +55,49 @@ pub(in crate::app) struct BgItem {
 }
 
 /// Bounded run history projected into the existing Activity panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum RunState {
+    Starting,
+    Running,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+    #[default]
+    Unknown,
+}
+
+impl RunState {
+    fn parse(value: &str) -> Self {
+        match value {
+            "starting" | "queued" => Self::Starting,
+            "running" | "active" => Self::Running,
+            "waiting" | "blocked" => Self::Waiting,
+            "completed" | "done" => Self::Completed,
+            "failed" | "error" => Self::Failed,
+            "cancelled" | "canceled" => Self::Cancelled,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) struct RunItem {
     pub run_id: String,
     pub agent: String,
-    pub state: String,
+    pub state: RunState,
     pub disposition: String,
     pub source: String,
     pub activity: String,
@@ -80,7 +118,7 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             Some(RunItem {
                 run_id: opt(&item["run_id"], 96)?,
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
-                state: opt(&item["state"], 32).unwrap_or_else(|| "unknown".into()),
+                state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
                 source: opt(&item["source"], 24).unwrap_or_else(|| "unverified".into()),
                 activity: opt(&item["activity"], 120).unwrap_or_default(),
@@ -121,6 +159,8 @@ pub(in crate::app) struct Activity {
     /// of them).
     pub background: Vec<BgItem>,
     pub runs: Vec<RunItem>,
+    /// Bounded status when retained run history is unavailable; previous rows remain visible.
+    pub runs_notice: Option<String>,
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
     /// urgent family first. Every agent is in it once.
     pub tree: Vec<usize>,
@@ -222,6 +262,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         agents,
         background,
         runs: Vec::new(),
+        runs_notice: None,
         tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
