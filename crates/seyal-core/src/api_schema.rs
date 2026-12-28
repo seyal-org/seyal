@@ -64,6 +64,8 @@ pub const ERROR_CODES: &[&str] = &[
     "untrusted_ownership",
     "not_a_repository",
     "handoff_failed",
+    "pack_disabled",
+    "stale_preview",
     "unavailable",
     "persist_failed",
     "store_frozen",
@@ -330,4 +332,15 @@ pub(crate) fn action_name(tool: &str) -> Option<&'static str> {
     NAMES
         .get(tool.strip_prefix("seyal_").unwrap_or(tool))
         .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ERROR_CODES;
+
+    #[test]
+    fn cross_folder_preview_lock_and_staleness_are_in_the_wire_schema() {
+        assert!(ERROR_CODES.contains(&"pack_disabled"));
+        assert!(ERROR_CODES.contains(&"stale_preview"));
+    }
 }
