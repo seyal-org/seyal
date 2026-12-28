@@ -376,21 +376,54 @@ mod tests {
         u64,
         String,
     ) {
+        use crate::agents::manifest::{
+            HookCorrelation, HookEvent, HookOut, HookProfile, HookRule, KindManifest,
+        };
+
         let rt = crate::runtime::Runtime::new();
         rt.x_inner(|i| {
-            let profile = i
-                .manifest
-                .active
-                .manifest
-                .kinds
-                .values()
-                .find(|kind| {
-                    kind.hooks
-                        .as_ref()
-                        .is_some_and(|hooks| hooks.correlation.is_some())
-                })
-                .expect("a bundled profile declares hook correlation")
-                .clone();
+            let profile = KindManifest {
+                command: vec!["/bin/sh".into()],
+                hooks: Some(HookProfile {
+                    settings: vec![".fixture-agent".into(), "hooks.json".into()],
+                    events: vec![
+                        HookEvent {
+                            event: "UserPromptSubmit".into(),
+                            report: "hook".into(),
+                        },
+                        HookEvent {
+                            event: "Stop".into(),
+                            report: "hook".into(),
+                        },
+                    ],
+                    rules: vec![
+                        HookRule {
+                            event: "UserPromptSubmit".into(),
+                            when: None,
+                            out: HookOut::Working,
+                        },
+                        HookRule {
+                            event: "Stop".into(),
+                            when: None,
+                            out: HookOut::Idle {
+                                background: None,
+                                reply: Some("last_assistant_message".into()),
+                            },
+                        },
+                    ],
+                    correlation: Some(HookCorrelation {
+                        submit_event: "UserPromptSubmit".into(),
+                        stop_event: "Stop".into(),
+                        session_field: "session_id".into(),
+                        submit_key_field: "prompt_id".into(),
+                        prompt_field: "prompt".into(),
+                        reply_field: "last_assistant_message".into(),
+                        prompt_envelope: None,
+                    }),
+                    ..HookProfile::default()
+                }),
+                ..KindManifest::default()
+            };
             i.manifest
                 .active
                 .manifest
