@@ -65,30 +65,63 @@ impl ReviewBody {
     pub(crate) fn lines(&self, width: f32) -> Vec<(bool, String)> {
         let mut lines = Vec::new();
         for (label, value) in &self.sections {
-            lines.push((true, label.clone()));
+            lines.extend(
+                wrap_review_text(label, width, 12.0)
+                    .into_iter()
+                    .map(|line| (true, line)),
+            );
             for paragraph in value.split('\n') {
                 if paragraph.is_empty() {
                     lines.push((false, String::new()));
                     continue;
                 }
-                let mut line = String::new();
-                let mut used = 0.0;
-                for character in paragraph.chars() {
-                    let advance = if character.is_ascii() { 7.4 } else { 13.0 };
-                    if used + advance > width && !line.is_empty() {
-                        lines.push((false, std::mem::take(&mut line)));
-                        used = 0.0;
-                    }
-                    line.push(character);
-                    used += advance;
-                }
-                if !line.is_empty() {
-                    lines.push((false, line));
-                }
+                lines.extend(
+                    wrap_review_text(paragraph, width, 13.0)
+                        .into_iter()
+                        .map(|line| (false, line)),
+                );
             }
         }
         lines
     }
+
+    fn max_scroll(&self, width: f32, visible: usize) -> usize {
+        self.lines(width).len().saturating_sub(visible.max(1))
+    }
+}
+
+fn wrap_review_text(text: &str, width: f32, size: f32) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return vec![String::new()];
+    }
+    let width = width.max(1.0);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = start;
+        let mut used = 0.0;
+        let mut last_space = None;
+        while end < chars.len() {
+            let advance = crate::app::approval::char_px(chars[end], size);
+            if used + advance > width && end > start {
+                break;
+            }
+            used += advance;
+            if chars[end].is_whitespace() {
+                last_space = Some(end + 1);
+            }
+            end += 1;
+        }
+        if end < chars.len()
+            && let Some(space_end) = last_space.filter(|space_end| *space_end > start)
+        {
+            end = space_end;
+        }
+        lines.push(chars[start..end].iter().collect());
+        start = end;
+    }
+    lines
 }
 
 /// Typed confirmation: the exact word shown, and what has been typed so far.
@@ -305,9 +338,20 @@ impl Confirm {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
+        self.key_with_review_metrics(key, shift, RICH_WIDTH - 96.0, 12)
+    }
+
+    pub(crate) fn key_with_review_metrics(
+        &mut self,
+        key: &WinitKey,
+        shift: bool,
+        review_width: f32,
+        review_visible: usize,
+    ) -> Outcome {
         if let Some(review) = self.rich.as_mut().and_then(|rich| rich.review.as_mut()) {
-            let max = review.lines(RICH_WIDTH - 72.0).len();
+            let max = review.max_scroll(review_width, review_visible);
             match key {
                 WinitKey::Named(NamedKey::ArrowUp) => {
                     review.scroll = review.scroll.saturating_sub(1);
@@ -771,6 +815,33 @@ fn collect_panes(node: &Value, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_wrapping_measures_wide_glyphs_and_keeps_every_space_and_byte() {
+        let value = format!("{0}  {0}   {0} {1}", "界😀", "x".repeat(240));
+        let review = ReviewBody {
+            sections: vec![("Destination details".into(), value.clone())],
+            scroll: 0,
+        };
+        let width = 92.0;
+        let lines = review.lines(width);
+        let body: Vec<&String> = lines
+            .iter()
+            .filter_map(|(heading, line)| (!heading).then_some(line))
+            .collect();
+        assert_eq!(
+            body.iter().map(|line| line.as_str()).collect::<String>(),
+            value
+        );
+        for line in &body {
+            let measured: f32 = line
+                .chars()
+                .map(|c| crate::app::approval::char_px(c, 13.0))
+                .sum();
+            assert!(measured <= width + 0.01, "line width {measured}: {line:?}");
+        }
+        assert!(body.iter().any(|line| line.contains("  ")));
+    }
 
     fn layout() -> Value {
         json!({"model": {

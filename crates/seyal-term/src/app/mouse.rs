@@ -1112,7 +1112,7 @@ impl App {
                     -(p.y / f64::from(self.scale) / 19.0).round() as isize
                 }
             };
-            let total = review.lines((layout.review_body[2] - 20.0).max(0.0)).len();
+            let total = review.lines((layout.review_body[2] - 24.0).max(0.0)).len();
             let max = total.saturating_sub(layout.review_visible_lines.max(1));
             review.scroll = review.scroll.saturating_add_signed(delta).min(max);
             self.force_dirty = true;
