@@ -815,6 +815,7 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // A bounded (3 s) read of one process when a socket client connects; no action waits on it.
     ("pane_peer.rs", &[]),
     ("persistence/live.rs", &["handoff.live"]),
+    ("pty_input.rs", &["handoff.live"]),
     ("events/notify.rs", &[]),
     // Reaps the child it just killed; never waits on anything else.
     ("power.rs", &[]),

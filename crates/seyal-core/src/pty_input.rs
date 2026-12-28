@@ -68,8 +68,8 @@ impl InputControl {
         cv.notify_all();
     }
 
-    /// Parks the predecessor writer after the successor has taken the public socket. It retains
-    /// its sink so dropping a platform writer cannot inject a final newline or EOF into the child.
+    /// Parks the predecessor writer during reversible handoff preparation. It retains its sink
+    /// so dropping a platform writer cannot inject a final newline or EOF into the child.
     pub(crate) fn park(&self, deadline: Instant) -> std::io::Result<()> {
         *self.1.0.lock().unwrap_or_else(crate::sync::recover) = false;
         let (done, answer) = mpsc::channel();
