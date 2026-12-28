@@ -255,6 +255,9 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
             } else {
                 detail
             };
+            let sub = super::mail_summary(&item["mail"])
+                .map(|mail| format!("{sub} · {}", mail.detail))
+                .unwrap_or(sub);
             let host = item["host"]
                 .as_str()
                 .or_else(|| item["host_id"].as_str())
@@ -292,6 +295,34 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                 name,
             });
         }
+    }
+    for item in items.iter().filter(|item| {
+        !matches!(
+            item["state"].as_str(),
+            Some("blocked" | "working" | "done" | "failed")
+        )
+    }) {
+        let Some(mail) = super::mail_summary(&item["mail"]) else {
+            continue;
+        };
+        let name = opt(&item["agent"], 48).unwrap_or_else(|| "Agent".into());
+        rows.push(ActRow {
+            key: Some(format!("agent:{name}")),
+            run_id: None,
+            name,
+            tile: opt(&item["kind"], 48),
+            chip: Some((
+                "Mail".to_owned(),
+                if mail.unwoken > 0 {
+                    ChipTone::Need
+                } else {
+                    ChipTone::Work
+                },
+            )),
+            age: None,
+            sub: mail.detail,
+            place: place(item),
+        });
     }
     rows
 }

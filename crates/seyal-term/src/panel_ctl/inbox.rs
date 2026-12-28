@@ -6,11 +6,23 @@ impl App {
     /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
     /// The badge on the bell and the inbox's Needs-you group count the same things.
     pub(in crate::app) fn attention_count(&self) -> usize {
+        let unwoken_mail = self
+            .agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| {
+                agent["state"] != "blocked"
+                    && crate::app::panels::mail_summary(&agent["mail"])
+                        .is_some_and(|mail| mail.unwoken > 0)
+            })
+            .count();
         crate::app::panels::needs_you_count(
             self.agent_status
                 .values()
                 .filter(|(_, state, _)| state == "blocked")
-                .count(),
+                .count()
+                .saturating_add(unwoken_mail),
             self.pending_total.max(self.pending_requests.len()),
             self.notices.open_errors(),
         )
@@ -60,6 +72,49 @@ impl App {
         self.panels.bell.extend(background);
         let finished = self.finished_turn_rows();
         self.panels.bell.extend(finished);
+    }
+
+    /// Rebinds only metadata for an already-open inbox to the exact recipient rows just fetched
+    /// by the agent status worker. No mailbox body or acknowledgement is requested.
+    pub(in crate::app) fn refresh_open_bell_mail(&mut self, agents: &Value) {
+        if self.overlay != Overlay::Bell {
+            return;
+        }
+        let Some(items) = agents.as_array() else {
+            return;
+        };
+        for row in &mut self.panels.bell {
+            if row["type"].is_string() {
+                continue;
+            }
+            let Some(name) = row["agent"].as_str() else {
+                continue;
+            };
+            if let Some(agent) = items.iter().find(|item| item["agent"] == name) {
+                row["mail"] = agent["mail"].clone();
+            }
+        }
+        self.panels.bell.retain(|row| row["type"] != "mail");
+        for agent in items.iter().filter(|agent| {
+            !matches!(
+                agent["state"].as_str(),
+                Some("blocked" | "working" | "done" | "failed")
+            )
+        }) {
+            let Some(mail) = crate::app::panels::mail_summary(&agent["mail"]) else {
+                continue;
+            };
+            let Some(name) = agent["agent"].as_str() else {
+                continue;
+            };
+            self.panels.bell.push(json!({
+                "type":"mail", "agent":name, "pane":agent["pane"],
+                "kind":agent["kind"], "workspace":agent["workspace"],
+                "mail":agent["mail"], "source":"mail",
+                "state":if mail.unwoken > 0 { "blocked" } else { "working" }
+            }));
+        }
+        self.force_dirty = true;
     }
 
     /// The inbox's entries in the order they are drawn and walked with the keys.
