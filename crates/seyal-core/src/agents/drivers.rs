@@ -106,7 +106,10 @@ impl Runtime {
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
-        if self.resolve_program(&profile.command[0]).is_err() {
+        if self
+            .resolve_program(&profile.command[0], super::launch::Origin::Kind)
+            .is_err()
+        {
             return fallback("the ACP executable is unavailable");
         }
         Ok((Driver::Acp, None))

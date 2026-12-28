@@ -838,7 +838,7 @@ impl Runtime {
                 .launch_for(kind, argv.as_deref(), None)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             resolved.argv[0] = self
-                .resolve_program(&resolved.argv[0])
+                .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             argv = Some(resolved.argv);
             attempts.push((i, kind.to_string(), argv, options));
@@ -1092,9 +1092,15 @@ impl Runtime {
         let inner: Vec<String> = match argv {
             Some(v) => v,
             None => {
-                self.launch_for(&kind, None, None)
-                    .map_err(|e| (format!("{}: {}", e.code, e.message), None))?
-                    .argv
+                let mut launch = self
+                    .launch_for(&kind, None, None)
+                    .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
+                if launch.origin != super::launch::Origin::Explicit {
+                    launch.argv[0] = self
+                        .resolve_program(&launch.argv[0], launch.origin)
+                        .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
+                }
+                launch.argv
             }
         };
         // The PTY opens in this exact worktree. No shell wrapper can change the arguments

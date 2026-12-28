@@ -152,6 +152,141 @@ fn is_error(reply: &Value) -> bool {
 }
 
 #[test]
+fn registered_agent_placement_works_through_mcp_without_direct_pane_actions() {
+    use seyal_core::client::Client;
+    use std::process::{Command, Stdio};
+
+    let dir = common::unique_dir("mcp-placement");
+    let socket = dir.join("core.sock");
+    let launch_cwd = dir.join("agent-cwd");
+    std::fs::create_dir(&launch_cwd).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", dir.join("review-agent")).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&socket)
+        .env("SEYAL_STATE_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut daemon = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    common::wait_ready(&socket);
+    let mut owner = Client::connect(&socket).unwrap();
+    owner
+        .call("settings.set", json!({"key":"mcp.grant", "value":true}))
+        .unwrap();
+    // A person registers a hermetic stand-in for Codex. Check its output to prove that the
+    // requested placement spawns the registered program in a real PTY.
+    let argv = [
+        "./review-agent",
+        "-c",
+        "printf 'ready: %s\\n' \"$SEYAL_AGENT_NAME\"; read line",
+    ];
+    let manifest = json!({"version":1, "kinds":{"codex":{"command":argv}}});
+    owner
+        .call("agent.manifest_load", json!({"json":manifest.to_string()}))
+        .unwrap();
+    let anchor = owner
+        .call(
+            "agent.start",
+            json!({"kind":"codex", "placement":"tab", "cwd":launch_cwd}),
+        )
+        .unwrap();
+    let mut issue = json!({"kind":"agent", "label":"review", "subject":"review",
+        "ttl_secs":600, "profile":"mcp"});
+    let preview = owner.call("token.issue", issue.clone()).unwrap();
+    issue["confirm"] = json!(true);
+    issue["digest"] = preview["digest"].clone();
+    let token = owner.call("token.issue", issue).unwrap();
+
+    for (profile, token) in [("shared", None), ("issued", Some(&token["token"]))] {
+        let (mut adapter, mut input, mut output) = real_adapter(&socket);
+        let mut call = |action, args| call_action(&mut input, &mut output, 1, action, args);
+        if let Some(token) = token {
+            let bound = call("core.auth", json!({"token":token}));
+            assert!(!is_error(&bound), "{bound}");
+        }
+        let before = owner.call("layout.get", json!({})).unwrap()["model"].clone();
+        let direct = call("pane.new", json!({"argv":argv}));
+        assert!(
+            text(&direct).contains("token.issue") && text(&direct).contains("reconnect"),
+            "{direct}"
+        );
+        let explicit = call(
+            "agent.start",
+            json!({"kind":"codex", "argv":argv,
+            "placement":"split", "anchor":anchor["pane"]}),
+        );
+        for denied in [&direct, &explicit] {
+            assert!(
+                is_error(denied) && text(denied).contains("pane.new"),
+                "{denied}"
+            );
+        }
+        assert_eq!(
+            owner.call("layout.get", json!({})).unwrap()["model"],
+            before
+        );
+
+        let started = ["split", "tab", "auto"].map(|placement| {
+            let reply = call(
+                "agent.start",
+                json!({"name":format!("{profile}-{placement}"),
+                "kind":"codex", "placement":placement, "anchor":anchor["pane"], "cwd":launch_cwd}),
+            );
+            (placement, reply)
+        });
+        assert!(
+            started.iter().all(|(_, reply)| !is_error(reply)),
+            "{profile}: {started:?}"
+        );
+        for (placement, reply) in started {
+            let agent: Value = serde_json::from_str(&text(&reply)).unwrap();
+            assert_ne!(agent["pane"], anchor["pane"], "{agent}");
+            assert!(agent["pane"].is_string(), "{agent}");
+            assert_eq!(
+                agent["tab"]["id"] == anchor["tab"]["id"],
+                placement != "tab",
+                "{agent}"
+            );
+            let layout = call("layout.get", json!({}));
+            assert!(!is_error(&layout), "{layout}");
+            let layout: Value = serde_json::from_str(&text(&layout)).unwrap();
+            let tab_id = agent["tab"]["id"].as_str().unwrap();
+            let tiles = layout["rects"][tab_id].as_array().expect("tab in layout");
+            assert!(
+                tiles.iter().any(|tile| tile["pane"] == agent["pane"]),
+                "{tiles:?}"
+            );
+
+            let name = agent["agent"].as_str().unwrap();
+            let marker = format!("ready: {name}");
+            let ready = call(
+                "session.wait",
+                json!({"session":agent["session"], "contains":marker, "timeout_ms":5000}),
+            );
+            assert!(!is_error(&ready), "{ready}");
+            let ready: Value = serde_json::from_str(&text(&ready)).unwrap();
+            assert_eq!(ready["matched"], true, "{ready}");
+            let read = call("agent.read", json!({"agent": name}));
+            assert!(!is_error(&read), "{read}");
+            let read: Value = serde_json::from_str(&text(&read)).unwrap();
+            assert!(read["text"].as_str().unwrap().contains(&marker), "{read}");
+
+            let closed = call("agent.close", json!({"agent": name, "confirm":true}));
+            assert!(!is_error(&closed), "{closed}");
+        }
+
+        drop(input);
+        assert!(adapter.wait().unwrap().success());
+    }
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
 fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
     let release = Latch::default();
     let factory = {

@@ -174,7 +174,10 @@ impl Runtime {
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
-        profile.command[0] = self.resolve_program(&profile.command[0])?;
+        profile.command[0] = self.resolve_program(
+            &profile.command[0],
+            super::super::launch::Origin::Kind,
+        )?;
         let run_id = crate::private::random_hex(16)
             .map_err(|_| err("internal", "cannot reserve a run identity"))?;
         let run = Identity::new(run_id.clone(), parent_run.as_ref());
@@ -949,7 +952,7 @@ impl Runtime {
             .map(|part| part.replace("{session}", &provider_session))
             .collect::<Vec<_>>();
         validate_resolved_argv(&argv)?;
-        argv[0] = self.resolve_program(&argv[0])?;
+        argv[0] = self.resolve_program(&argv[0], super::super::launch::Origin::Resume)?;
         self.preflight_takeover(run_id, &provider_session)?;
         {
             let agents = self.agents.locked();
@@ -1206,7 +1209,10 @@ impl Runtime {
         let token = crate::agents::random_token()
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut launch = profile.clone();
-        launch.command[0] = self.resolve_program(&launch.command[0])?;
+        launch.command[0] = self.resolve_program(
+            &launch.command[0],
+            super::super::launch::Origin::Resume,
+        )?;
         // Recheck the occupancy immediately before claiming. The durable claim also revalidates
         // the run's stopped/settled state; no adapter process has been started at this point.
         if self.agents.locked().contains_key(name) {
