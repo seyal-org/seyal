@@ -193,6 +193,12 @@ impl TeamState {
                     e.cancel = Some(receipt);
                 }
                 if live {
+                    // The delivery worker stops observing a closed task immediately. Publish
+                    // the pre-send outcome here, before this name can belong to someone else.
+                    // Never downgrade a committed or in-flight delivery to "not sent".
+                    if matches!(t.delivery.as_str(), "queued" | "waiting") {
+                        t.delivery = "agent_gone".into();
+                    }
                     t.status = if t.status == "suspended" {
                         "orphaned"
                     } else {

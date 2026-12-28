@@ -257,24 +257,22 @@ impl Runtime {
                 source: RootSource::Launch,
             });
         }
-        launch_roots.extend(self
-            .read_roots()
-            .into_iter()
-            .filter_map(|path| {
-                let path = path.canonicalize().ok()?;
-                let identity = identity(&path).ok()?;
-                Some(AuthorizedRoot {
-                    path,
-                    identity,
-                    source: RootSource::OwnerConfigured,
+        launch_roots.extend(
+            self.read_roots()
+                .into_iter()
+                .filter_map(|path| {
+                    let path = path.canonicalize().ok()?;
+                    let identity = identity(&path).ok()?;
+                    Some(AuthorizedRoot {
+                        path,
+                        identity,
+                        source: RootSource::OwnerConfigured,
+                    })
                 })
-            })
-            .take(MAX_AUTHORIZED_ROOTS.saturating_sub(launch_roots.len())));
+                .take(MAX_AUTHORIZED_ROOTS.saturating_sub(launch_roots.len())),
+        );
         let link = vcs::repo_of(&launch).map(|(root, _)| self.first_link(&root, kind));
-        Some(Prepared {
-            link,
-            launch_roots,
-        })
+        Some(Prepared { link, launch_roots })
     }
 
     pub(super) fn first_link(&self, dir: &Path, kind: Kind) -> io::Result<Link> {
