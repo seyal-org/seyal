@@ -218,6 +218,7 @@ impl FanTestGate {
 /// The pack's tables, behind its one lock.
 #[derive(Default)]
 pub(crate) struct TeamState {
+    pub wait: std::sync::Arc<TeamWaitSignal>,
     pub mail: HashMap<String, VecDeque<Mail>>,
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
@@ -238,6 +239,31 @@ pub(crate) struct TeamState {
     pub writer_warnings: HashSet<String>,
     /// Short-lived, one-use person confirmations for cross-folder hand-off previews.
     pub handover_previews: HashMap<String, super::handover_preview::Preview>,
+}
+
+#[derive(Default)]
+pub(crate) struct TeamWaitSignal {
+    generation: std::sync::atomic::AtomicU64,
+    lock: std::sync::Mutex<()>,
+    changed: std::sync::Condvar,
+}
+
+impl TeamWaitSignal {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn publish(&self) {
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.changed.notify_all();
+    }
+
+    pub(crate) fn wait(&self, observed: u64, timeout: std::time::Duration) {
+        let guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.generation() != observed { return; }
+        let _ = self.changed.wait_timeout_while(guard, timeout, |_| self.generation() == observed)
+            .unwrap_or_else(|e| e.into_inner());
+    }
 }
 
 impl TeamState {
@@ -446,5 +472,39 @@ impl Runtime {
     /// Runs `f` on the pack's tables. `f` takes no lock.
     pub(crate) fn x_team<T>(&self, f: impl FnOnce(&mut TeamState) -> T) -> T {
         f(&mut self.packs.teamwork().team.locked())
+    }
+
+    pub(crate) fn team_wait_generation(&self) -> u64 {
+        self.packs.teamwork().team.locked().wait.generation()
+    }
+
+    pub(crate) fn publish_team_wait(&self) {
+        self.packs.teamwork().team.locked().wait.publish();
+    }
+
+    pub(crate) fn wait_team_change(&self, observed: u64, timeout: std::time::Duration) {
+        let signal = self.packs.teamwork().team.locked().wait.clone();
+        signal.wait(observed, timeout);
+    }
+}
+
+#[cfg(test)]
+mod wait_signal_tests {
+    use super::TeamWaitSignal;
+    use std::{sync::Arc, time::{Duration, Instant}};
+
+    #[test]
+    fn publication_before_wait_is_not_lost_and_wait_is_cancellable_by_deadline() {
+        let signal = Arc::new(TeamWaitSignal::default());
+        let observed = signal.generation();
+        signal.publish();
+        let start = Instant::now();
+        signal.wait(observed, Duration::from_secs(1));
+        assert!(start.elapsed() < Duration::from_millis(100));
+
+        let same = signal.generation();
+        let start = Instant::now();
+        signal.wait(same, Duration::from_millis(10));
+        assert!(start.elapsed() >= Duration::from_millis(8));
     }
 }

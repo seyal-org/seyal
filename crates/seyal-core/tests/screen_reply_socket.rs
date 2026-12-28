@@ -57,9 +57,6 @@ fn cooperative_wrapper_socket_e2e() {
         .status()
         .unwrap();
     assert!(status.success(), "isolated socket fixture failed");
-    if locked.exists() {
-        return;
-    }
 }
 
 #[test]

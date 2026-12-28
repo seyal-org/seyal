@@ -253,7 +253,6 @@ impl Runtime {
         if view["submission_settled"] != true
             || !matches!(view["lifecycle_state"].as_str(), Some("idle" | "done"))
             || view["submission"]["generation"].as_u64() != Some(generation)
-            || self.x_team(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
         {
             return None;
         }
@@ -266,11 +265,30 @@ impl Runtime {
             source,
             at_ms: now_ms(),
         };
-        self.x_team(|i| {
-            if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
-                e.inferred.get_or_insert_with(|| found.clone());
+        let stored = self.x_team(|i| {
+            let Some(task) = i.tasks.get_mut(id) else {
+                return false;
+            };
+            if task.child != child
+                || task.child_session != session
+                || task.result.is_some()
+                || task.status == "cancel_requested"
+                || is_terminal(&task.status)
+            {
+                return false;
             }
+            let Some(e) = task.ext.as_mut() else {
+                return false;
+            };
+            if e.submission != Some(generation) || e.inference_claimed {
+                return false;
+            }
+            e.inferred.get_or_insert_with(|| found.clone());
+            true
         });
+        if !stored {
+            return None;
+        }
         self.persist_task(id);
         Some(found)
     }
@@ -395,7 +413,9 @@ impl Runtime {
             return false;
         }
         let claimed = self.x_team(|state| {
-            let Some(task) = state.tasks.get_mut(id) else { return false };
+            let Some(task) = state.tasks.get_mut(id) else {
+                return false;
+            };
             if task.child != child
                 || task.child_session != session
                 || task.result.is_some()
@@ -403,9 +423,12 @@ impl Runtime {
             {
                 return false;
             }
-            let Some(current) = task.ext.as_ref() else { return false };
+            let Some(current) = task.ext.as_ref() else {
+                return false;
+            };
             if current.run_id != ext.run_id
                 || current.submission != ext.submission
+                || current.inference_claimed
                 || view["run_id"].as_str() != ext.run_id.as_deref()
                 || view["submission"]["generation"].as_u64() != ext.submission
             {
@@ -414,7 +437,11 @@ impl Runtime {
             if found.source != "unavailable" {
                 task.result = Some((bounded(&found.text), now_ms()));
             }
-            task.ext.as_mut().unwrap().inference_claimed = true;
+            if let Some(ext) = task.ext.as_mut() {
+                ext.inference_claimed = true;
+            } else {
+                return false;
+            }
             true
         });
         drop(agents);
@@ -451,5 +478,92 @@ fn attention_of(view: &Value) -> Option<(&'static str, String)> {
             .then(|| ("rate_limited", super::sanitize(detail, 120, false)))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn seed(rt: &Arc<Runtime>, has_explicit: bool) -> (TaskExt, Value) {
+        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None).unwrap();
+        let (run_id, child_session, generation) = rt
+            .agents
+            .locked()
+            .get("worker")
+            .map(|agent| {
+                (
+                    agent.run.id.clone(),
+                    agent.session.clone(),
+                    agent.submission_generation,
+                )
+            })
+            .unwrap();
+        let ext = TaskExt {
+            run_id: Some(run_id.clone()),
+            submission: Some(generation),
+            ..Default::default()
+        };
+        rt.x_team(|team| {
+            team.tasks.insert(
+                "t1".into(),
+                super::super::team::Task {
+                    parent: "boss".into(),
+                    child: "worker".into(),
+                    parent_session: "p1".into(),
+                    child_session: child_session.clone(),
+                    depth: 1,
+                    status: "running".into(),
+                    result: has_explicit.then(|| ("explicit".into(), now_ms())),
+                    created_ms: now_ms(),
+                    summary: "test".into(),
+                    delivery: "delivered".into(),
+                    kind: "task",
+                    ext: Some(Box::new(ext.clone())),
+                },
+            );
+        });
+        let view = json!({"run_id":run_id,"submission":{"generation":generation}});
+        (ext, view)
+    }
+
+    #[test]
+    fn explicit_result_wins_in_extraction_to_claim_gap() {
+        let rt = Runtime::new();
+        let (ext, view) = seed(&rt, true);
+        let found = Inferred {
+            text: "screen answer".into(),
+            source: "screen",
+            at_ms: now_ms(),
+        };
+        assert!(!rt.claim_inferred_result(
+            "t1",
+            "worker",
+            &rt.x_team(|t| t.tasks["t1"].child_session.clone()),
+            &ext,
+            &view,
+            &found
+        ));
+        assert_eq!(
+            rt.x_team(|t| t.tasks["t1"].result.as_ref().unwrap().0.clone()),
+            "explicit"
+        );
+    }
+
+    #[test]
+    fn unavailable_claim_stays_live_until_verification_settles() {
+        let rt = Runtime::new();
+        let (ext, view) = seed(&rt, false);
+        let found = Inferred {
+            text: String::new(),
+            source: "unavailable",
+            at_ms: now_ms(),
+        };
+        let session = rt.x_team(|t| t.tasks["t1"].child_session.clone());
+        assert!(rt.claim_inferred_result("t1", "worker", &session, &ext, &view, &found));
+        assert!(!rt.task_stopped("t1"));
+        assert!(rt.x_team(|t| t.tasks["t1"].ext.as_ref().unwrap().inference_claimed));
+        assert!(!rt.claim_inferred_result("t1", "worker", &session, &ext, &view, &found));
     }
 }

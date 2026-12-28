@@ -73,13 +73,6 @@ struct Prompt {
     timeout_ms: Option<u64>,
 }
 #[derive(Deserialize)]
-struct Wait {
-    agents: Vec<String>,
-    until: Option<Vec<State>>,
-    mode: Option<String>,
-    timeout_ms: Option<u64>,
-}
-#[derive(Deserialize)]
 struct Interrupt {
     agent: String,
     #[serde(default)]
@@ -132,6 +125,7 @@ type ReportIdentity = (Instant, u64, bool);
 mod blocked_input;
 mod prompt;
 mod start;
+mod wait;
 mod state_evidence;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
@@ -1153,91 +1147,7 @@ impl Runtime {
             "agent.prompt" => {
                 self.prompt_session(p, None, false, Self::grant_token().as_deref(), None)
             }
-            "agent.wait" => {
-                let a: Wait = params(p)?;
-                let until = a.until.unwrap_or_else(|| {
-                    vec![State::Idle, State::Blocked, State::Done, State::Failed]
-                });
-                let all = a.mode.as_deref() == Some("all");
-                if a.agents.is_empty() {
-                    return Err(err("invalid_params", "agents must not be empty"));
-                }
-                let targets = a
-                    .agents
-                    .into_iter()
-                    .map(|name| self.x_session(&name).map(|session| (name, session)))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let begun = Instant::now();
-                let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
-                let mut first = true;
-                loop {
-                    // Taken before the states are read, so a change while they are computed
-                    // wakes the next wait at once instead of after the tick.
-                    let watch = targets
-                        .first()
-                        .and_then(|(_, sid)| self.get(sid).ok())
-                        .map(|s| {
-                            let g = s.snapshot().generation;
-                            (s, g)
-                        });
-                    let mut states = vec![];
-                    let mut any_matched = false;
-                    let mut all_matched = true;
-                    for (name, sid) in &targets {
-                        if self.is_acp(name) {
-                            let v = self.structured_view(name, Some(sid), false)?;
-                            let st = serde_json::from_value::<State>(v["lifecycle_state"].clone())
-                                .unwrap_or(State::Unknown);
-                            let matched = until.contains(&st);
-                            any_matched |= matched;
-                            all_matched &= matched;
-                            states.push(json!({"agent":name,"state":st,"source":"acp","run_id":v["run_id"]}));
-                            continue;
-                        }
-                        let sample = self
-                            .poll_report(name, Some(sid))
-                            .and_then(|()| self.agent_state(name, Some(sid)));
-                        let (st, src, matched) = match sample {
-                            Ok(view) => {
-                                let (st, src) = view.lifecycle;
-                                (st, src, until.contains(&st))
-                            }
-                            Err(ref e) if crate::agents::transient_state_error(e) => {
-                                (State::Unknown, Source::Observed, false)
-                            }
-                            Err(e) => return Err(e),
-                        };
-                        any_matched |= matched;
-                        all_matched &= matched;
-                        states.push(json!({"agent": name, "state": st, "source": src}));
-                    }
-                    let done = if all { all_matched } else { any_matched };
-                    let left = end.saturating_duration_since(Instant::now());
-                    if !done && crate::runtime::lifecycle::cancelled() {
-                        return Err(err(
-                            "shutting_down",
-                            "the wait was ended (the runtime is shutting down or the caller is gone)",
-                        ));
-                    }
-                    if done || left.is_zero() {
-                        return Ok(
-                            json!({"satisfied": done, "timed_out": !done, "agents": states,
-                            "already_matched": done && first, "waited_ms": begun.elapsed().as_millis() as u64,
-                            "note": "a state is what was seen or reported; idle or done does not mean the task succeeded"}),
-                        );
-                    }
-                    first = false;
-                    // A screen change wakes the wait at once; the tick still covers what no
-                    // screen change announces (a report, the settle window, other agents).
-                    let tick = left.min(Duration::from_millis(100));
-                    match &watch {
-                        Some((session, g)) if !session.has_exited() => {
-                            session.wait_change(*g, tick);
-                        }
-                        _ => std::thread::sleep(tick),
-                    }
-                }
-            }
+            "agent.wait" => self.agent_wait(p),
             "agent.interrupt" => {
                 // Escape is what coding agents treat as "stop the current turn"; hard=true sends Ctrl-C.
                 let a: Interrupt = params(p)?;
