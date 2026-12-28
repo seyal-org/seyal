@@ -207,6 +207,7 @@ const TOP: &[(&str, N)] = &[
                             ("submit_key_field", Leaf),
                             ("prompt_field", Leaf),
                             ("reply_field", Leaf),
+                            ("prompt_envelope", Leaf),
                         ]),
                     ),
                 ]),
