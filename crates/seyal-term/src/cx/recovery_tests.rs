@@ -974,3 +974,32 @@ fn an_empty_known_hosts_path_is_said_not_to_have_been_copied() {
     assert!(app.recovery_answered("host.known_hosts_path", &json!({"path": ""})));
     assert!(app.notices.latest().is_some(), "nothing was said");
 }
+
+#[test]
+fn on_a_full_screen_the_card_goes_to_the_top_of_the_pane() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    let pane = app.focused.clone();
+    let top = app.geometry().view(&app.views[0]).content[1];
+    let at = |app: &App| app.recovery_layout(&pane).expect("card").1.card[1];
+    assert!(at(&app) > top, "with room under the last line it stays low");
+    let session = app.views[0].session.clone();
+    app.rt
+        .call(
+            "session.type_text",
+            json!({"session": session, "text": "\n".repeat(200)}),
+        )
+        .expect("filled");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while at(&app) != top {
+        assert!(
+            std::time::Instant::now() < end,
+            "the card stays over ssh's lines"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.sync();
+    }
+}
+
+#[path = "prompt_tests.rs"]
+mod prompt;

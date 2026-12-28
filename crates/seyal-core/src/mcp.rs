@@ -757,6 +757,60 @@ mod tests {
 }
 
 #[cfg(test)]
+mod former_row_tests {
+    use super::*;
+
+    /// The palette's standalone host rows are gone; their typed actions stay for MCP (by name
+    /// with the full profile, through `seyal_call` otherwise) and for the CLI, which runs what
+    /// `actions.list` holds.
+    #[test]
+    fn the_typed_actions_behind_the_former_palette_rows_stay_listed() {
+        const FORMER: [(&str, &str); 7] = [
+            ("host.add", "host"),
+            ("host.connect", "host_id"),
+            ("host.disconnect", "host_id"),
+            ("host.edit", "host_id"),
+            ("host.remove", "host_id"),
+            ("forward.open", "host_id"),
+            ("forward.close", "forward_id"),
+        ];
+        let mut call = |a: &str, _p: Value| -> Result<Value, String> {
+            match a {
+                "settings.get" => Ok(json!({"value": "full"})),
+                "actions.list" => Ok(json!([])),
+                _ => Ok(json!({})),
+            }
+        };
+        let listed = handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &mut call,
+        )
+        .unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "seyal_call"));
+        let runtime = crate::runtime::Runtime::new();
+        let cli = runtime.call("actions.list", json!({})).unwrap();
+        let cli = cli.as_array().unwrap();
+        for (action, takes) in FORMER {
+            let tool = tools
+                .iter()
+                .find(|t| t["name"] == tool_name(action))
+                .unwrap_or_else(|| panic!("MCP does not list {action}"));
+            assert!(
+                tool["inputSchema"]["properties"].get(takes).is_some(),
+                "{action}: {tool}"
+            );
+            let row = cli.iter().find(|r| r["name"] == action);
+            let row = row.unwrap_or_else(|| panic!("the CLI does not list {action}"));
+            assert!(
+                row["params"].as_str().is_some_and(|p| p.contains(takes)),
+                "{action}: {row}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod plugin_tests {
     use super::*;
 
