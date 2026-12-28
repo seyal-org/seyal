@@ -318,11 +318,19 @@ fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
         if name == "kube.contexts" {
-            stub.context_requests.push(asked);
+            stub.context_requests.push(asked.clone());
         } else if name == KEYS_ACTION {
-            stub.key_requests.push(asked);
+            stub.key_requests.push(asked.clone());
         }
         stub.launched.push((name.to_owned(), params));
+        if name == KEYS_ACTION && stub.key_launch_fails {
+            app.launch_failed_asked(
+                name,
+                "queue_full",
+                "Window action queue is full".into(),
+                &asked,
+            );
+        }
         return;
     }
     app.launch_asked(name.to_owned(), params, asked);

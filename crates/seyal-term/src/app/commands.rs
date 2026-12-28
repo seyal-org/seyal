@@ -81,7 +81,13 @@ impl App {
         self.launch_failed_asked(name, code, message, &Value::Null);
     }
 
-    fn launch_failed_asked(&mut self, name: &str, code: &str, message: String, asked: &Value) {
+    pub(super) fn launch_failed_asked(
+        &mut self,
+        name: &str,
+        code: &str,
+        message: String,
+        asked: &Value,
+    ) {
         let mut reply = json!({"error": {"code": code, "message": message}});
         cx::requests::attach(&mut reply, asked);
         if self.cx_answered(name, &reply) {

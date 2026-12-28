@@ -27,6 +27,7 @@ pub(in crate::app::cx) struct Stub {
     pub(in crate::app::cx) launched: Vec<(String, Value)>,
     pub(in crate::app::cx) context_requests: Vec<Value>,
     pub(in crate::app::cx) key_requests: Vec<Value>,
+    pub(in crate::app::cx) key_launch_fails: bool,
 }
 
 impl Stub {

@@ -58,7 +58,6 @@ pub(super) fn start(app: &mut App, host_id: String, key: Option<String>) {
         .find(|h| h.id == host_id)
         .map_or_else(|| host_id.clone(), |h| h.label);
     let key = key.or_else(|| view::record(app, &host_id).and_then(|r| r.identity_file.clone()));
-    view::need_keys(app);
     app.cx.sheets.test = None;
     app.cx.sheets.install = Some(Install {
         host_id,
@@ -71,7 +70,10 @@ pub(super) fn start(app: &mut App, host_id: String, key: Option<String>) {
     });
     match key {
         Some(key) => choose_key(app, &key),
-        None => app.cx.sheets.focus = Some(Ctl::KeyRow(0)),
+        None => {
+            app.cx.sheets.focus = Some(Ctl::KeyRow(0));
+            view::need_keys(app);
+        }
     }
 }
 

@@ -127,3 +127,22 @@ fn the_install_key_picker_stops_showing_a_read_in_progress_when_it_fails() {
     named(&mut app, NamedKey::Enter);
     assert_eq!(preview(&app), None);
 }
+
+#[test]
+fn the_install_key_picker_reports_synchronous_key_queue_rejection() {
+    let mut app = opened_with(stub());
+    app.cx.view.stub.as_mut().unwrap().key_launch_fails = true;
+    app.cx_card(cards::Card::InstallKey {
+        host_id: "h5".into(),
+        key: None,
+    });
+    let spoken = app.cx_accessible().rows;
+    assert!(spoken.iter().any(|(_, words, _)| {
+        words.contains("Could not read your keys: Window action queue is full")
+    }));
+    assert!(
+        spoken
+            .iter()
+            .all(|(_, words, _)| !words.contains("Reading your keys"))
+    );
+}
