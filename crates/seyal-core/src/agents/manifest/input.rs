@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use seyal_protocol::screen::{FAINT, Screen};
+use seyal_protocol::screen::{FAINT, Screen, WIDE};
 
 /// Cap on each list of an input profile and on every string in it.
 pub(super) const MAX_ITEMS: usize = 16;
@@ -183,10 +183,47 @@ fn lead_cells(row: &[seyal_protocol::screen::Cell], profile: &InputProfile) -> u
 
 /// The row's text without its faint cells.
 fn row_text(row: &[seyal_protocol::screen::Cell]) -> String {
-    row.iter()
-        .filter(|c| c.flags & FAINT == 0)
-        .map(|c| c.text.as_str())
-        .collect()
+    let mut text = String::new();
+    let mut skip_spacer = false;
+    for cell in row {
+        if std::mem::take(&mut skip_spacer) && cell.text.is_empty() {
+            continue;
+        }
+        skip_spacer = cell.flags & WIDE != 0;
+        if cell.flags & FAINT == 0 {
+            text.push_str(if cell.text.is_empty() {
+                " "
+            } else {
+                &cell.text
+            });
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seyal_protocol::screen::Cell;
+
+    #[test]
+    fn row_text_keeps_plain_spaces_and_skips_wide_spacers_and_faint_cells() {
+        let cell = |text: &str, flags| Cell {
+            text: text.into(),
+            flags,
+            ..Default::default()
+        };
+        let row = vec![
+            cell("❯", 0),
+            cell("", 0),
+            cell("界", WIDE),
+            cell("", 0),
+            cell("Try", FAINT),
+            cell("", 0),
+            cell("\"", 0),
+        ];
+        assert_eq!(row_text(&row), "❯ 界 \"");
+    }
 }
 
 fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {

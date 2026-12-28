@@ -114,3 +114,20 @@ fn a_question_is_not_an_approval() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_nonempty_placeholder_does_not_clear_known_unsent_text() {
+    use crate::agents::manifest::Draft;
+
+    assert!(screen_draft_present(
+        Draft::Absent,
+        "Try \"create a file\"",
+        true
+    ));
+    assert!(!screen_draft_present(Draft::Absent, "", true));
+    assert!(!screen_draft_present(
+        Draft::Absent,
+        "Try \"create a file\"",
+        false
+    ));
+}
