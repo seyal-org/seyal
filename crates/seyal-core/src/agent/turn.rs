@@ -28,6 +28,9 @@ impl TurnRecord {
             sample.fresh_stamp,
         );
         let observed_end = (state, source) == (State::Idle, Source::Observed) && self.activity();
+        if observed_end {
+            self.acceptance = super::Acceptance::Observed;
+        }
         // Expiring a status badge does not retract a witnessed end. An unknown
         // screen can never establish an end, and any new work revokes the receipt.
         // A post-turn input barrier can still say "working" while the live prompt
@@ -67,6 +70,16 @@ mod tests {
         assert!(turn.reduce(sample(State::Idle)).settled);
         assert!(!turn.reduce(sample(State::Unknown)).settled);
         assert!(!turn.reduce(sample(State::Blocked)).settled);
+    }
+
+    #[test]
+    fn an_observed_completion_receipt_survives_viewport_unknown_but_not_new_work() {
+        let mut turn = TurnRecord::default();
+        turn.note_stamped(State::Working);
+        assert!(turn.reduce(sample(State::Idle)).settled);
+        assert!(turn.reduce(sample(State::Unknown)).settled);
+        assert!(!turn.reduce(sample(State::Working)).settled);
+        assert!(!turn.reduce(sample(State::Unknown)).settled);
     }
 
     #[test]

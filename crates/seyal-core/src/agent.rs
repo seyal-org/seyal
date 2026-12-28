@@ -657,6 +657,9 @@ enum Acceptance {
     /// A fresh, correlated end was also the deciding live sample. Its receipt survives
     /// the report display TTL until real work, a block or another turn supersedes it.
     Confirmed,
+    /// A recognized live idle prompt followed observed work. Its receipt survives later
+    /// viewport-only or unknown samples until real work, a block or another turn supersedes it.
+    Observed,
     /// Work or a question was recognised after the end counted (or, while it was pending, once
     /// its report was no longer fresh). Only a newer stamped end accepts the turn again.
     Revoked,
@@ -725,6 +728,12 @@ impl TurnRecord {
         })
     }
 
+    /// A live settled prompt proved the submitted echo ended. Keep the turn's completion
+    /// receipt, but stop treating later viewport-only copies as the old submission echo.
+    pub(crate) fn retire_echo(&mut self) {
+        self.echo = None;
+    }
+
     /// A result received from the bound worker is evidence of work, never an end.
     pub(crate) fn note_result_activity(&mut self) {
         self.activity = true;
@@ -750,7 +759,9 @@ impl TurnRecord {
     /// `live` an unscrolled view, `report_fresh` whether the stamped end still decides it.
     pub(crate) fn observe_acceptance(&mut self, busy: bool, live: bool, report_fresh: bool) {
         self.acceptance = match self.acceptance {
-            Acceptance::Settled | Acceptance::Confirmed if busy => Acceptance::Revoked,
+            Acceptance::Settled | Acceptance::Confirmed | Acceptance::Observed if busy => {
+                Acceptance::Revoked
+            }
             Acceptance::Pending if busy && !report_fresh => Acceptance::Revoked,
             Acceptance::Pending if !busy && live && report_fresh => Acceptance::Confirmed,
             Acceptance::Pending if !busy && live => Acceptance::Settled,
@@ -759,7 +770,7 @@ impl TurnRecord {
     }
 
     pub(crate) fn confirmed_end(&self) -> bool {
-        self.acceptance == Acceptance::Confirmed
+        matches!(self.acceptance, Acceptance::Confirmed | Acceptance::Observed)
     }
 
     pub(crate) fn settled(&self) -> bool {
