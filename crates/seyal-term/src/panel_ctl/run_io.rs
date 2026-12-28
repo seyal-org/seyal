@@ -75,7 +75,16 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
             } else {
                 let agent = call(&mut conn, "agent.get", json!({"agent":run["agent"]}));
                 let exact = agent["run_id"] == run["run_id"] && agent["session"] == run["session"];
-                json!({"run":run,"agent":if exact { agent } else { Value::Null }})
+                let requests = call(
+                    &mut conn,
+                    "request.list",
+                    json!({"status":"pending","limit":128}),
+                );
+                json!({
+                    "run":run,
+                    "agent":if exact { agent } else { Value::Null },
+                    "requests":requests,
+                })
             }
         }
         RunIoOperation::Timeline { after } => call(

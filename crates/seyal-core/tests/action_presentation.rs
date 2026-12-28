@@ -501,6 +501,11 @@ fn the_palette_inventory_lists_exactly_the_primary_commands_by_title() {
         }
     }
     let mut got = inventory_palette_rows();
+    if !cfg!(target_os = "macos") {
+        let supported = |(_, id): &(String, String)| !id.starts_with("power.keep_awake");
+        want.retain(supported);
+        got.retain(supported);
+    }
     want.sort();
     got.sort();
     let missing: Vec<_> = want.iter().filter(|w| !got.contains(w)).collect();

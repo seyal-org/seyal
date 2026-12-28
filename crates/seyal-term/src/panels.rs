@@ -706,7 +706,7 @@ pub(super) struct RunEvidence {
 }
 
 impl RunEvidence {
-    pub fn now_rows(&self) -> usize {
+    pub(super) fn now_rows(&self) -> usize {
         3 + self.subagents.len().max(1)
             + usize::from(self.driver.is_some() || self.turns.is_some() || self.tools.is_some())
             + usize::from(self.worktrees_known)

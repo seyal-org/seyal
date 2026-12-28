@@ -227,7 +227,21 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 self.refresh_agent_status();
+                if let Some(run_id) = self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .filter(|run| run.disposition == "live")
+                    .map(|run| run.run_id.clone())
+                {
+                    self.run_updated_event(&run_id);
+                }
                 layout_changed = true;
+            }
+            if e["kind"] == "run.updated"
+                && let Some(run_id) = e["data"]["run_id"].as_str()
+            {
+                self.run_updated_event(run_id);
             }
             if matches!(
                 e["kind"].as_str(),
