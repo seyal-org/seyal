@@ -140,8 +140,15 @@ pub(in crate::app) fn accessible_panels(
                 ),
                 RunView::Reply => (
                     format!(
-                        "Qualified reply for run {}. Reply text is untrusted. Prompt excerpt is shown only when Core retained one for the exact reply generation.",
-                        run.run_id
+                        "Reply history for run {}. Left and Right choose adjacent loaded completed turns. V returns to the latest turn. {} Reply text is untrusted; a prompt excerpt appears only for its exact retained generation.",
+                        run.run_id,
+                        if run.reply_history_complete {
+                            "History is complete."
+                        } else if run.reply_history_loading {
+                            "History is loading."
+                        } else {
+                            "History is incomplete."
+                        },
                     ),
                     run.reply_rows((state.right_width - 40.0).max(60.0))
                         .into_iter()

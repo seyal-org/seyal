@@ -296,7 +296,164 @@ fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket
         "kind": "run.updated",
         "data": {"run_id":"run-live"}
     }]));
-    assert!(app.panels.run_update_pending.is_none());
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-live"));
+
+    app.panels.run_update_pending = None;
+    app.set_panel("activity", false, true);
+    app.apply_events(json!([{
+        "seq": 4,
+        "kind": "run.updated",
+        "data": {"run_id":"run-live"}
+    }]));
+    assert!(
+        app.panels.run_update_pending.is_none(),
+        "a hidden detail does not refresh"
+    );
+
+    app.set_panel("activity", true, true);
+    app.apply_events(json!([{
+        "seq": 5,
+        "kind": "run.updated",
+        "data": {"run_id":"another-run"}
+    }]));
+    assert!(
+        app.panels.run_update_pending.is_none(),
+        "another run cannot refresh this detail"
+    );
+}
+
+#[test]
+fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_identity() {
+    let mut app = sidebar_app();
+    app.panels.activity.runs.push(crate::app::panels::RunItem {
+        run_id: "run-opened".into(),
+        started_ms: 1,
+        agent: "worker".into(),
+        state: crate::app::panels::RunState::Running,
+        disposition: "live".into(),
+        source: "reported".into(),
+        activity: "working".into(),
+        pinned: false,
+        needs_attention: false,
+        root_run_id: Some("run-opened".into()),
+        parent_run_id: None,
+        depth: 0,
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.open_run_changes("run-opened");
+    assert_eq!(
+        app.panels.content_mode(),
+        crate::app::panels::RightMode::Activity
+    );
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.as_str()),
+        Some("run-opened")
+    );
+    app.apply_events(json!([{
+        "seq": 1,
+        "kind": "run.updated",
+        "data": {"run_id":"run-opened"}
+    }]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-opened"));
+
+    app.panels.run_update_pending = None;
+    app.panels.run_evidence.as_mut().unwrap().disposition = "closed".into();
+    app.apply_events(json!([{
+        "seq": 2,
+        "kind": "run.updated",
+        "data": {"run_id":"run-opened"}
+    }]));
+    assert!(
+        app.panels.run_update_pending.is_none(),
+        "closed detail does not refresh"
+    );
+
+    app.panels.run_evidence.as_mut().unwrap().disposition = "live".into();
+    app.set_panel("activity", false, true);
+    app.apply_events(json!([{
+        "seq": 3,
+        "kind": "run.updated",
+        "data": {"run_id":"run-opened"}
+    }]));
+    assert!(
+        app.panels.run_update_pending.is_none(),
+        "hidden detail does not refresh"
+    );
+}
+
+#[test]
+fn opening_a_live_activity_run_receives_its_run_updated_refresh() {
+    let mut app = sidebar_app();
+    app.panels.activity.runs.push(crate::app::panels::RunItem {
+        run_id: "run-open-flow".into(),
+        started_ms: 1,
+        agent: "worker".into(),
+        state: crate::app::panels::RunState::Running,
+        disposition: "live".into(),
+        source: "reported".into(),
+        activity: "working".into(),
+        pinned: false,
+        needs_attention: false,
+        root_run_id: Some("run-open-flow".into()),
+        parent_run_id: None,
+        depth: 0,
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.open_run_changes("run-open-flow");
+    assert_eq!(
+        app.panels.content_mode(),
+        crate::app::panels::RightMode::Activity
+    );
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().disposition,
+        "live"
+    );
+    app.apply_events(json!([{
+        "seq": 1,
+        "kind": "run.updated",
+        "data": {"run_id":"run-open-flow"}
+    }]));
+    assert_eq!(
+        app.panels.run_update_pending.as_deref(),
+        Some("run-open-flow")
+    );
+}
+
+#[test]
+fn stale_update_requeues_once_for_the_same_visible_live_run() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    app.panels.run_view_generation = 8;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-stale-update".into(),
+        disposition: "live".into(),
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4, 5]);
+    app.panels.run_update_inflight = true;
+    app.run_io_finished(super::RunIoReply {
+        ticket: super::RunIoTicket {
+            id: 5,
+            connection_epoch: app.rt.restarts(),
+            run_id: "run-stale-update".into(),
+            checkout: String::new(),
+            tab: app.tab.clone(),
+            pane: app.focused.clone(),
+            activity_view: true,
+            view_generation: 7,
+            cursor: None,
+            operation: super::RunIoOperation::Update,
+        },
+        result: json!({"run":{"run_id":"run-stale-update"}}),
+    });
+    assert_eq!(
+        app.panels.run_update_pending.as_deref(),
+        Some("run-stale-update")
+    );
+    assert!(!app.panels.run_update_inflight);
 }
 
 #[test]
@@ -307,6 +464,13 @@ fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_gener
         run_id: "run-reply".into(),
         disposition: "closed".into(),
         view: crate::app::panels::RunView::Reply,
+        reply_turns: vec![crate::app::panels::ReplyTurn {
+            generation: 9,
+            state: Some("idle".into()),
+            stop_reason: Some("end_turn".into()),
+            settled: Some(true),
+        }],
+        reply_selected_turn: Some(9),
         prompt_excerpts: vec![(8, "previous prompt".into()), (9, "matching prompt".into())],
         ..Default::default()
     });
@@ -320,7 +484,7 @@ fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_gener
         activity_view: false,
         view_generation: app.panels.run_view_generation,
         cursor: None,
-        operation: super::RunIoOperation::Reply,
+        operation: super::RunIoOperation::Reply { turn: Some(9) },
     };
     app.panels.run_io_tickets.insert(ticket.id);
     app.run_io_finished(super::RunIoReply {
@@ -347,7 +511,7 @@ fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_gener
         activity_view: false,
         view_generation: app.panels.run_view_generation,
         cursor: None,
-        operation: super::RunIoOperation::Reply,
+        operation: super::RunIoOperation::Reply { turn: Some(9) },
     };
     app.panels.run_io_tickets.insert(bad_ticket.id);
     app.run_io_finished(super::RunIoReply {
@@ -363,6 +527,139 @@ fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_gener
     assert_eq!(
         run.reply_error.as_deref(),
         Some("Core returned an unbound reply")
+    );
+}
+
+#[test]
+fn reply_history_binds_text_and_prompt_to_exact_selected_turn() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-history".into(),
+        session: "session-history".into(),
+        disposition: "closed".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_turns: vec![
+            crate::app::panels::ReplyTurn {
+                generation: 7,
+                state: Some("idle".into()),
+                stop_reason: Some("end_turn".into()),
+                settled: Some(true),
+            },
+            crate::app::panels::ReplyTurn {
+                generation: 9,
+                state: Some("idle".into()),
+                stop_reason: Some("end_turn".into()),
+                settled: Some(true),
+            },
+        ],
+        reply_selected_turn: Some(7),
+        prompt_excerpts: vec![(7, "older prompt".into()), (9, "latest prompt".into())],
+        ..Default::default()
+    });
+    let connection_epoch = app.rt.restarts();
+    let tab = app.tab.clone();
+    let pane = app.focused.clone();
+    let ticket = move |id, turn| super::RunIoTicket {
+        id,
+        connection_epoch,
+        run_id: "run-history".into(),
+        checkout: String::new(),
+        tab: tab.clone(),
+        pane: pane.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: Some(turn),
+        operation: super::RunIoOperation::Reply { turn: Some(turn) },
+    };
+    app.panels.run_io_tickets.insert(70);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(70, 7),
+        result: json!({
+            "run_id":"run-history", "generation":7, "text":"older reply",
+            "source":"acp", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.reply_generation, Some(7));
+    assert_eq!(run.reply_text.as_deref(), Some("older reply"));
+
+    app.panels.run_io_tickets.insert(71);
+    app.run_io_finished(super::RunIoReply {
+        ticket: ticket(71, 9),
+        result: json!({
+            "run_id":"run-history", "generation":9, "text":"late newest reply",
+            "source":"acp", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.reply_selected_turn, Some(7));
+    assert_eq!(run.reply_text.as_deref(), Some("older reply"));
+}
+
+#[test]
+fn reply_history_moves_by_adjacent_generation_after_all_pages_load() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    let turns = (1..=65)
+        .map(|generation| crate::app::panels::ReplyTurn {
+            generation,
+            state: Some("idle".into()),
+            stop_reason: Some("end_turn".into()),
+            settled: Some(true),
+        })
+        .collect();
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-history-many".into(),
+        disposition: "closed".into(),
+        view: crate::app::panels::RunView::Reply,
+        reply_turns: turns,
+        reply_selected_turn: Some(65),
+        reply_history_complete: true,
+        reply_follow_latest: true,
+        reply_text: Some("latest reply".into()),
+        ..Default::default()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.select_run_reply_turn(-1);
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.reply_selected_turn, Some(64));
+    assert!(!run.reply_follow_latest);
+    assert!(
+        run.reply_text.is_none(),
+        "old reply text is cleared before loading"
+    );
+
+    let mut incomplete = sidebar_app();
+    incomplete.set_panel("activity", true, true);
+    incomplete.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        view: crate::app::panels::RunView::Reply,
+        reply_turns: vec![
+            crate::app::panels::ReplyTurn {
+                generation: 7,
+                ..Default::default()
+            },
+            crate::app::panels::ReplyTurn {
+                generation: 9,
+                ..Default::default()
+            },
+        ],
+        reply_selected_turn: Some(9),
+        reply_history_complete: false,
+        ..Default::default()
+    });
+    incomplete.select_run_reply_turn(-1);
+    assert_eq!(
+        incomplete
+            .panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .reply_selected_turn,
+        Some(9),
+        "incomplete history never skips an unknown adjacent turn"
     );
 }
 

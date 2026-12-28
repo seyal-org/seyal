@@ -23,7 +23,7 @@ pub(super) fn draw(
     };
     let hint: Option<&str> = match run.view {
         RunView::Now => Some("K tasks"),
-        RunView::Reply => Some("N now"),
+        RunView::Reply => Some("←→ turns"),
         RunView::Timeline => {
             if run.timeline_more {
                 Some("PgDn more")
@@ -97,7 +97,7 @@ fn draw_run_context(
         RunView::Timeline => "N now · K tasks · V reply",
         RunView::Tasks => "N now · T timeline · C changes · V reply",
         RunView::Changes => "N now · T timeline · K tasks · V reply",
-        RunView::Reply => "T timeline · C changes · K tasks",
+        RunView::Reply => "N now · T timeline · C changes · K tasks",
     };
     text(
         scene,
@@ -182,6 +182,15 @@ fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
                 notes.push("Approvals unavailable".into());
             }
             notes
+        }
+        RunView::Reply => {
+            if run.reply_history_gap {
+                vec!["Earlier turns were omitted from retained history".into()]
+            } else if !run.reply_history_complete && !run.reply_history_loading {
+                vec!["Turn history is incomplete".into()]
+            } else {
+                Vec::new()
+            }
         }
         _ => Vec::new(),
     };

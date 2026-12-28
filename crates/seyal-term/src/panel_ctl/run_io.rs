@@ -7,7 +7,8 @@ pub(in crate::app) enum RunIoOperation {
     Open { live: bool },
     Update,
     Timeline { after: u64 },
-    Reply,
+    Reply { turn: Option<u64> },
+    ReplyHistory,
     Refresh { worktree: usize },
     Changes { worktree: usize },
     Pin { pinned: bool },
@@ -105,7 +106,16 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
             "run.timeline",
             json!({"run_id":run_id,"after":after,"limit":64}),
         ),
-        RunIoOperation::Reply => call(&mut conn, "run.reply", json!({"run_id":run_id})),
+        RunIoOperation::Reply { turn } => {
+            call(&mut conn, "run.reply", json!({"run_id":run_id,"turn":turn}))
+        }
+        RunIoOperation::ReplyHistory => reply_history(&run_id, |after, limit| {
+            call(
+                &mut conn,
+                "run.timeline",
+                json!({"run_id":run_id,"after":after,"limit":limit}),
+            )
+        }),
         RunIoOperation::Refresh { worktree } => {
             let run = call(&mut conn, "run.scan", json!({"run_id":run_id}));
             if run.get("error").is_some() {
@@ -181,6 +191,59 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
     RunIoReply { ticket, result }
 }
 
+fn reply_history(run_id: &str, mut page_call: impl FnMut(u64, usize) -> Value) -> Value {
+    const PAGE_LIMIT: usize = 128;
+    const PAGE_CAP: usize = 4;
+    const EVENT_CAP: usize = 256;
+    let mut after = 0u64;
+    let mut items = Vec::new();
+    let mut gap = false;
+    let mut complete = false;
+    for _ in 0..PAGE_CAP {
+        let page = page_call(after, PAGE_LIMIT);
+        if page.get("error").is_some() {
+            return page;
+        }
+        if page["run_id"].as_str() != Some(run_id) {
+            return json!({"error":"stale","message":"timeline page did not match the selected run"});
+        }
+        gap |= page["gap"] == true;
+        let page_items = page["items"].as_array().cloned().unwrap_or_default();
+        if page_items.len() > PAGE_LIMIT {
+            return json!({"error":"limit","message":"timeline page exceeded its event bound"});
+        }
+        let mut previous = after;
+        for item in &page_items {
+            let Some(seq) = item["seq"].as_u64() else {
+                return json!({"error":"stale","message":"timeline page sequence was missing"});
+            };
+            if seq <= previous {
+                return json!({"error":"stale","message":"timeline page sequence did not advance"});
+            }
+            previous = seq;
+        }
+        let next = page["next"].as_u64().unwrap_or(after);
+        let more = page["more"] == true;
+        if !page_items.is_empty() && next != previous {
+            return json!({"error":"stale","message":"timeline cursor did not match its page"});
+        }
+        if more && (next <= after || page_items.is_empty()) {
+            return json!({"error":"stale","message":"timeline cursor did not advance"});
+        }
+        let room = EVENT_CAP.saturating_sub(items.len());
+        items.extend(page_items.into_iter().take(room));
+        after = next;
+        if !more {
+            complete = true;
+            break;
+        }
+        if items.len() == EVENT_CAP {
+            break;
+        }
+    }
+    json!({"run_id":run_id,"items":items,"complete":complete,"gap":gap})
+}
+
 fn exact_agent_for_run(run: &Value, agent: &Value) -> bool {
     run["run_id"]
         .as_str()
@@ -220,5 +283,76 @@ mod tests {
             &json!({"run_id":"run-b","partial":false}),
             "run-a"
         ));
+    }
+
+    #[test]
+    fn reply_history_walks_pages_to_latest_and_keeps_numeric_generations() {
+        let events = (1..=65)
+            .flat_map(|generation| {
+                [
+                    json!({"seq":generation * 2 - 1,"kind":"prompt","source":"reported","data":{"generation":generation,"text_retained":true,"text":format!("prompt {generation}")}}),
+                    json!({"seq":generation * 2,"kind":"turn_ended","source":"reported","data":{"generation":generation,"state":"idle","stop_reason":"end_turn","settled":true}}),
+                ]
+            })
+            .collect::<Vec<_>>();
+        let mut calls = Vec::new();
+        let history = reply_history("run-history-pages", |after, limit| {
+            calls.push((after, limit));
+            let page = events
+                .iter()
+                .filter(|event| event["seq"].as_u64().is_some_and(|seq| seq > after))
+                .take(limit)
+                .cloned()
+                .collect::<Vec<_>>();
+            let next = page
+                .last()
+                .and_then(|event| event["seq"].as_u64())
+                .unwrap_or(after);
+            let more = events
+                .iter()
+                .any(|event| event["seq"].as_u64().is_some_and(|seq| seq > next));
+            json!({"run_id":"run-history-pages","items":page,"next":next,"more":more,"gap":false})
+        });
+        assert_eq!(calls, [(0, 128), (128, 128)]);
+        assert_eq!(history["complete"], true);
+        let items = history["items"].as_array().unwrap();
+        assert_eq!(items.len(), 130);
+        let turns = super::super::run_reply::retained_reply_turns(items);
+        assert_eq!(turns.len(), 65);
+        assert_eq!(turns.first().map(|turn| turn.generation), Some(1));
+        assert_eq!(turns.last().map(|turn| turn.generation), Some(65));
+    }
+
+    #[test]
+    fn reply_history_refuses_foreign_or_nonadvancing_pages() {
+        let foreign = reply_history(
+            "run-a",
+            |_, _| json!({"run_id":"run-b","items":[],"next":0,"more":false}),
+        );
+        assert_eq!(foreign["error"], "stale");
+        let stalled = reply_history(
+            "run-a",
+            |_, _| json!({"run_id":"run-a","items":[{"seq":1}],"next":0,"more":true}),
+        );
+        assert_eq!(stalled["error"], "stale");
+    }
+
+    #[test]
+    fn reply_history_stops_at_its_page_bound_during_churn() {
+        let mut calls = 0;
+        let history = reply_history("run-churn", |after, _| {
+            calls += 1;
+            let next = after + 1;
+            json!({
+                "run_id":"run-churn",
+                "items":[{"seq":next,"kind":"turn_ended","source":"reported","data":{"generation":next,"stop_reason":"end_turn","settled":true}}],
+                "next":next,
+                "more":true,
+                "gap":false
+            })
+        });
+        assert_eq!(calls, 4);
+        assert_eq!(history["complete"], false);
+        assert_eq!(history["items"].as_array().unwrap().len(), 4);
     }
 }

@@ -73,6 +73,14 @@ pub(in crate::app) enum RunTargetKey {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct ReplyTurn {
+    pub generation: u64,
+    pub state: Option<String>,
+    pub stop_reason: Option<String>,
+    pub settled: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct RunApproval {
     pub id: String,
     pub title: String,
@@ -114,6 +122,14 @@ pub(in crate::app) struct RunEvidence {
     pub reply_loaded: bool,
     pub reply_loading: bool,
     pub reply_generation: Option<u64>,
+    pub reply_turns: Vec<ReplyTurn>,
+    pub reply_selected_turn: Option<u64>,
+    pub reply_follow_latest: bool,
+    pub reply_history_loading: bool,
+    pub reply_history_complete: bool,
+    pub reply_history_gap: bool,
+    pub reply_history_error: Option<String>,
+    pub reply_unavailable_reason: Option<String>,
     pub reply_text: Option<String>,
     pub reply_source: Option<String>,
     pub reply_provenance: Option<String>,
@@ -181,24 +197,28 @@ impl RunEvidence {
     }
 
     pub(super) fn reply_rows(&self, width: f32) -> Vec<String> {
-        let mut rows = vec![if self.reply_loading {
-            "Loading qualified reply…".into()
-        } else {
-            format!(
-                "{}{}{}",
-                self.reply_availability,
-                self.reply_source
-                    .as_ref()
-                    .map(|source| format!(" · {source}"))
-                    .unwrap_or_default(),
-                self.reply_provenance
-                    .as_ref()
-                    .map(|provenance| format!(" · {provenance}"))
-                    .unwrap_or_default()
-            )
-        }];
-        let prompt = self
-            .reply_generation
+        let selected_turn = self.reply_selected_turn.or(self.reply_generation);
+        let status = format!(
+            "Turn {} · {}{}{}",
+            selected_turn
+                .map(|generation| generation.to_string())
+                .unwrap_or_else(|| "unknown".into()),
+            if self.reply_loading {
+                "loading"
+            } else {
+                &self.reply_availability
+            },
+            self.reply_source
+                .as_ref()
+                .map(|source| format!(" · {source}"))
+                .unwrap_or_default(),
+            self.reply_provenance
+                .as_ref()
+                .map(|provenance| format!(" · {provenance}"))
+                .unwrap_or_default()
+        );
+        let mut rows = super::super::kit::wrap_lines(&status, width, 11.5, 4);
+        let prompt = selected_turn
             .and_then(|generation| {
                 self.prompt_excerpts
                     .iter()
@@ -217,6 +237,20 @@ impl RunEvidence {
                 11.5,
                 8,
             ));
+        }
+        if self.reply_history_loading {
+            rows.extend(super::super::kit::wrap_lines(
+                "Loading retained turn history…",
+                width,
+                11.5,
+                2,
+            ));
+        }
+        if let Some(error) = &self.reply_history_error {
+            rows.extend(super::super::kit::wrap_lines(error, width, 11.5, 4));
+        }
+        if let Some(reason) = &self.reply_unavailable_reason {
+            rows.extend(super::super::kit::wrap_lines(reason, width, 11.5, 4));
         }
         let mut display_truncated = self.reply_display_truncated;
         if let Some(text) = &self.reply_text {
@@ -245,9 +279,12 @@ impl RunEvidence {
                     break;
                 }
             }
-        } else if !self.reply_loading && self.reply_error.is_none() {
+        } else if !self.reply_loading
+            && self.reply_error.is_none()
+            && self.reply_unavailable_reason.is_none()
+        {
             rows.extend(super::super::kit::wrap_lines(
-                "Core retained no qualified reply text for this run.",
+                "No reply text is available for this turn.",
                 width,
                 11.5,
                 4,
@@ -301,9 +338,13 @@ mod tests {
         let run = RunEvidence {
             reply_loaded: true,
             reply_generation: Some(7),
+            reply_selected_turn: Some(7),
             reply_availability: "complete".into(),
             reply_text: Some("first line\n\nこんにちは世界 and a longer second line".into()),
-            prompt_excerpts: vec![(7, "the exact saved prompt excerpt".into())],
+            prompt_excerpts: vec![
+                (7, "the exact saved prompt excerpt".into()),
+                (9, "a different turn prompt".into()),
+            ],
             ..Default::default()
         };
         let rows = run.reply_rows(96.0);
@@ -311,6 +352,12 @@ mod tests {
         assert!(rendered.contains("first") && rendered.contains("line"));
         assert!(rows.iter().any(|row| row.contains("こんにちは")));
         assert!(rendered.contains("Prompt"), "{rendered:?}");
+        let flattened = rows.join("").replace(' ', "");
+        assert!(
+            flattened.contains("theexactsavedpromptexcerpt"),
+            "{flattened:?}"
+        );
+        assert!(!flattened.contains("adifferentturnprompt"), "{flattened:?}");
         assert!(
             rows.iter().any(String::is_empty),
             "blank lines are preserved"
@@ -346,5 +393,20 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" | ")
         );
+    }
+
+    #[test]
+    fn unavailable_turn_keeps_its_generation_and_reason_visible() {
+        let run = RunEvidence {
+            view: RunView::Reply,
+            reply_selected_turn: Some(4),
+            reply_availability: "unavailable".into(),
+            reply_unavailable_reason: Some("Turn ended without a complete reply.".into()),
+            ..Default::default()
+        };
+        let text = run.reply_rows(180.0).join(" ");
+        assert!(text.contains("Turn 4"));
+        assert!(text.contains("unavailable"));
+        assert!(text.contains("Turn ended without a complete reply."));
     }
 }
