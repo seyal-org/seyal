@@ -670,24 +670,25 @@ fn delegation_limits_results_and_parent_independence() {
     let d = ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "w1", "kind": "fake", "argv": ["sh", "-c", TOK], "prompt": "do it"}),
+        json!({"parent": "boss", "name": "w1", "kind": "fake", "access": "read", "argv": ["sh", "-c", TOK], "prompt": "do it"}),
     );
     let task = d["task"].as_str().unwrap().to_string();
     assert_eq!(d["depth"], 1);
     assert_eq!(d["prompt_submitted"], true);
+    // The fan-out fixtures only read. Their shared directory is deliberate.
     // depth limit: boss -> w1 -> w2 -> w3 is 3, a 4th level is refused.
     for (p, c) in [("w1", "w2"), ("w2", "w3")] {
         ok(
             &r,
             "agent.delegate",
-            json!({"parent": p, "name": c, "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+            json!({"parent": p, "name": c, "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
         );
     }
     assert_eq!(
         code(
             &r,
             "agent.delegate",
-            json!({"parent": "w3", "name": "w4", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]})
+            json!({"parent": "w3", "name": "w4", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]})
         ),
         "limit_depth"
     );
@@ -696,7 +697,7 @@ fn delegation_limits_results_and_parent_independence() {
         ok(
             &r,
             "agent.delegate",
-            json!({"parent": "boss", "name": format!("c{i}"), "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+            json!({"parent": "boss", "name": format!("c{i}"), "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
         );
     }
     // result return needs the child's own token
@@ -729,7 +730,7 @@ fn delegation_limits_results_and_parent_independence() {
     ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "gone", "kind": "fake", "argv": ["sh", "-c", "exit 0"]}),
+        json!({"parent": "boss", "name": "gone", "kind": "fake", "access": "read", "argv": ["sh", "-c", "exit 0"]}),
     );
     until("child done", 10, || {
         (state(&r, "gone") == "done").then_some(())
@@ -742,13 +743,13 @@ fn delegation_limits_results_and_parent_independence() {
     ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "last", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+        json!({"parent": "boss", "name": "last", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
     );
     assert_eq!(
         code(
             &r,
             "agent.delegate",
-            json!({"parent": "boss", "name": "c9", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]})
+            json!({"parent": "boss", "name": "c9", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]})
         ),
         "limit_fanout"
     );
