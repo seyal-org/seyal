@@ -595,16 +595,27 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
     let recovered = call(&rt, "run.takeover", json!({"run_id":child["run_id"]}));
     assert_eq!(recovered["driver"], "pty", "{recovered}");
     assert_eq!(recovered["run_id"], child["run_id"], "{recovered}");
+    assert!(
+        pane.call(
+            "session.write",
+            json!({"session":recovered["session"],"text":"old grant must not reach recovered PTY"}),
+        )
+        .is_err(),
+        "the original pane grant cannot use the fresh owner PTY"
+    );
     let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
     assert!(
-        revoked["stopped"].to_string().contains("pane_acp_child"),
+        !revoked["stopped"].to_string().contains("pane_acp_child"),
         "{revoked}"
     );
-    assert_eq!(
-        rt.call("agent.get", json!({"agent":"pane_acp_child"}))
-            .unwrap_err()
-            .code,
-        "not_found"
+    let owner_view = call(&rt, "agent.get", json!({"agent":"pane_acp_child"}));
+    assert_eq!(owner_view["run_id"], child["run_id"], "{owner_view}");
+    assert_eq!(owner_view["session"], recovered["session"], "{owner_view}");
+    assert_eq!(owner_view["pane"], recovered["pane"], "{owner_view}");
+    call(
+        &rt,
+        "agent.close",
+        json!({"agent":"pane_acp_child","confirm":true}),
     );
     close_named(&rt, "pane_parent");
     rt.shutdown(Duration::from_secs(2));

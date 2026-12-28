@@ -274,23 +274,30 @@ fn cancel_requested_cannot_be_reopened_by_a_late_provider_result() {
     assert_eq!(managed.stop_reason.as_deref(), Some("cancelled"));
     assert!(managed.reply.is_empty());
     drop(registry);
+
+    let retry_profile = super::super::Profile {
+        command: vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+        ..Default::default()
+    };
+    let retry_driver = Arc::new(Driver::spawn(&retry_profile, "/", &HashMap::new(), &[]).unwrap());
+    {
+        let mut registry = runtime.acp.lock().unwrap();
+        let managed = registry.by_run.get_mut(&binding.run_id).unwrap();
+        managed.driver = retry_driver;
+        managed.status = Status::StopUnconfirmed;
+    }
     runtime
-        .acp
-        .lock()
-        .unwrap()
-        .by_run
-        .get_mut(&binding.run_id)
-        .unwrap()
-        .status = Status::Revoking;
-    assert!(!runtime.finish_cancelled_acp_prompt("cancelled-test", &binding, &driver, None, true,));
-    assert!(!runtime.settle_prompt_failed(&binding));
-    assert!(!runtime.mark_cancel_write_error(
-        &binding.run_id,
-        &binding.session,
-        binding.generation
-    ));
-    assert_eq!(
-        runtime.acp.lock().unwrap().by_run[&binding.run_id].status,
-        Status::Revoking
+        .close_acp(
+            &serde_json::json!({"agent":"cancelled-test"}),
+            Some(&binding.session),
+        )
+        .unwrap_or_else(|error| panic!("owner retry failed: {} {}", error.code, error.message));
+    assert!(
+        !runtime
+            .acp
+            .lock()
+            .unwrap()
+            .by_run
+            .contains_key(&binding.run_id)
     );
 }

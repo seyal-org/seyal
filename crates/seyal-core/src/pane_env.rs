@@ -889,4 +889,43 @@ mod pane_retirement_gate_tests {
         retirement.join().unwrap();
         assert!(!runtime.grant_alive(&token_id));
     }
+
+    #[test]
+    fn overlapping_old_and_new_pane_retirements_do_not_deadlock() {
+        let runtime = std::sync::Arc::new(crate::runtime::Runtime::new());
+        for session in ["old-session", "new-session"] {
+            runtime
+                .tokens()
+                .issue_pane(
+                    "retirement",
+                    "test",
+                    vec!["read".into()],
+                    (None, None, None),
+                    600,
+                    session,
+                )
+                .unwrap();
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let mut workers = Vec::new();
+        for sessions in [
+            vec!["old-session".to_owned(), "new-session".to_owned()],
+            vec!["new-session".to_owned(), "old-session".to_owned()],
+        ] {
+            let runtime = std::sync::Arc::clone(&runtime);
+            let barrier = std::sync::Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                runtime.retire_pane_tokens(&sessions)
+            }));
+        }
+        barrier.wait();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert!(runtime.tokens().items.iter().all(|grant| {
+            !matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == "old-session" || owner == "new-session")
+        }));
+        let _ = runtime.shutdown(std::time::Duration::from_secs(1));
+    }
 }

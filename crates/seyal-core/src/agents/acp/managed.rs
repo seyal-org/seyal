@@ -859,19 +859,23 @@ impl Runtime {
             .map(|m| m.control.clone())
             .ok_or_else(|| err("unsupported_driver", "agent is not an ACP run"))?;
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        let (driver, provider) = {
+        let (driver, provider, stop_debt) = {
             let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
             let m = registry
                 .by_run
                 .get(&run)
                 .filter(|m| m.session == session)
                 .ok_or_else(|| err("unsupported_driver", "agent is not an ACP run"))?;
-            if !m.status.terminal() && m.status != Status::Idle {
+            if !m.status.terminal() && !matches!(m.status, Status::Idle | Status::StopUnconfirmed) {
                 return Err(err("busy", "cannot close an active ACP prompt"));
             }
-            (m.driver.clone(), m.provider_session.clone())
+            (
+                m.driver.clone(),
+                m.provider_session.clone(),
+                m.status == Status::StopUnconfirmed,
+            )
         };
-        if driver.process_is_running().map_err(driver_error)? {
+        if !stop_debt && driver.process_is_running().map_err(driver_error)? {
             match driver.close(&provider) {
                 Ok(()) | Err(Error::Unsupported(_)) => {}
                 Err(_) if !driver.process_is_running().unwrap_or(true) => {}

@@ -31,6 +31,32 @@ impl Runtime {
         }
         if stop_writer {
             if driver.stop_and_confirm().is_err() {
+                let marked = {
+                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+                    let Some(managed) =
+                        registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+                            managed.connection_id == binding.connection_id
+                                && managed.session == binding.session
+                                && managed.provider_session == binding.provider_session
+                                && managed.generation == binding.generation
+                                && managed.status == Status::CancelRequested
+                        })
+                    else {
+                        return true;
+                    };
+                    managed.status = Status::StopUnconfirmed;
+                    managed.updated_ms = crate::agents::now_ms();
+                    true
+                };
+                if marked {
+                    self.set_agent_state_if(
+                        name,
+                        binding,
+                        Status::StopUnconfirmed,
+                        State::Unknown,
+                        None,
+                    );
+                }
                 return true;
             }
             self.confirm_stopped(&binding.run_id);
