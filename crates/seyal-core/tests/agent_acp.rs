@@ -28,6 +28,8 @@ while IFS= read -r line; do
       *'"method":"session/prompt"'*)
         echo prompt >> requests
         case "$line" in
+          *cancel-write-failure*)
+            exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
           *close-failure*) fail_close=1 ;;
           *permission-fixture*)
             emit '{"jsonrpc":"2.0","id":"tool-a","method":"session/request_permission","params":{"sessionId":"test-session","toolCall":{"toolCallId":"fixture-operation","title":"Inspect synthetic file","kind":"read"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
@@ -69,7 +71,7 @@ fn fixture() -> (Arc<Runtime>, PathBuf) {
     let takeover = dir.join("takeover.sh");
     fs::write(
         &takeover,
-        "test \"$1\" = test-session || exit 17\necho takeover >> requests\nexec /bin/cat\n",
+        "test \"$1\" = test-session || exit 17\necho takeover >> requests\nsleep 0.25\nexec /bin/cat\n",
     )
     .unwrap();
     let profile = format!(
@@ -111,6 +113,20 @@ fn wait(rt: &Arc<Runtime>, state: &str) -> Value {
     assert_eq!(r["agents"][0]["source"], "acp");
     call(rt, "agent.get", json!({"agent":"structured"}))
 }
+fn wait_saved(rt: &Arc<Runtime>, run_id: &Value) -> Value {
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        let run = call(rt, "run.get", json!({"run_id":run_id}));
+        if run["save_pending"] == false {
+            return run;
+        }
+        assert!(
+            Instant::now() < end,
+            "run did not reach a clean durable save: {run}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 fn submit(rt: &Arc<Runtime>, text: &str) -> Value {
     call(
         rt,
@@ -119,11 +135,10 @@ fn submit(rt: &Arc<Runtime>, text: &str) -> Value {
     )
 }
 fn close(rt: &Arc<Runtime>) {
-    call(
-        rt,
-        "agent.close",
-        json!({"agent":"structured","confirm":true}),
-    );
+    close_named(rt, "structured");
+}
+fn close_named(rt: &Arc<Runtime>, name: &str) {
+    call(rt, "agent.close", json!({"agent":name,"confirm":true}));
 }
 fn count(dir: &Path, action: &str) -> usize {
     fs::read_to_string(dir.join("requests"))
@@ -285,6 +300,36 @@ fn cancellation_reaches_the_active_turn_and_foreign_updates_cannot_finish_anothe
 }
 
 #[test]
+fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
+    let (rt, dir) = fixture();
+    let started = start(&rt, &dir);
+    submit(&rt, "cancel-write-failure");
+    wait(&rt, "working");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !fs::read_to_string(dir.join("requests"))
+        .unwrap_or_default()
+        .contains("cancel-write-closed")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let cancelled = rt.call("agent.cancel", json!({"agent":"structured","wait_ms":0}));
+    assert!(cancelled.is_err());
+    let state = call(&rt, "agent.get", json!({"agent":"structured"}));
+    assert_eq!(state["state"], "failed");
+    let saved = call(&rt, "run.get", json!({"run_id":started["run_id"]}));
+    assert_eq!(saved["submission_settled"], false);
+    let timeline = call(&rt, "run.timeline", json!({"run_id":started["run_id"]}));
+    let ended = timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "turn_ended")
+        .unwrap();
+    assert_eq!(ended["data"]["stop_reason"], "adapter_error");
+}
+
+#[test]
 fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
     let (rt, dir) = fixture();
     let first = start(&rt, &dir);
@@ -325,6 +370,7 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     );
     assert_eq!(cancel["requested"], true);
     wait(&rt, "idle");
+    let before_takeover = wait_saved(&rt, &first["run_id"]);
     assert!(
         rt.call(
             "run.takeover",
@@ -334,6 +380,10 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     );
     assert_eq!(count(&dir, "close"), 0);
 
+    assert_eq!(
+        before_takeover["submission_settled"], true,
+        "{before_takeover}"
+    );
     let resumed = call(&rt, "run.takeover", takeover.clone());
     assert_eq!(resumed["driver"], "pty");
     assert_eq!(resumed["run_id"], first["run_id"]);
@@ -367,6 +417,7 @@ fn takeover_uses_confirmed_group_stop_when_session_close_fails() {
     let first = start(&rt, &dir);
     submit(&rt, "close-failure");
     wait(&rt, "idle");
+    wait_saved(&rt, &first["run_id"]);
     let resumed = call(
         &rt,
         "run.takeover",
@@ -389,6 +440,7 @@ fn takeover_accepts_a_fresh_idle_run_and_a_preclosed_durable_source() {
         json!({"agent":"structured","confirm":true}),
     );
     assert_eq!(agent["closed"], true);
+    wait_saved(&rt, &first["run_id"]);
     let resumed = call(
         &rt,
         "run.takeover",
@@ -396,10 +448,68 @@ fn takeover_accepts_a_fresh_idle_run_and_a_preclosed_durable_source() {
     );
     assert_eq!(resumed["run_id"], first["run_id"]);
     assert_eq!(resumed["attached"], true);
-    assert_eq!(resumed["confirmed"], false);
+    assert_eq!(resumed["continuity_confirmed"], false);
     let saved = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
     assert_eq!(saved["driver"], "pty");
     assert_eq!(saved["state"], "unknown");
+    close(&rt);
+}
+
+#[test]
+fn nested_takeover_preserves_parent_and_root_lineage() {
+    let (rt, dir) = fixture();
+    let parent = start(&rt, &dir);
+    let child = call(
+        &rt,
+        "agent.start",
+        json!({"name":"nested","kind":"fixture","driver":"acp","cwd":dir,"parent":"structured","wait_ready":true}),
+    );
+    assert_eq!(child["parent_run_id"], parent["run_id"]);
+    assert_eq!(child["root_run_id"], parent["root_run_id"]);
+    close_named(&rt, "nested");
+    wait_saved(&rt, &child["run_id"]);
+    let resumed = call(
+        &rt,
+        "run.takeover",
+        json!({"run_id":child["run_id"],"agent":"nested"}),
+    );
+    let saved = call(&rt, "run.get", json!({"run_id":child["run_id"]}));
+    assert_eq!(resumed["driver"], "pty");
+    assert_eq!(saved["parent_run_id"], parent["run_id"]);
+    assert_eq!(saved["root_run_id"], parent["root_run_id"]);
+    close_named(&rt, "nested");
+    close(&rt);
+}
+
+#[test]
+fn claimed_takeover_is_not_prunable_while_pty_is_starting() {
+    let (rt, dir) = fixture();
+    let first = start(&rt, &dir);
+    close(&rt);
+    wait_saved(&rt, &first["run_id"]);
+    let run_id = first["run_id"].as_str().unwrap().to_owned();
+    let owner = rt.clone();
+    let takeover = std::thread::spawn(move || {
+        call(
+            &owner,
+            "run.takeover",
+            json!({"run_id":run_id,"agent":"structured"}),
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while count(&dir, "takeover") == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(count(&dir, "takeover"), 1);
+    let plan = call(&rt, "run.prune", json!({"all":true}));
+    assert!(
+        !plan["run_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&first["run_id"])
+    );
+    let resumed = takeover.join().unwrap();
+    assert_eq!(resumed["attached"], true);
     close(&rt);
 }
 

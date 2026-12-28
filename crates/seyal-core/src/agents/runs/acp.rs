@@ -69,10 +69,19 @@ impl Runtime {
                 "takeover requires the last submission to be settled",
             ));
         }
-        if !snapshot.persistent || snapshot.dirty || snapshot.problem.is_some() {
+        if !snapshot.persistent {
+            return Err(err("conflict", "takeover requires durable run storage"));
+        }
+        if snapshot.dirty {
             return Err(err(
                 "conflict",
-                "takeover requires this exact saved, settled ACP session and a clean durable run",
+                "takeover run has an unflushed durable update",
+            ));
+        }
+        if snapshot.problem.is_some() {
+            return Err(err(
+                "conflict",
+                "takeover run has a durable storage problem",
             ));
         }
         if self.state_lock_status() != "held" || !self.run_setting("runs.enabled") {
@@ -96,6 +105,7 @@ impl Runtime {
     }
 
     pub(crate) fn claim_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+        self.flush_run(id);
         let snapshot = self.validate_takeover(id, provider_session, true)?;
         {
             let mut book = self.runs.locked();
@@ -110,8 +120,11 @@ impl Runtime {
                 .filter(|s| s.stopped && !s.claimed)
                 .ok_or_else(|| err("conflict", "the ACP stop claim changed"))?;
             session.claimed = true;
-            row.disposition = Disposition::Closed;
-            row.ended_ms = Some(now_ms());
+            // Keep the durable row live while the one-use continuation is being launched.
+            // `run.prune` excludes live rows, and restart reconciliation turns an unattached
+            // claim into an orphan rather than making it eligible for deletion or replay.
+            row.disposition = Disposition::Live;
+            row.ended_ms = None;
             row.git_final = false;
             row.adapter_health = Some("takeover_claimed".into());
             row.append(
@@ -144,7 +157,7 @@ impl Runtime {
                 .get_mut(id)
                 .ok_or_else(|| err("conflict", "takeover run disappeared after PTY attach"))?;
             if row.driver != "acp"
-                || row.disposition != Disposition::Closed
+                || row.disposition != Disposition::Live
                 || !row.acp.as_ref().is_some_and(|s| s.claimed && s.stopped)
             {
                 return Err(err("conflict", "takeover run changed after PTY attach"));

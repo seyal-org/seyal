@@ -84,6 +84,30 @@ pub(crate) fn launching_id() -> Result<String, crate::proto::ErrorBody> {
     fresh_id()
 }
 
+pub(crate) fn launching_identity() -> Result<Option<Identity>, crate::proto::ErrorBody> {
+    let env = super::spawn_env();
+    let get = |key: &str| {
+        env.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    };
+    let Some(root) = get("SEYAL_ROOT_RUN") else {
+        return Ok(None);
+    };
+    let id = get("SEYAL_RUN")
+        .ok_or_else(|| crate::runtime::err("invalid_state", "launch run id is missing"))?;
+    let parent = get("SEYAL_PARENT_RUN").filter(|s| !s.is_empty());
+    let identity = Identity { id, root, parent };
+    if identity.valid() {
+        Ok(Some(identity))
+    } else {
+        Err(crate::runtime::err(
+            "invalid_state",
+            "launch lineage is invalid",
+        ))
+    }
+}
+
 pub(crate) fn fresh_id() -> Result<String, crate::proto::ErrorBody> {
     crate::private::random_hex(16)
         .map_err(|_| crate::runtime::err("internal", "cannot reserve a run identity"))

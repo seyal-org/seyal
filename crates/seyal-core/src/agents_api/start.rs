@@ -29,7 +29,12 @@ impl Runtime {
         {
             return Err(err("not_found", format!("no parent agent {parent}")));
         }
-        let run_id = crate::agents::runs::launching_id()?;
+        let launching_identity = crate::agents::runs::launching_identity()?;
+        let is_continuation = launching_identity.is_some();
+        let run_id = launching_identity
+            .as_ref()
+            .map(|identity| identity.id.clone())
+            .map_or_else(crate::agents::runs::launching_id, Ok)?;
         let argv = self
             .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
             .argv;
@@ -37,6 +42,7 @@ impl Runtime {
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);
         let (sid, pane) = (placed.session, placed.pane);
+        let continuation_pane = pane.clone();
         let _starting = self.reserve_agent_start(&sid);
         let now = Instant::now();
         // Decide occupancy through publication, following the shared lock order.
@@ -88,7 +94,9 @@ impl Runtime {
             agents.insert(
                 a.name.clone(),
                 Agent {
-                    run: crate::agents::runs::Identity::new(run_id.clone(), parent_run.as_ref()),
+                    run: launching_identity.clone().unwrap_or_else(|| {
+                        crate::agents::runs::Identity::new(run_id.clone(), parent_run.as_ref())
+                    }),
                     name: a.name.clone(),
                     kind: a.kind,
                     pane,
@@ -126,10 +134,12 @@ impl Runtime {
             }
             None => a.parent.clone(),
         };
-        let run = crate::agents::runs::Identity::new(
-            run_id,
-            parent.as_ref().and_then(|n| agents.get(n)).map(|a| &a.run),
-        );
+        let run = launching_identity.unwrap_or_else(|| {
+            crate::agents::runs::Identity::new(
+                run_id,
+                parent.as_ref().and_then(|n| agents.get(n)).map(|a| &a.run),
+            )
+        });
         if let Some(agent) = agents.get_mut(&a.name) {
             agent.run = run.clone();
             agent.parent = parent;
@@ -143,6 +153,9 @@ impl Runtime {
                 "person"
             };
             self.publish_run(agent, starter);
+        }
+        if is_continuation {
+            self.complete_acp_takeover(&run.id, &sid, continuation_pane.as_deref())?;
         }
         observed.remove(&sid);
         drop(agents); // the new name and its Core / pack state become visible together.
