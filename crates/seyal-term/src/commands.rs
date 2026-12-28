@@ -254,6 +254,10 @@ impl App {
             self.update_checked(value);
             return;
         }
+        if name == "agent.focus" && value.get("error").is_none() {
+            self.clear_run_detail_for_context_change();
+            return;
+        }
         // A new workspace starts with one terminal, like a new window would.
         if name == "workspace.create"
             && let Some(workspace) = value["workspace"].as_str()

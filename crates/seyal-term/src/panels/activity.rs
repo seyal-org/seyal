@@ -96,6 +96,7 @@ impl RunState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) struct RunItem {
     pub run_id: String,
+    pub started_ms: u64,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -117,6 +118,7 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
         .filter_map(|item| {
             Some(RunItem {
                 run_id: opt(&item["run_id"], 96)?,
+                started_ms: item["started_ms"].as_u64().unwrap_or(0),
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
@@ -130,29 +132,104 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             })
         })
         .collect::<Vec<_>>();
-    recompute_run_depths(&mut runs);
+    order_run_tree(&mut runs);
     runs
 }
 
-pub(in crate::app) fn recompute_run_depths(runs: &mut [RunItem]) {
+/// Keep exact roots together and place a known parent before its children, even when a parent
+/// arrived on a later page. Missing ancestors remain top-level with their parent id visible.
+pub(in crate::app) fn order_run_tree(runs: &mut Vec<RunItem>) {
+    runs.sort_by(|a, b| {
+        b.started_ms
+            .cmp(&a.started_ms)
+            .then_with(|| a.run_id.cmp(&b.run_id))
+    });
     let positions: std::collections::HashMap<String, usize> = runs
         .iter()
         .enumerate()
         .map(|(i, run)| (run.run_id.clone(), i))
         .collect();
-    for at in 0..runs.len() {
-        let mut depth = 0;
-        let mut cursor = runs[at].parent_run_id.as_deref();
-        let mut seen = std::collections::HashSet::new();
-        while let Some(parent) = cursor.filter(|id| seen.insert((*id).to_owned())) {
-            let Some(index) = positions.get(parent).copied() else {
-                break;
-            };
-            depth = (depth + 1).min(3);
-            cursor = runs[index].parent_run_id.as_deref();
+    let mut roots = Vec::new();
+    for run in runs.iter() {
+        let root = run.root_run_id.as_deref().unwrap_or(&run.run_id).to_owned();
+        if !roots.contains(&root) {
+            roots.push(root);
         }
-        runs[at].depth = depth;
     }
+    let mut ordered = Vec::with_capacity(runs.len());
+    let mut visited = std::collections::HashSet::new();
+    for root in roots {
+        let members = runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| run.root_run_id.as_deref().unwrap_or(&run.run_id) == root)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let children = |parent: &str| {
+            let mut rows = members
+                .iter()
+                .copied()
+                .filter(|&index| runs[index].parent_run_id.as_deref() == Some(parent))
+                .collect::<Vec<_>>();
+            rows.sort_by(|&a, &b| {
+                runs[b]
+                    .started_ms
+                    .cmp(&runs[a].started_ms)
+                    .then_with(|| runs[a].run_id.cmp(&runs[b].run_id))
+            });
+            rows
+        };
+        let mut top = members
+            .iter()
+            .copied()
+            .filter(|&index| {
+                runs[index].parent_run_id.as_deref().is_none_or(|parent| {
+                    positions.get(parent).is_none_or(|&parent_index| {
+                        runs[parent_index]
+                            .root_run_id
+                            .as_deref()
+                            .unwrap_or(&runs[parent_index].run_id)
+                            != root
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        top.sort_by(|&a, &b| {
+            runs[b]
+                .started_ms
+                .cmp(&runs[a].started_ms)
+                .then_with(|| runs[a].run_id.cmp(&runs[b].run_id))
+        });
+        let mut stack = top
+            .into_iter()
+            .rev()
+            .map(|index| (index, 0usize))
+            .collect::<Vec<_>>();
+        while let Some((index, depth)) = stack.pop() {
+            if !visited.insert(index) {
+                continue;
+            }
+            let mut run = runs[index].clone();
+            run.depth = depth.min(3);
+            ordered.push(run);
+            let mut nested = children(&runs[index].run_id)
+                .into_iter()
+                .filter(|child| !visited.contains(child))
+                .map(|child| (child, depth.saturating_add(1)))
+                .collect::<Vec<_>>();
+            nested.reverse();
+            stack.append(&mut nested);
+        }
+        // Any remaining nodes are cycles; show them without inventing ancestry.
+        for index in members {
+            if visited.insert(index) {
+                let mut run = runs[index].clone();
+                run.depth = 0;
+                ordered.push(run);
+            }
+        }
+    }
+    *runs = ordered;
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

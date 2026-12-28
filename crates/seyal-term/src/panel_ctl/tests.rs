@@ -846,7 +846,7 @@ fn activity_run_history_keeps_rows_on_error_and_clears_only_on_success() {
         "run_id":"run-kept","agent":"worker","state":"running","disposition":"live"
     }]}));
     app.apply_panel_state(
-        json!({"rows":[],"_activity_ticket":0,"_activity_runs":{"error":{
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"error":{
             "code":"unavailable","message":"retry"
         }}}),
     );
@@ -854,14 +854,14 @@ fn activity_run_history_keeps_rows_on_error_and_clears_only_on_success() {
     assert!(app.panels.activity.runs_notice.is_some());
 
     app.apply_panel_state(
-        json!({"rows":[],"_activity_ticket":0,"_activity_runs":{"ok":{"items":[]}}}),
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"ok":{"items":[]}}}),
     );
     assert!(app.panels.activity.runs.is_empty());
     assert!(app.panels.activity.runs_notice.is_none());
     assert_eq!(app.panels.activity_runs_supported, Some(true));
 
     app.apply_panel_state(
-        json!({"rows":[],"_activity_ticket":0,"_activity_runs":{"error":{
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"error":{
             "code":"unknown_method","message":"missing"
         }}}),
     );
@@ -970,12 +970,44 @@ fn stale_run_detail_reply_cannot_replace_the_newly_selected_run() {
 }
 
 #[test]
+fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
+    let mut app = sidebar_app();
+    app.panels.run_view_generation = 9;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-a".into(),
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 4,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-a".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 9,
+        cursor: None,
+        operation: super::RunIoOperation::Open { live: false },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.after_action("agent.focus", &json!({"focused":true}));
+    assert!(app.panels.run_evidence.is_none());
+    assert!(app.panels.run_io_tickets.is_empty());
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"run":{"run_id":"run-a"}}),
+    });
+    assert!(app.panels.run_evidence.is_none());
+}
+
+#[test]
 fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
     let mut app = sidebar_app();
     app.set_panel("activity", true, true);
     app.panels.activity.runs = (0..20)
         .map(|index| crate::app::panels::RunItem {
             run_id: format!("run-{index:02}"),
+            started_ms: 100 - index as u64,
             agent: "worker".into(),
             state: crate::app::panels::RunState::Running,
             disposition: "live".into(),
@@ -1025,15 +1057,130 @@ fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
     );
     app.activity_runs_finished(reply);
     assert_eq!(app.panels.activity.runs.len(), 25);
+    let parent = app
+        .panels
+        .activity
+        .runs
+        .iter()
+        .position(|run| run.run_id == "run-19")
+        .unwrap();
+    let child = app
+        .panels
+        .activity
+        .runs
+        .iter()
+        .position(|run| run.run_id == "run-20")
+        .unwrap();
+    assert!(parent < child, "known parent precedes its later-page child");
+    assert_eq!(app.panels.activity.runs[child].depth, 1);
     assert_eq!(
-        app.panels.activity.runs[0].depth, 0,
+        app.panels
+            .activity
+            .runs
+            .iter()
+            .find(|run| run.run_id == "run-00")
+            .unwrap()
+            .depth,
+        0,
         "missing parent stays explicit and unindented"
     );
-    assert_eq!(app.panels.activity.runs[20].depth, 1);
-    assert_eq!(app.panels.activity.runs[19].run_id, "run-19");
     assert_eq!(
         app.panels.act_rows()[app.panels.act_sel].run_id.as_deref(),
         Some("run-19")
     );
     assert!(!app.panels.activity.runs_more);
+}
+
+#[test]
+fn run_tasks_open_exact_metadata_and_never_show_the_task_prompt() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 12;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-task-parent".into(),
+        view: crate::app::panels::RunView::Tasks,
+        tasks: vec![crate::app::panels::RunTask {
+            id: "task-42".into(),
+            status: "running".into(),
+            delivery: "sent".into(),
+            source: "hook".into(),
+            child_run_id: Some("run-task-child".into()),
+            detail: None,
+        }],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 5,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-task-parent".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 12,
+        cursor: None,
+        operation: super::RunIoOperation::Task {
+            task_id: "task-42".into(),
+        },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "id":"task-42","title":"Review parser","stage":"doing",
+            "blocked":false,"work":"workspace","prompt":"private prompt must stay hidden"
+        }),
+    });
+    let task = &app.panels.run_evidence.as_ref().unwrap().tasks[0];
+    assert_eq!(task.id, "task-42");
+    assert!(task.detail.as_deref().unwrap().contains("Review parser"));
+    assert!(!task.detail.as_deref().unwrap().contains("private prompt"));
+    assert!(
+        super::super::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids)[0]
+            .label
+            .contains("Tasks and pending approvals")
+    );
+}
+
+#[test]
+fn run_approval_opens_only_the_matching_pending_pane_request() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_view_generation = 13;
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-approval".into(),
+        agent: "worker".into(),
+        pane: Some("pane-1".into()),
+        view: crate::app::panels::RunView::Tasks,
+        approvals: vec![crate::app::panels::RunApproval {
+            id: "request-1".into(),
+            title: "Allow file write".into(),
+            kind: "permission".into(),
+        }],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 6,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-approval".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: 13,
+        cursor: None,
+        operation: super::RunIoOperation::Approval {
+            request_id: "request-1".into(),
+        },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[
+            {"id":"request-elsewhere","status":"pending","return_pane":"pane-2"},
+            {"id":"request-1","status":"pending","return_pane":"pane-1","title":"Allow file write"}
+        ]}),
+    });
+    assert_eq!(app.pending_requests[0]["id"], "request-1");
+    assert_eq!(app.pending_requests[0]["return_pane"], "pane-1");
 }
