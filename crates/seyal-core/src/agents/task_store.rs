@@ -15,7 +15,10 @@ fn record_holds_writer(record: &Value) -> bool {
     record["writer_held"].as_bool().unwrap_or_else(|| {
         record["access_read"] != true
             && record["delivery"] != "not_sent"
-            && !matches!(record["status"].as_str(), Some("done" | "dependency_failed"))
+            && !matches!(
+                record["status"].as_str(),
+                Some("done" | "dependency_failed")
+            )
             && record["cancel"]["confirmed"] != true
             && !record["cancel"]["order"].as_array().is_some_and(|order| {
                 order.iter().any(|item| {

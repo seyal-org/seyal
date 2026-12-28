@@ -295,7 +295,10 @@ mod tests {
         task.delivery = "undelivered".into();
         task.child_session = "session-1".into();
         task.ext.as_mut().unwrap().writer_held = None;
-        assert!(writer_held("t1", &task), "legacy delivery errors are ambiguous");
+        assert!(
+            writer_held("t1", &task),
+            "legacy delivery errors are ambiguous"
+        );
 
         task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
             "confirmed": true,
