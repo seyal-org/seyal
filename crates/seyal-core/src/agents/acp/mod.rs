@@ -6,6 +6,7 @@
 
 pub(crate) mod managed;
 mod permissions;
+mod takeover_support;
 
 use std::{
     collections::HashMap,

@@ -563,6 +563,8 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     assert_eq!(resumed["driver"], "pty");
     assert_eq!(resumed["run_id"], first["run_id"]);
     assert_ne!(resumed["session"], first["session"]);
+    assert!(resumed["pane"].is_string(), "{resumed}");
+    assert_eq!(resumed["attached"], true, "{resumed}");
     assert!(resumed["argv"].is_null());
     assert_eq!(count(&dir, "close"), 1);
     assert_eq!(count(&dir, "takeover"), 1);
@@ -570,6 +572,10 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     let saved = call(&rt, "run.get", json!({"run_id":first["run_id"]}));
     assert_eq!(saved["driver"], "pty");
     assert_eq!(saved["session"], resumed["session"]);
+    let occupant = call(&rt, "agent.get", json!({"agent":"structured"}));
+    assert_eq!(occupant["run_id"], first["run_id"]);
+    assert_eq!(occupant["session"], resumed["session"]);
+    assert_eq!(occupant["pane"], resumed["pane"]);
     assert_eq!(saved["root_run_id"], first["root_run_id"]);
     assert_eq!(saved["parent_run_id"], first["parent_run_id"]);
     assert_eq!(saved["git_final"], false);
