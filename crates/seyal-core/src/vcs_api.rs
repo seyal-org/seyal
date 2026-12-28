@@ -148,7 +148,6 @@ fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
     Ok(json!({"agent": agent, "repos": repos, "repos_more": view["repos_more"]}))
 }
 
-
 pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
     match method {
         "worktree.repositories" => crate::worktree_repos::call(rt, &p),

@@ -366,8 +366,7 @@ impl Runtime {
                             .canonicalize()
                             .ok()
                             .is_some_and(|canonical| canonical.to_string_lossy() == target)
-                            && super::task_scope::physical_identity(target)
-                                == scope.target_identity
+                            && super::task_scope::physical_identity(target) == scope.target_identity
                     });
                 if !selected_cross_folder {
                     self.authorize_repo(std::path::Path::new(dir))
@@ -1288,9 +1287,13 @@ impl Runtime {
     }
 
     fn discard_task_screen_reply(&self, id: &str) {
-        let pending = self.x_team(|i| i.tasks.get(id).and_then(|t| {
-            t.ext.as_ref().and_then(|e| e.submission.map(|g| (t.child_session.clone(), g)))
-        }));
+        let pending = self.x_team(|i| {
+            i.tasks.get(id).and_then(|t| {
+                t.ext
+                    .as_ref()
+                    .and_then(|e| e.submission.map(|g| (t.child_session.clone(), g)))
+            })
+        });
         if let Some((session, generation)) = pending {
             self.discard_screen_reply(&session, Some(generation));
         }
@@ -1446,6 +1449,4 @@ impl Runtime {
             Err(e) => keep(format!("close refused: {}", e.message)),
         }
     }
-
-
 }

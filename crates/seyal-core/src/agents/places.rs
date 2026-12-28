@@ -307,8 +307,7 @@ impl Runtime {
             }
         }
         for dir in observed {
-            if let Some(root) = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache)
-            {
+            if let Some(root) = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache) {
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
@@ -609,16 +608,14 @@ mod tests {
 
         crate::test_support::remove_own(&path).unwrap();
         std::fs::create_dir_all(path.join(".git")).unwrap();
-        let replacement_identity =
-            super::super::task_scope::physical_identity(&key).unwrap();
+        let replacement_identity = super::super::task_scope::physical_identity(&key).unwrap();
         assert_ne!(replacement_identity, first_identity);
         let replaced = rt
             .resolve_checkout_root(&path, &[], &mut request_cache)
             .unwrap();
         assert_eq!(replaced, key);
         assert_eq!(
-            request_cache[&key].directory_identity,
-            replacement_identity,
+            request_cache[&key].directory_identity, replacement_identity,
             "replaced path retained a stale request cache identity"
         );
         crate::test_support::remove_own(&path).unwrap();

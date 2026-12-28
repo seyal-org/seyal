@@ -1290,8 +1290,8 @@ impl Runtime {
         if launch.origin == super::launch::Origin::Explicit {
             start["argv"] = json!(launch.argv.clone());
         }
-        let explicit_argv = (launch.origin == super::launch::Origin::Explicit)
-            .then(|| launch.argv.clone());
+        let explicit_argv =
+            (launch.origin == super::launch::Origin::Explicit).then(|| launch.argv.clone());
         let started = crate::access::with_caller(Some(caller.clone()), || {
             super::launch::with_resolved(
                 self,

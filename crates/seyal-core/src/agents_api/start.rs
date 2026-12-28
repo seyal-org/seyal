@@ -22,10 +22,17 @@ impl Runtime {
                     "cwd must be an existing absolute directory",
                 ));
             }
-            let canonical = std::fs::canonicalize(cwd)
-                .map_err(|_| err("invalid_params", "cwd must be an existing absolute directory"))?;
+            let canonical = std::fs::canonicalize(cwd).map_err(|_| {
+                err(
+                    "invalid_params",
+                    "cwd must be an existing absolute directory",
+                )
+            })?;
             if !canonical.is_dir() {
-                return Err(err("invalid_params", "cwd must be an existing absolute directory"));
+                return Err(err(
+                    "invalid_params",
+                    "cwd must be an existing absolute directory",
+                ));
             }
             let authorized = self.authorize_repo(&canonical)?;
             let authorized = std::fs::canonicalize(authorized)

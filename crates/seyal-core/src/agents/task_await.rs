@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::runtime::{CallResult, Runtime, err};
 
-use super::task::{is_terminal, AWAIT_DEFAULT_MS, MAX_AWAIT_TASKS};
+use super::task::{AWAIT_DEFAULT_MS, MAX_AWAIT_TASKS, is_terminal};
 
 impl Runtime {
     // ------------------------------------------------------------------ views and await
@@ -114,9 +114,16 @@ impl Runtime {
                 );
             }
             if crate::runtime::lifecycle::cancelled() {
-                return Err(err("shutting_down", "the wait ended because the runtime is shutting down"));
+                return Err(err(
+                    "shutting_down",
+                    "the wait ended because the runtime is shutting down",
+                ));
             }
-            self.wait_team_change(observed_team, end.saturating_duration_since(std::time::Instant::now()).min(Duration::from_millis(100)));
+            self.wait_team_change(
+                observed_team,
+                end.saturating_duration_since(std::time::Instant::now())
+                    .min(Duration::from_millis(100)),
+            );
         }
     }
 }

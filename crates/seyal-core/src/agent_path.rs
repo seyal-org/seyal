@@ -363,8 +363,12 @@ mod tests {
 
     #[test]
     fn profile_launch_path_discards_empty_and_relative_inherited_entries() {
-        let inherited = std::env::join_paths([PathBuf::new(), PathBuf::from("relative-bin"), PathBuf::from("/safe/bin")])
-            .unwrap();
+        let inherited = std::env::join_paths([
+            PathBuf::new(),
+            PathBuf::from("relative-bin"),
+            PathBuf::from("/safe/bin"),
+        ])
+        .unwrap();
         let profile = inherited_path_dirs(&inherited, true);
         assert_eq!(profile, vec![PathBuf::from("/safe/bin")]);
         let explicit = inherited_path_dirs(&inherited, false);

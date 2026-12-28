@@ -36,9 +36,8 @@ pub(crate) fn with_task_approved_repo<T>(
     {
         return None;
     }
-    let prior = TASK_APPROVED_REPO.with(|slot| {
-        slot.replace(Some((canonical, metadata.dev(), metadata.ino())))
-    });
+    let prior = TASK_APPROVED_REPO
+        .with(|slot| slot.replace(Some((canonical, metadata.dev(), metadata.ino()))));
     struct Restore(Option<(PathBuf, u64, u64)>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -917,15 +916,17 @@ mod fs_confinement_tests {
         use std::os::unix::fs::MetadataExt;
         let original = fs::symlink_metadata(&approved).unwrap();
         let original_identity = (original.dev(), original.ino());
-        assert!(with_task_approved_repo(&approved, None, || {
-            assert!(task_approved_repo(&approved.canonicalize().unwrap()));
-            assert!(!task_approved_repo(&sibling.canonicalize().unwrap()));
-            let old = base.join("old-approved");
-            fs::rename(&approved, &old).unwrap();
-            fs::create_dir(&approved).unwrap();
-            assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
-        })
-        .is_some());
+        assert!(
+            with_task_approved_repo(&approved, None, || {
+                assert!(task_approved_repo(&approved.canonicalize().unwrap()));
+                assert!(!task_approved_repo(&sibling.canonicalize().unwrap()));
+                let old = base.join("old-approved");
+                fs::rename(&approved, &old).unwrap();
+                fs::create_dir(&approved).unwrap();
+                assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
+            })
+            .is_some()
+        );
         assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
         assert!(with_task_approved_repo(&approved, Some(original_identity), || ()).is_none());
         crate::test_support::remove_own(&base).unwrap();

@@ -53,11 +53,11 @@ pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
 pub(crate) mod task;
+mod task_await;
 mod task_borrowed;
 mod task_budget;
 mod task_cancel;
 mod task_limits;
-mod task_await;
 mod task_model;
 mod task_ready;
 mod task_receipt;
@@ -997,12 +997,9 @@ impl Runtime {
         } else {
             None
         };
-        let launch = match launch_override
-            .map(Ok)
-            .unwrap_or_else(|| {
-                active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
-            })
-        {
+        let launch = match launch_override.map(Ok).unwrap_or_else(|| {
+            active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
+        }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
                 Some(launch)

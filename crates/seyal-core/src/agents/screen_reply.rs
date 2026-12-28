@@ -335,12 +335,18 @@ impl Runtime {
                 .and_then(|slot| slot.screen_reply_submit.clone())
         });
         let Some((submitted_task, initial_epoch)) = submitted_epoch.flatten() else {
-            return Err(err("stale_submission", "the guarded input epoch is missing"));
+            return Err(err(
+                "stale_submission",
+                "the guarded input epoch is missing",
+            ));
         };
         if submitted_task != task_id
             || screen_epoch.load(std::sync::atomic::Ordering::Relaxed) != initial_epoch
         {
-            return Err(err("stale_submission", "input changed after task admission"));
+            return Err(err(
+                "stale_submission",
+                "input changed after task admission",
+            ));
         }
         let pending = Arc::new(Mutex::new(Pending {
             task_id: task_id.clone(),
@@ -666,7 +672,11 @@ mod tests {
         });
         assert_eq!(
             result.unwrap_err().code,
-            if teamwork_off { "unavailable" } else { "denied" }
+            if teamwork_off {
+                "unavailable"
+            } else {
+                "denied"
+            }
         );
     }
 
@@ -700,7 +710,10 @@ mod tests {
             session: "closed-session".into(),
             generation: 7,
             profile_revision: "profile".into(),
-            peer: crate::runtime::state::SocketPeer { pid: 1, start: (1, 1) },
+            peer: crate::runtime::state::SocketPeer {
+                pid: 1,
+                start: (1, 1),
+            },
             nonce: N.into(),
             deadline: Instant::now() - std::time::Duration::from_secs(1),
             screen_epoch: epoch,
@@ -710,7 +723,9 @@ mod tests {
         }));
         let mut registry = rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner());
         registry.issued.insert("closed-session".into(), 7);
-        registry.by_session.insert("closed-session".into(), pending.clone());
+        registry
+            .by_session
+            .insert("closed-session".into(), pending.clone());
         drop(registry);
 
         rt.expire_screen_reply("closed-session", 7);
@@ -718,7 +733,13 @@ mod tests {
         let pending = pending.lock().unwrap_or_else(|p| p.into_inner());
         assert!(pending.nonce.is_empty());
         assert!(pending.reply.is_none());
-        assert!(rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner()).issued.contains_key("closed-session"));
+        assert!(
+            rt.screen_replies
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .issued
+                .contains_key("closed-session")
+        );
     }
 
     #[test]

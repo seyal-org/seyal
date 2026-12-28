@@ -449,7 +449,14 @@ mod tests {
     use crate::agents::{task::TaskExt, team::Task};
     use std::{fs, time::Duration};
 
-    fn source() -> (std::sync::Arc<Runtime>, String, String, String, u64, std::path::PathBuf) {
+    fn source() -> (
+        std::sync::Arc<Runtime>,
+        String,
+        String,
+        String,
+        u64,
+        std::path::PathBuf,
+    ) {
         let rt = Runtime::new();
         let source_root = crate::test_support::unique_dir("handover-source-cwd");
         let source_cwd = source_root.join("source");
@@ -654,7 +661,7 @@ mod tests {
                     );
                 } else if change == "run" {
                     if let Some(source) = callback_rt.agents.locked().get_mut("source") {
-                    source.run.id = "replaced-run-identity".into();
+                        source.run.id = "replaced-run-identity".into();
                     }
                 } else {
                     let cwd = callback_source_root.join("source");
@@ -667,7 +674,10 @@ mod tests {
                 .expect_err("source changed after preview consumption");
             assert_eq!(stale.code, "stale_preview", "{stale:?}");
             assert!(
-                rt.x_team(|team| team.tasks.values().all(|task| task.child != "handoff-target")),
+                rt.x_team(|team| team
+                    .tasks
+                    .values()
+                    .all(|task| task.child != "handoff-target")),
                 "stale source was admitted"
             );
             let _ = rt.shutdown(Duration::from_secs(2));

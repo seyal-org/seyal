@@ -905,7 +905,8 @@ impl Session {
         expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft).map(|_| ())
+        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
+            .map(|_| ())
     }
 
     pub(crate) fn try_submit_prompt_with_epoch(
@@ -923,7 +924,8 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), expected_screen, true).map(|_| ())
+        self.try_submit(Msg::Raw(bytes), expected_screen, true)
+            .map(|_| ())
     }
 
     /// Queue an automated interrupt against the live screen that allowed it.
@@ -932,7 +934,8 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false).map(|_| ())
+        self.try_submit(Msg::Key(key), expected_screen, false)
+            .map(|_| ())
     }
 
     fn try_submit(
@@ -985,8 +988,11 @@ impl Session {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
             });
-        let epoch = sent.as_ref().ok().map(|_| self.screen_reply_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        let epoch = sent.as_ref().ok().map(|_| {
+            self.screen_reply_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1
+        });
         if sent.is_ok() && !leaves_draft {
             // The line was sent (a forced merge included), or an interrupt cleared it.
             self.clear_person_unsent();

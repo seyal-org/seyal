@@ -40,7 +40,10 @@ impl ExpectedSourceIdentity {
             return Ok(None);
         }
         let object = value.as_object().ok_or_else(|| {
-            crate::runtime::err("invalid_params", "expected_source_identity must be an object")
+            crate::runtime::err(
+                "invalid_params",
+                "expected_source_identity must be an object",
+            )
         })?;
         const KEYS: [&str; 10] = [
             "agent",
@@ -86,7 +89,12 @@ impl ExpectedSourceIdentity {
             .as_str()
             .filter(|path| std::path::Path::new(path).is_absolute())
             .map(str::to_owned)
-            .ok_or_else(|| crate::runtime::err("invalid_params", "expected_source_identity.source_cwd must be an absolute path"))?;
+            .ok_or_else(|| {
+                crate::runtime::err(
+                    "invalid_params",
+                    "expected_source_identity.source_cwd must be an absolute path",
+                )
+            })?;
         let source_directory_identity = object["source_directory_identity"]
             .as_array()
             .filter(|identity| identity.len() == 2)

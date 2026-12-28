@@ -254,14 +254,19 @@ impl TeamWaitSignal {
     }
 
     pub(crate) fn publish(&self) {
-        self.generation.fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.changed.notify_all();
     }
 
     pub(crate) fn wait(&self, observed: u64, timeout: std::time::Duration) {
         let guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.generation() != observed { return; }
-        let _ = self.changed.wait_timeout_while(guard, timeout, |_| self.generation() == observed)
+        if self.generation() != observed {
+            return;
+        }
+        let _ = self
+            .changed
+            .wait_timeout_while(guard, timeout, |_| self.generation() == observed)
             .unwrap_or_else(|e| e.into_inner());
     }
 }
@@ -491,7 +496,10 @@ impl Runtime {
 #[cfg(test)]
 mod wait_signal_tests {
     use super::TeamWaitSignal;
-    use std::{sync::Arc, time::{Duration, Instant}};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn publication_before_wait_is_not_lost_and_wait_is_cancellable_by_deadline() {

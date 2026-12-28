@@ -239,7 +239,8 @@ impl Runtime {
             request,
             scope,
         } = reservation;
-        let expected_source_identity = ExpectedSourceIdentity::parse(&p["expected_source_identity"])?;
+        let expected_source_identity =
+            ExpectedSourceIdentity::parse(&p["expected_source_identity"])?;
         let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
@@ -338,16 +339,16 @@ impl Runtime {
             // Resolve the verified OS CWD and its physical identity immediately before taking
             // the admission locks. The locked phase below checks the exact agent incarnation
             // and reply; it never performs filesystem IO.
-            let source_directory_matches = expected_source_identity.as_ref().is_none_or(|expected| {
-                let current = super::task_scope::target_cwd(
-                    rt,
-                    &expected.agent,
-                    &expected.session,
-                );
-                current.as_deref() == Some(expected.source_cwd.as_str())
-                    && current.as_deref().and_then(super::task_scope::physical_identity)
-                        == Some(expected.source_directory_identity)
-            });
+            let source_directory_matches =
+                expected_source_identity.as_ref().is_none_or(|expected| {
+                    let current =
+                        super::task_scope::target_cwd(rt, &expected.agent, &expected.session);
+                    current.as_deref() == Some(expected.source_cwd.as_str())
+                        && current
+                            .as_deref()
+                            .and_then(super::task_scope::physical_identity)
+                            == Some(expected.source_directory_identity)
+                });
             let agents = rt.agents.locked();
             rt.x_team(|i| {
                 if !source_directory_matches || expected_source_identity

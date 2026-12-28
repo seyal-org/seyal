@@ -221,7 +221,8 @@ impl Runtime {
         let exact_child = self.agents.locked().get(&child).is_some_and(|agent| {
             agent.session == child_session
                 && task_run.as_ref().is_none_or(|run| &agent.run.id == run)
-                && task_submission.is_none_or(|generation| agent.submission_generation == generation)
+                && task_submission
+                    .is_none_or(|generation| agent.submission_generation == generation)
         });
         let pending_settlement = result.is_some() && status != "done";
         if result.is_some() && matches!(status.as_str(), "running" | "done") {

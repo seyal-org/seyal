@@ -100,7 +100,9 @@ impl Runtime {
             .as_str()
             .is_some_and(|s| Path::new(s).is_absolute() && Path::new(s).is_dir())
         {
-            return fallback("an ACP session needs an explicit absolute cwd; prepare any checkout first");
+            return fallback(
+                "an ACP session needs an explicit absolute cwd; prepare any checkout first",
+            );
         }
         profile
             .validate()

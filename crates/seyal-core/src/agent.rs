@@ -770,7 +770,10 @@ impl TurnRecord {
     }
 
     pub(crate) fn confirmed_end(&self) -> bool {
-        matches!(self.acceptance, Acceptance::Confirmed | Acceptance::Observed)
+        matches!(
+            self.acceptance,
+            Acceptance::Confirmed | Acceptance::Observed
+        )
     }
 
     pub(crate) fn settled(&self) -> bool {
