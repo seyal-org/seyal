@@ -375,12 +375,6 @@ const TOOLS: &[Tool] = &[
         schema: || json!({"type":"object","properties":{"task":{"type":"string"}},"required":["task"],"additionalProperties":false}),
     },
     Tool {
-        name: "seyal_run_reply",
-        how: How::Direct("run.reply"),
-        description: "Read a settled run reply; retained excerpts may be incomplete.",
-        schema: || json!({"type":"object","properties":{"run_id":{"type":"string"},"turn":{"type":"integer","minimum":0}},"required":["run_id"],"additionalProperties":false}),
-    },
-    Tool {
         name: "seyal_agent_guide",
         how: How::Direct("agent.guide"),
         description: "Read the generic orchestration guide; workers:true returns a bounded worker capability projection to the person or an eligible live lead.",
@@ -554,9 +548,10 @@ pub(crate) fn used_actions(tool: &str) -> Vec<&'static str> {
 }
 
 /// Tool definitions for `tools/list` in the curated profile.
-pub(crate) fn curated_list() -> Vec<Value> {
+pub(crate) fn curated_list(full: bool) -> Vec<Value> {
     TOOLS
         .iter()
+        .filter(|tool| full || tool.name != "seyal_agent_handover")
         .map(|t| json!({"name": t.name, "description": t.description, "inputSchema": (t.schema)()}))
         .collect()
 }
@@ -748,7 +743,7 @@ mod tests {
 
     #[test]
     fn curated_schemas_let_callers_select_execution_and_isolation() {
-        let tools = curated_list();
+        let tools = curated_list(false);
         let schema = |name: &str| {
             &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["properties"]
         };
@@ -772,7 +767,7 @@ mod tests {
 
     #[test]
     fn every_curated_schema_is_valid_and_the_list_is_small_and_unique() {
-        let list = curated_list();
+        let list = curated_list(false);
         assert!(
             (15..=33).contains(&list.len()),
             "curated list should stay small: {}",
@@ -794,6 +789,36 @@ mod tests {
                 && seen.contains("seyal_actions_search")
                 && seen.contains("seyal_call")
         );
+        assert!(!seen.contains("seyal_agent_handover"));
+    }
+
+    #[test]
+    fn legacy_handover_is_curated_dispatchable_and_full_listed_once() {
+        assert!(
+            !curated_list(false)
+                .iter()
+                .any(|tool| tool["name"] == "seyal_agent_handover")
+        );
+        let full = curated_list(true);
+        assert_eq!(
+            full.iter()
+                .filter(|tool| tool["name"] == "seyal_agent_handover")
+                .count(),
+            1
+        );
+
+        let mut called = false;
+        let result = call_curated(
+            "seyal_agent_handover",
+            json!({"task":"hand this over"}),
+            &mut |action, params| {
+                called = action == "agent.handover" && params["task"] == "hand this over";
+                Ok(json!({"applied": true}))
+            },
+        )
+        .expect("legacy curated alias remains callable");
+        assert!(called);
+        assert_eq!(result.unwrap()["applied"], true);
     }
 
     #[test]
