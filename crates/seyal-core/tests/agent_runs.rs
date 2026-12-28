@@ -52,6 +52,19 @@ fn large_export_pages_are_snapshot_bound_and_stale_after_run_changes() {
         second["next"].is_object(),
         "fixture must retain another page: {second}"
     );
+    let markdown_page = call(
+        &rt,
+        "run.export",
+        json!({"run_id":id,"tree":true,"format":"markdown","limit":1}),
+    );
+    assert_eq!(markdown_page["run_id"], id);
+    assert_eq!(markdown_page["next"]["root_run_id"], id);
+    let markdown_next = call(
+        &rt,
+        "run.export",
+        json!({"run_id":id,"tree":true,"format":"markdown","limit":1,"cursor":markdown_page["next"]}),
+    );
+    assert_eq!(markdown_next["run_id"], id);
     call(
         &rt,
         "privacy.config",
@@ -197,6 +210,7 @@ fn archive_survives_alias_reuse_and_restart_without_replaying_effects() {
         "run.export",
         json!({"run_id":id, "tree":true, "format":"markdown"}),
     );
+    assert_eq!(markdown["run_id"], *id);
     assert!(
         markdown["markdown"]
             .as_str()

@@ -251,12 +251,17 @@ impl App {
         }
         let active_run = if reply.ticket.activity_view {
             self.panels.mode == RightMode::Activity
-                && self
+                && (self
                     .panels
                     .activity
                     .runs
                     .iter()
                     .any(|run| run.run_id == reply.ticket.run_id)
+                    || self
+                        .panels
+                        .run_evidence
+                        .as_ref()
+                        .is_some_and(|run| run.run_id == reply.ticket.run_id))
         } else {
             self.run_detail_is_visible()
                 && self
@@ -316,16 +321,27 @@ impl App {
                 self.switch_run_worktree_finished(&reply.ticket, worktree, reply.result);
             }
             RunIoOperation::Pin { pinned } => {
-                if reply.result.get("error").is_some() {
-                    self.note_action_result("run.pin", &reply.result);
-                } else if let Some(run) = self
-                    .panels
-                    .activity
-                    .runs
-                    .iter_mut()
-                    .find(|run| run.run_id == reply.ticket.run_id)
+                if reply.result.get("error").is_some()
+                    || reply.result["run_id"] != reply.ticket.run_id
+                    || reply.result["pinned"] != pinned
                 {
-                    run.pinned = pinned;
+                    self.note_action_result("run.pin", &reply.result);
+                } else {
+                    if let Some(run) = self.panels.run_evidence.as_mut()
+                        && run.run_id == reply.ticket.run_id
+                    {
+                        run.pinned = pinned;
+                        run.pinned_known = true;
+                    }
+                    if let Some(run) = self
+                        .panels
+                        .activity
+                        .runs
+                        .iter_mut()
+                        .find(|run| run.run_id == reply.ticket.run_id)
+                    {
+                        run.pinned = pinned;
+                    }
                 }
             }
             RunIoOperation::Task { task_id } => {
@@ -422,6 +438,13 @@ impl App {
                 }
             }
             RunIoOperation::Export => {
+                if reply.result["run_id"] != reply.ticket.run_id {
+                    self.failed(
+                        "Run export unavailable",
+                        "The returned run did not match the selected run.",
+                    );
+                    return;
+                }
                 if reply.result["partial"] == true {
                     let cursor = serde_json::to_string(&reply.result["next"])
                         .unwrap_or_else(|_| "unavailable".into());
@@ -445,13 +468,22 @@ impl App {
                 }
             }
             RunIoOperation::PrunePreview => {
-                if let Some(digest) = reply.result["digest"].as_str() {
-                    let count = reply.result["run_ids"].as_array().map_or(1, Vec::len);
+                if let Some(digest) = reply.result["digest"].as_str()
+                    && reply.result["run_ids"]
+                        .as_array()
+                        .is_some_and(|ids| ids.len() == 1 && ids[0] == reply.ticket.run_id)
+                {
+                    let count = 1;
                     self.confirm =
                         Some(run_prune_confirmation(&reply.ticket.run_id, digest, count));
                     self.set_overlay(Overlay::Confirm);
-                } else {
+                } else if reply.result.get("error").is_some() {
                     self.note_action_result("run.prune", &reply.result);
+                } else {
+                    self.failed(
+                        "Run prune unavailable",
+                        "The preview did not match the selected run.",
+                    );
                 }
             }
         }
@@ -1082,22 +1114,14 @@ impl App {
     }
 
     pub(in crate::app) fn toggle_selected_run_pin(&mut self) {
-        let rows = self.panels.act_rows();
-        let Some(row) = rows.get(self.panels.act_sel) else {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        let Some(run_id) = row.run_id.clone() else {
+        if !run.pinned_known {
+            self.failed("Run pin unavailable", "Refresh run details first.");
             return;
-        };
-        let Some(run) = self
-            .panels
-            .activity
-            .runs
-            .iter()
-            .find(|run| run.run_id == run_id)
-        else {
-            return;
-        };
+        }
+        let run_id = run.run_id.clone();
         let pinned = !run.pinned;
         if !self.start_run_io(&run_id, "", None, RunIoOperation::Pin { pinned }) {
             self.failed("Run action busy", "Try again shortly");
@@ -1107,9 +1131,9 @@ impl App {
     pub(in crate::app) fn preview_selected_run_prune(&mut self) {
         let Some(run_id) = self
             .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.run_id.clone())
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.clone())
         else {
             return;
         };
@@ -1122,9 +1146,9 @@ impl App {
     pub(in crate::app) fn export_selected_run(&mut self) {
         let Some(run_id) = self
             .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.run_id.clone())
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.clone())
         else {
             return;
         };
@@ -1133,7 +1157,6 @@ impl App {
         }
     }
 
-    /// Switches between Core-recorded worktrees for the selected run without leaving Changes.
     /// Switches between Core-recorded worktrees for the selected run without leaving Changes.
     pub(in crate::app) fn switch_run_worktree(&mut self, delta: isize) {
         let Some(current) = self.panels.run_evidence.as_ref() else {

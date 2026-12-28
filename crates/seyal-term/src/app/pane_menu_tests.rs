@@ -444,6 +444,11 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         .to_owned();
     app.panels.activity.runs = panels::parse_runs(&list);
     app.open_run_changes(&run_id);
+    let detail = app.call("run.get", json!({"run_id":run_id}));
+    if let Some(run) = app.panels.run_evidence.as_mut() {
+        run.pinned = detail["pinned"] == true;
+        run.pinned_known = detail.get("pinned").is_some();
+    }
     assert_eq!(app.panels.mode, panels::RightMode::Activity);
     assert!(
         app.panels
@@ -576,19 +581,31 @@ fn selected_run_prune_shows_the_core_preview_and_waits_for_confirmation() {
     );
     let run_id = started["run_id"].as_str().unwrap().to_owned();
     app.call("agent.close", json!({"agent":"prune-ui","confirm":true}));
+    let other = app.call(
+        "agent.start",
+        json!({"name":"prune-other","kind":"generic","argv":["/bin/cat"],"placement":"split"}),
+    );
+    let other_id = other["run_id"].as_str().unwrap().to_owned();
+    app.call("agent.close", json!({"agent":"prune-other","confirm":true}));
     let list = app.call("run.list", json!({"limit":20}));
     app.panels.activity.runs = panels::parse_runs(&list);
+    app.open_run_changes(&run_id);
+    let detail = app.call("run.get", json!({"run_id":run_id}));
+    let evidence = app.panels.run_evidence.as_mut().unwrap();
+    evidence.pinned = detail["pinned"] == true;
+    evidence.pinned_known = detail.get("pinned").is_some();
     app.panels.act_sel = app
         .panels
         .act_rows()
         .iter()
-        .position(|row| row.run_id.as_deref() == Some(&run_id))
+        .position(|row| row.run_id.as_deref() == Some(&other_id))
         .unwrap();
     app.toggle_selected_run_pin();
     assert_eq!(
         app.call("run.get", json!({"run_id":run_id}))["pinned"],
         true
     );
+    assert!(app.panels.run_evidence.as_ref().unwrap().pinned);
     app.toggle_selected_run_pin();
     assert_eq!(
         app.call("run.get", json!({"run_id":run_id}))["pinned"],
