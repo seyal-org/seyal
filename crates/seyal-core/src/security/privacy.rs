@@ -481,14 +481,49 @@ impl Runtime {
                     subject: String,
                 }
                 let a: A = params(p)?;
-                let (ids, persisted) = {
+                let mut attempts = 0_u8;
+                let (ids, persisted) = loop {
+                    attempts += 1;
+                    let mut grant_ids = self
+                        .tokens()
+                        .items
+                        .iter()
+                        .filter(|grant| a.subject == "*" || grant.subject == a.subject)
+                        .map(|grant| grant.id.clone())
+                        .collect::<Vec<_>>();
+                    grant_ids.sort();
+                    let gates = grant_ids
+                        .iter()
+                        .map(|id| self.tokens().effect_gate(id))
+                        .collect::<Vec<_>>();
+                    let guards = gates
+                        .iter()
+                        .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                        .collect::<Vec<_>>();
                     let mut t = self.tokens();
                     t.refuse_if_handed_off()?;
+                    let gated = grant_ids.iter().collect::<std::collections::HashSet<_>>();
+                    let changed = t
+                        .items
+                        .iter()
+                        .filter(|grant| a.subject == "*" || grant.subject == a.subject)
+                        .any(|grant| !gated.contains(&grant.id));
+                    if changed {
+                        drop(t);
+                        drop(guards);
+                        if attempts == 32 {
+                            return Err(err(
+                                "conflict",
+                                "matching grants kept changing during revocation; retry",
+                            ));
+                        }
+                        continue;
+                    }
                     let mut ids = t.revoke_subject_ids(&a.subject);
                     if a.subject == "*" {
                         ids.extend(t.remote.end_all());
                     }
-                    (ids, t.durable())
+                    break (ids, t.durable());
                 };
                 let stopped = self.stop_work_of(&ids);
                 let n = ids.len();

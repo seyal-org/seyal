@@ -14,6 +14,11 @@ use super::{
 use crate::{runs_io, runtime::Runtime};
 
 fn record_holds_writer(record: &Value) -> bool {
+    let release_matches = record["writer_release"]["confirmed"] == true
+        && record["writer_release"]["session"] == record["child_session"]
+        && record["writer_release"]["run_id"] == record["run_id"]
+        && record["writer_release"]["submission"] == record["submission"];
+    if release_matches { return false; }
     if matches!(record["status"].as_str(), Some("done" | "dependency_failed"))
         && record["admission_pending"] != true
         && record["delivery"] != "uncertain"
@@ -41,6 +46,30 @@ fn record_holds_writer(record: &Value) -> bool {
     })
 }
 
+fn apply_writer_release(record: &mut Value, release: &WriterRelease) -> bool {
+    match release {
+        WriterRelease::CancelledLaunch => {
+            if record["status"] != "cancelled" || record["launch_claimed"] != true { return false; }
+            record["delivery"] = json!("not_sent");
+            record["admission_pending"] = json!(false);
+            record["writer_held"] = json!(false);
+            record["cancel"]["confirmed"] = json!(true);
+            record["cancel"]["why"] = json!("launch cleanup was confirmed");
+            true
+        }
+        WriterRelease::ConfirmedProviderStop { session, run_id, submission } => {
+            if record["child_session"] != *session || record["run_id"] != *run_id
+                || record["submission"] != *submission || record["admission_pending"] == true
+                || record["launch_claimed"] == true
+            { return false; }
+            let receipt = json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
+            record["writer_held"] = json!(false);
+            record["writer_release"] = receipt;
+            true
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum TaskStoreOperation {
     NotOwner,
@@ -57,6 +86,11 @@ pub(crate) enum TaskStoreOperation {
     OversizedRecord,
     OversizedStore,
     EraseTaskBodies,
+}
+
+enum WriterRelease {
+    CancelledLaunch,
+    ConfirmedProviderStop { session: String, run_id: String, submission: u64 },
 }
 
 #[derive(Debug)]
@@ -532,6 +566,7 @@ impl Runtime {
                 // admissions in memory; only the caller may clear that volatile fence on sync.
                 "writer_held": super::task_table::writer_held(id, t),
                 "launch_claimed": e.launch_claimed,
+                "writer_release": e.writer_release,
                 "admission_pending": e.admission_pending,
                 "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,
@@ -559,19 +594,37 @@ impl Runtime {
     /// Persist a task snapshot with a durable append. Admissions use the checked form before
     /// effects; a configured but unavailable state directory must not look like durability.
     pub(super) fn persist_task_checked(&self, id: &str) -> Result<(), TaskStoreError> {
-        self.persist_task_projection_checked(id, false)
+        self.persist_task_projection_checked(id, None)
     }
 
     /// Persists a proven no-child launch cleanup while its volatile launch claim still fences
     /// competing writers. The release is committed in memory only after this projection syncs.
     pub(super) fn persist_cancelled_launch_release(&self, id: &str) -> Result<(), TaskStoreError> {
-        self.persist_task_projection_checked(id, true)
+        self.persist_task_projection_checked(id, Some(WriterRelease::CancelledLaunch))
+    }
+
+    pub(crate) fn release_task_writer_after_provider_stop(
+        &self,
+        id: &str,
+        session: &str,
+        run_id: &str,
+        submission: u64,
+    ) -> bool {
+        self.pack_state("teamwork") == crate::packs::PackState::On
+            && self.persist_task_projection_checked(
+                id,
+                Some(WriterRelease::ConfirmedProviderStop {
+                    session: session.into(),
+                    run_id: run_id.into(),
+                    submission,
+                }),
+            ).is_ok()
     }
 
     fn persist_task_projection_checked(
         &self,
         id: &str,
-        release_cancelled_launch: bool,
+        writer_release: Option<WriterRelease>,
     ) -> Result<(), TaskStoreError> {
         self.publish_team_wait();
         if !self.task_store_required {
@@ -579,7 +632,7 @@ impl Runtime {
                 self.run_task_receipt(&record);
                 self.mark_request_reserved(&record);
             }
-            if release_cancelled_launch { self.commit_cancelled_launch_in_memory(id); }
+            if let Some(release) = writer_release.as_ref() { self.commit_writer_release_in_memory(id, release); }
             return Ok(());
         }
         // Only the runtime that owns the state directory writes to it.
@@ -591,7 +644,7 @@ impl Runtime {
                 self.run_task_receipt(&record);
                 self.mark_request_reserved(&record);
             }
-            if release_cancelled_launch { self.commit_cancelled_launch_in_memory(id); }
+            if let Some(release) = writer_release.as_ref() { self.commit_writer_release_in_memory(id, release); }
             return Ok(());
         };
         if self.x_team(|i| !i.tasks.get(id).is_some_and(|t| t.ext.is_some())) {
@@ -634,15 +687,10 @@ impl Runtime {
             let Some(mut record) = self.task_record(id) else {
                 return Ok(());
             };
-            if release_cancelled_launch {
-                if record["status"] != "cancelled" || record["launch_claimed"] != true {
-                    return Err(TaskStoreError::new(TaskStoreOperation::Inspect, Some("launch cleanup claim changed".into())));
+            if let Some(release) = writer_release.as_ref() {
+                if !apply_writer_release(&mut record, release) {
+                    return Err(TaskStoreError::new(TaskStoreOperation::Inspect, Some("writer release identity changed".into())));
                 }
-                record["delivery"] = json!("not_sent");
-                record["admission_pending"] = json!(false);
-                record["writer_held"] = json!(false);
-                record["cancel"]["confirmed"] = json!(true);
-                record["cancel"]["why"] = json!("launch cleanup was confirmed");
             }
             if let Some(object) = record.as_object_mut() {
                 object.remove("launch_claimed");
@@ -704,8 +752,8 @@ impl Runtime {
                         TaskStoreError::new(TaskStoreOperation::SyncDirectory, Some(e.to_string()))
                     })?;
             }
-            if release_cancelled_launch {
-                self.commit_cancelled_launch_in_memory(id);
+            if let Some(release) = writer_release.as_ref() {
+                self.commit_writer_release_in_memory(id, release);
             }
             self.run_task_receipt(&record);
             Ok(())
@@ -718,22 +766,32 @@ impl Runtime {
         result
     }
 
-    fn commit_cancelled_launch_in_memory(&self, id: &str) {
+    fn commit_writer_release_in_memory(&self, id: &str, release: &WriterRelease) {
         self.x_team(|team| {
             if let Some(task) = team
                 .tasks
                 .get_mut(id)
-                .filter(|task| task.status == "cancelled")
                 && let Some(ext) = task.ext.as_mut()
-                && ext.launch_claimed
             {
-                task.delivery = "not_sent".into();
-                ext.admission_pending = false;
-                ext.writer_held = Some(false);
-                ext.launch_claimed = false;
-                if let Some(cancel) = ext.cancel.as_mut() {
-                    cancel["confirmed"] = json!(true);
-                    cancel["why"] = json!("launch cleanup was confirmed");
+                match release {
+                    WriterRelease::CancelledLaunch if task.status == "cancelled" && ext.launch_claimed => {
+                        task.delivery = "not_sent".into();
+                        ext.admission_pending = false;
+                        ext.writer_held = Some(false);
+                        ext.launch_claimed = false;
+                        if let Some(cancel) = ext.cancel.as_mut() {
+                            cancel["confirmed"] = json!(true);
+                            cancel["why"] = json!("launch cleanup was confirmed");
+                        }
+                    }
+                    WriterRelease::ConfirmedProviderStop { session, run_id, submission }
+                        if task.child_session == *session && ext.run_id.as_deref() == Some(run_id.as_str())
+                            && ext.submission == Some(*submission) =>
+                    {
+                        ext.writer_held = Some(false);
+                        ext.writer_release = Some(json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission}));
+                    }
+                    _ => {}
                 }
             }
         });
@@ -875,6 +933,7 @@ impl Runtime {
                     folder_identity: r["folder_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     access_read: r["access_read"] == true,
                     writer_held: Some(record_holds_writer(r)),
+                    writer_release: r["writer_release"].as_object().map(|_| r["writer_release"].clone()),
                     admission_pending: r["admission_pending"] == true,
                     cancel: r["cancel"].as_object().map(|_| r["cancel"].clone()),
                     root: r["root"].as_str().unwrap_or("").into(),
@@ -1219,6 +1278,74 @@ mod tests {
         restored.restore_tasks();
         assert!(!restored.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
         drop(restored);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn exact_provider_stop_releases_failed_writer_without_rewriting_its_status() {
+        let dir = crate::test_support::unique_dir("tasks-provider-stop");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        put_task(&rt, "t1", "failed");
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.child_session = "session-1".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.run_id = Some("run-1".into());
+            ext.submission = Some(9);
+            ext.writer_held = Some(true);
+        });
+        rt.persist_task("t1");
+        assert!(!rt.release_task_writer_after_provider_stop("t1", "session-old", "run-1", 9));
+        assert!(rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
+        rt.x_team(|team| {
+            let task = &team.tasks["t1"];
+            let ext = task.ext.as_ref().unwrap();
+            assert_eq!(task.status, "failed");
+            assert_eq!(ext.writer_held, Some(false));
+            assert_eq!(ext.writer_release.as_ref().unwrap()["session"], "session-1");
+            assert!(!super::super::task_table::writer_held("t1", task));
+        });
+        drop(rt);
+        let restored = Runtime::try_with_state(Some(state)).unwrap();
+        restored.restore_tasks();
+        restored.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert_eq!(task.status, "failed");
+            assert!(!super::super::task_table::writer_held("t1", task));
+        });
+        drop(restored);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn failed_exact_provider_stop_persistence_keeps_failed_writer_held() {
+        let dir = crate::test_support::unique_dir("tasks-provider-stop-fail");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        put_task(&rt, "t1", "failed");
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.child_session = "session-1".into();
+            let ext = task.ext.as_mut().unwrap();
+            ext.run_id = Some("run-1".into());
+            ext.submission = Some(9);
+            ext.writer_held = Some(true);
+        });
+        let file = rt.tasks_file().unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let target = dir.join("target.jsonl");
+        std::fs::write(&target, "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        assert!(!rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
+        rt.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert_eq!(task.status, "failed");
+            assert_eq!(task.ext.as_ref().unwrap().writer_release, None);
+            assert!(super::super::task_table::writer_held("t1", task));
+        });
+        drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
 

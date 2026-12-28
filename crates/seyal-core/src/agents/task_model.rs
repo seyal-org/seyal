@@ -199,6 +199,8 @@ pub(crate) struct TaskExt {
     pub access_read: bool,
     /// Explicit reservation state; `None` is a legacy/unknown held writer.
     pub writer_held: Option<bool>,
+    /// Durable exact provider-stop evidence that releases a writer without rewriting task status.
+    pub writer_release: Option<Value>,
     /// Admission is not replayable until the complete intent snapshot has been synced.
     pub admission_pending: bool,
     /// The durable admission still reads `reserving`; this volatile claim serializes the

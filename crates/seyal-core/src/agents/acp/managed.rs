@@ -436,6 +436,7 @@ impl Runtime {
         task_id: Option<&str>,
     ) -> CallResult {
         let a: PromptAcp = params(p)?;
+        let task_id = task_id.map(str::to_owned);
         if a.text.is_empty() || a.text.len() > 256 * 1024 {
             return Err(err("invalid_params", "text must be 1..=262144 bytes"));
         }
@@ -466,7 +467,7 @@ impl Runtime {
         if grant.is_some() {
             let Some(permit) = pane_task.as_ref().filter(|permit| {
                 Some(permit.token_id.as_str()) == grant
-                    && permit.task_id.as_deref() == task_id
+                    && permit.task_id.as_deref() == task_id.as_deref()
                     && permit.parent.as_str() == parent.as_deref().unwrap_or("")
             }) else {
                 return Err(err(
@@ -555,6 +556,7 @@ impl Runtime {
         let event_binding = binding.clone();
         let worker_driver = driver.clone();
         let event_pane_task = pane_task.clone();
+        let event_task_id = task_id.clone();
         let (admitted_tx, admitted_rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name(format!("seyal-acp-{}", &run_id[..8]))
@@ -570,10 +572,9 @@ impl Runtime {
                     },
                     |send| {
                         if let Some(permit) = event_pane_task.as_ref() {
-                            if !runtime.grant_alive(&permit.token_id) {
-                                return Err(Error::Permission(PermissionError::RunEnded));
-                            }
-                            send()
+                            runtime
+                                .with_grant_effect(&permit.token_id, send)
+                                .ok_or(Error::Permission(PermissionError::RunEnded))?
                         } else {
                             send()
                         }
@@ -594,7 +595,7 @@ impl Runtime {
                 }
                 match result {
                     Ok(turn) => {
-                        let (reason, reply) = {
+                        let (cancel_requested, reason, reply) = {
                             let mut registry =
                                 runtime.acp.lock().unwrap_or_else(|p| p.into_inner());
                             let Some(m) = registry.by_run.get_mut(&run_id).filter(|m| {
@@ -605,15 +606,29 @@ impl Runtime {
                             }) else {
                                 return;
                             };
-                            m.stop_reason = Some(turn.stop_reason.clone());
-                            m.status = match turn.stop_reason.as_str() {
-                                "cancelled" => Status::Cancelled,
-                                "refusal" => Status::Refused,
-                                _ => Status::Settled,
-                            };
-                            m.updated_ms = crate::agents::now_ms();
-                            (turn.stop_reason, m.reply.clone())
+                            if m.status == Status::CancelRequested {
+                                (true, turn.stop_reason, String::new())
+                            } else {
+                                m.stop_reason = Some(turn.stop_reason.clone());
+                                m.status = match turn.stop_reason.as_str() {
+                                    "cancelled" => Status::Cancelled,
+                                    "refusal" => Status::Refused,
+                                    _ => Status::Settled,
+                                };
+                                m.updated_ms = crate::agents::now_ms();
+                                (false, turn.stop_reason, m.reply.clone())
+                            }
                         };
+                        if cancel_requested {
+                            runtime.finish_cancelled_acp_prompt(
+                                &worker_name,
+                                &event_binding,
+                                &worker_driver,
+                                event_task_id.as_deref(),
+                                reason != "cancelled",
+                            );
+                            return;
+                        }
                         runtime.record_acp_stop(&run_id, generation, &reason, &reply);
                         runtime.set_agent_state(
                             &worker_name,
@@ -627,11 +642,28 @@ impl Runtime {
                         );
                     }
                     Err(Error::PromptFailed) => {
+                        if runtime.finish_cancelled_acp_prompt(
+                            &worker_name,
+                            &event_binding,
+                            &worker_driver,
+                            event_task_id.as_deref(),
+                            true,
+                        ) {
+                            return;
+                        }
                         if runtime.settle_prompt_failed(&event_binding) {
                             runtime.record_acp_stop(&run_id, generation, "prompt_error", "");
                             let stopped = worker_driver.stop_and_confirm().is_ok();
                             if stopped {
                                 runtime.confirm_stopped(&run_id);
+                                if let Some(task_id) = event_task_id.as_deref() {
+                                    runtime.release_task_writer_after_provider_stop(
+                                        task_id,
+                                        &event_binding.session,
+                                        &event_binding.run_id,
+                                        generation,
+                                    );
+                                }
                             }
                             runtime.set_agent_state_if(
                                 &worker_name,
@@ -643,6 +675,15 @@ impl Runtime {
                         }
                     }
                     Err(_) => {
+                        if runtime.finish_cancelled_acp_prompt(
+                            &worker_name,
+                            &event_binding,
+                            &worker_driver,
+                            event_task_id.as_deref(),
+                            true,
+                        ) {
+                            return;
+                        }
                         let first = runtime.mark_error(&run_id, generation);
                         let stopped = worker_driver.stop_and_confirm().is_ok();
                         if first {
@@ -768,7 +809,7 @@ impl Runtime {
             (m.cancel.clone(), m.provider_session.clone(), m.generation)
         };
         if let Err(error) = cancel.cancel(&provider_session) {
-            if self.mark_error(&run, active_generation) {
+            if self.mark_cancel_write_error(&run, &session, active_generation) {
                 {
                     let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
                     if let Some(m) = registry
@@ -1012,7 +1053,6 @@ impl Runtime {
         self.confirm_stopped(run_id);
         // Remove only the temporary ACP occupancy. `agent_session_ended` would finalize run/git
         // evidence before the same run is attached to its PTY continuation.
-        self.agents.locked().remove(&name);
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
         managed_takeover::start_takeover_pty(self, &name, &session, &kind, &cwd, argv, &identity)
@@ -1280,66 +1320,6 @@ impl Runtime {
         )
     }
 
-    fn mark_error(&self, run_id: &str, generation: u64) -> bool {
-        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(m) = registry
-            .by_run
-            .get_mut(run_id)
-            .filter(|m| m.generation == generation)
-        {
-            if m.status.terminal() {
-                return false;
-            }
-            m.status = Status::AdapterError;
-            m.updated_ms = crate::agents::now_ms();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn settle_prompt_failed(&self, binding: &Binding) -> bool {
-        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
-            managed.connection_id == binding.connection_id
-                && managed.session == binding.session
-                && managed.provider_session == binding.provider_session
-                && managed.generation == binding.generation
-                && !managed.status.terminal()
-        }) else {
-            return false;
-        };
-        managed.status = Status::PromptFailed;
-        managed.stop_reason = Some("prompt_error".into());
-        managed.reply.clear();
-        managed.reply_truncated = false;
-        managed.reply_message_id = None;
-        managed.seen_reply_message_ids.clear();
-        managed.updated_ms = crate::agents::now_ms();
-        true
-    }
-
-    fn set_agent_state(
-        &self,
-        name: &str,
-        binding: &Binding,
-        state: State,
-        wait: Option<crate::agent::WaitKind>,
-    ) {
-        let mut agents = self.agents.locked();
-        if let Some(agent) = agents.get_mut(name).filter(|agent| {
-            agent.run.id == binding.run_id
-                && agent.session == binding.session
-                && agent.submission_generation == binding.generation
-        }) {
-            if agent.last_state != state || agent.last_wait != wait {
-                agent.state_since = Instant::now();
-            }
-            agent.last_state = state;
-            agent.last_display_state = state;
-            agent.last_wait = wait;
-        }
-    }
     pub(crate) fn shutdown_acp(&self) {
         let (drivers, starting) = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());

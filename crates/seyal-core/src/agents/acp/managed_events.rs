@@ -5,6 +5,71 @@ use crate::agent::State;
 use crate::agents::acp::PermissionRequest;
 
 impl Runtime {
+    pub(super) fn finish_cancelled_acp_prompt(
+        self: &Arc<Self>,
+        name: &str,
+        binding: &Binding,
+        driver: &Driver,
+        task_id: Option<&str>,
+        stop_writer: bool,
+    ) -> bool {
+        let requested = self
+            .acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .get(&binding.run_id)
+            .is_some_and(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+                    && managed.status == Status::CancelRequested
+            });
+        if !requested {
+            return false;
+        }
+        if stop_writer {
+            if driver.stop_and_confirm().is_err() {
+                return true;
+            }
+            self.confirm_stopped(&binding.run_id);
+            if let Some(task_id) = task_id {
+                self.release_task_writer_after_provider_stop(
+                    task_id,
+                    &binding.session,
+                    &binding.run_id,
+                    binding.generation,
+                );
+            }
+        }
+        let settled = {
+            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+                managed.connection_id == binding.connection_id
+                    && managed.session == binding.session
+                    && managed.provider_session == binding.provider_session
+                    && managed.generation == binding.generation
+                    && managed.status == Status::CancelRequested
+            }) else {
+                return true;
+            };
+            managed.status = Status::Cancelled;
+            managed.stop_reason = Some("cancelled".into());
+            managed.reply.clear();
+            managed.reply_truncated = false;
+            managed.reply_message_id = None;
+            managed.seen_reply_message_ids.clear();
+            managed.updated_ms = crate::agents::now_ms();
+            true
+        };
+        if settled {
+            self.record_acp_stop(&binding.run_id, binding.generation, "cancelled", "");
+            self.set_agent_state_if(name, binding, Status::Cancelled, State::Idle, None);
+        }
+        true
+    }
+
     pub(super) fn acp_event(
         self: &Arc<Self>,
         name: &str,
@@ -190,30 +255,132 @@ impl Runtime {
             .map(|managed| managed.control.clone())
             .ok_or(Error::Permission(PermissionError::RunEnded))?;
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        let current = self
-            .acp
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .by_run
-            .get(&binding.run_id)
-            .is_some_and(|managed| {
-                managed.connection_id == binding.connection_id
-                    && managed.session == binding.session
-                    && managed.generation == binding.generation
-                    && managed.status == Status::Working
-            });
-        if request.binding != *binding || !current {
-            *selected = None;
-            return write(selected);
-        }
         if let Some(permit) = pane_task {
-            if permit.token_id.is_empty() || !self.grant_alive(&permit.token_id) {
+            if permit.token_id.is_empty() {
                 *selected = None;
-                return write(selected);
+                return Err(Error::Permission(PermissionError::RunEnded));
+            }
+            let gate = self.tokens().effect_gate(&permit.token_id);
+            let _gate = gate.lock().unwrap_or_else(|p| p.into_inner());
+            if !self.grant_alive(&permit.token_id) {
+                *selected = None;
+                return Err(Error::Permission(PermissionError::RunEnded));
+            }
+            let current = self
+                .acp
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .by_run
+                .get(&binding.run_id)
+                .is_some_and(|managed| {
+                    managed.connection_id == binding.connection_id
+                        && managed.session == binding.session
+                        && managed.generation == binding.generation
+                        && managed.status == Status::Working
+                });
+            if request.binding != *binding || !current {
+                *selected = None;
             }
             write(selected)
         } else {
+            let current = self
+                .acp
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .by_run
+                .get(&binding.run_id)
+                .is_some_and(|managed| {
+                    managed.connection_id == binding.connection_id
+                        && managed.session == binding.session
+                        && managed.generation == binding.generation
+                        && managed.status == Status::Working
+                });
+            if request.binding != *binding || !current {
+                *selected = None;
+            }
             write(selected)
+        }
+    }
+
+    pub(super) fn mark_error(&self, run_id: &str, generation: u64) -> bool {
+        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(m) = registry
+            .by_run
+            .get_mut(run_id)
+            .filter(|m| m.generation == generation)
+        {
+            if m.status.terminal() || m.status == Status::CancelRequested {
+                return false;
+            }
+            m.status = Status::AdapterError;
+            m.updated_ms = crate::agents::now_ms();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn mark_cancel_write_error(
+        &self,
+        run_id: &str,
+        session: &str,
+        generation: u64,
+    ) -> bool {
+        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(managed) = registry.by_run.get_mut(run_id).filter(|managed| {
+            managed.session == session
+                && managed.generation == generation
+                && managed.status == Status::CancelRequested
+        }) else {
+            return false;
+        };
+        managed.status = Status::AdapterError;
+        managed.stop_reason = Some("adapter_error".into());
+        managed.updated_ms = crate::agents::now_ms();
+        true
+    }
+
+    pub(super) fn settle_prompt_failed(&self, binding: &Binding) -> bool {
+        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+            managed.connection_id == binding.connection_id
+                && managed.session == binding.session
+                && managed.provider_session == binding.provider_session
+                && managed.generation == binding.generation
+                && managed.status != Status::CancelRequested
+                && !managed.status.terminal()
+        }) else {
+            return false;
+        };
+        managed.status = Status::PromptFailed;
+        managed.stop_reason = Some("prompt_error".into());
+        managed.reply.clear();
+        managed.reply_truncated = false;
+        managed.reply_message_id = None;
+        managed.seen_reply_message_ids.clear();
+        managed.updated_ms = crate::agents::now_ms();
+        true
+    }
+
+    pub(super) fn set_agent_state(
+        &self,
+        name: &str,
+        binding: &Binding,
+        state: State,
+        wait: Option<crate::agent::WaitKind>,
+    ) {
+        let mut agents = self.agents.locked();
+        if let Some(agent) = agents.get_mut(name).filter(|agent| {
+            agent.run.id == binding.run_id
+                && agent.session == binding.session
+                && agent.submission_generation == binding.generation
+        }) {
+            if agent.last_state != state || agent.last_wait != wait {
+                agent.state_since = Instant::now();
+            }
+            agent.last_state = state;
+            agent.last_display_state = state;
+            agent.last_wait = wait;
         }
     }
 }

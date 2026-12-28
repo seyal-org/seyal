@@ -157,6 +157,12 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn with_grant_effect<T>(&self, id: &str, effect: impl FnOnce() -> T) -> Option<T> {
+        let gate = self.tokens().effect_gate(id);
+        let _guard = gate.lock().unwrap_or_else(|p| p.into_inner());
+        self.grant_alive(id).then(effect)
+    }
+
     /// Runs `f` only while `grant` stands, and keeps it standing until `f` returns: a revocation
     /// (or turning the opt-in off) waits for `f`, or comes first and `f` does not run (`None`).
     /// `f` holds the token or settings lock, so it must not block or take a runtime lock.
@@ -965,6 +971,51 @@ mod tests {
             Some(()),
             "no grant, no limit"
         );
+    }
+
+    #[test]
+    fn a_grant_effect_gate_serializes_the_final_effect_with_canonical_revocation() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for by_subject in [false, true] {
+            let rt = Runtime::new();
+            let (_, id) = token_caller(&rt);
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let effect_rt = rt.clone();
+            let effect_id = id.clone();
+            let effect = std::thread::spawn(move || {
+                effect_rt.with_grant_effect(&effect_id, || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    "written"
+                })
+            });
+            entered_rx.recv().unwrap();
+
+            let finished = Arc::new(AtomicBool::new(false));
+            let revoke_rt = rt.clone();
+            let revoke_id = id.clone();
+            let revoke_finished = finished.clone();
+            let revoke = std::thread::spawn(move || {
+                if by_subject {
+                    revoke_rt
+                        .call("token.revoke_subject", json!({"subject":"bot"}))
+                        .unwrap();
+                } else {
+                    revoke(&revoke_rt, &revoke_id);
+                }
+                revoke_finished.store(true, SeqCst);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(
+                !finished.load(SeqCst),
+                "revocation passed an active exact write (subject={by_subject})"
+            );
+            release_tx.send(()).unwrap();
+            assert_eq!(effect.join().unwrap(), Some("written"));
+            revoke.join().unwrap();
+            assert_eq!(rt.with_grant_effect(&id, || ()), None);
+        }
     }
 
     /// Off and on again is a new consent: nothing queued or started under the old one counts.
