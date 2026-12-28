@@ -38,7 +38,7 @@ impl ReaderControl {
         *self.paused_ack.locked() = false;
         let _ = self.wake.locked().write_all(&[1]);
         let guard = self.paused_ack.locked();
-        let (guard, timeout) = self
+        let (guard, _) = self
             .cv
             .wait_timeout_while(
                 guard,
@@ -48,11 +48,6 @@ impl ReaderControl {
             .unwrap_or_else(crate::sync::recover);
         if *guard {
             Ok(())
-        } else if timeout.timed_out() {
-            Err(crate::runtime::err(
-                "busy",
-                "PTY reader did not pause for live handoff",
-            ))
         } else {
             Err(crate::runtime::err(
                 "busy",
@@ -104,7 +99,6 @@ pub(super) fn spawn_pty_reader(
                 }
                 let pty_events = fds[0].revents();
                 let wake_events = fds[1].revents();
-                drop(fds);
                 if wake_events.contains(PollFlags::IN) {
                     let mut wake = [0u8; 64];
                     let _ = wake_read.read(&mut wake);

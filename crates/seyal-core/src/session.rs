@@ -540,8 +540,12 @@ impl Session {
                                         &mut writer,
                                         &state,
                                         &wake,
-                                        (&engine_stop, &engine_interest, &engine_pty),
-                                        &engine_input_control,
+                                        (
+                                            &engine_stop,
+                                            &engine_interest,
+                                            &engine_pty,
+                                            &engine_input_control,
+                                        ),
                                         (cols.max(1), rows.max(1)),
                                     );
                                 }));

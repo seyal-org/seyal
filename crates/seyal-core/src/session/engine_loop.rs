@@ -8,8 +8,12 @@ pub(super) fn run(
     writer: &mut Box<dyn Write + Send>,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
-    input_control: &crate::pty_input::InputControl,
+    (stop, interest, pty, input_control): (
+        &std::sync::atomic::AtomicBool,
+        &Interest,
+        &Mutex<Pty>,
+        &crate::pty_input::InputControl,
+    ),
     (cols, rows): (u16, u16),
 ) {
     let mut done = false;
