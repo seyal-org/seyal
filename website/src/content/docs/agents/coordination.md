@@ -40,6 +40,8 @@ Keep the returned task ID. Use `agent.await` for settlement and [read the exact 
 
 During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
 
+If a lead or worker closes before the result arrives, the task can become `orphaned`. Closing a terminal alone cannot prove that every process stopped writing. Seyal keeps an uncertain writer’s checkout reserved across restarts and refuses to erase the task. Inspect the checkout before continuing. Use a separate worktree for independent work. A confirmed adapter stop can release the reservation without changing an earlier failure or turning it into a success.
+
 ## Send a handover
 
 With registered agents named `implement` and `review`, send the reviewer a concrete task and the notes it needs.
