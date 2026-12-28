@@ -268,6 +268,9 @@ impl Runtime {
                                 })
                                 .map(|(_, state, source, _)| (*state, *source))
                         });
+                    if cached.is_some() && subscription.generation() != observed {
+                        continue;
+                    }
                     if let Some(cached) = cached {
                         cached
                     } else {

@@ -79,7 +79,6 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
     assert_eq!(request["review"]["version"], 1);
     assert_eq!(request["review"]["session"], session);
     assert_eq!(request["review"]["pane"], pane);
-    rt.x_per("prompt-pane", &session, |per| per.unread = true);
     let focused = rt
         .call(
             "agent.focus",
@@ -88,13 +87,32 @@ fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
         .unwrap();
     assert_eq!(focused["focused"], true);
     assert_eq!(focused["marked_seen"], true);
+    rt.x_per("prompt-pane", &session, |per| per.unread = true);
+    let unread_focus = rt
+        .call(
+            "agent.focus",
+            json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+        )
+        .unwrap();
+    assert_eq!(unread_focus["marked_seen"], true);
     let repeated = rt
         .call(
             "agent.focus",
             json!({"agent":"prompt-pane", "session":session, "pane":pane}),
         )
         .unwrap();
-    assert_eq!(repeated["marked_seen"], false);
+    assert_eq!(repeated["marked_seen"], true);
+    let events = rt.call("events.poll", json!({"after": 0})).unwrap();
+    assert_eq!(
+        events
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|event| event["kind"] == "agent.seen")
+            .count(),
+        1,
+        "agent.seen is emitted only for the unread-to-seen transition"
+    );
 
     let stale = rt.call(
         "agent.focus",
