@@ -69,6 +69,8 @@ pub(super) struct Record {
     pub session: String,
     pub pane: Option<String>,
     pub provider_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<super::acp::Session>,
     pub disposition: Disposition,
     pub started_ms: u64,
     pub ended_ms: Option<u64>,
@@ -122,12 +124,13 @@ impl Record {
             parent_run_id: ag.run.parent.clone(),
             agent: ag.name.clone(),
             kind: ag.kind.clone(),
-            driver: "pty".into(),
+            driver: if starter == "acp" { "acp" } else { "pty" }.into(),
             profile_sha256: profile,
             starter: starter.into(),
             session: ag.session.clone(),
             pane: ag.pane.clone(),
             provider_session: None,
+            acp: None,
             disposition: Disposition::Live,
             started_ms,
             ended_ms: None,
@@ -285,6 +288,10 @@ impl Record {
         v["profile_sha256"] = json!(self.profile_sha256);
         v["provider_session"] = json!(self.provider_session);
         v["home"] = self.home.clone();
+        if let Some(acp) = &self.acp {
+            v["stop_confirmed"] = json!(acp.stopped);
+            v["resume_claimed"] = json!(acp.claimed);
+        }
         v["repos"] = json!(self.repos);
         v["subagents"] = json!(self.subagents);
         v["tasks"] = json!(self.tasks);

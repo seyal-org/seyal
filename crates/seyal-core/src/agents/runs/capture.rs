@@ -61,7 +61,13 @@ impl Runtime {
             return;
         }
         let profile = self.x_inner(|i| i.manifest.active.sha256.clone());
-        let persistent = self.st.dir.is_some() && self.run_setting("runs.enabled");
+        let persistent =
+            self.st.dir.is_some() && self.owns_state_dir() && self.run_setting("runs.enabled");
+        let provider = ag
+            .provider_session
+            .as_ref()
+            .filter(|p| p.len() <= 1024 && !p.is_empty() && self.scrub_text(p) == **p)
+            .cloned();
         let mut book = self.runs.locked();
         if book.rows.len() >= MAX_RECORDS {
             // Never forget an owned file or a live or pinned run to free an in-memory slot.
@@ -78,9 +84,15 @@ impl Runtime {
                 return;
             }
         }
-        book.rows
-            .entry(ag.run.id.clone())
-            .or_insert_with(|| Record::new(ag, starter, profile, persistent));
+        book.rows.entry(ag.run.id.clone()).or_insert_with(|| {
+            let mut row = Record::new(ag, starter, profile, persistent);
+            row.provider_session = provider;
+            if starter == "acp" {
+                row.state = State::Idle;
+                row.adapter_health = Some("connected".into());
+            }
+            row
+        });
     }
 
     pub(super) fn update_run(&self, id: &str, update: impl FnOnce(&mut Record)) {

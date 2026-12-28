@@ -1,0 +1,272 @@
+//! ACP callbacks feed the same occupancy and event log as a PTY. Provider updates are
+//! untrusted metadata. Resume is a durable one-use claim on a confirmed stopped writer.
+use std::{fs, os::unix::fs::MetadataExt, path::Path};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::record::{Disposition, Source};
+use crate::{
+    agent::State,
+    platform::now_ms,
+    runtime::{CallResult, Runtime, err},
+    sync::LockExt,
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Session {
+    dir: (u64, u64),
+    pub stopped: bool,
+    pub claimed: bool,
+}
+
+fn directory(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    (meta.is_dir() && path.is_absolute() && fs::canonicalize(path).ok()? == path)
+        .then(|| (meta.dev(), meta.ino()))
+}
+
+impl Runtime {
+    pub(crate) fn bind_acp_home(&self, id: &str, cwd: &Path) {
+        let Some(dir) = directory(cwd) else { return };
+        let Some(path) = cwd.to_str().filter(|p| self.scrub_text(p) == *p) else {
+            return;
+        };
+        let repo =
+            crate::vcs::repo_of(cwd).and_then(|(p, _)| p.to_str().map(|s| self.scrub_text(s)));
+        self.update_run(id, |row| {
+            if row.driver != "acp" || row.acp.is_some() {
+                return;
+            }
+            row.acp = Some(Session {
+                dir,
+                stopped: false,
+                claimed: false,
+            });
+            row.home = json!({"path":path,"repo":repo});
+            if let Some(repo) = repo {
+                row.repos.push(repo);
+            }
+            row.append(
+                Source::Seyal,
+                "connected",
+                json!({"driver":"acp","protocol":1}),
+            );
+        });
+        self.flush_run(id);
+    }
+
+    pub(crate) fn record_acp_prompt(&self, id: &str, generation: u64, text: &str) {
+        let excerpt = self.run_excerpt(Some(text));
+        self.update_run(id, |row| {
+            if row.driver != "acp" || row.submission_generation == Some(generation) {
+                return;
+            }
+            row.state = State::Working;
+            row.wait = None;
+            row.state_since_ms = now_ms();
+            row.source = Source::Seyal;
+            row.turn_started_ms = Some(row.state_since_ms);
+            row.submission_generation = Some(generation);
+            row.submission_settled = false;
+            row.turns = row.turns.saturating_add(1);
+            row.plan = None;
+            row.activity = None;
+            row.append(
+                Source::Seyal,
+                "prompt",
+                json!({"generation":generation,"text":excerpt,"text_retained":excerpt.is_some()}),
+            );
+        });
+    }
+
+    pub(crate) fn record_acp_update(&self, id: &str, generation: u64, label: &Value) {
+        let payload = &label["payload"];
+        let kind = label["type"].as_str().unwrap_or_default();
+        // Keep no raw parameters, reasoning, command output, content chunks or full tool payload.
+        let field = |s: &Value| {
+            s.as_str()
+                .map(|s| crate::agents::sanitize(&self.scrub_text(s), 160, false))
+        };
+        let detail = match kind {
+            "tool_call" | "tool_call_update" => json!({
+                "id":field(&payload["toolCallId"]),"kind":field(&payload["kind"]),
+                "status":field(&payload["status"]),"target":field(&payload["locations"][0]["path"])
+            }),
+            "plan" => {
+                let entries = payload["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(128)
+                    .collect::<Vec<_>>();
+                json!({"reported":entries.len(),"completed":entries.iter().filter(|e|e["status"]=="completed").count(),
+                    "in_progress":entries.iter().filter(|e|e["status"]=="in_progress").count()})
+            }
+            "usage_update" => {
+                json!({"used":payload["used"].as_u64(),"size":payload["size"].as_u64()})
+            }
+            _ => Value::Null,
+        };
+        self.update_run(id, |row| {
+            if row.driver != "acp"
+                || row.submission_generation != Some(generation)
+                || row.submission_settled
+            {
+                return;
+            }
+            row.last_activity_ms = now_ms();
+            match kind {
+                "tool_call" | "tool_call_update" => {
+                    if kind == "tool_call" {
+                        row.tools = row.tools.saturating_add(1);
+                    }
+                    row.activity =
+                        (!matches!(detail["status"].as_str(), Some("completed" | "failed")))
+                            .then(|| detail.clone());
+                }
+                "plan" => row.plan = Some(detail.clone()),
+                "usage_update" => row.usage = Some(detail.clone()),
+                "permission_requested" | "permission_resolved" => {
+                    let blocked = kind == "permission_requested";
+                    row.state = if blocked {
+                        State::Blocked
+                    } else {
+                        State::Working
+                    };
+                    row.wait = blocked.then(|| "approval".into());
+                    row.state_since_ms = row.last_activity_ms;
+                    row.source = Source::Reported;
+                }
+                _ => return,
+            }
+            row.append(
+                Source::Reported,
+                kind,
+                json!({"generation":generation,"data":detail}),
+            );
+        });
+    }
+
+    pub(crate) fn record_acp_stop(
+        &self,
+        id: &str,
+        generation: u64,
+        stop_reason: &str,
+        reply: &str,
+    ) {
+        let excerpt = self.run_excerpt(Some(reply));
+        let reason = crate::agents::sanitize(&self.scrub_text(stop_reason), 80, false);
+        self.update_run(id,|row|{
+            if row.driver!="acp" || row.submission_generation!=Some(generation)||row.submission_settled{return;}
+            row.state=match stop_reason{
+                "end_turn"|"cancelled"=>State::Idle,
+                "adapter_error"=>State::Unknown,
+                _=>State::Failed,
+            };
+            row.submission_settled=stop_reason!="adapter_error";
+            if !row.submission_settled{row.adapter_health=Some("disconnected".into());}
+            row.activity=None;
+            row.wait=None;
+            row.state_since_ms=now_ms();
+            row.source=Source::Reported;
+            row.turn_started_ms=None;
+            row.append(Source::Reported,"turn_ended",json!({"generation":generation,"stop_reason":reason,"state":row.state,"settled":row.submission_settled}));
+            if !reply.is_empty(){
+                row.append(Source::Reported,"reply",json!({"generation":generation,"text":excerpt,"text_retained":excerpt.is_some(),"source":"acp"}));
+            }
+        });
+        self.flush_run(id);
+    }
+
+    pub(crate) fn confirm_acp_stopped(&self, id: &str) {
+        self.update_run(id, |row| {
+            if let Some(session) = &mut row.acp {
+                session.stopped = true;
+                row.adapter_health = Some("stopped".into());
+                row.append(Source::Seyal, "writer_stopped", json!({}));
+            }
+        });
+    }
+
+    pub(crate) fn claim_resume(&self, id: &str) -> CallResult {
+        self.require_run_owner()?;
+        let snapshot = self.run_record(id)?;
+        if snapshot.driver != "acp" {
+            return Err(err(
+                "unsupported_driver",
+                "this run has no qualified ACP resume path",
+            ));
+        }
+        let Some(session) = snapshot.acp.as_ref() else {
+            return Err(err(
+                "unsupported_capability",
+                "run has no recoverable adapter binding",
+            ));
+        };
+        if !session.stopped
+            || session.claimed
+            || snapshot.disposition != Disposition::Closed
+            || (snapshot.submission_generation.is_some() && !snapshot.submission_settled)
+            || snapshot.provider_session.is_none()
+            || !snapshot.persistent
+            || snapshot.dirty
+            || snapshot.problem.is_some()
+        {
+            return Err(err(
+                "conflict",
+                "resume requires a saved, settled run with one confirmed stopped writer and no previous claim",
+            ));
+        }
+        if self.state_lock_status() != "held" || !self.run_setting("runs.enabled") {
+            return Err(err(
+                "persistence_unavailable",
+                "resume requires exclusive durable state",
+            ));
+        }
+        if self.x_inner(|i| i.manifest.active.sha256.clone()) != snapshot.profile_sha256 {
+            return Err(err(
+                "conflict",
+                "the active profile revision changed since the run",
+            ));
+        }
+        let path = Path::new(snapshot.home["path"].as_str().unwrap_or_default());
+        if directory(path) != Some(session.dir) {
+            return Err(err(
+                "conflict",
+                "the original working directory is no longer available",
+            ));
+        }
+        self.authorize_repo(path)?;
+        {
+            let mut book = self.runs.locked();
+            let row = book
+                .rows
+                .get_mut(id)
+                .filter(|r| !r.pruning && r.revision == snapshot.revision)
+                .ok_or_else(|| err("conflict", "the resume candidate changed"))?;
+            let session = row
+                .acp
+                .as_mut()
+                .ok_or_else(|| err("conflict", "the adapter binding changed"))?;
+            session.claimed = true;
+            row.append(
+                Source::Seyal,
+                "resume_claimed",
+                json!({"previous_revision":snapshot.revision}),
+            );
+        }
+        // A crash after this point leaves an identifiable attempted transition. Never try a
+        // second writer just because the client did not see the first response.
+        self.flush_run(id);
+        let saved = self.run_record(id)?;
+        if saved.dirty || saved.problem.is_some() || self.state_lock_status() != "held" {
+            return Err(err(
+                "persistence_unavailable",
+                "could not persist the resume claim",
+            ));
+        }
+        Ok(snapshot.view(0))
+    }
+}

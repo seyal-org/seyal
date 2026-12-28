@@ -69,6 +69,7 @@ pub(crate) fn fresh_id() -> Result<String, crate::proto::ErrorBody> {
         .map_err(|_| crate::runtime::err("internal", "cannot reserve a run identity"))
 }
 
+mod acp;
 mod actions;
 mod capture;
 mod record;
