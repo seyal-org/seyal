@@ -609,7 +609,8 @@ impl Runtime {
                             if matches!(
                                 m.status,
                                 Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
-                            ) {
+                            ) || m.status.terminal()
+                            {
                                 (false, true, turn.stop_reason, String::new())
                             } else if m.status == Status::CancelRequested {
                                 (true, false, turn.stop_reason, String::new())
@@ -799,7 +800,7 @@ impl Runtime {
             .map(|m| m.control.clone())
             .ok_or_else(|| err("unsupported_driver", "agent is not an ACP run"))?;
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        let (cancel, provider_session, active_generation) = {
+        let (cancel, provider_session, active_generation, binding, driver, task_id) = {
             let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
             let m = registry
                 .by_run
@@ -814,22 +815,25 @@ impl Runtime {
             }
             m.status = Status::CancelRequested;
             m.updated_ms = crate::agents::now_ms();
-            (m.cancel.clone(), m.provider_session.clone(), m.generation)
+            (
+                m.cancel.clone(),
+                m.provider_session.clone(),
+                m.generation,
+                Binding {
+                    run_id: run.clone(),
+                    connection_id: m.connection_id.clone(),
+                    session: m.session.clone(),
+                    provider_session: m.provider_session.clone(),
+                    generation: m.generation,
+                },
+                m.driver.clone(),
+                m.pane_task
+                    .as_ref()
+                    .and_then(|permit| permit.task_id.clone()),
+            )
         };
         if let Err(error) = cancel.cancel(&provider_session) {
-            if self.mark_cancel_write_error(&run, &session, active_generation) {
-                {
-                    let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(m) = registry
-                        .by_run
-                        .get_mut(&run)
-                        .filter(|m| m.session == session && m.generation == active_generation)
-                    {
-                        m.stop_reason = Some("adapter_error".into());
-                    }
-                }
-                self.record_acp_stop(&run, active_generation, "adapter_error", "");
-            }
+            self.finish_cancelled_acp_prompt(name, &binding, &driver, task_id.as_deref(), true);
             return Err(driver_error(error));
         }
         Ok(json!({"requested":true,"run_id":run,"session":session,"generation":active_generation}))

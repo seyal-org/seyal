@@ -735,6 +735,26 @@ struct Site {
 }
 
 const SITES: &[Site] = &[
+    Site {
+        file: "runtime/sessions_tests.rs",
+        spawns: &["pane.new", "session.create"],
+        complete: Some(&[
+            "pane.close",
+            "pane.detach",
+            "pane.reopen",
+            "session.close",
+            "session.list",
+            "session.resume",
+            "session.screen",
+            "session.send_text",
+            "session.wait",
+            "settings.set",
+            "token.issue",
+            "token.list",
+            "workspace.close",
+        ]),
+        why: "unit tests exercise the session lifecycle entry points and direct replacement helper; runtime authority is reviewed at the production callers",
+    },
     // Not listed because the spawn is outside this crate: browser.open (Execute) starts the
     // browser through the seyal-browser crate (`launch.rs` there), reached only from `browser.rs`.
     Site {

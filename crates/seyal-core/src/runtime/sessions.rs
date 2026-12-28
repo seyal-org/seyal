@@ -576,8 +576,14 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
+        let mut credential_sessions = vec![id.to_owned()];
+        if let Some((old, ..)) = rebind.as_ref() {
+            credential_sessions.push((*old).to_owned());
+        }
+        credential_sessions.sort();
+        credential_sessions.dedup();
         let pane_token_ids = self
-            .pane_token_ids(&[id.to_owned()])
+            .pane_token_ids(&credential_sessions)
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
         let pane_effect_gates = pane_token_ids
@@ -652,7 +658,7 @@ impl Runtime {
             .items
             .iter()
             .filter(|grant| {
-                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
             })
             .map(|grant| grant.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
@@ -706,7 +712,7 @@ impl Runtime {
                 .items
                 .iter()
                 .filter(|grant| {
-                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
                 })
                 .map(|grant| grant.id.clone())
                 .collect::<std::collections::BTreeSet<_>>();
@@ -820,6 +826,9 @@ impl Runtime {
         }
         let mut retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        if let Some((old, ..)) = rebind.as_ref() {
+            retired_credentials += tokens.remove_pane_sessions_in_memory(&[(*old).to_owned()]);
+        }
         drop(_pane_effect_guards);
         // The pane moves to the new session and the old one leaves the table in this same step.
         let mut retired_session = None;
@@ -873,7 +882,6 @@ impl Runtime {
         }
         drop(layout_gate);
         if let Some((old, ended)) = retired_session {
-            retired_credentials += self.retire_pane_tokens(std::slice::from_ref(&old));
             if retired_credentials > 0 {
                 self.tokens().save_current();
             }
@@ -960,8 +968,37 @@ impl Runtime {
 
     pub(crate) fn end_session(&self, id: &str) {
         self.packs.on_session_end(self, id);
-        let ended = {
+        let (ended, retired_credentials) = loop {
+            let credential_sessions = vec![id.to_owned()];
+            let pane_token_ids = self
+                .pane_token_ids(&credential_sessions)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            let pane_effect_gates = pane_token_ids
+                .iter()
+                .map(|token_id| self.tokens().effect_gate(token_id))
+                .collect::<Vec<_>>();
+            let pane_effect_guards = pane_effect_gates
+                .iter()
+                .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                .collect::<Vec<_>>();
             let mut sessions = self.sessions.locked();
+            let mut tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                drop(tokens);
+                drop(sessions);
+                drop(pane_effect_guards);
+                continue;
+            }
+            let retired = tokens.remove_pane_sessions_in_memory(&credential_sessions);
             let ended = sessions.remove(id);
             if let Some(session) = &ended {
                 // Publish the process identity before it leaves the table read by peer
@@ -972,9 +1009,12 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(session));
             }
-            ended
+            drop(tokens);
+            drop(sessions);
+            drop(pane_effect_guards);
+            break (ended, retired);
         };
-        if self.retire_pane_tokens(&[id.to_string()]) > 0 {
+        if retired_credentials > 0 {
             self.tokens().save_current();
         }
         self.finish_ended_session(id, ended);
