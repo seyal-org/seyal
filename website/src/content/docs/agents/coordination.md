@@ -15,6 +15,31 @@ Start agents in tabs or splits using [agent automation](/agents/automation/). Gi
 
 Press **Cmd+J** to jump to a blocked agent. The development branch also visits panes with pending requests (**Not in release 2026.12.16**). Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. **Not in release 2026.12.16:** each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
 
+### Delegate to a headless worker
+
+**Unreleased.** A lead in a local Seyal pane can use `agent.task` to start an [ACP worker](/agents/integrations/#use-an-acp-adapter-from-a-profile). The pane must still belong to the same lead run and have permission to start workers. A shared MCP connection alone cannot do this. Prepare a separate checkout for the worker and select a profile with a configured adapter.
+
+For example, send these arguments from the lead. Replace the lead name, worker kind and directory with values from your workspace.
+
+```json
+{
+  "from": "lead",
+  "new": {
+    "name": "check-imports",
+    "kind": "your-profile",
+    "driver": "acp",
+    "cwd": "/absolute/path/to/worker-checkout"
+  },
+  "task": "Check for unused imports and report the file names.",
+  "request_id": "check-imports-1",
+  "reply": "turn"
+}
+```
+
+Keep the returned task ID. Use `agent.await` for settlement and [read the exact result](#read-an-agents-reply) with `agent.reply`. If the response is lost, repeat the same arguments and request ID from the same lead. An explicit ACP request never falls back to typing into a terminal.
+
+During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
+
 ## Send a handover
 
 With registered agents named `implement` and `review`, send the reviewer a concrete task and the notes it needs.
