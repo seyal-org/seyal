@@ -382,9 +382,7 @@ impl Runtime {
                     .as_ref()
                     .and_then(|profile| profile.acp.as_ref())
                     .and_then(|profile| profile.command.first());
-                let acp_installed = acp_command.is_some_and(|command| {
-                    crate::agent_path::find_for_inventory(command, &setting).is_some()
-                });
+                let acp_installed = launch_available(acp_command.map(String::as_str), &setting);
                 json!({"kind":id,"enabled":true,"installed":installed,
                     "available":{"pty":installed,"acp":acp_declared && acp_installed},
                     "configured":{"pty":true,"acp":acp_declared},
@@ -449,6 +447,41 @@ impl Runtime {
             out["mcp"] = json!({"outcome": format!("{o:?}"), "command": cmd});
         }
         Ok(out)
+    }
+}
+
+fn launch_available(command: Option<&str>, path: &str) -> bool {
+    command.is_some_and(|command| crate::agent_path::find_for_inventory(command, path).is_some())
+}
+
+#[cfg(test)]
+mod worker_availability_tests {
+    use super::*;
+
+    #[test]
+    fn pty_and_acp_availability_resolve_their_own_executables() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::unique_dir("worker-availability");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write_exec = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write_exec("pty-fixture");
+        assert!(launch_available(Some("pty-fixture"), dir.to_str().unwrap()));
+        assert!(!launch_available(
+            Some("acp-fixture"),
+            dir.to_str().unwrap()
+        ));
+        std::fs::remove_file(dir.join("pty-fixture")).unwrap();
+        write_exec("acp-fixture");
+        assert!(!launch_available(
+            Some("pty-fixture"),
+            dir.to_str().unwrap()
+        ));
+        assert!(launch_available(Some("acp-fixture"), dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
