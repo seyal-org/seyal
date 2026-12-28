@@ -108,6 +108,8 @@ The provider-neutral branch adds explicit CWD coverage on a fresh service, prote
 | O5 | Explicit ACP remains unsupported in the task path. Capability and permission negotiation, cancellation and qualified resume remain open. |
 | O6 | Existing task snapshots remain the basis for recovery. Durable evidence, baseline retention and export remain open. |
 
+The release suite at `ef013237` found a missing wait-census entry and three native golden-scene differences. The census passed 9/9 at `2cd14f66`. The three image differences reproduced at identical percentages on the local main baseline `f33d307b` at the same tolerance. The reference images remain as reviewed.
+
 The recordings and synthetic captures remain local. #388 and #3 remain open.
 
 ## 7. Reproducible acceptance matrix
