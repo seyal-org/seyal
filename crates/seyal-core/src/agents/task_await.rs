@@ -81,6 +81,7 @@ impl Runtime {
         let _guard = Guard(self, aid);
         let end = std::time::Instant::now() + Duration::from_millis(timeout);
         for id in &ids {
+            let _ = self.finalize_pending_task_close(id);
             let _ = self.reconcile_pending_provider_stop(id);
         }
         loop {

@@ -754,27 +754,30 @@ fn restore_drains_both_staged_closes_and_failed_dual_close_retries() {
     let file = rt.tasks_file().unwrap();
     let original = std::fs::read(&file).unwrap();
     let blocker = dir.join("blocked.jsonl");
-    std::fs::write(&blocker, "").unwrap();
+    std::fs::write(&blocker, &original).unwrap();
     std::fs::remove_file(&file).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&blocker, &file).unwrap();
-    assert!(!rt.finalize_pending_task_close("t1"));
-    let pending = rt.x_team(|team| {
-        team.tasks["t1"]
-            .ext
-            .as_ref()
-            .unwrap()
-            .close_pending
-            .clone()
-            .unwrap()
-    });
-    assert_eq!(super::close_items(&pending).len(), 2);
     drop(rt);
-    let _ = crate::test_support::remove_own(&file);
-    std::fs::write(&file, original).unwrap();
 
     let restored = Runtime::try_with_state(Some(state)).unwrap();
     restored.restore_tasks();
+    assert_eq!(
+        restored.x_team(|team| super::close_items(
+            team.tasks["t1"]
+                .ext
+                .as_ref()
+                .unwrap()
+                .close_pending
+                .as_ref()
+                .unwrap()
+        )
+        .len()),
+        2
+    );
+    let _ = crate::test_support::remove_own(&file);
+    std::fs::write(&file, original).unwrap();
+    let _ = restored.x_await(&json!({"tasks":["t1"],"timeout_ms":0,"mode":"all"}));
     restored.x_team(|team| {
         let task = &team.tasks["t1"];
         assert!(task.ext.as_ref().unwrap().close_pending.is_none());
@@ -798,7 +801,55 @@ fn restore_drains_both_staged_closes_and_failed_dual_close_retries() {
 }
 
 #[test]
-fn pending_close_fences_terminal_completion_and_await_publication() {
+#[cfg(unix)]
+fn privacy_erase_reconciles_restored_no_effect_closes_only_after_explicit_request() {
+    let dir = crate::test_support::unique_dir("tasks-dual-close-erase");
+    let state = dir.join("state.json");
+    let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+    put_task(&rt, "t1", "queued");
+    rt.x_team(|team| {
+        let task = team.tasks.get_mut("t1").unwrap();
+        task.parent = "lead".into();
+        task.parent_session = "lead-session".into();
+        task.child = "worker".into();
+        task.child_session = "worker-session".into();
+        task.delivery = "queued".into();
+        team.agent_closed("worker", "worker-session");
+        team.agent_closed("lead", "lead-session");
+    });
+    rt.persist_task("t1");
+    let file = rt.tasks_file().unwrap();
+    let original = std::fs::read(&file).unwrap();
+    let backup = dir.join("backup.jsonl");
+    std::fs::write(&backup, original).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&backup, &file).unwrap();
+    drop(rt);
+
+    let restored = Runtime::try_with_state(Some(state)).unwrap();
+    restored.restore_tasks();
+    assert!(restored.x_team(|team| {
+        team.tasks["t1"]
+            .ext
+            .as_ref()
+            .unwrap()
+            .close_pending
+            .is_some()
+    }));
+    let _ = crate::test_support::remove_own(&file);
+    std::fs::copy(&backup, &file).unwrap();
+    assert!(restored.erase_task_bodies_preserving_requests().is_ok());
+    assert!(restored.x_team(|team| {
+        team.tasks
+            .get("t1")
+            .is_none_or(|task| task.result.is_none())
+    }));
+    drop(restored);
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn explicit_await_reconciles_pending_close_before_publication() {
     let rt = Runtime::new();
     put_task(&rt, "t1", "running");
     rt.x_team(|team| {
@@ -818,9 +869,8 @@ fn pending_close_fences_terminal_completion_and_await_publication() {
 
     let request = json!({"tasks":["t1"],"timeout_ms":0,"mode":"all"});
     let response = rt.x_await(&request).unwrap();
-    assert!(response["done"].as_array().unwrap().is_empty());
-    assert_eq!(response["pending"][0]["status"], "closing");
-    assert_eq!(response["pending"][0]["result"], Value::Null);
+    assert_eq!(response["done"][0]["task"], "t1");
+    assert!(response["pending"].as_array().unwrap().is_empty());
 }
 
 #[test]

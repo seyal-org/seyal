@@ -408,19 +408,25 @@ impl Runtime {
         let Some(file) = self.tasks_file() else {
             return Ok(());
         };
+        let (pending_closes, pending_stops) = self.x_team(|team| {
+            let (mut closes, mut stops) = (Vec::new(), Vec::new());
+            for (id, task) in &team.tasks {
+                if let Some(ext) = task.ext.as_ref() {
+                    if ext.close_pending.is_some() {
+                        closes.push(id.clone());
+                    }
+                    if ext.writer_stop_pending.is_some() {
+                        stops.push(id.clone());
+                    }
+                }
+            }
+            (closes, stops)
+        });
+        for id in pending_closes {
+            let _ = self.finalize_pending_task_close(&id);
+        }
         if self.pack_state("teamwork") == crate::packs::PackState::On {
-            let pending = self.x_team(|team| {
-                team.tasks
-                    .iter()
-                    .filter(|(_, task)| {
-                        task.ext
-                            .as_ref()
-                            .is_some_and(|ext| ext.writer_stop_pending.is_some())
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>()
-            });
-            for id in pending {
+            for id in pending_stops {
                 let _ = self.reconcile_pending_provider_stop(&id);
             }
         }
