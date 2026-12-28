@@ -124,6 +124,10 @@ pub(crate) struct Attempt {
     pub branch: String,
     pub baseline: String,
     pub status: String,
+    /// Session created by the successful `agent.start` call, for exact liveness checks.
+    pub session: Option<String>,
+    /// Set only after the exact session is observed settled or absent.
+    pub ended: bool,
     pub error: Option<String>,
     /// Last observed verification run (`fan.verify`).
     pub verify: Option<Value>,
@@ -138,6 +142,12 @@ pub(crate) struct Fan {
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,
     pub selected: Option<(usize, String, u64)>,
+    /// Serializes advancement without holding the Teamwork lock across agent launch.
+    pub advancing: bool,
+    #[cfg(test)]
+    pub advance_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
+    #[cfg(test)]
+    pub prompt_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
 }
 
 /// The pack's tables, behind its one lock.
@@ -149,6 +159,8 @@ pub(crate) struct TeamState {
     pub next_task: u64,
     pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
+    /// IDs being admitted by `fan.start`, before worktree creation begins.
+    pub fan_starts: HashSet<String>,
 }
 
 impl TeamState {
