@@ -357,12 +357,15 @@ fn hosts_first_loaded_in_the_window_are_not_written() {
 fn what_is_due_stays_due_while_handed_off() {
     let d = dir("more-handoff-due");
     let rt = open(&d);
-    rt.call(
-        "schedule.add",
-        json!({"name": "s", "action": "session.list", "every_ms": 1000}),
-    )
-    .unwrap();
-    let later = crate::platform::now_ms() + 1500;
+    // Only the two explicit ticks below should see this schedule as due. The
+    // background driver can otherwise win the race during a slow disk flush.
+    let schedule = rt
+        .call(
+            "schedule.add",
+            json!({"name": "s", "action": "session.list", "every_ms": 60_000}),
+        )
+        .unwrap();
+    let later = schedule["next_ms"].as_u64().unwrap();
     rt.release_state_lock();
     let out = crate::events::sched::tick(&rt, later, true);
     assert_eq!(out["ran"], json!([]), "{out}");

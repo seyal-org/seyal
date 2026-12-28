@@ -418,9 +418,9 @@ fn a_handover_from_an_unregistered_pane_records_its_sender() {
             let report = json!({"pane": kid["pane"], "state": "working"});
             ok(&rt, "pane.report", report);
             let list = ok(&rt, "agent.list", json!({}));
-            json!({"task": "x", "to": list[0]["agent"], "context": {"recap": true}})
+            json!({"task": "x", "access": "read", "to": list[0]["agent"], "context": {"recap": true}})
         } else {
-            json!({"task": "x", "new": {"name": "kid", "kind": "fake", "argv": argv}})
+            json!({"task": "x", "access": "read", "new": {"name": "kid", "kind": "fake", "argv": argv}})
         };
         let h = access::with_caller(Some(c.clone()), || ok(&rt, "agent.handover", p));
         assert_eq!(h["from"], me, "{h}");
@@ -568,7 +568,7 @@ fn a_pane_token_is_not_offered_a_task_or_agent_that_is_not_its_own() {
         ok(
             &rt,
             "agent.handover",
-            json!({"from": "boss", "to": to, "task": "x"}),
+            json!({"from": "boss", "to": to, "task": "x", "access": "read"}),
         )["task"]
             .clone()
     };
