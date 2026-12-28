@@ -444,7 +444,10 @@ impl Runtime {
         r: &CallResult,
         command: Option<String>,
     ) {
-        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) {
+        // Going to a pane that runs it already started no ssh.
+        let went =
+            m == "remote.open_typed" && r.as_ref().is_ok_and(|v| v.get("existing").is_some());
+        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) || went {
             // A refused install_key opened no pane and touched no host: nothing to record.
             return;
         }

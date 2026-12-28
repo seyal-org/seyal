@@ -114,7 +114,12 @@ impl Runtime {
             }
         };
         let placement = PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
+        // Held to the end: of several asking at once, the later ones find what the first opened.
+        let _one = a.reuse.then(|| self.st.reuse_gate.locked());
         if a.reuse {
+            if self.model.locked().workspace_of_pane(&a.pane).is_none() {
+                return Err(err("not_found", format!("no pane {}", a.pane)));
+            }
             let existing = self.panes_running(&words);
             if !existing.is_empty() {
                 return Ok(json!({"existing": existing}));

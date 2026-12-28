@@ -785,3 +785,32 @@ fn reuse_finds_an_ssh_in_front_of_a_local_pane() {
         thread::sleep(Duration::from_millis(200));
     }
 }
+
+#[test]
+fn going_to_an_open_pane_is_no_opened_ssh_and_callers_wait_for_each_other() {
+    let (r, _d) = runtime("reuse-record");
+    let (pane, _) = anchor(&r);
+    let line = json!({"text": "ops@record.example"});
+    let open_in = |r: &Arc<Runtime>, pane: &str| {
+        let p = json!({"text": "ops@record.example", "pane": pane, "placement": "split",
+            "reuse": true});
+        r.call("remote.open_typed", p)
+    };
+    let racing: Vec<_> = (0..4)
+        .map(|_| {
+            let (r, pane) = (r.clone(), pane.clone());
+            thread::spawn(move || open_in(&r, &pane).map_err(|e| e.message))
+        })
+        .collect();
+    let replies: Vec<Value> = racing
+        .into_iter()
+        .map(|t| t.join().unwrap().expect("no caller is turned away"))
+        .collect();
+    let opened = replies.iter().filter(|v| v["pane"].is_string()).count();
+    assert_eq!(opened, 1, "{replies:?}");
+    open_reusing(&r, line, &pane);
+    let records = ok(&r, "activity.remote_list", json!({}))["entries"].clone();
+    assert_eq!(records.as_array().unwrap().len(), 1, "{records}");
+    let gone = open_in(&r, "p999").unwrap_err();
+    assert_eq!(gone.code, "not_found", "{}", gone.message);
+}

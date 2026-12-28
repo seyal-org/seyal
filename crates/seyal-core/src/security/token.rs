@@ -109,10 +109,20 @@ pub struct Extras {
     pub families: Option<Vec<String>>,
 }
 
+/// A grant's hosts as listed: one made before passwords were refused may hold one.
+fn shown_hosts(hosts: &Option<Vec<String>>) -> Option<Vec<String>> {
+    let shown = |all: &Vec<String>| {
+        all.iter()
+            .map(|h| crate::redact::mask_passwords(h))
+            .collect()
+    };
+    hosts.as_ref().map(shown)
+}
+
 impl Grant {
     pub fn view(&self) -> Value {
         json!({"token_id": self.id, "label": self.label, "kind": self.kind, "subject": self.subject,
-            "scopes": self.scopes, "sessions": self.sessions, "panes": self.panes, "hosts": self.hosts, "expires": self.expires,
+            "scopes": self.scopes, "sessions": self.sessions, "panes": self.panes, "hosts": shown_hosts(&self.hosts), "expires": self.expires,
             "profile": self.profile, "actions": self.actions, "single_use": self.single_use, "used": self.used,
             "policy_revision": self.policy_revision, "protected": self.protected,
             "kube_contexts": self.kube_contexts, "families": self.families,

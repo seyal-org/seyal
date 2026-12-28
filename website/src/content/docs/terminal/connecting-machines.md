@@ -145,7 +145,7 @@ The card says the host key likely changed only when `ssh` said so; a key `ssh` d
 | **ssh ended at HH:MM, likely a lost connection** | Reconnect, Close Pane | **Not in release 2026.12.16** |
 | **ssh ended with an error** | Test Connection, Retry, Close Pane | **Not in release 2026.12.16** |
 
-**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above a line **— reconnected HH:MM —** as plain text, with secrets masked as in saved history; once you have cleared or deleted a pane’s history, Reconnect shows none of its lines. Nothing is typed or run again. In the focused pane, **Return** presses the first button and **Tab** moves between them, except while input goes to several panes. **Copy Known Hosts Path** copies the file your local SSH config names. (**Not in release 2026.12.16**)
+**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above a line **— reconnected HH:MM · code —** as plain text, with secrets masked as in saved history; Reconnect shows no lines of a pane whose history you cleared or deleted. Nothing is typed or run again. In the focused pane, **Return** presses the first button and **Tab** moves between them, except while input goes to several panes. **Copy Known Hosts Path** copies the file your local SSH config names. (**Not in release 2026.12.16**)
 
 ### The host chip on a pane
 

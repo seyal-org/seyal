@@ -26,7 +26,7 @@ impl Runtime {
             label: o.label.clone(),
             endpoint: meta.host.clone().unwrap_or_default(),
         });
-        let line = format!("— reconnected {} —", local_time());
+        let line = crate::persistence::restore::reconnect_line(&local_time());
         let mut meta = meta;
         meta.reconnect_line = Some(line.clone());
         let session = self.new_session_replacing(
@@ -674,9 +674,10 @@ mod tests {
             e.clear(&first);
             e.holds_no_trace_of(SECRET, "restored", &[&first]);
             assert!(files(&e.d).contains("own-b"));
-            // A session showing restored lines of a cleared one carries nothing on.
+            // A session showing restored lines of a cleared one carries its own only.
             let (shown, text) = e.end_and_reopen(&other);
-            assert_eq!(shown, 0, "{text}");
+            assert!(shown > 0, "{text}");
+            assert!(text.contains("own-b") && !text.contains(SECRET), "{text}");
         }
 
         /// Restored lines leave a save by where they are: what the program prints afterwards
@@ -709,8 +710,81 @@ mod tests {
             assert_eq!(count("zebra-a"), 2, "{got}");
             assert_eq!(count("own-last"), 2, "{got}");
             for mark in &marks {
-                assert_eq!(count(mark.trim_end()), 2, "{got}");
+                // Saved, and made not to be a mark.
+                let copy = mark.trim_end().replacen("──", "--", 1);
+                assert_eq!(count(&copy), 2, "{got}");
             }
+        }
+
+        /// A mark a program guessed or copied is no mark: nothing changes for it.
+        #[test]
+        fn a_guessed_mark_printed_earlier_changes_nothing() {
+            let mut e = ended("guessed", "echo zebra-a; echo zebra-b");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let other = e.running(
+                "printf '── restored history: #1, x\\nown-1\\n── end of restored history #1; y\\nown-2\\n'; cat",
+            );
+            screen_with(&e.r, &other, "own-2");
+            let p = json!({"session": other, "from": first});
+            ok(&e.r, "history.restore", p);
+            screen_with(&e.r, &other, "new shell output below");
+            for clear in [false, true] {
+                if clear {
+                    e.clear(&first);
+                }
+                e.save(&other);
+                let got = e.saved_of(&other);
+                assert!(got.contains("own-1") && got.contains("own-2"), "{got}");
+                assert!(!got.contains("zebra"), "{got}");
+                // The copies are saved as text that is no mark.
+                assert!(got.contains("-- restored history: #1, x"), "{got}");
+            }
+            let (_, text) = e.end_and_reopen(&other);
+            assert!(text.contains("own-2") && !text.contains("zebra"), "{text}");
+        }
+
+        /// H4: a session that showed a since-cleared one's lines keeps its own on Reconnect.
+        #[test]
+        fn own_lines_around_a_cleared_block_are_carried() {
+            let mut e = ended("around", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let other = e.running("echo own-before; cat");
+            screen_with(&e.r, &other, "own-before");
+            let p = json!({"session": other, "from": first});
+            ok(&e.r, "history.restore", p);
+            screen_with(&e.r, &other, "end of restored history");
+            e.type_line(&other, "own-after");
+            screen_with(&e.r, &other, "own-after");
+            e.clear(&first);
+            let (_, text) = e.end_and_reopen(&other);
+            assert!(
+                text.contains("own-before") && text.contains("own-after"),
+                "{text}"
+            );
+            assert!(!text.contains(SECRET), "{text}");
+        }
+
+        /// After a handoff, a block whose lines are wiped is still forgotten.
+        #[test]
+        fn a_handed_block_is_forgotten_once_it_is_gone() {
+            let e = ended("handed-forgotten", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let other = e.running("cat; printf '\\033[H\\033[2J\\033[3Jwiped\\n'; sleep 30");
+            let p = json!({"session": other, "from": first});
+            ok(&e.r, "history.restore", p);
+            screen_with(&e.r, &other, "end of restored history");
+            e.hand_off(|w| w);
+            let p = json!({"session": other, "key": "d", "ctrl": true});
+            ok(&e.r, "session.send_key", p);
+            screen_with(&e.r, &other, "wiped");
+            e.save(&other);
+            assert_eq!(e.r.history.blocks_len(), 0);
         }
 
         /// Once nothing of restored lines is left on the screen, they are forgotten.
@@ -726,7 +800,15 @@ mod tests {
                 let p = json!({"session": other, "from": first});
                 ok(&e.r, "history.restore", p);
             }
-            screen_with(&e.r, &other, "restored history: #3,");
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while screen_with(&e.r, &other, "zebra-a")
+                .matches("end of restored")
+                .count()
+                < 3
+            {
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             e.save(&other);
             assert_eq!(e.r.history.blocks_len(), 3);
             let p = json!({"session": other, "key": "d", "ctrl": true});

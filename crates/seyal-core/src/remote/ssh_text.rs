@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+use crate::redact::carries_password;
+
 /// Options that take no argument.
 const FLAGS: &str = "46AaCfgKkMnqsTtvXxYy";
 /// Options that take one.
@@ -157,11 +159,27 @@ pub(crate) fn login<'b>(
 
 /// `-o Key=value`, `Key value` and `Key = value` are all accepted by ssh.
 pub(crate) fn keyword(value: &str) -> Option<(&str, &str)> {
-    let gap = |c: char| c == '=' || c.is_whitespace();
-    value
-        .trim()
-        .split_once(gap)
-        .map(|(key, v)| (key, v.trim_matches(gap)))
+    // As `ssh` splits a line of its config: blanks and one `=` may lead, a keyword or a value
+    // may stand in quotes, and a blank, an `=` or a quote ends the keyword.
+    let rest = value.trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let (key, rest) = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?,
+        None => {
+            let end = rest.find(|c: char| c == '=' || c == '"' || c.is_whitespace());
+            rest.split_at(end.unwrap_or(rest.len()))
+        }
+    };
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim();
+    let value = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?.0,
+        None => rest,
+    };
+    Some((key, value))
 }
 
 /// A host name or address, without the trailing dot of a fully qualified name.
@@ -421,7 +439,8 @@ fn host_ok(host: &str) -> bool {
 }
 
 fn user_of(user: &str) -> Result<String, Refusal> {
-    if user.contains(':') {
+    // `%3A` too: `ssh` takes it literally here, and reads it as `:` in a URI.
+    if user.contains(':') || user.to_ascii_lowercase().contains("%3a") {
         return Err(Refusal::Password);
     }
     let ok = !user.is_empty()
@@ -474,12 +493,11 @@ pub(crate) fn has_password(hops: &str) -> bool {
 /// Refuses `user:password@host` in a comma-separated list of hops.
 fn no_password(hops: &str) -> Result<(), Refusal> {
     for hop in hops.split(',') {
-        let secret = if hop.starts_with("ssh://") {
-            let read = split_target(hop).ok_or(Refusal::Invalid)?;
-            read.user.is_some_and(|u| u.contains(':'))
-        } else {
-            hop.rsplit_once('@').is_some_and(|(u, _)| u.contains(':'))
-        };
+        let secret = carries_password(hop)
+            || hop.starts_with("ssh://") && {
+                let read = split_target(hop).ok_or(Refusal::Invalid)?;
+                read.user.is_some_and(|u| u.contains(':'))
+            };
         if secret {
             return Err(Refusal::Password);
         }
@@ -611,6 +629,10 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
             break;
         };
         let value = option.value.unwrap_or_default();
+        // The options that take a file, an address or a forward.
+        if "iFESbLRDwW".contains(option.letter) && carries_password(value) {
+            return Err(Refusal::Password);
+        }
         match option.letter {
             'l' => {
                 let u = user_of(value)?;
@@ -636,7 +658,9 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
             }
             'J' => no_password(value)?,
             'o' => {
-                if let Some((key, v)) = keyword(value) {
+                // One that cannot be read may say anything.
+                let (key, v) = keyword(value).ok_or(Refusal::Invalid)?;
+                {
                     if key.eq_ignore_ascii_case("user") {
                         let u = user_of(v)?;
                         user = user.or(Some(u));
@@ -659,10 +683,14 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
             }
             _ => {}
         }
-        let flag = format!("-{}", option.letter);
-        other.push(match option.value {
-            Some(v) => format!("{flag} {}", mask_word(v)),
-            None => flag,
+        // Letters and keywords only: a value is never repeated.
+        let keyword = option
+            .value
+            .filter(|_| option.letter == 'o')
+            .and_then(keyword);
+        other.push(match keyword {
+            Some((key, _)) => format!("-o {key}"),
+            None => format!("-{}", option.letter),
         });
     }
     let command = ssh || !with_port && !read.options.is_empty();
@@ -825,7 +853,7 @@ mod tests {
         assert_eq!(a.identity_file.as_deref(), Some("/Users/a/my keys"));
         assert_eq!(a.config_file.as_deref(), Some("/c d"));
         assert_eq!(a.hostname.as_deref(), Some("db.example"));
-        assert_eq!(a.other, ["-o HostName=db.example"]);
+        assert_eq!(a.other, ["-o HostName"]);
         assert_eq!(refused("me@h\\ x"), Refusal::Invalid);
         assert_eq!(
             read("ssh  -o 'ProxyCommand=nc %h %p' h").words,
@@ -984,16 +1012,13 @@ mod tests {
     #[test]
     fn unknown_options_are_listed_redacted_and_bounded() {
         let a = read("ssh -o SetEnv=TOKEN=abc123def -o 'SetEnv DB_PASSWORD=x y' h");
-        assert_eq!(
-            a.other,
-            ["-o SetEnv=TOKEN=***", "-o SetEnv DB_PASSWORD=***"]
-        );
+        assert_eq!(a.other, ["-o SetEnv", "-o SetEnv"]);
         assert!(!masked(a.words.iter().map(String::as_str)).contains("abc123"));
         let a = read(&format!("ssh{} h", " -o ServerAliveInterval=30".repeat(20)));
         assert_eq!((a.other.len(), a.other_count), (16, 20));
-        assert_eq!(a.other[0], "-o ServerAliveInterval=30");
+        assert_eq!(a.other[0], "-o ServerAliveInterval");
         let a = read(&format!("ssh -o ProxyCommand={} h", "x".repeat(200)));
-        assert_eq!(a.other[0].chars().count(), 64);
+        assert_eq!(a.other, ["-o ProxyCommand"]);
     }
 
     #[test]

@@ -36,8 +36,10 @@ struct ImportArgs {
     /// A dry run in pages of short rows: alias, status and where it goes.
     #[serde(default)]
     compact: bool,
-    /// With `compact`: the `next` of the page before.
-    after: Option<usize>,
+    /// The `next` of the page before: a number with `compact`, an alias with `names_only`.
+    after: Option<Value>,
+    /// With `names_only` and `after`: the `stamp` of the page before.
+    stamp: Option<String>,
     /// With `compact`: the most rows in this page.
     limit: Option<usize>,
     /// The aliases and what their `Host` blocks say, from the files alone: no process is run.
@@ -60,6 +62,20 @@ const PAGE_TIME: Duration = Duration::from_secs(20);
 /// is never longer than the listing allows (`valid_alias`).
 const MAX_HOSTNAME: usize = 253;
 const MAX_LOGIN: usize = 512;
+
+/// A host name `ssh -G` reports, as a reply shows it.
+fn shown_name(value: &str) -> String {
+    crate::redact::mask_passwords(value)
+}
+
+/// A user name `ssh -G` reports: one holding a `:` carries a password.
+fn shown_login(user: &str) -> &str {
+    if user.contains(':') || user.to_ascii_lowercase().contains("%3a") {
+        "***"
+    } else {
+        user
+    }
+}
 
 /// A jump host as a reply shows it: not at all where it carries a password.
 fn shown_jump(jump: &str) -> &str {
@@ -106,7 +122,7 @@ impl Candidate {
         let mut v = json!({"alias": self.alias, "status": self.status});
         match &self.effective {
             Some(e) => {
-                v["effective"] = json!({"hostname": e.hostname, "user": e.user, "port": e.port,
+                v["effective"] = json!({"hostname": shown_name(&e.hostname), "user": shown_login(&e.user), "port": e.port,
                     "proxy_jump": e.proxy_jump.as_deref().map(shown_jump)});
             }
             None => v["reason"] = json!(self.reason),
@@ -117,7 +133,7 @@ impl Candidate {
     fn view(&self) -> Value {
         let mut v = json!({"alias": self.alias, "file": self.file, "status": self.status});
         if let Some(e) = &self.effective {
-            v["effective"] = json!({"hostname": e.hostname, "user": e.user, "port": e.port,
+            v["effective"] = json!({"hostname": shown_name(&e.hostname), "user": shown_login(&e.user), "port": e.port,
                 "identity_files": e.identity_files,
                 "proxy_jump": e.proxy_jump.as_deref().map(shown_jump),
                 "forward_agent": e.forward_agent, "server_alive_interval": e.server_alive_interval});
@@ -334,6 +350,19 @@ impl Runtime {
             return Err(err("invalid_params", super::ssh_text::HIDDEN));
         }
         let group = group.map(str::trim);
+        let after_alias = a.after.as_ref().and_then(Value::as_str).map(str::to_owned);
+        let after_number = a.after.as_ref().and_then(Value::as_u64);
+        let wrong = if a.names_only {
+            a.after.is_some() != a.stamp.is_some() || a.after.is_some() && after_alias.is_none()
+        } else {
+            a.stamp.is_some() || a.after.is_some() && after_number.is_none()
+        };
+        if wrong {
+            return Err(err(
+                "invalid_params",
+                "after is the next of the page before: a number with compact; with names_only an alias, given with that page's stamp",
+            ));
+        }
         if group.is_some_and(|g| !super::profile::valid_group(g)) {
             return Err(err("invalid_params", super::profile::group_rule()));
         }
@@ -350,7 +379,8 @@ impl Runtime {
         // named with -F, exactly as a launch of the imported host will name it.
         let default = path == ssh_config::default_config_in(&home);
         if a.names_only {
-            return Ok(self.alias_names(&listing, &path_s, a.after, a.limit));
+            let after = after_alias.zip(a.stamp);
+            return Ok(self.alias_names(&listing, &path_s, after, a.limit));
         }
         // census: host.import_ssh_config
         let prog = super::ssh::program();
@@ -361,7 +391,9 @@ impl Runtime {
             )
         })?;
         // A compact page asks ssh about its own aliases only.
-        let after = a.after.unwrap_or(0).min(listing.aliases.len());
+        let after = usize::try_from(after_number.unwrap_or(0))
+            .unwrap_or(usize::MAX)
+            .min(listing.aliases.len());
         let rows = match (a.compact, a.limit) {
             (false, _) => usize::MAX,
             (true, limit) => limit.unwrap_or(100).clamp(1, PAGE_ROWS),
@@ -517,11 +549,23 @@ impl Runtime {
         &self,
         listing: &ssh_config::Listing,
         path: &str,
-        after: Option<usize>,
+        after: Option<(String, String)>,
         limit: Option<usize>,
     ) -> Value {
         let total = listing.aliases.len();
-        let after = after.unwrap_or(0).min(total);
+        let stamp = format!("{:016x}", listing.stamp);
+        // A page goes on after an alias of the very files the last one read.
+        let after = match after {
+            None => Some(0),
+            Some((alias, read)) => {
+                let at = listing.aliases.iter().position(|a| a.name == alias);
+                at.filter(|_| read == stamp).map(|at| at + 1)
+            }
+        };
+        let Some(after) = after else {
+            return json!({"path": path, "dry_run": true, "names_only": true, "changed": true,
+                "stamp": stamp, "candidates": [], "next": null, "total": total});
+        };
         let saved: std::collections::HashSet<String> = self
             .rx()
             .hosts
@@ -550,9 +594,10 @@ impl Runtime {
             page.push(row);
         }
         let next = after + page.len();
+        let next = (next < total).then(|| &listing.aliases[next - 1].name);
         json!({
             "path": path, "dry_run": true, "names_only": true, "candidates": page,
-            "next": (next < total).then_some(next), "total": total,
+            "stamp": stamp, "next": next, "total": total,
             "skipped_patterns": listing.skipped.len(), "match_blocks": listing.match_blocks,
             "problems": listing.problems.len(),
         })

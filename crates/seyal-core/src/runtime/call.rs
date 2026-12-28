@@ -117,6 +117,13 @@ impl Runtime {
             Some(self.life.admit()?)
         };
         let _scope = admission.as_ref().map(|a| a.enter());
+        // First: a call naming a machine with a password is stored, recorded and run nowhere.
+        if names_a_password(&p, 0) {
+            return Err(err(
+                "invalid_params",
+                "An address cannot carry a password. ssh will ask for it in the pane.",
+            ));
+        }
         let caller = crate::access::current();
         // The embedding application may reach an action no registry lists (it fails below as
         // unknown, or is a dormant plugin action's own refusal); nobody else may.
@@ -638,4 +645,46 @@ pub(crate) fn call_low(
 fn automated_caller() -> bool {
     let c = crate::access::current();
     c.is_grant() || c.restricted() || !c.has("approve")
+}
+
+/// The parameters that name a machine, at any depth (an approval or a schedule holds another
+/// call's).
+const MACHINE_PARAMS: &[&str] = &[
+    "host",
+    "host_id",
+    "host_ids",
+    "hosts",
+    "hostname",
+    "remote_host",
+    "owner_host",
+    "target_host",
+    "destination",
+    "endpoint",
+];
+/// The parameters that are lists of jump hosts, comma-separated.
+const JUMP_PARAMS: &[&str] = &["proxy_jump", "jump"];
+
+fn names_a_password(p: &serde_json::Value, depth: usize) -> bool {
+    use serde_json::Value;
+    let held = |v: &Value, jumps: bool| {
+        let one = |s: &str| match jumps {
+            true => s.split(',').any(crate::redact::carries_password),
+            false => crate::redact::carries_password(s),
+        };
+        match v {
+            Value::String(s) => one(s),
+            Value::Array(all) => all.iter().filter_map(Value::as_str).any(one),
+            _ => false,
+        }
+    };
+    depth < 8
+        && match p {
+            Value::Object(all) => all.iter().any(|(key, v)| {
+                let jumps = JUMP_PARAMS.contains(&key.as_str());
+                (jumps || MACHINE_PARAMS.contains(&key.as_str())) && held(v, jumps)
+                    || names_a_password(v, depth + 1)
+            }),
+            Value::Array(all) => all.iter().any(|v| names_a_password(v, depth + 1)),
+            _ => false,
+        }
 }

@@ -804,7 +804,7 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
     let config = d.join("names");
     std::fs::write(
         &config,
-        "User early\nHost one two\n  HostName one.example\n  User ops\n  User later\n  Port 2222\n  \
+        "Host one two\n  HostName one.example\n  User ops\n  User later\n  Port 2222\n  \
          ProxyJump me@jump.example\nHost three\n  HostName %h.example\n  User $WHO\n  \
          ProxyJump none\nHost wide *.example\n  User wildcard\nHost *\n  User everyone\n\
          Match host x\n  User matched\nHost last\n  Port 22\n",
@@ -818,21 +818,19 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
     );
     let p = json!({"path": path, "confirm": true, "select": ["last"]});
     ok(&r, "host.import_ssh_config", p);
-    let before = std::fs::read_to_string(w.join("log"))
-        .unwrap_or_default()
-        .len();
+    // The log is shared by the tests of this binary: only the runs that name this file count.
+    let file = path.clone();
+    let runs = || {
+        let log = std::fs::read_to_string(w.join("log")).unwrap_or_default();
+        log.lines().filter(|l| l.contains(&file)).count()
+    };
+    let before = runs();
     let got = ok(
         &r,
         "host.import_ssh_config",
         json!({"names_only": true, "path": path}),
     );
-    assert_eq!(
-        std::fs::read_to_string(w.join("log"))
-            .unwrap_or_default()
-            .len(),
-        before,
-        "a process was started"
-    );
+    assert_eq!(runs(), before, "a process was started");
     let row = |alias: &str, status: &str, written: Value| json!({"alias": alias, "file": path, "status": status, "written": written});
     let full = json!({"hostname": "one.example", "user": "ops", "port": 2222,
         "proxy_jump": "me@jump.example"});
@@ -850,13 +848,24 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
     assert_eq!(got["total"], 5);
     assert_eq!(got["next"], Value::Null);
     assert_eq!(got["match_blocks"], 1);
-    let page = ok(
-        &r,
-        "host.import_ssh_config",
-        json!({"names_only": true, "path": path, "after": 1, "limit": 2}),
-    );
-    assert_eq!(page["next"], 3);
-    assert_eq!(page["candidates"][0]["alias"], "two");
+    let page = |after: &str, stamp: &Value| {
+        let p =
+            json!({"names_only": true, "path": path, "after": after, "stamp": stamp, "limit": 2});
+        ok(&r, "host.import_ssh_config", p)
+    };
+    let second = page("one", &got["stamp"]);
+    assert_eq!(second["next"], "three");
+    assert_eq!(second["candidates"][0]["alias"], "two");
+    // The first alias goes: what was read so far no longer holds.
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace("Host one two", "Host two")).unwrap();
+    let changed = page("two", &second["stamp"]);
+    assert_eq!(changed["changed"], true, "{changed}");
+    assert_eq!(changed["candidates"], json!([]));
+    assert_eq!(changed["next"], Value::Null);
+    let p = json!({"names_only": true, "path": path, "after": "two"});
+    let e = r.call("host.import_ssh_config", p).unwrap_err();
+    assert_eq!(common::code(e), "invalid_params");
     for bad in [
         json!({"confirm": true, "select": ["one"]}),
         json!({"select": ["one"]}),
@@ -870,4 +879,60 @@ fn names_only_lists_what_is_written_and_starts_nothing() {
         let e = r.call("host.import_ssh_config", p).unwrap_err();
         assert_eq!(common::code(e), "invalid_params", "{bad}");
     }
+}
+
+/// What an earlier wildcard or `Match` block, or an `Include` in the block, could set is not
+/// shown as the alias's own; a huge file is read at once.
+#[test]
+fn names_only_shows_only_what_nothing_earlier_could_set_and_is_quick() {
+    let Some(_) =
+        under_wrapper("names_only_shows_only_what_nothing_earlier_could_set_and_is_quick")
+    else {
+        return;
+    };
+    let (r, d) = rt("names-taint");
+    let included = d.join("included");
+    std::fs::write(&included, "Port 1\nHost deep\n  User deep-user\n").unwrap();
+    let config = d.join("taint");
+    let text = format!(
+        "Host web-* !x\n  User broad\nMatch host q\n  Port 9\nHost 'a' \"b\"\n  HostName a.example\n  \
+         User mine\n  Port 2\n  ProxyJump j.example\nHost c\n  HostName c.example\n  \
+         Include {}\n  ProxyJump late.example\n",
+        included.display()
+    );
+    std::fs::write(&config, text).unwrap();
+    let got = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": config}),
+    );
+    let written = |alias: &str| by_alias(&got, alias)["written"].clone();
+    let own = json!({"hostname": "a.example", "proxy_jump": "j.example"});
+    assert_eq!((written("a"), written("b")), (own.clone(), own));
+    assert_eq!(written("c"), json!({"hostname": "c.example"}));
+    assert_eq!(written("deep"), json!({}));
+
+    let mut big = String::from("Host");
+    for i in 0..100_000 {
+        big.push_str(&format!(" a{i:x}"));
+    }
+    big.push('\n');
+    while big.len() < (1 << 20) - 10 {
+        big.push_str("Port 1\n");
+    }
+    let many = d.join("big");
+    std::fs::write(&many, big).unwrap();
+    let from = std::time::Instant::now();
+    let got = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"names_only": true, "path": many, "limit": 1}),
+    );
+    assert!(
+        from.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        from.elapsed()
+    );
+    assert_eq!(got["total"], 1024);
+    assert_eq!(got["candidates"][0]["written"], json!({"port": 1}));
 }

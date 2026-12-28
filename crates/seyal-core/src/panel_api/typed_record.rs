@@ -126,7 +126,7 @@ fn kept_path(value: &str, home: Option<&std::path::Path>) -> Option<String> {
         Some(home) => ssh_text::identity_path(value, Some(home)),
         None => Some(value.to_owned()),
     };
-    path.filter(|p| valid_path(p))
+    path.filter(|p| valid_path(p) && !crate::redact::carries_password(p))
 }
 
 impl crate::runtime::Runtime {
