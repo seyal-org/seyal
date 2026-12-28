@@ -150,13 +150,16 @@ impl Runtime {
             "agent.handover",
             json!({"task": r["task"], "from": from, "to": to, "created": created}),
         );
-        Ok(
-            json!({"task": r["task"], "from": from, "to": to, "created": created, "depth": r["depth"],
-            "delivery": "queued",
-            "warning": r["warning"], "mixed_changes": r["mixed_changes"],
-            "included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"],
-            "next": "agent.handovers {task} shows delivery; agent.wait {agents:[to]} and agent.read {agent:to} follow the work; the result arrives as mail to the sender"}),
-        )
+        let mut response = json!({"task":r["task"],"from":from,"to":to,"created":created,"depth":r["depth"],
+            "delivery":"queued","included":pack["included"],"excluded":pack["excluded"],"redacted":pack["redacted"],
+            "next":"agent.handovers {task} shows delivery; agent.wait {agents:[to]} and agent.read {agent:to} follow the work; the result arrives as mail to the sender"});
+        if r["warning"].is_string() {
+            response["warning"] = r["warning"].clone();
+        }
+        if r["mixed_changes"] == true {
+            response["mixed_changes"] = json!(true);
+        }
+        Ok(response)
     }
 
     /// Writes `text` to `agent` once it is idle and no person is typing there. Gives up after
@@ -207,18 +210,62 @@ impl Runtime {
             let still_wanted = |rt: &Arc<Runtime>| match &task {
                 None => true,
                 Some(t) => rt.x_team(|i| {
-                    i.tasks
-                        .get(t)
-                        .is_some_and(|x| !super::task::is_terminal(&x.status))
+                    i.tasks.get(t).is_some_and(|x| {
+                        !super::task::is_terminal(&x.status)
+                            && !x
+                                .ext
+                                .as_ref()
+                                .and_then(|e| e.deadline_ms)
+                                .is_some_and(|deadline| super::now_ms() >= deadline)
+                    })
                 }),
+            };
+            let deadline_elapsed = |rt: &Arc<Runtime>| {
+                task.as_ref().is_some_and(|t| {
+                    rt.x_team(|i| {
+                        i.tasks
+                            .get(t)
+                            .and_then(|x| x.ext.as_ref())
+                            .and_then(|e| e.deadline_ms)
+                            .is_some_and(|deadline| super::now_ms() >= deadline)
+                    })
+                })
+            };
+            let scope_matches = |rt: &Arc<Runtime>| match &task {
+                None => true,
+                Some(t) => {
+                    let (expected, read_only) = rt
+                        .x_team(|i| {
+                            i.tasks
+                                .get(t)
+                                .and_then(|x| x.ext.as_ref())
+                                .map(|e| (e.folder_identity, e.access_read))
+                        })
+                        .unwrap_or((None, false));
+                    let actual = super::task_scope::target_cwd(rt, &agent, &session)
+                        .and_then(|cwd| super::task_scope::physical_identity(&cwd));
+                    expected.is_some() && expected == actual && (read_only || actual.is_some())
+                }
             };
             let claim = |rt: &Arc<Runtime>| match &task {
                 None => true,
                 Some(t) => rt.x_team(|i| match i.tasks.get_mut(t) {
-                    Some(x) if x.status == "queued" => {
+                    Some(x)
+                        if x.status == "queued"
+                            && !x
+                                .ext
+                                .as_ref()
+                                .and_then(|e| e.deadline_ms)
+                                .is_some_and(|deadline| super::now_ms() >= deadline) =>
+                    {
                         x.status = "running".into();
                         x.delivery = "delivering".into();
                         true
+                    }
+                    Some(x) if x.status == "queued" => {
+                        x.status = "deadline".into();
+                        x.delivery = "not_sent".into();
+                        false
                     }
                     _ => false,
                 }),
@@ -289,6 +336,10 @@ impl Runtime {
                     if task.is_some() {
                         mark(&rt, "undelivered", "agent_gone");
                     }
+                    return;
+                }
+                if !scope_matches(&rt) {
+                    mark(&rt, "uncertain", "target_scope_changed");
                     return;
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
@@ -366,13 +417,12 @@ impl Runtime {
                                 .map(|e| e.after.clone())
                                 .unwrap_or_default()
                         });
-                        let moved = dependencies.iter().find_map(|dependency| {
-                            rt.dependency_evidence(dependency)
-                                .err()
-                                .map(|why| (dependency.clone(), why))
-                        });
-                        if let Some((dependency, why)) = moved {
-                            unclaim(&rt);
+                        let moved = dependencies
+                            .iter()
+                            .find_map(|dependency| rt.dependency_evidence(dependency).err());
+                        if let Some(why) = moved {
+                            // The claim must remain ours until the terminal refusal is recorded.
+                            // Releasing it first would strand the task in the queue.
                             let changed = rt.x_team(|i| {
                                 if let Some(x) = i.tasks.get_mut(t)
                                     && x.status == "running"
@@ -381,8 +431,8 @@ impl Runtime {
                                     x.status = "dependency_failed".into();
                                     x.delivery = "not_sent".into();
                                     if let Some(ext) = x.ext.as_mut() {
-                                        ext.delivery_note =
-                                            Some(format!("dependency {dependency}: {why}"));
+                                        ext.delivery_note = Some("dependency_failed".into());
+                                        ext.close_note = Some(json!({"why": why.message}));
                                     }
                                     true
                                 } else {
@@ -411,6 +461,14 @@ impl Runtime {
                             }
                         });
                         rt.persist_task(t);
+                        return;
+                    }
+                    if deadline_elapsed(&rt) {
+                        mark(&rt, "deadline", "not_sent");
+                        return;
+                    }
+                    if !scope_matches(&rt) || !still_wanted(&rt) {
+                        mark(&rt, "uncertain", "target_or_deadline_changed");
                         return;
                     }
                     match rt.ext_prompt(

@@ -692,7 +692,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let h = ok(
         &rt,
         "agent.handover",
-        json!({"from": "from", "to": "slow", "task": "later", "context": {"notes": "n"}}),
+        json!({"from": "from", "to": "slow", "access": "read", "task": "later", "context": {"notes": "n"}}),
     );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(
@@ -718,7 +718,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let h2 = ok(
         &rt,
         "agent.handover",
-        json!({"from": "from", "to": "stuck", "task": "never", "delivery_timeout_secs": 1}),
+        json!({"from": "from", "to": "stuck", "access": "read", "task": "never", "delivery_timeout_secs": 1}),
     );
     until("undelivered", || {
         (ok(&rt, "agent.handovers", json!({"task": h2["task"]}))["status"] == "undelivered")
@@ -726,7 +726,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     });
     // A bad request starts nothing.
     let e = rt
-        .call("agent.handover", json!({"from": "from", "new": {"kind": "ghost", "argv": ["/no/such/prog"]}, "task": "x"}))
+        .call("agent.handover", json!({"from": "from", "new": {"kind": "ghost", "argv": ["/no/such/prog"]}, "access": "read", "task": "x"}))
         .unwrap_err();
     assert_eq!(e.code, "not_installed", "{}", e.message);
     assert_eq!(

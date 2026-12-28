@@ -90,7 +90,7 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
     let t = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "line one\nline two"}),
+        json!({"from": "boss", "to": "worker", "access": "read", "task": "line one\nline two"}),
     );
     let view = until("delivered", || {
         let v = ok(
@@ -106,7 +106,7 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
     let h = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "busy", "task": "x", "delivery_timeout_secs": 1}),
+        json!({"from": "boss", "to": "busy", "access": "read", "task": "x", "delivery_timeout_secs": 1}),
     );
     let row = until("timed out", || {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
@@ -286,7 +286,7 @@ fn the_reply_says_what_evidence_ended_the_wait_for_readiness() {
     let ok_task = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "hello"}),
+        json!({"from": "boss", "to": "worker", "access": "read", "task": "hello"}),
     );
     let row = until("delivered", || {
         let w = ok(
@@ -305,7 +305,7 @@ fn the_reply_says_what_evidence_ended_the_wait_for_readiness() {
     let stuck = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "odd", "task": "hello odd", "delivery_timeout_secs": 2}),
+        json!({"from": "boss", "to": "odd", "access": "read", "task": "hello odd", "delivery_timeout_secs": 2}),
     );
     let row = until("the wait ended", || {
         let w = ok(
@@ -338,12 +338,12 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
     let ask = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "asker", "task": "needs an answer"}),
+        json!({"from": "boss", "to": "asker", "access": "read", "task": "needs an answer"}),
     );
     let lim = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "limited", "task": "will hit a limit"}),
+        json!({"from": "boss", "to": "limited", "access": "read", "task": "will hit a limit"}),
     );
     delivered(&r, &ask["task"]);
     until("handover delivered", || {
@@ -383,7 +383,7 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
     let t2 = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "limited2", "task": "limit me"}),
+        json!({"from": "boss", "to": "limited2", "access": "read", "task": "limit me"}),
     );
     delivered(&r, &t2["task"]);
     common::report_ok(

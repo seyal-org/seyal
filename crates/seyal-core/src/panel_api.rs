@@ -294,6 +294,12 @@ impl Runtime {
             {
                 self.note_agent_dir(a, sid, dir);
             }
+            if pane_agent.is_some()
+                && let Some(reported) = t["cwd"].as_str()
+                && Some(reported) != verified_dir.as_deref()
+            {
+                self.record_pane_reported_path(pane.as_str(), sid, "osc", reported);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"],

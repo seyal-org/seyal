@@ -72,7 +72,7 @@ impl Runtime {
         } else {
             None
         };
-        let mut live_sessions: Vec<(String, String)> = self
+        let mut live_sessions: Vec<(String, String, String)> = self
             .agents
             .locked()
             .values()
@@ -82,13 +82,19 @@ impl Runtime {
                     crate::agent::State::Working | crate::agent::State::Blocked
                 )
             })
-            .map(|agent| (agent.name.clone(), agent.session.clone()))
+            .map(|agent| {
+                (
+                    agent.name.clone(),
+                    agent.session.clone(),
+                    agent.run.id.clone(),
+                )
+            })
             .collect();
         live_sessions.sort();
-        let live_writer_folders: Vec<(String, Option<String>)> = live_sessions
+        let live_writer_folders: Vec<(String, String, String, Option<String>)> = live_sessions
             .iter()
             .cloned()
-            .map(|(name, session)| {
+            .map(|(name, session, run)| {
                 let folder = self
                     .get(&session)
                     .ok()
@@ -101,23 +107,34 @@ impl Runtime {
                             .display()
                             .to_string()
                     });
-                (name, folder)
+                (name, session, run, folder)
             })
             .collect();
         // A tool in a pane is already held to children and depth (and asked about them once) by
         // the pane-spawn gate that wraps its call; asking again would spend one yes twice.
         let creates_limits = creates && crate::pane_spawn::origin().is_none();
-        let target_agent = p["to"].as_str().map(str::to_owned).or_else(|| {
-            p["thread"]
-                .as_str()
-                .and_then(|task| self.x_team(|i| i.tasks.get(task).map(|t| t.child.clone())))
-        });
+        let target_binding = p["to"]
+            .as_str()
+            .and_then(|name| {
+                self.x_session(name)
+                    .ok()
+                    .map(|session| (name.to_owned(), session))
+            })
+            .or_else(|| {
+                p["thread"].as_str().and_then(|id| {
+                    self.x_team(|i| {
+                        i.tasks
+                            .get(id)
+                            .map(|t| (t.child.clone(), t.child_session.clone()))
+                    })
+                })
+            });
         let place = |rt: &Runtime,
                      check: Option<(usize, usize, usize)>|
          -> Result<(String, bool), String> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
-                let mut current_live: Vec<(String, String)> = agents
+                let mut current_live: Vec<(String, String, String)> = agents
                     .values()
                     .filter(|agent| {
                         matches!(
@@ -125,7 +142,7 @@ impl Runtime {
                             crate::agent::State::Working | crate::agent::State::Blocked
                         )
                     })
-                    .map(|agent| (agent.name.clone(), agent.session.clone()))
+                    .map(|agent| (agent.name.clone(), agent.session.clone(), agent.run.id.clone()))
                     .collect();
                 current_live.sort();
                 if current_live != live_sessions {
@@ -148,9 +165,12 @@ impl Runtime {
                 }
                 let active = |t: &Task| matches!(t.status.as_str(),
                     "reserving" | "waiting" | "queued" | "running" | "blocked" | "needs_attention" | "cancel_requested" | "uncertain" | "suspended" | "orphaned");
+                let owns_writer = |t: &Task| t.ext.as_ref().is_none_or(|e| {
+                    !e.access_read && !e.finished && t.delivery != "not_sent"
+                });
                 let has_writer = i.tasks.values().any(|t| {
-                    if !active(t) { return false; }
-                    if target_agent.as_deref().is_some_and(|target| t.child == target) { return false; }
+                    if !owns_writer(t) { return false; }
+                    if target_binding.as_ref().is_some_and(|(name,session)| t.child == *name && t.child_session == *session) { return false; }
                     let Some(ext) = t.ext.as_ref() else { return true; };
                     if ext.access_read { return false; }
                     match (&scope.folder, &ext.folder) {
@@ -160,10 +180,12 @@ impl Runtime {
                         _ => true,
                     }
                 });
-                let has_live_writer = live_writer_folders.iter().any(|(name, folder)| {
-                    if name == from || target_agent.as_deref() == Some(name.as_str()) { return false; }
+                let has_live_writer = live_writer_folders.iter().any(|(name, session, _run, folder)| {
+                    if (name == from && session == from_session)
+                        || target_binding.as_ref().is_some_and(|(target,target_session)| name == target && session == target_session) { return false; }
                     let read_assignment = i.tasks.values().any(|task| active(task)
-                        && task.child == *name && task.ext.as_ref().is_some_and(|ext| ext.access_read));
+                        && task.child == *name && task.child_session == *session
+                        && task.ext.as_ref().is_some_and(|ext| ext.access_read && ext.submission.is_some()));
                     if read_assignment { return false; }
                     match (&scope.folder, folder) {
                         (Some(candidate), Some(existing)) => candidate == existing,

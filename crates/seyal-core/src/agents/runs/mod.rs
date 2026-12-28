@@ -94,6 +94,7 @@ mod git;
 mod git_journal;
 mod git_scan;
 mod push;
+mod paths;
 mod record;
 mod retention;
 mod store;

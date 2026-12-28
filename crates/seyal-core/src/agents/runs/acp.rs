@@ -239,6 +239,12 @@ impl Runtime {
     pub(crate) fn record_acp_update(&self, id: &str, generation: u64, label: &Value) {
         let payload = &label["payload"];
         let kind = label["type"].as_str().unwrap_or_default();
+        if matches!(kind, "tool_call" | "tool_call_update") {
+            super::paths::append_acp_path(self, id, generation, &payload["locations"][0]["path"]);
+            if payload.get("push").is_some() {
+                super::paths::append_reported_push(self, id, generation, &payload["push"]);
+            }
+        }
         // Keep no raw parameters, reasoning, command output, content chunks or full tool payload.
         let field = |s: &Value| {
             s.as_str()

@@ -453,7 +453,7 @@ fn hand(c: &mut Client, from: &str, to: &str, task: &str) -> String {
     let h = c
         .call(
             "agent.handover",
-            json!({"from": from, "to": to, "task": task}),
+            json!({"from": from, "to": to, "task": task, "access": "read"}),
         )
         .unwrap();
     let id = h["task"].as_str().unwrap().to_string();

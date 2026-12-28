@@ -28,11 +28,18 @@ impl TurnRecord {
             sample.fresh_stamp,
         );
         let observed_end = (state, source) == (State::Idle, Source::Observed) && self.activity();
+        // Expiring a status badge does not retract a witnessed end. An unknown
+        // screen can never establish an end, and any new work revokes the receipt.
+        // A post-turn input barrier can still say "working" while the live prompt
+        // is quiet. It keeps the input guard closed without inventing new activity.
+        let retained_stamp = self.confirmed_end()
+            && source == Source::Observed
+            && matches!(state, State::Unknown | State::Working)
+            && matches!(sample.observed, State::Unknown | State::Idle);
         let settled = sample.generation != 0
             && sample.live
-            && terminal
             && !sample.blocked
-            && (self.settled() || observed_end);
+            && (retained_stamp || (terminal && (self.settled() || observed_end)));
         Decision { settled }
     }
 }
@@ -60,6 +67,29 @@ mod tests {
         assert!(turn.reduce(sample(State::Idle)).settled);
         assert!(!turn.reduce(sample(State::Unknown)).settled);
         assert!(!turn.reduce(sample(State::Blocked)).settled);
+    }
+
+    #[test]
+    fn a_witnessed_stamp_survives_display_expiry_but_not_later_work() {
+        let mut turn = TurnRecord::default();
+        turn.note_stamped(State::Idle);
+        let end = Sample {
+            lifecycle: (State::Idle, Source::Reported),
+            fresh_stamp: true,
+            ..sample(State::Unknown)
+        };
+        assert!(turn.reduce(end).settled);
+        assert!(turn.reduce(sample(State::Unknown)).settled);
+        assert!(
+            turn.reduce(Sample {
+                lifecycle: (State::Working, Source::Observed),
+                ..sample(State::Idle)
+            })
+            .settled
+        );
+        assert!(!turn.reduce(sample(State::Working)).settled);
+        assert!(!turn.reduce(sample(State::Unknown)).settled);
+        assert!(!turn.reduce(sample(State::Idle)).settled);
     }
 
     #[test]

@@ -37,7 +37,7 @@ settings = [".bob", "settings", "settings.json"]
 
 [[integration.hooks.events]]
 event = "SessionStart"
-report = "working"
+report = "hook"
 
 [[integration.hooks.events]]
 event = "UserPromptSubmit"
@@ -65,7 +65,7 @@ report = "hook"
 
 [[integration.hooks.events]]
 event = "SessionEnd"
-report = "idle"
+report = "hook"
 
 [[integration.hooks.rules]]
 event = "PostToolUse"
