@@ -214,7 +214,7 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
             }
             let protected = protected(to);
             // A grant made before passwords were refused may hold one: it is not shown.
-            let to = crate::redact::mask_passwords(to);
+            let to = crate::redact::mask_user_info(to);
             if !literal {
                 return json!({"to": to, "host_ids": on, "own_ids": own, "protected": protected});
             }

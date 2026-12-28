@@ -65,7 +65,7 @@ const MAX_LOGIN: usize = 512;
 
 /// A host name `ssh -G` reports, as a reply shows it.
 fn shown_name(value: &str) -> String {
-    crate::redact::mask_passwords(value)
+    crate::redact::mask_user_info(value)
 }
 
 /// A user name `ssh -G` reports: one holding a `:` carries a password.
@@ -240,7 +240,7 @@ fn run_g(argv: &[&str], timeout: Duration) -> Result<String, GFailed> {
     }
     if ran.code != Some(0) {
         let first = ran.out.lines().next().unwrap_or("").trim().to_string();
-        let first = crate::redact::mask_passwords(&first);
+        let first = crate::redact::mask_user_info(&first);
         return Err(GFailed(format!("ssh -G failed: {first}")));
     }
     Ok(ran.out)

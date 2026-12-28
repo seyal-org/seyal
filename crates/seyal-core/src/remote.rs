@@ -175,7 +175,7 @@ pub(crate) fn run(mut c: Command, input: Option<&[u8]>, timeout: Duration) -> R<
     };
     let (stdout, stderr) = crate::childenv::collect(out, errh);
     // What `ssh` says may repeat an address it was given: no password in it goes further.
-    let stderr = crate::redact::mask_passwords(String::from_utf8_lossy(&stderr).trim());
+    let stderr = crate::redact::mask_user_info(String::from_utf8_lossy(&stderr).trim());
     Ok(Output {
         status,
         stdout,

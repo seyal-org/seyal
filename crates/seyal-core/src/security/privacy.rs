@@ -108,7 +108,7 @@ impl Runtime {
 
     /// One string through the same masking as `redact_value`.
     pub(crate) fn scrub_text(&self, s: &str) -> String {
-        let s = crate::redact::mask_passwords(s);
+        let s = crate::redact::mask_user_info(s);
         self.redact_text(&crate::redact::scrub(&s, &[]))
     }
 

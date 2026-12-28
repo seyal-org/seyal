@@ -112,12 +112,12 @@ pub(crate) fn carries_password(destination: &str) -> bool {
 }
 
 /// Masks every password that [`carries_password`] finds in the words of `text`.
-pub(crate) fn mask_passwords(text: &str) -> String {
+pub(crate) fn mask_user_info(text: &str) -> String {
     let words = text.split_inclusive(char::is_whitespace);
-    words.map(mask_password_word).collect()
+    words.map(mask_user_info_word).collect()
 }
 
-fn mask_password_word(word: &str) -> String {
+fn mask_user_info_word(word: &str) -> String {
     if !carries_password(word) {
         return word.to_owned();
     }

@@ -271,7 +271,7 @@ fn an_options_value_is_never_repeated() {
             "-o ProxyCommand",
         ),
         (
-            "ssh -o 'ProxyCommand=curl -u me:hunter2 x' h.example",
+            "ssh -o 'ProxyCommand=fetch -u me:hunter2 x' h.example",
             "-o ProxyCommand",
         ),
         (

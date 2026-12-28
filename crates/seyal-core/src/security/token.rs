@@ -113,7 +113,7 @@ pub struct Extras {
 fn shown_hosts(hosts: &Option<Vec<String>>) -> Option<Vec<String>> {
     let shown = |all: &Vec<String>| {
         all.iter()
-            .map(|h| crate::redact::mask_passwords(h))
+            .map(|h| crate::redact::mask_user_info(h))
             .collect()
     };
     hosts.as_ref().map(shown)

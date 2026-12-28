@@ -218,5 +218,5 @@ fn core_pages_a_long_config_by_name() {
     assert!(app.cx.quick.data.config_read && !app.cx.quick.data.config_cut);
     assert_eq!(listed.len(), 700, "{:?}", app.cx.quick.error);
     assert_eq!(listed[699].alias, "box-699");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::test_support::remove_own(&dir);
 }
