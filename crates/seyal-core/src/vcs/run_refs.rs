@@ -176,6 +176,6 @@ mod tests {
         verify(&dir, &run, &first_ref, &BTreeMap::new()).unwrap();
         let gone = BTreeMap::from([("base".to_owned(), first.len())]);
         assert!(verify(&dir, &run, &absent, &gone).is_err());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

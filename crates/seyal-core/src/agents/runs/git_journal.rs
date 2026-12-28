@@ -302,7 +302,7 @@ mod tests {
         assert!(rollback(&id, &original, &proposed).is_err());
         run_refs::verify(path, &id, displaced.get(path).unwrap(), &BTreeMap::new()).unwrap();
         drop(rt);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 
     #[test]
@@ -347,7 +347,7 @@ mod tests {
             run_refs::verify(path, &id, old.get(path).unwrap(), &BTreeMap::new()).unwrap();
         }
         drop(rt);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 
     #[test]
@@ -401,6 +401,6 @@ mod tests {
             run_refs::verify(&path, &id, &refs, &BTreeMap::new()).unwrap();
         }
         drop(restarted);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 }
