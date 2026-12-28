@@ -1161,7 +1161,9 @@ impl Runtime {
                             .get(r)
                             .and_then(|t| t.result.as_ref().map(|x| x.0.clone()))
                     });
-                    let body = body.unwrap_or_else(|| "(no result text)".into());
+                    let body = body
+                        .map(|text| self.scrub_text(&text))
+                        .unwrap_or_else(|| "(no result text)".into());
                     super::task_shape::attach_result(&mut text, r, &body);
                 }
             }

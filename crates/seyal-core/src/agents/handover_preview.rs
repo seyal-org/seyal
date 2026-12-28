@@ -128,9 +128,10 @@ impl Runtime {
             }
             team.handover_previews.insert(id.clone(), record);
         });
+        // The digest above binds the exact stored reply. The preview is a read surface, so
+        // apply the current privacy policy only to the projected text.
         let reply_text = reply.map_or_else(String::new, |r| {
-            let (clean, _) = super::manifest::redact(&r.text);
-            bound_bytes(&clean, MAX_REPLY_BYTES)
+            bound_bytes(&self.scrub_text(&r.text), MAX_REPLY_BYTES)
         });
         Ok(json!({
             "preview_id": id,
@@ -575,6 +576,28 @@ mod tests {
         let _ = rt.shutdown(Duration::from_secs(2));
         crate::test_support::remove_own(sandbox).unwrap();
         crate::test_support::remove_own(source_root).unwrap();
+    }
+
+    #[test]
+    fn preview_applies_current_privacy_patterns_to_cached_reply_text() {
+        let (rt, pane, session, run_id, generation, _source_root) = source();
+        let secret = "late-preview-secret";
+        insert_reply(&rt, &session, &run_id, generation, "t-private-preview");
+        rt.x_team(|team| {
+            team.tasks.get_mut("t-private-preview").unwrap().result =
+                Some((format!("answer contains {secret}"), 1));
+        });
+        rt.call("privacy.config", json!({"redact":[secret]})).unwrap();
+
+        let preview = rt
+            .call(
+                "agent.handover.preview",
+                json!({"agent":"source","pane":pane,"session":session,"run_id":run_id}),
+            )
+            .unwrap();
+        assert_eq!(preview["availability"], "qualified");
+        assert_eq!(preview["reply"], "answer contains ***");
+        assert!(!preview["reply"].as_str().unwrap().contains(secret));
     }
 
     #[test]

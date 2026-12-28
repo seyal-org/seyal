@@ -14,7 +14,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{manifest::redact, now_ms, req_str, sanitize};
+use super::{now_ms, req_str, sanitize};
 use crate::runtime::{CallResult, Runtime, err};
 
 pub(super) const MAX_DEPTH: usize = 3;
@@ -216,6 +216,7 @@ impl Runtime {
             depth,
             created,
         ) = t;
+        let result = result.map(|(text, at)| (self.scrub_text(&text), at));
         let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
         let exact_child = self.agents.locked().get(&child).is_some_and(|agent| {
@@ -244,7 +245,7 @@ impl Runtime {
                 let text = v["text"].as_str().unwrap_or("");
                 let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
                 let tail = tail[tail.len().saturating_sub(10)..].join("\n");
-                redact(&tail).0
+                self.scrub_text(&tail)
             })
         });
         Ok(
