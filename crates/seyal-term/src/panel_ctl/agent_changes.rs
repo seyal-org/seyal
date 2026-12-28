@@ -3,7 +3,45 @@
 
 use super::*;
 use crate::app::confirm::{Confirm, Rich};
-use crate::app::panels::{AgentChanges, ChangedFile, Changes, RunEvidence};
+use crate::app::panels::{
+    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTask, RunView,
+};
+
+fn value_summary(value: &Value, max: usize) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    let text = if let Some(text) = value.as_str() {
+        super::panels::plain(text, max)
+    } else if let Some(number) = value.as_u64() {
+        number.to_string()
+    } else if let Some(number) = value.as_i64() {
+        number.to_string()
+    } else if let Some(number) = value.as_f64() {
+        number.to_string()
+    } else if let Some(flag) = value.as_bool() {
+        flag.to_string()
+    } else if let Some(values) = value.as_object() {
+        values
+            .iter()
+            .take(8)
+            .filter_map(|(key, value)| {
+                let value = value
+                    .as_str()
+                    .map(|text| super::panels::plain(text, 40))
+                    .or_else(|| value.as_u64().map(|value| value.to_string()))
+                    .or_else(|| value.as_i64().map(|value| value.to_string()))
+                    .or_else(|| value.as_bool().map(|value| value.to_string()))?;
+                Some(format!("{}: {value}", super::panels::plain(key, 32)))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else {
+        let values = value.as_array()?;
+        format!("{} recorded items", values.len())
+    };
+    (!text.is_empty()).then(|| super::panels::plain(&text, max))
+}
 
 pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -> Confirm {
     Confirm {
@@ -37,6 +75,94 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
 }
 
 impl App {
+    pub(in crate::app) fn clear_run_detail_for_context_change(&mut self) {
+        if self.panels.run_evidence.take().is_some() {
+            self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+            self.panels.run_io_tickets.clear();
+            self.panels.changes = Changes::default();
+            self.panels.selected = 0;
+            self.panels.first = 0;
+            self.panels.diff_first = 0;
+            self.force_dirty = true;
+        }
+    }
+
+    pub(in crate::app) fn show_run_view(&mut self, view: RunView) {
+        let Some(run) = self.panels.run_evidence.as_mut() else {
+            return;
+        };
+        run.view = view;
+        self.panels.selected = 0;
+        self.panels.first = 0;
+        self.panels.diff_first = 0;
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if view == RunView::Changes && !run.git_loaded && run.worktrees > 0 && !run.path.is_empty()
+        {
+            let run_id = run.run_id.clone();
+            let path = run.path.clone();
+            let worktree = run.worktree;
+            if !self.start_run_io(&run_id, &path, None, RunIoOperation::Changes { worktree })
+                && let Some(run) = self.panels.run_evidence.as_mut()
+            {
+                run.git_error = Some("Run evidence is busy; try again shortly".into());
+            }
+        }
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn inspect_selected_run_task(&mut self) {
+        let Some(current) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        let Some(task) = current.tasks.get(self.panels.selected) else {
+            return;
+        };
+        let run_id = current.run_id.clone();
+        let path = current.path.clone();
+        let task_id = task.id.clone();
+        if let Some(task) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .and_then(|run| run.tasks.get_mut(self.panels.selected))
+        {
+            task.detail = Some("Loading the exact task record…".into());
+        }
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if !self.start_run_io(&run_id, &path, None, RunIoOperation::Task { task_id }) {
+            self.failed("Task details are busy", "Try again shortly");
+        }
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn inspect_selected_run_target(&mut self) {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        if self.panels.selected < run.tasks.len() {
+            self.inspect_selected_run_task();
+            return;
+        }
+        let Some(approval) = run
+            .approvals
+            .get(self.panels.selected.saturating_sub(run.tasks.len()))
+        else {
+            return;
+        };
+        let run_id = run.run_id.clone();
+        let path = run.path.clone();
+        let request_id = approval.id.clone();
+        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        if !self.start_run_io(
+            &run_id,
+            &path,
+            None,
+            RunIoOperation::Approval { request_id },
+        ) {
+            self.failed("Approval details are busy", "Try again shortly");
+        }
+    }
+
     fn start_run_io(
         &mut self,
         run_id: &str,
@@ -133,6 +259,97 @@ impl App {
                     run.pinned = pinned;
                 }
             }
+            RunIoOperation::Task { task_id } => {
+                let detail = if reply.result.get("error").is_some() {
+                    format!(
+                        "Task details unavailable: {}",
+                        super::panels::plain(
+                            reply.result["message"]
+                                .as_str()
+                                .unwrap_or("service did not return task details"),
+                            120
+                        )
+                    )
+                } else if reply.result["id"].as_str() == Some(task_id.as_str()) {
+                    format!(
+                        "{} · {} · {}{}",
+                        super::panels::plain(reply.result["title"].as_str().unwrap_or("Task"), 96),
+                        super::panels::plain(
+                            reply.result["stage"].as_str().unwrap_or("unknown"),
+                            24
+                        ),
+                        if reply.result["blocked"].as_bool() == Some(true) {
+                            "blocked"
+                        } else {
+                            "available"
+                        },
+                        reply.result["work"]
+                            .as_str()
+                            .map(|work| format!(" · {}", super::panels::plain(work, 48)))
+                            .unwrap_or_default()
+                    )
+                } else {
+                    "Task details unavailable: service returned a different task".into()
+                };
+                if let Some(task) = self
+                    .panels
+                    .run_evidence
+                    .as_mut()
+                    .filter(|run| run.run_id == reply.ticket.run_id)
+                    .and_then(|run| run.tasks.iter_mut().find(|task| task.id == task_id))
+                {
+                    task.detail = Some(detail);
+                }
+            }
+            RunIoOperation::Approval { request_id } => {
+                if reply.result.get("error").is_some() {
+                    self.failed(
+                        "Approval unavailable",
+                        super::panels::plain(
+                            reply.result["message"]
+                                .as_str()
+                                .unwrap_or("Could not read pending requests"),
+                            160,
+                        ),
+                    );
+                } else {
+                    let target = self
+                        .panels
+                        .run_evidence
+                        .as_ref()
+                        .filter(|run| run.run_id == reply.ticket.run_id)
+                        .and_then(|run| {
+                            run.approvals
+                                .iter()
+                                .find(|approval| approval.id == request_id)
+                                .map(|_| (run.agent.clone(), run.pane.clone()))
+                        });
+                    let request = reply.result["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|request| {
+                            request["id"] == request_id
+                                && request["status"] == "pending"
+                                && target.as_ref().is_some_and(|(agent, pane)| {
+                                    if let Some(pane) = pane {
+                                        request["return_pane"] == pane.as_str()
+                                    } else {
+                                        request["agent"] == agent.as_str()
+                                    }
+                                })
+                        })
+                        .cloned();
+                    if let Some(request) = request {
+                        self.open_exact_request(request);
+                    } else {
+                        self.failed(
+                            "Approval no longer pending",
+                            "Refresh this run or open the inbox to see current requests.",
+                        );
+                    }
+                }
+            }
             RunIoOperation::Export => {
                 if reply.result["partial"] == true {
                     let cursor = serde_json::to_string(&reply.result["next"])
@@ -175,6 +392,16 @@ impl App {
             run.timeline_error = Some("Timeline unavailable; press Page Down to retry".into());
             return;
         }
+        let text_available = result["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|event| {
+                event["data"]["text"]
+                    .as_str()
+                    .or_else(|| event["data"]["message"].as_str())
+                    .is_some_and(|text| !text.trim().is_empty())
+            });
         let mut items = result["items"]
             .as_array()
             .into_iter()
@@ -183,11 +410,17 @@ impl App {
             .filter_map(|event| {
                 let kind = event["kind"].as_str()?;
                 let source = event["source"].as_str().unwrap_or("unverified");
+                let text = event["data"]["text"]
+                    .as_str()
+                    .or_else(|| event["data"]["message"].as_str())
+                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
+                    .unwrap_or_default();
                 Some(format!(
-                    "#{} · {} · {}",
+                    "#{} · {} · {}{}",
                     event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24)
+                    super::panels::plain(source, 24),
+                    text
                 ))
             })
             .collect::<Vec<_>>();
@@ -200,6 +433,7 @@ impl App {
         run.timeline_next = result["next"].as_u64().unwrap_or(after);
         run.timeline_more = result["more"] == true;
         run.timeline_gap |= result["gap"] == true;
+        run.timeline_text_available |= text_available;
         run.timeline_error = None;
     }
 
@@ -219,14 +453,31 @@ impl App {
             .filter_map(|event| {
                 let kind = event["kind"].as_str()?;
                 let source = event["source"].as_str().unwrap_or("unverified");
+                let text = event["data"]["text"]
+                    .as_str()
+                    .or_else(|| event["data"]["message"].as_str())
+                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
+                    .unwrap_or_default();
                 Some(format!(
-                    "#{} · {} · {}",
+                    "#{} · {} · {}{}",
                     event["seq"].as_u64().unwrap_or(0),
                     super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24)
+                    super::panels::plain(source, 24),
+                    text
                 ))
             })
             .collect();
+        let timeline_text_available =
+            timeline["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|event| {
+                    event["data"]["text"]
+                        .as_str()
+                        .or_else(|| event["data"]["message"].as_str())
+                        .is_some_and(|text| !text.trim().is_empty())
+                });
         let worktrees = run["worktrees"].as_array().map_or(0, Vec::len);
         let first = run["worktrees"].as_array().and_then(|v| v.first());
         let path = first
@@ -242,9 +493,37 @@ impl App {
             ..Changes::default()
         };
         let current_task = &result["agent"]["current_task"];
+        let run_pane = run["pane"].as_str();
+        let run_agent = run["agent"].as_str().unwrap_or("");
+        let approvals = result["requests"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|request| {
+                request["status"] == "pending"
+                    && if let Some(pane) = run_pane {
+                        request["return_pane"] == pane
+                    } else {
+                        request["agent"] == run_agent
+                    }
+            })
+            .take(8)
+            .filter_map(|request| {
+                Some(RunApproval {
+                    id: super::panels::plain(request["id"].as_str()?, 96),
+                    title: super::panels::plain(
+                        request["title"].as_str().unwrap_or("Approval"),
+                        96,
+                    ),
+                    kind: super::panels::plain(request["kind"].as_str().unwrap_or("request"), 24),
+                })
+            })
+            .collect();
         self.panels.run_evidence = Some(RunEvidence {
             details_loading: false,
             run_id: run["run_id"].as_str().unwrap_or("").to_owned(),
+            agent: run_agent.to_owned(),
+            pane: run_pane.map(str::to_owned),
             worktree: 0,
             worktrees,
             path,
@@ -272,8 +551,9 @@ impl App {
             timeline: timeline_items,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),
             timeline_more: timeline["more"] == true,
-            timeline_view: false,
+            view: RunView::Now,
             timeline_gap: timeline["gap"] == true,
+            timeline_text_available,
             timeline_error: timeline["error"]
                 .as_str()
                 .map(|_| "Timeline unavailable; reopen this run to retry".into()),
@@ -297,19 +577,61 @@ impl App {
                     tasks
                         .iter()
                         .take(8)
-                        .map(|(id, task)| {
+                        .map(|(id, task)| RunTask {
+                            id: super::panels::plain(id, 96),
+                            status: super::panels::plain(
+                                task["status"].as_str().unwrap_or("unknown"),
+                                24,
+                            ),
+                            delivery: super::panels::plain(
+                                task["delivery"].as_str().unwrap_or("unknown"),
+                                24,
+                            ),
+                            source: super::panels::plain(
+                                task["source"].as_str().unwrap_or("unknown"),
+                                24,
+                            ),
+                            child_run_id: task["run_id"]
+                                .as_str()
+                                .map(|id| super::panels::plain(id, 96)),
+                            detail: None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            approvals,
+            approvals_error: result["requests"]["error"]["message"]
+                .as_str()
+                .map(|message| super::panels::plain(message, 120)),
+            subagents: run["subagents"]
+                .as_object()
+                .map(|subagents| {
+                    subagents
+                        .iter()
+                        .take(16)
+                        .map(|(id, child)| {
                             format!(
-                                "{} {}",
-                                super::panels::plain(id, 32),
-                                super::panels::plain(
-                                    task["status"].as_str().unwrap_or("unknown"),
-                                    24
-                                )
+                                "{} · {} · {}",
+                                super::panels::plain(id, 48),
+                                super::panels::plain(child["kind"].as_str().unwrap_or("agent"), 32),
+                                if child["active"] == true {
+                                    "active"
+                                } else {
+                                    "ended"
+                                }
                             )
                         })
                         .collect()
                 })
                 .unwrap_or_default(),
+            reported_activity: value_summary(&run["activity"], 160),
+            reported_plan: value_summary(&run["plan"], 160),
+            usage: value_summary(&run["usage"], 120),
+            adapter_health: value_summary(&run["adapter_health"], 96),
+            turns: run["turns"].as_u64().unwrap_or(0),
+            tools: run["tools"].as_u64().unwrap_or(0),
+            last_activity_ms: run["last_activity_ms"].as_u64(),
+            ended_ms: run["ended_ms"].as_u64(),
             attention: current_task["needs_attention"]["kind"]
                 .as_str()
                 .map(|s| super::panels::plain(s, 96)),
@@ -486,7 +808,7 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        if !run.timeline_view || !run.timeline_more {
+        if run.view != RunView::Timeline || !run.timeline_more {
             return;
         }
         let run_id = run.run_id.clone();
@@ -578,11 +900,11 @@ impl App {
         self.panels.first = 0;
         self.panels.diff_first = 0;
         self.set_panel("changes", true, true);
-        if !self.start_run_io(run_id, "", None, RunIoOperation::Open { live }) {
-            if let Some(run) = self.panels.run_evidence.as_mut() {
-                run.details_loading = false;
-                run.git_error = Some("Run details are busy; try again shortly".into());
-            }
+        if !self.start_run_io(run_id, "", None, RunIoOperation::Open { live })
+            && let Some(run) = self.panels.run_evidence.as_mut()
+        {
+            run.details_loading = false;
+            run.git_error = Some("Run details are busy; try again shortly".into());
         }
     }
 

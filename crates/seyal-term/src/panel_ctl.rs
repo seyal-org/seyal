@@ -488,6 +488,11 @@ impl App {
             self.force_dirty = true;
             return;
         }
+        let selected_run = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone());
         let existing = self
             .panels
             .activity
@@ -498,7 +503,7 @@ impl App {
         let mut page = super::panels::parse_runs(&reply.result);
         page.retain(|run| !existing.contains(&run.run_id));
         self.panels.activity.runs.extend(page);
-        super::panels::recompute_run_depths(&mut self.panels.activity.runs);
+        super::panels::order_run_tree(&mut self.panels.activity.runs);
         self.panels.activity.runs_cursor = reply
             .result
             .get("cursor")
@@ -512,6 +517,15 @@ impl App {
             .or(reply.as_of);
         self.panels.activity.runs_more = reply.result["more"] == true;
         self.panels.activity.runs_notice = None;
+        if let Some(run_id) = selected_run.as_deref()
+            && let Some(index) = self
+                .panels
+                .act_rows()
+                .iter()
+                .position(|row| row.run_id.as_deref() == Some(run_id))
+        {
+            self.panels.act_sel = index;
+        }
         self.force_dirty = true;
     }
 
@@ -565,7 +579,10 @@ impl App {
                     });
                 }
                 self.panels.activity_run_at = Some(Instant::now());
-            } else if self.proxy.is_none() && self.panels.mode == RightMode::Activity {
+            } else if state.get("_activity_runs").is_none()
+                && self.proxy.is_none()
+                && self.panels.mode == RightMode::Activity
+            {
                 // Deterministic in-process scenes have no event loop worker. Keep their local
                 // fallback while real windows always use the asynchronous panel worker above.
                 let value = self.call("run.list", json!({"limit":20}));
@@ -1234,7 +1251,7 @@ impl App {
             .panels
             .run_evidence
             .as_ref()
-            .is_some_and(|run| run.timeline_view)
+            .is_some_and(|run| run.view == super::panels::RunView::Timeline)
         {
             return;
         }

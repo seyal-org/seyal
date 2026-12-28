@@ -528,6 +528,23 @@ impl App {
     fn click_row(&mut self, row: usize) {
         match self.panels.mode {
             RightMode::Changes => {
+                if let Some(run) = &self.panels.run_evidence {
+                    if run.view == panels::RunView::Tasks {
+                        let index = self.panels.first + row;
+                        if index >= run.tasks.len() + run.approvals.len() {
+                            return;
+                        }
+                        if self.panels.selected == index {
+                            self.inspect_selected_run_target();
+                        } else {
+                            self.panels.selected = index;
+                        }
+                        return;
+                    }
+                    if run.view != panels::RunView::Changes {
+                        return;
+                    }
+                }
                 let index = self.panels.first + row;
                 if index >= self.panels.changes_rows() {
                     return;
@@ -596,7 +613,7 @@ impl App {
             } else if self.panels.mode == RightMode::Changes {
                 self.panels.first = step(
                     self.panels.first,
-                    self.panels.changes.files.len(),
+                    self.panels.changes_rows(),
                     layout.list_rows(),
                 );
             } else {
@@ -646,13 +663,45 @@ impl App {
             && let WinitKey::Character(character) = key
             && character.eq_ignore_ascii_case("t")
         {
-            if let Some(run) = self.panels.run_evidence.as_mut() {
-                run.timeline_view = !run.timeline_view;
+            let view = if self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Timeline)
+            {
+                panels::RunView::Changes
+            } else {
+                panels::RunView::Timeline
+            };
+            self.show_run_view(view);
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+        {
+            let view = match character.to_ascii_lowercase().as_str() {
+                "n" => Some(panels::RunView::Now),
+                "c" => Some(panels::RunView::Changes),
+                "k" => Some(panels::RunView::Tasks),
+                _ => None,
+            };
+            if let Some(view) = view {
+                self.show_run_view(view);
+                return true;
             }
-            self.panels.selected = 0;
-            self.panels.first = 0;
-            self.panels.diff_first = 0;
-            self.force_dirty = true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.mode == RightMode::Changes
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Tasks)
+            && *key == WinitKey::Named(NamedKey::Enter)
+        {
+            self.inspect_selected_run_target();
             return true;
         }
         if focus == PanelFocus::Right
@@ -670,7 +719,7 @@ impl App {
                 .panels
                 .run_evidence
                 .as_ref()
-                .is_some_and(|run| run.timeline_view && run.timeline_more)
+                .is_some_and(|run| run.view == panels::RunView::Timeline && run.timeline_more)
             && *key == WinitKey::Named(NamedKey::PageDown)
         {
             self.load_more_run_timeline();
@@ -679,6 +728,11 @@ impl App {
         if focus == PanelFocus::Right
             && self.panels.mode == RightMode::Changes
             && self.panels.run_evidence.is_some()
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Changes)
             && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
         {
             let delta = if *key == WinitKey::Named(NamedKey::ArrowRight) {

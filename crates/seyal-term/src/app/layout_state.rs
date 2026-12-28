@@ -119,9 +119,13 @@ impl App {
             let direction = old_index.map_or(1.0, |old| if old > wi { -1.0 } else { 1.0 });
             self.ws_slide = self.motion_allowed().then(|| (Instant::now(), direction));
         }
+        let previous_focus = self.focused.clone();
         let previous_tab =
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
+        if previous_tab != self.tab || previous_focus != self.focused {
+            self.clear_run_detail_for_context_change();
+        }
         let mut vs = vec![];
         let floating = t["floating"]["pane"].as_str().map(str::to_owned);
         self.tab_pane_count = tree_pane_count(&t["root"]);
