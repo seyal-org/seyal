@@ -681,6 +681,20 @@ impl App {
             && self.panels.run_evidence.is_some()
             && let WinitKey::Character(character) = key
         {
+            if character.eq_ignore_ascii_case("v") {
+                let view = if self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .is_some_and(|run| run.view == panels::RunView::Reply)
+                {
+                    panels::RunView::Now
+                } else {
+                    panels::RunView::Reply
+                };
+                self.show_run_view(view);
+                return true;
+            }
             let view = match character.to_ascii_lowercase().as_str() {
                 "n" => Some(panels::RunView::Now),
                 "c" => Some(panels::RunView::Changes),

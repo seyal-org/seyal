@@ -109,6 +109,19 @@ fn visible_task_entries(
     )
 }
 
+fn retained_prompt_excerpts(items: &[Value]) -> Vec<(u64, String)> {
+    items
+        .iter()
+        .filter(|event| event["kind"] == "prompt")
+        .filter_map(|event| {
+            let generation = event["data"]["generation"].as_u64()?;
+            let text = event["data"]["text"].as_str()?;
+            (!text.is_empty()).then(|| (generation, text.to_owned()))
+        })
+        .take(64)
+        .collect()
+}
+
 pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -> Confirm {
     Confirm {
         title: "Prune retained run evidence?".into(),
@@ -158,11 +171,22 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_mut() else {
             return;
         };
+        if view != RunView::Reply {
+            run.reply_loading = false;
+        }
+        run.timeline_inflight = None;
         run.view = view;
         self.panels.selected = 0;
         self.panels.first = 0;
         self.panels.diff_first = 0;
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
+        let load_reply = view == RunView::Reply && !run.reply_loaded && !run.reply_loading;
+        if load_reply {
+            run.reply_loading = true;
+            run.reply_error = None;
+        }
+        let reply_run = run.run_id.clone();
+        let reply_path = run.path.clone();
         if view == RunView::Changes && !run.git_loaded && run.worktrees > 0 && !run.path.is_empty()
         {
             let run_id = run.run_id.clone();
@@ -173,6 +197,13 @@ impl App {
             {
                 run.git_error = Some("Run evidence is busy; try again shortly".into());
             }
+        }
+        if load_reply
+            && !self.start_run_io(&reply_run, &reply_path, None, RunIoOperation::Reply)
+            && let Some(run) = self.panels.run_evidence.as_mut()
+        {
+            run.reply_loading = false;
+            run.reply_error = Some("Reply is busy; try again shortly".into());
         }
         self.force_dirty = true;
     }
@@ -320,12 +351,30 @@ impl App {
             RunIoOperation::Open { .. } => self.open_run_changes_finished(reply.result),
             RunIoOperation::Update => self.refresh_live_run_finished(reply.result),
             RunIoOperation::Timeline { after } => {
+                let visible = self
+                    .geometry()
+                    .right_panel
+                    .map(|rect| {
+                        right_layout(rect, self.panels.mode, self.panels.list_len()).list_rows()
+                    })
+                    .unwrap_or(8)
+                    .max(1);
                 if reply.ticket.cursor == Some(after)
                     && let Some(run) = self.panels.run_evidence.as_mut()
+                    && run.timeline_inflight == Some(after)
                     && run.timeline_next == after
                 {
+                    let was_live_edge = !run.timeline_more
+                        && self.panels.first.saturating_add(visible) >= run.timeline.len();
                     Self::append_timeline_page(run, &reply.result, after);
+                    if was_live_edge && !run.timeline.is_empty() {
+                        self.panels.selected = run.timeline.len() - 1;
+                        self.panels.first = run.timeline.len().saturating_sub(visible);
+                    }
                 }
+            }
+            RunIoOperation::Reply => {
+                self.apply_run_reply(reply.ticket.run_id.as_str(), reply.result)
             }
             RunIoOperation::Refresh { worktree } => {
                 self.refresh_run_evidence_finished(&reply.ticket, worktree, reply.result);
@@ -603,6 +652,64 @@ impl App {
         }
     }
 
+    fn apply_run_reply(&mut self, run_id: &str, result: Value) {
+        let Some(run) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .filter(|run| run.run_id == run_id && run.view == RunView::Reply)
+        else {
+            return;
+        };
+        run.reply_loading = false;
+        run.reply_loaded = true;
+        if result.get("error").is_some() {
+            run.reply_availability = "unavailable".into();
+            run.reply_text = None;
+            run.reply_source = None;
+            run.reply_provenance = None;
+            run.reply_generation = None;
+            run.reply_error = Some(super::panels::plain(
+                result["message"]
+                    .as_str()
+                    .unwrap_or("Core cannot provide this reply"),
+                120,
+            ));
+            self.force_dirty = true;
+            return;
+        }
+        if result["run_id"].as_str() != Some(run_id) || result["untrusted"] != true {
+            run.reply_availability = "unavailable".into();
+            run.reply_text = None;
+            run.reply_error = Some("Core returned an unbound reply".into());
+            self.force_dirty = true;
+            return;
+        }
+        run.reply_generation = result["generation"].as_u64();
+        run.reply_availability = match result["availability"].as_str().unwrap_or("") {
+            "complete" | "truncated" | "unknown" | "unavailable" => {
+                result["availability"].as_str().unwrap_or("").to_owned()
+            }
+            _ => "unavailable".into(),
+        };
+        run.reply_text = result["text"].as_str().map(|text| {
+            let limit = 16 * 1024;
+            let mut end = text.len().min(limit);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text[..end].to_owned()
+        });
+        run.reply_source = result["source"]
+            .as_str()
+            .map(|source| super::panels::plain(source, 32));
+        run.reply_provenance = result["provenance"]
+            .as_str()
+            .map(|source| super::panels::plain(source, 24));
+        run.reply_error = None;
+        self.force_dirty = true;
+    }
+
     pub(in crate::app) fn run_updated_event(&mut self, run_id: &str) {
         if !self.run_detail_is_visible() {
             return;
@@ -618,7 +725,34 @@ impl App {
             return;
         }
         let path = run.path.clone();
+        let timeline_cursor = if run.view == RunView::Timeline {
+            if run.timeline_inflight.is_some() || run.timeline_more {
+                if let Some(run) = self.panels.run_evidence.as_mut() {
+                    run.timeline_new_activity = true;
+                }
+                None
+            } else {
+                Some(run.timeline_next)
+            }
+        } else {
+            None
+        };
         let _ = self.start_run_io(run_id, &path, None, RunIoOperation::Update);
+        if let Some(after) = timeline_cursor {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.timeline_inflight = Some(after);
+            }
+            if !self.start_run_io(
+                run_id,
+                &path,
+                Some(after),
+                RunIoOperation::Timeline { after },
+            ) && let Some(run) = self.panels.run_evidence.as_mut()
+            {
+                run.timeline_inflight = None;
+                run.timeline_new_activity = true;
+            }
+        }
     }
 
     fn run_detail_is_visible(&self) -> bool {
@@ -643,6 +777,19 @@ impl App {
                     .or_else(|| event["data"]["message"].as_str())
                     .is_some_and(|text| !text.trim().is_empty())
             });
+        for (generation, text) in
+            retained_prompt_excerpts(result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]))
+        {
+            if let Some(existing) = run
+                .prompt_excerpts
+                .iter_mut()
+                .find(|(old_generation, _)| *old_generation == generation)
+            {
+                existing.1 = text;
+            } else if run.prompt_excerpts.len() < 64 {
+                run.prompt_excerpts.push((generation, text));
+            }
+        }
         let mut items = result["items"]
             .as_array()
             .into_iter()
@@ -673,6 +820,14 @@ impl App {
         }
         run.timeline_next = result["next"].as_u64().unwrap_or(after);
         run.timeline_more = result["more"] == true;
+        run.timeline_inflight = None;
+        if !run.timeline_more
+            && result["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        {
+            run.timeline_new_activity = false;
+        }
         run.timeline_gap |= result["gap"] == true;
         run.timeline_text_available |= text_available;
         run.timeline_error = None;
@@ -704,6 +859,12 @@ impl App {
                 }
             });
         let timeline = &result["timeline"];
+        let prompt_excerpts = retained_prompt_excerpts(
+            timeline["items"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
         let timeline_items = timeline["items"]
             .as_array()
             .into_iter()
@@ -842,12 +1003,23 @@ impl App {
             timeline: timeline_items,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),
             timeline_more: timeline["more"] == true,
+            timeline_new_activity: false,
+            timeline_inflight: None,
             view: RunView::Now,
             timeline_gap: timeline["gap"] == true,
             timeline_text_available,
+            prompt_excerpts,
             timeline_error: timeline["error"]
                 .as_str()
                 .map(|_| "Timeline unavailable; reopen this run to retry".into()),
+            reply_loaded: false,
+            reply_loading: false,
+            reply_generation: None,
+            reply_text: None,
+            reply_source: None,
+            reply_provenance: None,
+            reply_availability: "unknown".into(),
+            reply_error: None,
             earlier_changes: first
                 .and_then(|w| w["earlier_changes"].as_str())
                 .map(str::to_owned),
@@ -1116,18 +1288,27 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        if run.view != RunView::Timeline || !run.timeline_more {
+        if run.view != RunView::Timeline
+            || (!run.timeline_more && !run.timeline_new_activity)
+            || run.timeline_inflight.is_some()
+        {
             return;
         }
         let run_id = run.run_id.clone();
         let after = run.timeline_next;
         let path = run.path.clone();
+        if let Some(run) = self.panels.run_evidence.as_mut() {
+            run.timeline_inflight = Some(after);
+        }
         if !self.start_run_io(
             &run_id,
             &path,
             Some(after),
             RunIoOperation::Timeline { after },
         ) {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.timeline_inflight = None;
+            }
             self.failed("Run action busy", "Try again shortly");
         }
     }

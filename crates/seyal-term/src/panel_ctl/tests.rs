@@ -1061,6 +1061,138 @@ fn run_updated_events_share_the_snapshot_and_live_apply_path_and_retry_at_ticket
 }
 
 #[test]
+fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_generation() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-reply".into(),
+        disposition: "closed".into(),
+        view: crate::app::panels::RunView::Reply,
+        prompt_excerpts: vec![(8, "previous prompt".into()), (9, "matching prompt".into())],
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 41,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-reply".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: None,
+        operation: super::RunIoOperation::Reply,
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({
+            "run_id":"run-reply", "generation":9, "text":"A safe reply\nsecond line",
+            "source":"protocol", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.reply_generation, Some(9));
+    assert_eq!(run.reply_availability, "complete");
+    assert_eq!(run.reply_text.as_deref(), Some("A safe reply\nsecond line"));
+    assert_eq!(run.reply_source.as_deref(), Some("protocol"));
+
+    let bad_ticket = super::RunIoTicket {
+        id: 42,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-reply".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: None,
+        operation: super::RunIoOperation::Reply,
+    };
+    app.panels.run_io_tickets.insert(bad_ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket: bad_ticket,
+        result: json!({
+            "run_id":"other-run", "generation":9, "text":"wrong run",
+            "source":"protocol", "untrusted":true, "availability":"complete",
+            "provenance":"retained"
+        }),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(run.reply_text.is_none());
+    assert_eq!(
+        run.reply_error.as_deref(),
+        Some("Core returned an unbound reply")
+    );
+}
+
+#[test]
+fn live_timeline_refresh_follows_only_the_live_edge_and_marks_older_views() {
+    let mut app = sidebar_app();
+    app.set_panel("changes", true, true);
+    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+        run_id: "run-timeline".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Timeline,
+        timeline: vec!["#1 · task · hook".into()],
+        timeline_next: 1,
+        ..Default::default()
+    });
+    let ticket = super::RunIoTicket {
+        id: 50,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-timeline".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: Some(1),
+        operation: super::RunIoOperation::Timeline { after: 1 },
+    };
+    app.panels.run_evidence.as_mut().unwrap().timeline_inflight = Some(1);
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[{"seq":2,"kind":"task","source":"hook","data":{"status":"done"}}],"next":2,"more":false}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(run.timeline.len(), 2);
+    assert_eq!(run.timeline_next, 2);
+    assert_eq!(run.timeline_inflight, None);
+    assert!(!run.timeline_new_activity);
+
+    app.panels.first = 0;
+    app.panels.selected = 0;
+    let run = app.panels.run_evidence.as_mut().unwrap();
+    run.timeline_more = true;
+    run.timeline_new_activity = true;
+    run.timeline_inflight = Some(2);
+    let ticket = super::RunIoTicket {
+        id: 51,
+        connection_epoch: app.rt.restarts(),
+        run_id: "run-timeline".into(),
+        checkout: String::new(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+        activity_view: false,
+        view_generation: app.panels.run_view_generation,
+        cursor: Some(2),
+        operation: super::RunIoOperation::Timeline { after: 2 },
+    };
+    app.panels.run_io_tickets.insert(ticket.id);
+    app.run_io_finished(super::RunIoReply {
+        ticket,
+        result: json!({"items":[{"seq":3,"kind":"task","source":"hook","data":{"status":"running"}}],"next":3,"more":true}),
+    });
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert_eq!(app.panels.first, 0);
+    assert_eq!(app.panels.selected, 0);
+    assert!(run.timeline_new_activity);
+}
+
+#[test]
 fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 9;
