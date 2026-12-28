@@ -236,7 +236,7 @@ pub fn validate_call(name: &str, params: &Value) -> Result<(), String> {
     match crate::runtime::spec_of(name) {
         Some(spec) => {
             validate(spec, params)?;
-            validate_orchestration_values(name, params)
+            validate_orchestration_values(name, params).map_err(|error| error.0)
         }
         None => Ok(()),
     }
@@ -244,7 +244,12 @@ pub fn validate_call(name: &str, params: &Value) -> Result<(), String> {
 
 /// Strict semantic checks for orchestration inputs run at the registered action boundary,
 /// before pane-spawn admission, approval creation, or task bookkeeping can have effects.
-fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), String> {
+struct InvalidOrchestrationInput(String);
+
+fn validate_orchestration_values(
+    name: &str,
+    params: &Value,
+) -> Result<(), InvalidOrchestrationInput> {
     if !matches!(
         name,
         "agent.task" | "agent.handover" | "agent.delegate" | "agent.await" | "agent.task_cancel"
@@ -254,13 +259,116 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
     let Some(object) = params.as_object() else {
         return Ok(());
     };
-    let string = |key: &str, allow_empty: bool| -> Result<(), String> {
+    if matches!(name, "agent.task" | "agent.handover") {
+        let selectors: &[&str] = if name == "agent.task" {
+            &["to", "new", "thread"]
+        } else {
+            &["to", "new"]
+        };
+        let selected = selectors
+            .iter()
+            .filter(|key| object.get(**key).is_some_and(|v| !v.is_null()))
+            .count();
+        if selected != 1 {
+            return Err(InvalidOrchestrationInput(
+                "choose exactly one of to, new or thread".into(),
+            ));
+        }
+        if let Some(identity) = object
+            .get("expected_target_identity")
+            .filter(|v| !v.is_null())
+        {
+            let Some(items) = identity.as_array().filter(|items| items.len() == 2) else {
+                return Err(InvalidOrchestrationInput(
+                    "expected_target_identity must be [device, inode]".into(),
+                ));
+            };
+            if items.iter().any(|item| item.as_u64().is_none()) {
+                return Err(InvalidOrchestrationInput(
+                    "expected_target_identity entries must be unsigned integers".into(),
+                ));
+            }
+        }
+        if let Some(new) = object.get("new").filter(|v| !v.is_null()) {
+            let Some(new) = new.as_object() else {
+                return Err(InvalidOrchestrationInput("new must be an object".into()));
+            };
+            for key in ["name", "kind", "cwd", "placement", "driver", "host"] {
+                if new
+                    .get(key)
+                    .is_some_and(|v| !v.is_null() && v.as_str().is_none())
+                {
+                    return Err(InvalidOrchestrationInput(format!(
+                        "new.{key} must be a string"
+                    )));
+                }
+            }
+            if let Some(argv) = new.get("argv").filter(|v| !v.is_null())
+                && !argv
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string))
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.argv must be an array of strings".into(),
+                ));
+            }
+            if let Some(placement) = new.get("placement").and_then(Value::as_str)
+                && !["tab", "split", "auto"].contains(&placement)
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.placement must be tab, split or auto".into(),
+                ));
+            }
+            if let Some(driver) = new.get("driver").and_then(Value::as_str)
+                && !["pty", "acp", "auto"].contains(&driver)
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.driver must be pty, acp or auto".into(),
+                ));
+            }
+            if let Some(cwd) = new.get("cwd").and_then(Value::as_str)
+                && !std::path::Path::new(cwd).is_absolute()
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.cwd must be an absolute path".into(),
+                ));
+            }
+            if let Some(worktree) = new.get("worktree").filter(|v| !v.is_null())
+                && !(worktree.is_boolean() || worktree.is_string() || worktree.is_object())
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.worktree must be a boolean, path or object".into(),
+                ));
+            }
+            if let Some(repo) = new.get("worktree").and_then(|v| v.get("repo"))
+                && !repo.is_null()
+                && !repo.is_string()
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.worktree.repo must be a path string".into(),
+                ));
+            }
+            if let Some(repo) = new
+                .get("worktree")
+                .and_then(|v| v.get("repo"))
+                .and_then(Value::as_str)
+                && !std::path::Path::new(repo).is_absolute()
+            {
+                return Err(InvalidOrchestrationInput(
+                    "new.worktree.repo must be an absolute path".into(),
+                ));
+            }
+        }
+    }
+    let string = |key: &str, allow_empty: bool| -> Result<(), InvalidOrchestrationInput> {
         if let Some(value) = object.get(key).filter(|v| !v.is_null()) {
             let Some(value) = value.as_str() else {
-                return Err(format!("{key} must be a string"));
+                return Err(InvalidOrchestrationInput(format!("{key} must be a string")));
             };
             if !allow_empty && value.trim().is_empty() {
-                return Err(format!("{key} must not be blank"));
+                return Err(InvalidOrchestrationInput(format!(
+                    "{key} must not be blank"
+                )));
             }
         }
         Ok(())
@@ -268,12 +376,34 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
     for key in ["request_id", "reply", "from", "to", "thread"] {
         string(key, false)?;
     }
+    for key in [
+        "holder",
+        "preview_id",
+        "name",
+        "kind",
+        "parent",
+        "workspace",
+        "role",
+        "lifetime",
+        "prompt",
+    ] {
+        string(key, false)?;
+    }
+    if let Some(argv) = object.get("argv").filter(|v| !v.is_null())
+        && !argv
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_string))
+    {
+        return Err(InvalidOrchestrationInput(
+            "argv must be an array of strings".into(),
+        ));
+    }
     if let Some(id) = object.get("request_id").and_then(Value::as_str)
         && (id.trim().len() > 128 || id.chars().any(char::is_control))
     {
-        return Err(
+        return Err(InvalidOrchestrationInput(
             "request_id must be at most 128 bytes and contain no control characters".into(),
-        );
+        ));
     }
     for (key, value) in [
         ("after", object.get("after")),
@@ -292,16 +422,20 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
             continue;
         };
         let Some(ids) = value.as_array() else {
-            return Err(format!("{key} must be an array"));
+            return Err(InvalidOrchestrationInput(format!("{key} must be an array")));
         };
         if ids.len() > 16 {
-            return Err(format!("{key} takes at most 16 task IDs"));
+            return Err(InvalidOrchestrationInput(format!(
+                "{key} takes at most 16 task IDs"
+            )));
         }
         if ids
             .iter()
             .any(|id| id.as_str().is_none_or(|s| s.trim().is_empty()))
         {
-            return Err(format!("every {key} entry must be a non-blank string"));
+            return Err(InvalidOrchestrationInput(format!(
+                "every {key} entry must be a non-blank string"
+            )));
         }
     }
     for key in [
@@ -313,13 +447,15 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
         if let Some(value) = object.get(key).filter(|v| !v.is_null())
             && value.as_u64().is_none()
         {
-            return Err(format!("{key} must be a non-negative integer"));
+            return Err(InvalidOrchestrationInput(format!(
+                "{key} must be a non-negative integer"
+            )));
         }
     }
     if let Some(value) = object.get("wake").filter(|v| !v.is_null())
         && !value.is_boolean()
     {
-        return Err("wake must be a boolean".into());
+        return Err(InvalidOrchestrationInput("wake must be a boolean".into()));
     }
     for (key, allowed) in [
         ("reply", &["auto", "result", "turn"][..]),
@@ -329,29 +465,38 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
         if let Some(value) = object.get(key).filter(|v| !v.is_null())
             && value.as_str().is_none_or(|s| !allowed.contains(&s))
         {
-            return Err(format!("{key} must be one of {}", allowed.join(", ")));
+            return Err(InvalidOrchestrationInput(format!(
+                "{key} must be one of {}",
+                allowed.join(", ")
+            )));
         }
     }
     if let Some(verify) = object.get("verify").filter(|v| !v.is_null()) {
         if !verify.is_object() {
-            return Err("verify must be an object".into());
+            return Err(InvalidOrchestrationInput("verify must be an object".into()));
         }
         if verify
             .get("command")
             .and_then(Value::as_str)
-            .is_none_or(|s| s.trim().is_empty() || s.len() > 2048)
+            .is_none_or(|s| s.trim().is_empty() || s.trim().len() > 2048)
         {
-            return Err("verify.command must be a non-blank string up to 2048 bytes".into());
+            return Err(InvalidOrchestrationInput(
+                "verify.command must be a non-blank string up to 2048 bytes".into(),
+            ));
         }
         if let Some(timeout) = verify.get("timeout_secs").filter(|v| !v.is_null())
             && timeout.as_u64().is_none()
         {
-            return Err("verify.timeout_secs must be a non-negative integer".into());
+            return Err(InvalidOrchestrationInput(
+                "verify.timeout_secs must be a non-negative integer".into(),
+            ));
         }
     }
     if let Some(context) = object.get("context").filter(|v| !v.is_null()) {
         if !context.is_object() {
-            return Err("context must be an object".into());
+            return Err(InvalidOrchestrationInput(
+                "context must be an object".into(),
+            ));
         }
         if let Some(files) = context.get("files").filter(|v| !v.is_null())
             && !(files.is_string()
@@ -359,12 +504,26 @@ fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), Strin
                     .as_array()
                     .is_some_and(|a| a.iter().all(Value::is_string)))
         {
-            return Err("context.files must be a string or an array of strings".into());
+            return Err(InvalidOrchestrationInput(
+                "context.files must be a string or an array of strings".into(),
+            ));
+        }
+        for key in ["notes", "recap"] {
+            if context
+                .get(key)
+                .is_some_and(|v| !v.is_null() && v.as_str().is_none())
+            {
+                return Err(InvalidOrchestrationInput(format!(
+                    "context.{key} must be a string"
+                )));
+            }
         }
         if let Some(git) = context.get("git").filter(|v| !v.is_null())
             && !(git.is_boolean() || git.is_string())
         {
-            return Err("context.git must be a path or boolean".into());
+            return Err(InvalidOrchestrationInput(
+                "context.git must be a path or boolean".into(),
+            ));
         }
     }
     Ok(())
@@ -388,6 +547,46 @@ mod orchestration_validation_tests {
             ("agent.task", json!({"task":"x","deadline_secs":-1})),
             ("agent.task", json!({"task":"x","wake":"false"})),
             ("agent.task", json!({"task":"x","reply":77})),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","new":{"cwd":7}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake","cwd":7}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake","name":8}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","holder":true}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake","placement":false}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake","argv":["/bin/sh",7]}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake"},"thread":"t1"}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","new":{"kind":"fake"},"context":{"notes":false}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","context":{"recap":{}}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","expected_target_identity":[1,-2]}),
+            ),
             ("agent.await", json!({"tasks":["ok",{}]})),
             ("agent.await", json!({"tasks":["ok"],"timeout_ms":"2"})),
         ] {
@@ -399,11 +598,18 @@ mod orchestration_validation_tests {
         assert!(
             validate_call(
                 "agent.task",
-                &json!({"task":"x","wake":false,"deadline_secs":0})
+                &json!({"task":"x","to":"worker","wake":false,"deadline_secs":0})
             )
             .is_ok()
         );
         assert!(validate_call("agent.await", &json!({"tasks":["x"],"timeout_ms":0})).is_ok());
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","to":"worker","context":{"files":"README.md","git":false}})
+            )
+            .is_ok()
+        );
     }
 }
 
