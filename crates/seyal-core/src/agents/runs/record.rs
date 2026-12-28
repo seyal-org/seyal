@@ -91,6 +91,9 @@ pub(super) struct Record {
     pub adapter_health: Option<String>,
     pub home: Value,
     pub repos: Vec<String>,
+    /// Owner-authorized roots captured at launch with their original directory identities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_roots: Vec<super::git::AuthorizedRoot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktrees: Vec<super::git::Link>,
     /// A durable ref transaction is unresolved. `worktrees` remains the original state and
@@ -165,6 +168,7 @@ impl Record {
             adapter_health: None,
             home: Value::Null,
             repos: Vec::new(),
+            launch_roots: Vec::new(),
             worktrees: Vec::new(),
             pending_git: None,
             git_error: None,
@@ -259,6 +263,8 @@ impl Record {
             || self.revision == u64::MAX
             || self.events.len() > MAX_EVENTS
             || self.repos.len() > super::super::places::MAX_REPOS
+            || self.launch_roots.len() > super::git::MAX_AUTHORIZED_ROOTS
+            || self.launch_roots.iter().any(|root| !root.valid())
             || self.worktrees.len() > super::git::MAX_LINKS
             || self.worktrees.iter().any(|w| !w.valid())
             || self.pending_git.as_ref().is_some_and(|links| {

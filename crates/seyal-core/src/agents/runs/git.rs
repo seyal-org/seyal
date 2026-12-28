@@ -16,9 +16,10 @@ use crate::{
 };
 
 pub(super) const MAX_LINKS: usize = 8;
+pub(super) const MAX_AUTHORIZED_ROOTS: usize = 16;
 pub(super) const MAX_REWRITES: usize = 32;
 pub(super) const MAX_PATH: usize = 2048;
-type Stamp = (u64, u64);
+pub(super) type Stamp = (u64, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,9 +54,26 @@ pub(super) struct Link {
     pub kind: Kind,
     pub anchor: Option<Anchor>,
 }
-pub(crate) struct Prepared(pub(super) io::Result<Link>);
 
-fn identity(path: &Path) -> io::Result<Stamp> {
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AuthorizedRoot {
+    pub path: PathBuf,
+    pub identity: Stamp,
+}
+
+impl AuthorizedRoot {
+    pub(super) fn valid(&self) -> bool {
+        clean(&self.path) && self.identity.0 != 0 && self.identity.1 != 0
+    }
+}
+
+pub(crate) struct Prepared {
+    pub(super) link: io::Result<Link>,
+    pub(super) launch_roots: Vec<AuthorizedRoot>,
+}
+
+pub(super) fn identity(path: &Path) -> io::Result<Stamp> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_dir()
         || meta.uid() != crate::platform::sys::euid()
@@ -221,7 +239,20 @@ impl Runtime {
         } else {
             Kind::Started
         };
-        Some(Prepared(self.first_link(&root, kind)))
+        let launch_roots = self
+            .read_roots()
+            .into_iter()
+            .filter_map(|path| {
+                let path = path.canonicalize().ok()?;
+                let identity = identity(&path).ok()?;
+                Some(AuthorizedRoot { path, identity })
+            })
+            .take(MAX_AUTHORIZED_ROOTS)
+            .collect();
+        Some(Prepared {
+            link: self.first_link(&root, kind),
+            launch_roots,
+        })
     }
 
     pub(super) fn first_link(&self, dir: &Path, kind: Kind) -> io::Result<Link> {
@@ -235,6 +266,10 @@ impl Runtime {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let common = common_dir(&path)?;
+        // A nested `.git` pointer may redirect Git's object directory outside the checkout's
+        // authorized root. Check that resolved directory before reading refs or objects.
+        self.authorize_repo(&common)
+            .map_err(|_| io::Error::from(io::ErrorKind::PermissionDenied))?;
         let common_stamp = identity(&common)?;
         if self.scrub_text(&common.to_string_lossy()) != common.to_string_lossy() {
             return Err(io::ErrorKind::PermissionDenied.into());
