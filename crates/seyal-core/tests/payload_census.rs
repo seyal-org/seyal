@@ -805,8 +805,6 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
-    // Only cfg(test) fan-race checkpoints use blocking barriers.
-    ("agents/workflow.rs", &[]),
     // ACP initialize and session/new negotiate in the launch wait slot. The turn and
     // permission exchange run off the connection thread. Only a waiting prompt may await it.
     (
