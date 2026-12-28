@@ -283,6 +283,12 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "checkpoint.create",
+        "agent?, force?",
+        "agent?, run_id?, force?",
+    ),
+    ("ship.preview", "remote?}", "remote?, run_id?}"),
+    (
         "privacy.delete",
         "attachments], confirm:'delete'}",
         "attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
