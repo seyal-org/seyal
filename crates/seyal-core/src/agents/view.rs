@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[derive(Clone, Default)]
+pub(super) struct InitialPromptReceipt {
+    pub run_id: String,
+    pub status: String,
+    pub reason: String,
+}
+
 impl Runtime {
     /// The existing `agent.get` view (state, source, text); no ext hooks.
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
@@ -94,7 +101,7 @@ impl Runtime {
             .per
             .get(name)
             .filter(|per| per.session == session)
-            .and_then(|per| per.initial_prompt.as_ref())
+            .and_then(|per| per.slots.get::<InitialPromptReceipt>())
             .filter(|receipt| receipt.run_id == run_id)
             .cloned();
         if let Some(receipt) = receipt {

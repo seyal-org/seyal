@@ -237,11 +237,12 @@ impl Runtime {
         if per.session != session {
             *per = super::Per::new(session);
         }
-        per.initial_prompt = Some(super::InitialPromptReceipt {
-            run_id: run_id.to_string(),
-            status: status.to_string(),
-            reason: reason.to_string(),
-        });
+        *per.slots.get_mut::<super::view::InitialPromptReceipt>() =
+            super::view::InitialPromptReceipt {
+                run_id: run_id.to_string(),
+                status: status.to_string(),
+                reason: reason.to_string(),
+            };
     }
 
     fn deliver_when_ready_inner(
