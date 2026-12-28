@@ -81,8 +81,15 @@ impl Runtime {
                 super::git_journal::PublishState::CommittedUncertain(row, problem) => {
                     let mut book = self.runs.locked();
                     if let Some(latest) = book.rows.get_mut(id) {
-                        *latest = row;
+                        if latest.revision == row.revision {
+                            *latest = row;
+                        } else {
+                            // Keep lifecycle events observed while the Git transaction was
+                            // committed, just as the durable branch does.
+                            project.install(latest);
+                        }
                         latest.problem = Some(problem);
+                        latest.dirty = true;
                     }
                     return Err(err(
                         "persistence_unavailable",

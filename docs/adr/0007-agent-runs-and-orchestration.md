@@ -106,7 +106,9 @@ change, `pending_git` records the proposed bounded link set while the worktree p
 the original state. On committed owner restore, recovery verifies each repository identity and
 either observes the original refs or compare-and-swaps exactly the proposal back to the original.
 Missing or displaced refs leave the marker and a visible problem; cleanup, scans, pinning and
-resume/takeover claims remain blocked. Tentative handoff does no journal recovery writes. A
+resume/takeover claims remain blocked. This is process-crash recovery using the local filesystem's
+reported durability; it does not claim recovery from arbitrary hardware or filesystem failure.
+Tentative handoff does no journal recovery writes. A
 successful ref update is published by atomically replacing the row with the proposed projection.
 Prune writes the same marker before removing private refs, so an interrupted prune restores its
 original pins instead of guessing whether cleanup completed.

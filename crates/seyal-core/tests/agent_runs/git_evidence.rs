@@ -275,8 +275,8 @@ fn a_displaced_private_ref_invalidates_cleanup_and_preserves_the_whole_record() 
         "closed"
     );
     assert!(rt.call("run.scan", json!({"run_id":id})).is_err());
-    let stale = call(&rt, "run.changes", json!({"run_id":id}));
-    assert!(stale["diff"].as_str().unwrap().is_empty());
+    let stale = rt.call("run.changes", json!({"run_id":id})).unwrap_err();
+    assert_eq!(stale.code, "evidence_unavailable");
     assert_eq!(
         git(&repo, &["rev-parse", &private]),
         git(&repo, &["rev-parse", "HEAD"])
