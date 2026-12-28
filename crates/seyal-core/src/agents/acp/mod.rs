@@ -32,6 +32,7 @@ const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 const MAX_TURN_MESSAGES: usize = 16_384;
 const MAX_TURN_BYTES: usize = 64 * 1024 * 1024;
+const STDERR_LIMIT: usize = 4096;
 
 /// ACP command from a validated profile. Arguments are literal argv entries, never shell text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,8 +222,71 @@ struct Transport {
     writer_busy: Arc<AtomicBool>,
     rx: Mutex<Receiver<Incoming>>,
     child: Arc<Mutex<Child>>,
+    stderr: Arc<Mutex<StderrRing>>,
+    stderr_stop: Arc<AtomicBool>,
     next_id: Mutex<u64>,
     operation: Mutex<()>,
+}
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.stderr_stop.store(true, Ordering::Release);
+    }
+}
+
+struct StderrRing {
+    bytes: std::collections::VecDeque<u8>,
+    limit: usize,
+    redactions: Vec<String>,
+}
+impl StderrRing {
+    fn with_redactions(limit: usize, redactions: Vec<String>) -> Self {
+        Self {
+            bytes: std::collections::VecDeque::with_capacity(limit),
+            limit,
+            redactions,
+        }
+    }
+
+    fn push(&mut self, input: &[u8]) {
+        if self.limit == 0 {
+            return;
+        }
+        let mut bytes = self.bytes.iter().copied().collect::<Vec<_>>();
+        bytes.extend_from_slice(input);
+        let text = String::from_utf8_lossy(&bytes);
+        let redacted = crate::redact::scrub(&text, &self.redactions);
+        let start = redacted.len().saturating_sub(self.limit);
+        self.bytes.clear();
+        self.bytes
+            .extend(redacted.as_bytes()[start..].iter().copied());
+    }
+
+    fn excerpt(&self) -> String {
+        let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
+        let raw = String::from_utf8_lossy(&bytes);
+        crate::redact::sanitize_text(&crate::redact::scrub(&raw, &self.redactions), 2048, false)
+    }
+}
+
+fn drain_stderr(mut stderr: impl Read, ring: Arc<Mutex<StderrRing>>, stop: Arc<AtomicBool>) {
+    let mut buffer = [0u8; 1024];
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        match stderr.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(size) => ring
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(&buffer[..size]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        }
+    }
 }
 #[derive(Clone)]
 pub(crate) struct CancelHandle {
@@ -243,6 +307,7 @@ impl Driver {
         profile: &Profile,
         cwd: &str,
         env: &HashMap<String, String>,
+        redactions: &[String],
     ) -> Result<Self, Error> {
         profile
             .validate()
@@ -254,7 +319,7 @@ impl Driver {
             .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn().map_err(|e| Error::Io(e.to_string()))?;
@@ -266,10 +331,39 @@ impl Driver {
             .stdout
             .take()
             .ok_or_else(|| Error::Io("ACP stdout unavailable".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| Error::Io("ACP stderr unavailable".into()))?;
+        let stderr_setup = rustix::fs::fcntl_getfl(&stderr).and_then(|flags| {
+            rustix::fs::fcntl_setfl(&stderr, flags | rustix::fs::OFlags::NONBLOCK)
+        });
+        if let Err(error) = stderr_setup {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(format!("ACP stderr setup failed: {error}")));
+        }
         let (tx, rx) = mpsc::sync_channel(MESSAGE_QUEUE);
         if let Err(error) = thread::Builder::new()
             .name("seyal-acp-reader".into())
             .spawn(move || read_messages(stdout, tx))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Io(error.to_string()));
+        }
+        let stderr_ring = Arc::new(Mutex::new(StderrRing::with_redactions(
+            STDERR_LIMIT,
+            redactions.to_vec(),
+        )));
+        let stderr_stop = Arc::new(AtomicBool::new(false));
+        if let Err(error) = thread::Builder::new()
+            .name("seyal-acp-stderr".into())
+            .spawn({
+                let ring = stderr_ring.clone();
+                let stop = stderr_stop.clone();
+                move || drain_stderr(stderr, ring, stop)
+            })
         {
             let _ = child.kill();
             let _ = child.wait();
@@ -281,6 +375,8 @@ impl Driver {
                 rx: Mutex::new(rx),
                 writer_busy: Arc::new(AtomicBool::new(false)),
                 child: Arc::new(Mutex::new(child)),
+                stderr: stderr_ring,
+                stderr_stop,
                 next_id: Mutex::new(1),
                 operation: Mutex::new(()),
             }),
@@ -302,6 +398,13 @@ impl Driver {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .id()
+    }
+    pub(crate) fn stderr_excerpt(&self) -> String {
+        self.transport
+            .stderr
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .excerpt()
     }
     pub(crate) fn process_is_running(&self) -> Result<bool, Error> {
         self.transport
@@ -327,11 +430,12 @@ impl Driver {
             .map_err(|e| Error::Io(e.to_string()))?
             .is_some()
         {
-            return if crate::platform::sys::group_exists(pgid) {
-                Err(Error::Exited)
+            if crate::platform::sys::group_exists(pgid) {
+                return Err(Error::Exited);
             } else {
-                Ok(())
-            };
+                self.transport.stderr_stop.store(true, Ordering::Release);
+                return Ok(());
+            }
         }
         if let Err(error) = crate::platform::sys::signal_group(pgid, rustix::process::Signal::KILL)
             && crate::platform::sys::group_exists(pgid)
@@ -346,6 +450,7 @@ impl Driver {
             }
             thread::sleep(std::time::Duration::from_millis(10));
         }
+        self.transport.stderr_stop.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -1114,8 +1219,63 @@ mod tests {
             meta: HashMap::new(),
             permissions: vec![],
         };
-        Driver::spawn(&profile, "/", &HashMap::new()).unwrap()
+        Driver::spawn(&profile, "/", &HashMap::new(), &[]).unwrap()
     }
+
+    #[test]
+    fn stderr_ring_redacts_split_lines_and_keeps_only_bounded_tail() {
+        let mut ring = StderrRing::with_redactions(64, Vec::new());
+        ring.push(b"api_");
+        ring.push(b"key: credential-value\n");
+        let excerpt = ring.excerpt();
+        assert!(excerpt.contains("[redacted]"), "{excerpt}");
+        assert!(!excerpt.contains("credential-value"));
+
+        let mut small = StderrRing::with_redactions(4, Vec::new());
+        small.push(b"abc");
+        small.push(b"def");
+        assert_eq!(small.bytes.len(), 4);
+        assert_eq!(small.bytes.iter().copied().collect::<Vec<_>>(), b"cdef");
+
+        let mut truncated = StderrRing::with_redactions(16, Vec::new());
+        truncated.push(b"1234567890 api_");
+        truncated.push(b"key: hidden-value");
+        let truncated_excerpt = truncated.excerpt();
+        assert!(
+            !truncated_excerpt.contains("hidden-value"),
+            "{truncated_excerpt}"
+        );
+
+        let mut custom = StderrRing::with_redactions(16, vec!["local-secret".into()]);
+        custom.push(b"prefix local-");
+        custom.push(b"secret suffix");
+        assert!(!custom.excerpt().contains("local-secret"));
+    }
+
+    #[test]
+    fn stderr_drain_stops_without_waiting_for_an_inherited_open_pipe() {
+        use std::os::unix::net::UnixStream;
+
+        let (reader, _writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let ring = Arc::new(Mutex::new(StderrRing::with_redactions(
+            STDERR_LIMIT,
+            Vec::new(),
+        )));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let drain = thread::spawn(move || {
+            drain_stderr(reader, ring, thread_stop);
+            let _ = tx.send(());
+        });
+        thread::sleep(std::time::Duration::from_millis(30));
+        stop.store(true, Ordering::Release);
+        rx.recv_timeout(std::time::Duration::from_millis(250))
+            .expect("nonblocking stderr drain did not stop");
+        drain.join().unwrap();
+    }
+
     const INIT: &str = "read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}'; read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fixture-session\"}}';";
     #[test]
     fn initialization_advertises_no_client_capabilities() {
@@ -1281,8 +1441,21 @@ mod tests {
             provider_session: sid.clone(),
             generation: 1,
         };
+        let (admitted_tx, admitted_rx) = mpsc::sync_channel(1);
         let worker = d.clone();
-        let join = thread::spawn(move || worker.prompt(&binding, "hello", |_| Ok(None)));
+        let join = thread::spawn(move || {
+            worker.prompt_with_admission(
+                &binding,
+                "hello",
+                || {
+                    let _ = admitted_tx.send(());
+                },
+                |_| Ok(None),
+            )
+        });
+        admitted_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
         cancel.cancel(&sid).unwrap();
         assert_eq!(join.join().unwrap().unwrap().stop_reason, "cancelled");
     }

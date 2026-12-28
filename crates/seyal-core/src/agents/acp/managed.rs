@@ -194,8 +194,10 @@ impl Runtime {
         env.insert("SEYAL_AGENT_KIND".into(), a.kind.clone());
         env.insert("SEYAL_AGENT_TOKEN".into(), token.clone());
         env.insert("SEYAL_AGENT_PROTOCOL".into(), "1".into());
-        let driver =
-            Arc::new(Driver::spawn(&profile, &cwd.to_string_lossy(), &env).map_err(driver_error)?);
+        let driver = Arc::new(
+            Driver::spawn(&profile, &cwd.to_string_lossy(), &env, &self.redactions())
+                .map_err(driver_error)?,
+        );
         let caps = match driver.initialize() {
             Ok(c) => c,
             Err(e) => {
@@ -349,6 +351,15 @@ impl Runtime {
         }
         if let Some(reason) = &managed.stop_reason {
             view["stop_reason"] = json!(reason);
+        }
+        if managed.status == Status::AdapterError {
+            let stderr = managed.driver.stderr_excerpt();
+            if !stderr.is_empty() {
+                view["diagnostics"] = json!({
+                    "stderr": crate::agents::sanitize(&self.scrub_text(&stderr), 2048, false),
+                    "source": "adapter_stderr"
+                });
+            }
         }
         Ok(view)
     }
@@ -1110,7 +1121,9 @@ impl Runtime {
         env.insert("SEYAL_AGENT_KIND".into(), kind.into());
         env.insert("SEYAL_AGENT_TOKEN".into(), token.clone());
         env.insert("SEYAL_AGENT_PROTOCOL".into(), "1".into());
-        let driver = Arc::new(Driver::spawn(&launch, cwd_text, &env).map_err(driver_error)?);
+        let driver = Arc::new(
+            Driver::spawn(&launch, cwd_text, &env, &self.redactions()).map_err(driver_error)?,
+        );
         let caps = match driver.initialize() {
             Ok(c) => c,
             Err(e) => {

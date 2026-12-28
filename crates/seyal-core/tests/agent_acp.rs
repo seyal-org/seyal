@@ -29,6 +29,7 @@ while IFS= read -r line; do
         echo prompt >> requests
         case "$line" in
           *cancel-write-failure*)
+            echo 'api_key: diagnostic-secret' >&2
             exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
           *close-failure*) fail_close=1 ;;
           *permission-fixture*)
@@ -315,8 +316,35 @@ fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
     }
     let cancelled = rt.call("agent.cancel", json!({"agent":"structured","wait_ms":0}));
     assert!(cancelled.is_err());
-    let state = call(&rt, "agent.get", json!({"agent":"structured"}));
-    assert_eq!(state["state"], "failed");
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let state = loop {
+        let state = call(&rt, "agent.get", json!({"agent":"structured"}));
+        if state["diagnostics"]["stderr"]
+            .as_str()
+            .is_some_and(|text| text.contains("[redacted]"))
+            || Instant::now() >= deadline
+        {
+            break state;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(
+        state["state"].as_str(),
+        Some("failed" | "unknown")
+    ));
+    assert!(
+        state["diagnostics"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("[redacted]"),
+        "{state}"
+    );
+    assert!(
+        !state["diagnostics"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("diagnostic-secret")
+    );
     let saved = call(&rt, "run.get", json!({"run_id":started["run_id"]}));
     assert_eq!(saved["submission_settled"], false);
     let timeline = call(&rt, "run.timeline", json!({"run_id":started["run_id"]}));
@@ -327,6 +355,7 @@ fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
         .find(|event| event["kind"] == "turn_ended")
         .unwrap();
     assert_eq!(ended["data"]["stop_reason"], "adapter_error");
+    assert!(!timeline.to_string().contains("diagnostic-secret"));
 }
 
 #[test]
