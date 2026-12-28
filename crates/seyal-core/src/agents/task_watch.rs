@@ -229,7 +229,13 @@ impl Runtime {
     pub(super) fn has_inferred(&self, id: &str) -> bool {
         self.x_team(|i| {
             i.tasks.get(id).is_some_and(|t| {
-                t.result.is_none() && t.ext.as_ref().is_some_and(|e| e.inferred.is_some())
+                t.result.is_none()
+                    && t.ext.as_ref().is_some_and(|e| {
+                        // `reply=result` callers may inspect the inference as an early
+                        // diagnostic. A `reply=turn` task still requires the watcher to claim,
+                        // verify, and complete the exact settled turn before await calls it done.
+                        e.reply == "result" && e.inferred.is_some()
+                    })
             })
         })
     }
@@ -565,5 +571,39 @@ mod claim_tests {
         assert!(!rt.task_stopped("t1"));
         assert!(rt.x_team(|t| t.tasks["t1"].ext.as_ref().unwrap().inference_claimed));
         assert!(!rt.claim_inferred_result("t1", "worker", &session, &ext, &view, &found));
+    }
+
+    #[test]
+    fn turn_inference_is_not_exposed_as_done_before_the_claim() {
+        let rt = Runtime::new();
+        let (mut ext, mut view) = seed(&rt, false);
+        ext.reply = "turn".into();
+        let session = rt.x_team(|team| team.tasks["t1"].child_session.clone());
+        rt.x_team(|team| {
+            if let Some(task) = team.tasks.get_mut("t1") {
+                task.ext = Some(Box::new(ext.clone()));
+            }
+        });
+        view["lifecycle_state"] = json!("idle");
+        view["submission_settled"] = json!(true);
+        assert!(
+            rt.note_inferred("t1", "worker", &session, &ext, &view)
+                .is_some()
+        );
+        assert!(!rt.has_inferred("t1"));
+        let pending = rt
+            .call("agent.await", json!({"tasks":["t1"],"timeout_ms":1}))
+            .unwrap();
+        assert_eq!(pending["done"], json!([]), "{pending}");
+        assert_eq!(pending["pending"][0]["result"], Value::Null, "{pending}");
+
+        rt.x_team(|team| {
+            if let Some(task) = team.tasks.get_mut("t1")
+                && let Some(ext) = task.ext.as_mut()
+            {
+                ext.reply = "result".into();
+            }
+        });
+        assert!(rt.has_inferred("t1"));
     }
 }

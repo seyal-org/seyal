@@ -76,6 +76,7 @@ impl Runtime {
             let mut states = vec![];
             let mut any_matched = false;
             let mut all_matched = true;
+            let mut fallback = Duration::from_secs(1);
             for (name, sid, target) in &targets {
                 if self.is_acp(name) {
                     let v = self.structured_view(name, Some(sid), false)?;
@@ -116,12 +117,19 @@ impl Runtime {
                         exited,
                         settle_window,
                     });
+                if signature
+                    .as_ref()
+                    .is_some_and(|sig| sig.discovered_pgid.is_some())
+                {
+                    fallback = fallback.min(Duration::from_millis(200));
+                }
                 let cached = signature
+                    .as_ref()
                     .filter(|sig| sig.discovered_pgid.is_none())
                     .and_then(|sig| {
                         sampled
                             .get(name)
-                            .filter(|(old, _, _, until)| *old == sig && Instant::now() < *until)
+                            .filter(|(old, _, _, until)| old == sig && Instant::now() < *until)
                             .map(|(_, state, source, _)| (*state, *source))
                     });
                 let (st, src) = if let Some(cached) = cached {
@@ -141,8 +149,12 @@ impl Runtime {
                                 true
                             }
                         });
+                    if has_report_file {
+                        fallback = fallback.min(Duration::from_millis(200));
+                    }
                     if poll_file && let Err(error) = self.poll_report(name, Some(sid)) {
                         if crate::agents::transient_state_error(&error) {
+                            fallback = fallback.min(Duration::from_millis(200));
                             states.push(json!({"agent":name,"state":State::Unknown,"source":Source::Observed}));
                             all_matched = false;
                             continue;
@@ -261,6 +273,7 @@ impl Runtime {
                             (st, src)
                         }
                         Err(ref e) if crate::agents::transient_state_error(e) => {
+                            fallback = fallback.min(Duration::from_millis(200));
                             (State::Unknown, Source::Observed)
                         }
                         Err(e) => return Err(e),
@@ -287,7 +300,15 @@ impl Runtime {
                 );
             }
             first = false;
-            subscription.wait(observed, left.min(Duration::from_millis(100)));
+            let now = Instant::now();
+            let next_sample = sampled
+                .values()
+                .map(|(_, _, _, deadline)| *deadline)
+                .filter(|deadline| *deadline > now)
+                .min()
+                .map(|deadline| deadline.saturating_duration_since(now))
+                .unwrap_or(fallback);
+            subscription.wait(observed, left.min(fallback).min(next_sample));
         }
     }
 }
