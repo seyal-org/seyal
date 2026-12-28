@@ -275,8 +275,8 @@ impl Runtime {
         Some(found)
     }
 
-    /// The best evidence of a settled turn, in this order: the agent's own end-of-turn reply
-    /// (hook), the transcript, the screen.
+    /// Only a provider reply joined to this exact submission is eligible as reply evidence.
+    /// Transcript tails and screen tails do not establish turn boundaries.
     fn settled_evidence(
         &self,
         child: &str,
@@ -284,18 +284,14 @@ impl Runtime {
         generation: u64,
         view: &Value,
     ) -> (String, &'static str) {
-        let (reply, named, kind) = {
+        let kind = {
             let agents = self.agents.locked();
             match agents
                 .get(child)
                 .filter(|a| a.session == session && a.submission_generation == generation)
             {
-                Some(a) => (
-                    a.submission_report.as_ref().and_then(|r| r.reply.clone()),
-                    a.transcript.clone(),
-                    a.kind.clone(),
-                ),
-                None => (None, None, String::new()),
+                Some(a) => a.kind.clone(),
+                None => return (String::new(), "unavailable"),
             }
         };
         let correlated_profile = self.x_inner(|i| {
@@ -313,32 +309,8 @@ impl Runtime {
         {
             return (r, "hook");
         }
-        if !correlated_profile && let Some(r) = reply.filter(|r| !r.trim().is_empty()) {
-            return (r, "hook");
-        }
-        if let Some(named) = named
-            && let Some(profile) = self.x_inner(|i| {
-                i.manifest
-                    .active
-                    .kind(&kind)
-                    .and_then(|k| k.transcript.clone())
-            })
-        {
-            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            if let Ok(x) = super::transcript::read(
-                &named.path,
-                &profile,
-                home.as_deref(),
-                1,
-                &self.redactions(),
-            ) && let Some(last) = x.entries.last().filter(|t| !t.trim().is_empty())
-            {
-                return (last.clone(), "transcript");
-            }
-        }
-        let text = view["text"].as_str().unwrap_or("");
-        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        (tail[tail.len().saturating_sub(40)..].join("\n"), "screen")
+        let _ = view;
+        (String::new(), "unavailable")
     }
 }
 
