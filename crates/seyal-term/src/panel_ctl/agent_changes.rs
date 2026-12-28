@@ -1393,7 +1393,7 @@ impl App {
         self.panels.selected = 0;
         self.panels.first = 0;
         self.panels.diff_first = 0;
-        self.set_panel("changes", true, true);
+        self.set_panel("activity", true, true);
         if !self.start_run_io(run_id, "", None, RunIoOperation::Open { live })
             && let Some(run) = self.panels.run_evidence.as_mut()
         {

@@ -53,7 +53,7 @@ pub(in crate::app) fn accessible_panels(
     right: bool,
     ids: &mut crate::app::accessibility::AccessibilityIds,
 ) -> Vec<AccessiblePanel> {
-    if right && state.mode == RightMode::Activity {
+    if right && state.mode == RightMode::Activity && state.run_evidence.is_none() {
         return vec![ids.activity_panel(state)];
     }
     ids.clear_activity();
@@ -232,7 +232,7 @@ pub(in crate::app) fn accessible_panels(
             });
             return out;
         }
-        let (label, rows) = match state.mode {
+        let (label, rows) = match state.content_mode() {
             RightMode::Changes => (
                 "Changed files",
                 state

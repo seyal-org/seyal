@@ -988,7 +988,7 @@ impl App {
         let Some(rect) = rect else {
             return;
         };
-        let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+        let layout = right_layout(rect, self.panels.content_mode(), self.panels.list_len());
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
@@ -1078,7 +1078,10 @@ impl App {
     }
 
     pub(super) fn activate_accessible_activity(&mut self, node: accesskit::NodeId) -> bool {
-        if self.panels.mode != RightMode::Activity || self.geometry().right_panel.is_none() {
+        if self.panels.mode != RightMode::Activity
+            || self.panels.run_evidence.is_some()
+            || self.geometry().right_panel.is_none()
+        {
             return false;
         }
         let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {

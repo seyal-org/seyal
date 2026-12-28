@@ -160,7 +160,11 @@ pub(in crate::app) enum RightHit {
     Body,
 }
 
-pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<RightHit> {
+pub(in crate::app) fn right_hit(
+    layout: &RightLayout,
+    point: Point,
+    run_detail: bool,
+) -> Option<RightHit> {
     if let Some((_, mode)) = layout.tabs.iter().find(|(r, _)| contains(*r, point)) {
         return Some(RightHit::Tab(*mode));
     }
@@ -168,6 +172,11 @@ pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<Ri
         return Some(RightHit::Close);
     }
     if contains(layout.list, point) {
+        if run_detail {
+            return Some(RightHit::Row(
+                ((point[1] - layout.list[1]) / LIST_ROW) as usize,
+            ));
+        }
         if layout.mode == RightMode::Activity {
             return Some(RightHit::Activity);
         }
@@ -674,10 +683,10 @@ pub(in crate::app) fn draw_right(
         shadows: tokens::elevation(tokens::Elevation::Card, colors.dark),
         ..UiShape::default()
     });
-    let layout = right_layout(rect, state.mode, state.list_len());
+    let layout = right_layout(rect, state.content_mode(), state.list_len());
     let selected = SEGMENTS
         .iter()
-        .position(|(_, mode)| *mode == state.mode)
+        .position(|(_, mode)| *mode == state.segment_mode())
         .unwrap_or(0);
     kit::segmented(
         scene,
@@ -709,7 +718,13 @@ pub(in crate::app) fn draw_right(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    match state.mode {
+    if let Some(run) = state.run_evidence.as_ref()
+        && (run.view != RunView::Changes || !run.git_loaded)
+    {
+        run_evidence::draw(scene, &layout, state, run, pointer, colors);
+        return;
+    }
+    match state.content_mode() {
         RightMode::Changes => draw_changes(scene, &layout, state, pointer, colors),
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),
         RightMode::Activity => draw_activity(scene, &layout, state, pointer, colors),

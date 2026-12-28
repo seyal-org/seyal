@@ -475,6 +475,24 @@ fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
     assert_eq!(idle["type"], "mail");
     assert_eq!(idle["pane"], "p2");
     assert_eq!(idle["mail"]["last_unwoken_reason"], "off");
+    app.selected = app
+        .inbox_entries()
+        .iter()
+        .position(|entry| entry.title == "idle-recipient")
+        .expect("the new mail row can be selected");
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"working","pane":"p1","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }},
+        {"agent":"idle-recipient","state":"idle","pane":"p2","mail":{
+            "unread_count":0,"unwoken_count":0,"last_unwoken_reason":null
+        }}
+    ]));
+    assert_eq!(
+        app.selected,
+        app.inbox_entries().len(),
+        "acknowledgement removes the mail row without selecting another action"
+    );
 }
 
 #[test]
