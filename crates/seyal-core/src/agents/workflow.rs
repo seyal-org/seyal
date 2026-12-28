@@ -30,6 +30,7 @@ type AttemptRow = (
     String,
     String,
     Option<String>,
+    Option<String>,
     Option<Value>,
     Vec<Value>,
 );
@@ -99,23 +100,38 @@ const MAX_FANS: usize = 32;
 /// Makes room: when the table is full, forgets the oldest fans with no pending attempt and no
 /// started attempt whose exact session is not known to have ended.
 fn evict_finished_fans(i: &mut TeamState) {
-    if i.fans.len() < MAX_FANS {
+    if i.fans.len() + i.fan_starts.len() < MAX_FANS {
         return;
     }
     let mut ended: Vec<(u64, String)> = i
         .fans
         .iter()
         .filter(|(_, f)| {
-            !f.attempts
-                .iter()
-                .any(|a| a.status == "pending" || (a.status == "started" && !a.ended))
+            !f.advancing
+                && !f
+                    .attempts
+                    .iter()
+                    .any(|a| a.status == "pending" || (a.status == "started" && !a.ended))
         })
         .map(|(k, f)| (f.created_ms, k.clone()))
         .collect();
     ended.sort();
-    for (_, k) in ended.into_iter().take(i.fans.len() - MAX_FANS * 3 / 4) {
+    let to_remove = i.fans.len() + i.fan_starts.len() - MAX_FANS * 3 / 4;
+    for (_, k) in ended.into_iter().take(to_remove) {
         i.fans.remove(&k);
     }
+}
+
+fn claim_fan_start(i: &mut TeamState, id: &str) -> bool {
+    evict_finished_fans(i);
+    if i.fans.contains_key(id)
+        || i.fan_starts.contains(id)
+        || i.fans.len() + i.fan_starts.len() >= MAX_FANS
+    {
+        return false;
+    }
+    i.fan_starts.insert(id.to_string());
+    true
 }
 const WAKE_GAP: Duration = Duration::from_secs(5);
 
@@ -660,7 +676,7 @@ impl Runtime {
     // ---------------------------------------------------------------- fan-out
 
     fn attempt_json(self: &Arc<Self>, a: &AttemptRow) -> (Value, BTreeSet<String>) {
-        let (idx, agent, kind, wt, branch, baseline, status, error, verify, options) = a;
+        let (idx, agent, kind, wt, branch, baseline, status, session, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
             let now = super::git_out(wt, &["status", "--porcelain"])
@@ -671,11 +687,11 @@ impl Runtime {
             v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
         });
-        let state = if status == "pending" || status == "failed" {
-            None
-        } else {
-            self.x_state(agent).ok().map(|x| x.0)
-        };
+        let state = session.as_deref().and_then(|expected| {
+            self.x_state(agent)
+                .ok()
+                .and_then(|(view, actual)| (actual == expected).then_some(view))
+        });
         let (observed, files) = match vcs::changes(wt, Some(baseline)) {
             Ok(c) => {
                 let (mut add, mut del) = (0, 0);
@@ -745,12 +761,12 @@ impl Runtime {
                 continue;
             };
             let state = self.x_state(&agent);
-            let free = match state {
-                Ok((view, actual)) if actual == expected => Self::lifecycle_settled(&view),
+            let durable_end = match state {
+                Ok((view, actual)) if actual == expected => view["process"]["exited"] == true,
                 Ok(_) => true,
                 Err(_) => !self.agents.locked().contains_key(&agent),
             };
-            if free {
+            if durable_end {
                 ended.insert((fan, idx, agent, session));
             }
         }
@@ -767,12 +783,7 @@ impl Runtime {
                     a.ended = true;
                 }
             }
-            evict_finished_fans(i);
-            if i.fans.contains_key(id) || i.fan_starts.contains(id) || i.fans.len() >= MAX_FANS {
-                return false;
-            }
-            i.fan_starts.insert(id.to_string());
-            true
+            claim_fan_start(i, id)
         });
         if !admitted {
             return Err(err("conflict", "fan id exists or too many fans"));
@@ -920,12 +931,18 @@ impl Runtime {
                     }
                     let expected = session.as_deref().unwrap();
                     let state = self.x_state(agent);
-                    let free = match state {
-                        Ok((view, actual)) if actual == expected => Self::lifecycle_settled(&view),
-                        Ok((_, _)) => true,
-                        Err(_) => !self.agents.locked().contains_key(agent),
+                    let (live, durable_end) = match state {
+                        Ok((view, actual)) if actual == expected => (
+                            !Self::lifecycle_settled(&view),
+                            view["process"]["exited"] == true,
+                        ),
+                        Ok((_, _)) => (false, true),
+                        Err(_) => {
+                            let absent = !self.agents.locked().contains_key(agent);
+                            (!absent, absent)
+                        }
                     };
-                    sample.insert(*idx, (agent.clone(), session.clone(), !free));
+                    sample.insert(*idx, (agent.clone(), session.clone(), live, durable_end));
                 }
                 let next = self.x_team(|i| {
                     let f = i.fans.get_mut(id)?;
@@ -934,10 +951,11 @@ impl Runtime {
                     }
                     for a in &mut f.attempts {
                         if a.status == "started"
-                            && let Some((sampled_agent, sampled_session, live)) = sample.get(&a.idx)
+                            && let Some((sampled_agent, sampled_session, _, durable_end)) =
+                                sample.get(&a.idx)
                             && &a.agent == sampled_agent
                             && &a.session == sampled_session
-                            && !live
+                            && *durable_end
                         {
                             a.ended = true;
                         }
@@ -945,7 +963,20 @@ impl Runtime {
                     let occupied = f
                         .attempts
                         .iter()
-                        .filter(|a| a.status == "started" && !a.ended)
+                        .filter(|a| {
+                            if a.status != "started" || a.ended {
+                                return false;
+                            }
+                            match sample.get(&a.idx) {
+                                Some((sampled_agent, sampled_session, live, _))
+                                    if &a.agent == sampled_agent
+                                        && &a.session == sampled_session =>
+                                {
+                                    *live
+                                }
+                                _ => true,
+                            }
+                        })
                         .count();
                     if occupied >= f.max_parallel {
                         return None;
@@ -996,6 +1027,7 @@ impl Runtime {
                             a.branch.clone(),
                             a.baseline.clone(),
                             a.status.clone(),
+                            a.session.clone(),
                             a.error.clone(),
                             a.verify.clone(),
                             a.options.clone(),
@@ -1106,7 +1138,7 @@ impl Runtime {
             json!({"agent": name, "text": prompt, "force": true}),
             Some(&session),
             false,
-            None,
+            Self::grant_token().as_deref(),
         );
         if let Err(e) = prompt_result {
             return Err((format!("prompt: {}: {}", e.code, e.message), Some(session)));
@@ -1253,7 +1285,10 @@ mod tests {
             i.fans.insert(format!("old{n}"), fan(n, "failed", ""));
         }
         i.fans.insert("pending".into(), fan(0, "pending", ""));
-        i.fans.insert("running".into(), fan(0, "started", "alive"));
+        let mut running = fan(0, "started", "alive");
+        running.attempts[0].ended = true;
+        running.advancing = true;
+        i.fans.insert("running".into(), running);
         let mut gone = fan(0, "started", "closed-agent");
         gone.attempts[0].ended = true;
         i.fans.insert("gone".into(), gone);
@@ -1267,6 +1302,27 @@ mod tests {
         assert!(
             !i.fans.contains_key("old0") && i.fans.contains_key(&format!("old{}", MAX_FANS - 1))
         );
+    }
+
+    #[test]
+    fn fan_start_admission_counts_pending_ids_toward_global_capacity() {
+        let mut state = TeamState::default();
+        for idx in 0..MAX_FANS - 1 {
+            state.fan_starts.insert(format!("reserved-{idx}"));
+        }
+        assert!(claim_fan_start(&mut state, "last-slot"));
+        assert!(!claim_fan_start(&mut state, "different-id"));
+        assert_eq!(state.fan_starts.len(), MAX_FANS);
+
+        let mut mixed = TeamState::default();
+        for idx in 0..MAX_FANS - 1 {
+            mixed
+                .fans
+                .insert(format!("finished-{idx}"), fan(idx as u64, "failed", ""));
+        }
+        mixed.fan_starts.insert("in-flight-id".into());
+        assert!(claim_fan_start(&mut mixed, "another-id"));
+        assert!(mixed.fans.len() + mixed.fan_starts.len() < MAX_FANS);
     }
 
     /// The agent is closed and its name taken between an acknowledgement's check and its mark.
@@ -1330,6 +1386,8 @@ mod tests {
         gate.1.wait();
         let result = worker.join().unwrap().unwrap();
         assert_eq!(result["attempts"][0]["status"], "started");
+        assert!(result["attempts"][0]["state"].is_null());
+        assert!(result["attempts"][0]["claimed_summary"].is_null());
         assert!(
             result["attempts"][0]["error"]
                 .as_str()
