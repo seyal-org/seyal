@@ -153,6 +153,8 @@ A live session is distinct from a settled turn. A closed run can have unfinished
 
 The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree and format selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
 
+In `run.get`, `tasks` holds up to 64 recent task receipts. `task_count` counts retained entries. When `tasks_truncated` is true, earlier receipts have dropped out of this view. Unfinished tasks take priority over settled tasks. The timeline and Teamwork task store have separate limits.
+
 Checkpoint and ship actions can include `run_id` to add their resulting IDs and commit heads to a run. Core accepts that binding only for a live run’s verified worktree created for that run; a shared checkout is never attributed by path alone.
 
 ### Choose what to keep
