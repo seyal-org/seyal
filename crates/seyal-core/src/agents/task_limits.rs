@@ -12,6 +12,64 @@ use crate::runtime::{Runtime, err};
 
 type Folder = (String, Option<(u64, u64)>);
 
+#[cfg(test)]
+type AdmissionHook = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+static ADMISSION_HOOK: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<usize, AdmissionHook>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+fn run_admission_hook(rt: &Arc<Runtime>) {
+    let owner = Arc::as_ptr(rt) as usize;
+    let hook = ADMISSION_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(&owner));
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(test)]
+fn set_admission_hook(rt: &Arc<Runtime>, hook: impl FnOnce() + Send + 'static) {
+    if let Ok(mut hooks) = ADMISSION_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+    {
+        hooks.insert(Arc::as_ptr(rt) as usize, Box::new(hook));
+    }
+}
+
+#[derive(Debug)]
+enum PlacementError {
+    Resample,
+    Message(String),
+}
+
+impl From<String> for PlacementError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for PlacementError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl std::fmt::Display for PlacementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resample => f.write_str("live agent activity changed during admission"),
+            Self::Message(message) => f.write_str(message),
+        }
+    }
+}
+
 fn live_folder(rt: &Runtime, name: &str, session: &str) -> Option<Folder> {
     let cwd = super::task_scope::target_cwd(rt, name, session)?;
     let path = std::path::Path::new(&cwd).canonicalize().ok()?;
@@ -207,7 +265,7 @@ impl Runtime {
             .and_then(super::task_scope::physical_identity);
         let place = |rt: &Runtime,
                      check: Option<(usize, usize, usize)>|
-         -> Result<(String, bool), String> {
+         -> Result<(String, bool), PlacementError> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
                 if i.task_erase_in_progress {
@@ -258,10 +316,7 @@ impl Runtime {
                         folders_overlap(scope.folder.as_deref(), candidate_identity, Some(existing), *identity)
                     }));
                 if unseen_live_race || changed_overlapping_live_writer {
-                    return Err(
-                        "shared_writer: live agent activity changed during admission; retry this call"
-                            .to_string(),
-                    );
+                    return Err(PlacementError::Resample);
                 }
                 if let Some((request_id, scope, fingerprint)) = request {
                     let key = task_request_key(scope, request_id);
@@ -272,15 +327,15 @@ impl Runtime {
                         .or_else(|| i.request_receipts.get(&legacy_key))
                     {
                         return if receipt.outcome == "pending" {
-                            Err(format!("request_pending: request_id {request_id} admission is still pending durable sync"))
+                            Err(format!("request_pending: request_id {request_id} admission is still pending durable sync").into())
                         } else if receipt.fingerprint == fingerprint {
                             Ok((receipt.task_id.clone(), true))
                         } else {
-                            Err(format!("request_conflict: request_id {request_id} was already used for different arguments"))
+                            Err(format!("request_conflict: request_id {request_id} was already used for different arguments").into())
                         };
                     }
                     if i.request_receipts.len() >= super::task_model::MAX_REQUEST_RECEIPTS {
-                        return Err("request_capacity: durable task request receipt capacity is full".to_string());
+                        return Err("request_capacity: durable task request receipt capacity is full".into());
                     }
                 }
                 if i.tasks.len() >= super::orch::MAX_TASKS {
@@ -307,10 +362,10 @@ impl Runtime {
                     && !scope.share
                     && !scope.separate_worktree
                 {
-                    return Err("shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true".to_string());
+                    return Err("shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true".into());
                 }
                 if i.tasks.len() >= super::orch::MAX_TASKS {
-                    return Err("busy: too many live tasks".to_string());
+                    return Err("busy: too many live tasks".into());
                 }
                 if let Some((max_depth, max_children, max_parallel)) = check {
                     let in_root = |t: &Task| t.ext.as_ref().is_some_and(|e| e.root == root);
@@ -346,17 +401,17 @@ impl Runtime {
                             .filter(|t| matches!(t.status.as_str(), "reserving" | "uncertain") && t.child.is_empty() && in_root(t) && t.ext.as_ref().is_some_and(|e| e.created))
                             .count();
                     if creates_limits && depth > max_depth {
-                        return Err(format!("depth {depth} exceeds agents.spawn_max_depth ({max_depth})"));
+                        return Err(format!("depth {depth} exceeds agents.spawn_max_depth ({max_depth})").into());
                     }
                     if creates_limits && below >= max_children {
                         return Err(format!(
                             "{root} already has {below} agents below it (agents.spawn_max_children is {max_children})"
-                        ));
+                        ).into());
                     }
                     if parallel >= max_parallel {
                         return Err(format!(
                             "{parallel} turns already run under {root} (agents.max_parallel_turns is {max_parallel})"
-                        ));
+                        ).into());
                     }
                 }
                 i.next_task += 1;
@@ -423,16 +478,14 @@ impl Runtime {
         // limits are not asked about a second time.
         let covered = crate::pane_spawn::call_was_approved();
         let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
+        #[cfg(test)]
+        run_admission_hook(self);
         match place(self, limits) {
             // A yes the pane-spawn gate spent is given back by the gate itself.
             Ok((id, replay)) => Ok((id, None, replay)),
-            Err(why) if why.starts_with("persistence_unavailable:") => Err(err(
-                "persistence_unavailable",
-                why.trim_start_matches("persistence_unavailable: ").to_string(),
-            )),
-            Err(why) if why.starts_with("shared_writer: live agent activity changed during admission") => {
-                if attempt < 2 {
-                    return self.reserve_task_attempt(Reservation {
+            Err(PlacementError::Resample) if attempt < 2 => {
+                self.reserve_task_attempt(
+                    Reservation {
                         from,
                         from_session,
                         enforce,
@@ -441,22 +494,30 @@ impl Runtime {
                         p,
                         request,
                         scope,
-                    }, attempt + 1);
-                }
-                Err(err("busy", "live agent activity kept changing during task admission; retry this call"))
+                    },
+                    attempt + 1,
+                )
             }
-            Err(why) if why.starts_with("shared_writer:") => Err(err("shared_writer", why.trim_start_matches("shared_writer: ").to_string())),
-            Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
-            Err(why) if why.starts_with("request_capacity:") => Err(err("request_capacity", why.trim_start_matches("request_capacity: ").to_string())),
-            Err(why) if why.starts_with("request_pending:") => Err(err("persistence_unavailable", why.trim_start_matches("request_pending: ").to_string())),
-            Err(why) if why.starts_with("request_conflict:") => Err(err("request_conflict", why.trim_start_matches("request_conflict: ").to_string())),
-            Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
+            Err(PlacementError::Resample) => Err(err(
+                "busy",
+                "live agent activity kept changing during task admission; retry this call",
+            )),
+            Err(PlacementError::Message(why)) if why.starts_with("persistence_unavailable:") => Err(err(
+                "persistence_unavailable",
+                why.trim_start_matches("persistence_unavailable: ").to_string(),
+            )),
+            Err(PlacementError::Message(why)) if why.starts_with("shared_writer:") => Err(err("shared_writer", why.trim_start_matches("shared_writer: ").to_string())),
+            Err(PlacementError::Message(why)) if why.starts_with("busy:") => Err(err("busy", why)),
+            Err(PlacementError::Message(why)) if why.starts_with("request_capacity:") => Err(err("request_capacity", why.trim_start_matches("request_capacity: ").to_string())),
+            Err(PlacementError::Message(why)) if why.starts_with("request_pending:") => Err(err("persistence_unavailable", why.trim_start_matches("request_pending: ").to_string())),
+            Err(PlacementError::Message(why)) if why.starts_with("request_conflict:") => Err(err("request_conflict", why.trim_start_matches("request_conflict: ").to_string())),
+            Err(PlacementError::Message(why)) => match self.pane_spawn_approval_id("agent.task", p)? {
                 crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
                     Ok((id, replay)) => Ok((id, Some(yes), replay)),
                     Err(w) => {
                         // Nothing was taken: the yes is still the person's.
                         self.pane_spawn_refund(&yes);
-                        Err(err("busy", w))
+                        Err(err("busy", w.to_string()))
                     }
                 },
                 crate::approvals::SpawnApproval::Pending(request) => Err(err(
@@ -503,6 +564,28 @@ pub(super) struct Reservation<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn start_for_admission(rt: &Arc<Runtime>, name: &str, cwd: &std::path::Path) {
+        let workspace = rt.call("workspace.create", json!({"name":name})).unwrap();
+        rt.call(
+            "agent.start",
+            json!({"name":name,"kind":"worker","workspace":workspace["workspace"],"cwd":cwd,
+                "placement":"tab","argv":["/bin/sh","-c","sleep 60"]}),
+        )
+        .unwrap();
+    }
+
+    fn set_working_on_snapshot(rt: Arc<Runtime>, name: &'static str) {
+        let callback_rt = rt.clone();
+        if let Some(agent) = rt.agents.locked().get_mut(name) {
+            agent.last_display_state = crate::agent::State::Idle;
+        }
+        set_admission_hook(&rt, move || {
+            if let Some(agent) = callback_rt.agents.locked().get_mut(name) {
+                agent.last_display_state = crate::agent::State::Working;
+            }
+        });
+    }
 
     #[test]
     fn uncertain_launch_keeps_its_parallel_reservation() {
@@ -691,7 +774,7 @@ mod tests {
 
     #[test]
     fn simultaneous_writer_admission_has_one_winner() {
-        let rt = Arc::new(Runtime::new());
+        let rt = Runtime::new();
         let barrier = Arc::new(std::sync::Barrier::new(3));
         let mut workers = Vec::new();
         for _ in 0..2 {
@@ -728,6 +811,70 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn activity_change_resamples_and_allows_a_proven_disjoint_writer() {
+        let live = std::env::temp_dir().join(format!("seyal-admission-live-{}", std::process::id()));
+        let candidate = std::env::temp_dir().join(format!("seyal-admission-other-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&live);
+        let _ = crate::test_support::remove_own(&candidate);
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&candidate).unwrap();
+        let live = std::fs::canonicalize(live).unwrap();
+        let candidate = std::fs::canonicalize(candidate).unwrap();
+        let rt = Runtime::new();
+        start_for_admission(&rt, "newly_working", &live);
+        set_working_on_snapshot(rt.clone(), "newly_working");
+        let scope = TaskScope {
+            folder: Some(candidate.display().to_string()),
+            ..Default::default()
+        };
+        let result = rt.reserve_task(Reservation {
+            from: "lead",
+            from_session: "",
+            enforce: false,
+            creates: true,
+            depth: 1,
+            p: &json!({}),
+            request: None,
+            scope: &scope,
+        });
+        assert!(result.is_ok(), "the retry observes unrelated work: {result:?}");
+        let _ = rt.call("agent.close", json!({"agent":"newly_working","confirm":true}));
+        let _ = crate::test_support::remove_own(&live);
+        let _ = crate::test_support::remove_own(&candidate);
+    }
+
+    #[test]
+    fn activity_change_resamples_and_refuses_an_overlapping_writer() {
+        let live = std::env::temp_dir().join(format!("seyal-admission-overlap-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&live);
+        std::fs::create_dir_all(&live).unwrap();
+        let live = std::fs::canonicalize(live).unwrap();
+        let rt = Runtime::new();
+        start_for_admission(&rt, "newly_working", &live);
+        set_working_on_snapshot(rt.clone(), "newly_working");
+        let scope = TaskScope {
+            folder: Some(live.display().to_string()),
+            ..Default::default()
+        };
+        let denied = rt
+            .reserve_task(Reservation {
+                from: "lead",
+                from_session: "",
+                enforce: false,
+                creates: true,
+                depth: 1,
+                p: &json!({}),
+                request: None,
+                scope: &scope,
+            })
+            .unwrap_err();
+        assert_eq!(denied.code, "shared_writer");
+        assert_eq!(rt.x_team(|team| team.tasks.len()), 0);
+        let _ = rt.call("agent.close", json!({"agent":"newly_working","confirm":true}));
+        let _ = crate::test_support::remove_own(&live);
     }
 
     #[test]

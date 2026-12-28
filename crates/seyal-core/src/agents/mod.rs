@@ -63,6 +63,7 @@ mod task_shape;
 mod task_store;
 mod task_table;
 mod task_verify;
+mod task_view;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod transcript;
@@ -487,7 +488,7 @@ impl Runtime {
         self.x_state_in_session(name, None)
     }
 
-    fn x_state_in_session(
+    pub(super) fn x_state_in_session(
         self: &Arc<Self>,
         name: &str,
         expected: Option<&str>,
