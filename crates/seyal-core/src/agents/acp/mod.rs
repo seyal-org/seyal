@@ -1,0 +1,885 @@
+//! Bounded Agent Client Protocol v1 driver. This module owns the protocol and child process;
+//! Core callers own run identity, persistence, permission decisions, and event projection.
+//!
+//! Wire contract: official ACP schema v1.39.1, pinned at
+//! `agentclientprotocol/agent-client-protocol@ab8f3f9691c6f31a79acd98ac5163244b5553f7b`.
+
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub(crate) const SCHEMA_VERSION: &str = "1.39.1";
+const MAX_MESSAGE: usize = 8 * 1024 * 1024;
+const MESSAGE_QUEUE: usize = 64;
+
+/// ACP command from a validated profile. Arguments are literal argv entries, never shell text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover: Option<Vec<String>>,
+    #[serde(default)]
+    pub meta: HashMap<String, Value>,
+    #[serde(default)]
+    pub permissions: Vec<super::manifest::Perm>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileValidationError {
+    Command,
+    Takeover,
+    Permissions,
+    Meta,
+}
+impl std::fmt::Display for ProfileValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Command => "command is empty or outside its limits",
+            Self::Takeover => {
+                "takeover must include exactly one {session} and stay within argv limits"
+            }
+            Self::Permissions => "permissions exceed 64 entries",
+            Self::Meta => "meta exceeds 64 entries or 16 KiB",
+        })
+    }
+}
+
+impl Profile {
+    pub(crate) fn validate(&self) -> Result<(), ProfileValidationError> {
+        validate_argv(&self.command, false).map_err(|_| ProfileValidationError::Command)?;
+        if let Some(argv) = &self.takeover {
+            validate_argv(argv, true).map_err(|_| ProfileValidationError::Takeover)?;
+            let count = argv
+                .iter()
+                .map(|s| s.matches("{session}").count())
+                .sum::<usize>();
+            if count != 1 {
+                return Err(ProfileValidationError::Takeover);
+            }
+        }
+        if self.permissions.len() > 64 {
+            return Err(ProfileValidationError::Permissions);
+        }
+        if self.meta.len() > 64
+            || serde_json::to_vec(&self.meta).map_or(true, |v| v.len() > 16 * 1024)
+        {
+            return Err(ProfileValidationError::Meta);
+        }
+        Ok(())
+    }
+}
+
+fn validate_argv(argv: &[String], session: bool) -> Result<(), ProfileValidationError> {
+    if argv.is_empty() || argv.len() > 128 {
+        return Err(if session {
+            ProfileValidationError::Takeover
+        } else {
+            ProfileValidationError::Command
+        });
+    }
+    let mut total = 0usize;
+    for arg in argv {
+        total = total.saturating_add(arg.len());
+        if arg.is_empty()
+            || arg.len() > 4096
+            || arg.contains('\0')
+            || (!session && arg.contains("{session}"))
+        {
+            return Err(if session {
+                ProfileValidationError::Takeover
+            } else {
+                ProfileValidationError::Command
+            });
+        }
+    }
+    if total > 16 * 1024 {
+        return Err(if session {
+            ProfileValidationError::Takeover
+        } else {
+            ProfileValidationError::Command
+        });
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Binding {
+    pub run_id: String,
+    pub connection_id: String,
+    pub session: String,
+    pub generation: u64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PermissionRequest {
+    pub binding: Binding,
+    pub request_id: Value,
+    pub tool_call: Value,
+    pub options: Vec<PermissionOption>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PermissionDecision {
+    pub binding: Binding,
+    pub request_id: Value,
+    pub option_id: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PermissionError {
+    Expired,
+    RunEnded,
+    CoreUnavailable,
+}
+impl PermissionRequest {
+    /// Returns the option only for a matching run, connection, session, turn and request id.
+    pub(crate) fn accepted_option<'a>(&self, decision: &'a PermissionDecision) -> Option<&'a str> {
+        if self.binding != decision.binding || self.request_id != decision.request_id {
+            return None;
+        }
+        let id = decision.option_id.as_deref()?;
+        self.options.iter().any(|o| o.option_id == id).then_some(id)
+    }
+    pub(crate) fn decision(&self, option_id: Option<String>) -> PermissionDecision {
+        PermissionDecision {
+            binding: self.binding.clone(),
+            request_id: self.request_id.clone(),
+            option_id,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Event {
+    Update { binding: Binding, update: Value },
+    PermissionRequest(PermissionRequest),
+    UnknownUpdate { binding: Binding, kind: String },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TurnResult {
+    pub stop_reason: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Capabilities {
+    pub load_session: bool,
+    pub resume: bool,
+    pub close: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Io(String),
+    Protocol(String),
+    Unsupported(String),
+    Permission(PermissionError),
+    Exited,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Error {}
+
+enum Incoming {
+    Message(Value),
+    Failed(String),
+    Eof,
+}
+struct Transport {
+    writer: Arc<Mutex<ChildStdin>>,
+    rx: Mutex<Receiver<Incoming>>,
+    child: Mutex<Child>,
+    next_id: Mutex<u64>,
+    operation: Mutex<()>,
+}
+#[derive(Clone)]
+pub(crate) struct CancelHandle {
+    writer: Arc<Mutex<ChildStdin>>,
+}
+pub(crate) struct Driver {
+    transport: Arc<Transport>,
+    capabilities: Mutex<Option<Capabilities>>,
+    meta: HashMap<String, Value>,
+}
+
+impl Driver {
+    /// Starts a headless ACP process with pipes and a cleared environment. The caller supplies
+    /// only explicitly qualified environment entries; no shell or PTY is involved.
+    pub(crate) fn spawn(
+        profile: &Profile,
+        cwd: &str,
+        env: &HashMap<String, String>,
+    ) -> Result<Self, Error> {
+        profile
+            .validate()
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        let mut cmd = Command::new(&profile.command[0]);
+        cmd.args(&profile.command[1..])
+            .current_dir(cwd)
+            .env_clear()
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| Error::Io(e.to_string()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Io("ACP stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Io("ACP stdout unavailable".into()))?;
+        let (tx, rx) = mpsc::sync_channel(MESSAGE_QUEUE);
+        thread::Builder::new()
+            .name("seyal-acp-reader".into())
+            .spawn(move || read_messages(stdout, tx))
+            .map_err(|e| Error::Io(e.to_string()))?;
+        Ok(Self {
+            transport: Arc::new(Transport {
+                writer: Arc::new(Mutex::new(stdin)),
+                rx: Mutex::new(rx),
+                child: Mutex::new(child),
+                next_id: Mutex::new(1),
+                operation: Mutex::new(()),
+            }),
+            capabilities: Mutex::new(None),
+            meta: profile.meta.clone(),
+        })
+    }
+
+    pub(crate) fn cancel_handle(&self) -> CancelHandle {
+        CancelHandle {
+            writer: self.transport.writer.clone(),
+        }
+    }
+    pub(crate) fn process_id(&self) -> u32 {
+        self.transport
+            .child
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .id()
+    }
+    pub(crate) fn process_is_running(&self) -> Result<bool, Error> {
+        self.transport
+            .child
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .try_wait()
+            .map(|status| status.is_none())
+            .map_err(|e| Error::Io(e.to_string()))
+    }
+    /// Kills and waits for this owned process, confirming that it no longer holds the session.
+    pub(crate) fn stop_and_confirm(&self) -> Result<(), Error> {
+        let mut child = self
+            .transport
+            .child
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if child
+            .try_wait()
+            .map_err(|e| Error::Io(e.to_string()))?
+            .is_none()
+        {
+            child.kill().map_err(|e| Error::Io(e.to_string()))?;
+            child.wait().map_err(|e| Error::Io(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn initialize(&self) -> Result<Capabilities, Error> {
+        let response = self.call("initialize", json!({
+            "protocolVersion": 1,
+            "clientInfo": {"name":"Seyal","version":env!("CARGO_PKG_VERSION")},
+            "clientCapabilities": {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":false}}
+        }))?;
+        if response["protocolVersion"].as_u64() != Some(1) {
+            return Err(Error::Protocol("agent did not negotiate ACP v1".into()));
+        }
+        let agent = &response["agentCapabilities"];
+        let session = &agent["sessionCapabilities"];
+        let caps = Capabilities {
+            load_session: agent["loadSession"].as_bool().unwrap_or(false),
+            resume: session["resume"].is_object(),
+            close: session["close"].is_object(),
+        };
+        *self.capabilities.lock().unwrap_or_else(|p| p.into_inner()) = Some(caps.clone());
+        Ok(caps)
+    }
+
+    pub(crate) fn new_session(&self, cwd: &str) -> Result<String, Error> {
+        let meta = self.profile_meta();
+        let r = self.call(
+            "session/new",
+            json!({"cwd":cwd,"mcpServers":[],"_meta":meta}),
+        )?;
+        r["sessionId"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 1024)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Protocol("session/new returned invalid sessionId".into()))
+    }
+
+    fn profile_meta(&self) -> Value {
+        serde_json::to_value(&self.meta).unwrap_or_else(|_| json!({}))
+    }
+
+    pub(crate) fn prompt<F>(
+        &self,
+        binding: &Binding,
+        text: &str,
+        mut on_event: F,
+    ) -> Result<TurnResult, Error>
+    where
+        F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
+    {
+        let _operation = self
+            .transport
+            .operation
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let session = binding.session.as_str();
+        if session.is_empty() || session.len() > 1024 || text.len() > 256 * 1024 {
+            return Err(Error::Protocol("invalid session or prompt size".into()));
+        }
+        let id = self.request(
+            "session/prompt",
+            json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
+        )?;
+        loop {
+            let message = self.receive()?;
+            if message.get("id") == Some(&json!(id))
+                && (message.get("result").is_some() || message.get("error").is_some())
+            {
+                if let Some(e) = message.get("error") {
+                    return Err(Error::Protocol(format!(
+                        "session/prompt failed: {}",
+                        e["message"].as_str().unwrap_or("agent error")
+                    )));
+                }
+                let reason = message["result"]["stopReason"]
+                    .as_str()
+                    .filter(|s| {
+                        matches!(
+                            *s,
+                            "end_turn"
+                                | "max_tokens"
+                                | "max_turn_requests"
+                                | "refusal"
+                                | "cancelled"
+                        )
+                    })
+                    .ok_or_else(|| {
+                        Error::Protocol("session/prompt returned an invalid stopReason".into())
+                    })?;
+                return Ok(TurnResult {
+                    stop_reason: reason.to_owned(),
+                });
+            }
+            if message.get("method").and_then(Value::as_str) == Some("session/update") {
+                let p = &message["params"];
+                let sid = p["sessionId"].as_str().unwrap_or("");
+                if sid != session {
+                    return Err(Error::Protocol(
+                        "session/update has foreign sessionId".into(),
+                    ));
+                }
+                let update = p.get("update").cloned().unwrap_or(Value::Null);
+                let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
+                if known_update(kind) {
+                    on_event(Event::Update {
+                        binding: binding.clone(),
+                        update,
+                    })
+                    .map_err(Error::Permission)?;
+                } else {
+                    on_event(Event::UnknownUpdate {
+                        binding: binding.clone(),
+                        kind: kind.to_owned(),
+                    })
+                    .map_err(Error::Permission)?;
+                }
+            } else if message.get("method").and_then(Value::as_str)
+                == Some("session/request_permission")
+            {
+                self.answer_permission(&message, binding, &mut on_event)?;
+            } else if message.get("id").is_some() && message.get("method").is_some() {
+                self.write(&json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Method not found"}}))?;
+            } else if message.get("id").is_some() {
+                // The response is unrelated to our one in-flight prompt; duplicate or stale IDs
+                // are a protocol error rather than a guessed completion.
+                return Err(Error::Protocol(
+                    "unsolicited response while awaiting prompt".into(),
+                ));
+            }
+        }
+    }
+
+    fn answer_permission<F>(
+        &self,
+        m: &Value,
+        binding: &Binding,
+        callback: &mut F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError> + ?Sized,
+    {
+        let sid = m["params"]["sessionId"].as_str().unwrap_or("");
+        let req_id = m
+            .get("id")
+            .cloned()
+            .ok_or_else(|| Error::Protocol("permission request omitted id".into()))?;
+        if sid != binding.session {
+            return Err(Error::Protocol(
+                "permission request has foreign sessionId".into(),
+            ));
+        }
+        let opts = m["params"]["options"]
+            .as_array()
+            .ok_or_else(|| Error::Protocol("permission options missing".into()))?;
+        if opts.len() > 64 {
+            return Err(Error::Protocol("too many permission options".into()));
+        }
+        let mut parsed = Vec::with_capacity(opts.len());
+        for opt in opts {
+            let id = opt["optionId"]
+                .as_str()
+                .ok_or_else(|| Error::Protocol("permission option missing optionId".into()))?;
+            if id.is_empty()
+                || id.len() > 256
+                || parsed.iter().any(|p: &PermissionOption| p.option_id == id)
+            {
+                return Err(Error::Protocol(
+                    "invalid or duplicate permission optionId".into(),
+                ));
+            }
+            parsed.push(PermissionOption {
+                option_id: id.to_owned(),
+                name: opt["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(256)
+                    .collect(),
+                kind: opt["kind"].as_str().unwrap_or("").to_owned(),
+            });
+        }
+        let request = PermissionRequest {
+            binding: binding.clone(),
+            request_id: req_id.clone(),
+            tool_call: m["params"]["toolCall"].clone(),
+            options: parsed,
+        };
+        let selected = match callback(Event::PermissionRequest(request.clone())) {
+            Ok(decision) => decision,
+            Err(why) => {
+                self.write(&json!({"jsonrpc":"2.0","id":req_id,"result":{"outcome":{"outcome":"cancelled"}}}))?;
+                return Err(Error::Permission(why));
+            }
+        };
+        let selected =
+            selected.and_then(|decision| request.accepted_option(&decision).map(str::to_owned));
+        let outcome = selected
+            .map(|option_id| json!({"outcome":"selected","optionId":option_id}))
+            .unwrap_or_else(|| json!({"outcome":"cancelled"}));
+        self.write(&json!({"jsonrpc":"2.0","id":req_id,"result":{"outcome":outcome}}))
+    }
+
+    pub(crate) fn resume(&self, session: &str, cwd: &str) -> Result<(), Error> {
+        let caps = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| Error::Protocol("initialize must precede resume".into()))?;
+        if !caps.resume {
+            return Err(Error::Unsupported("session/resume not advertised".into()));
+        }
+        self.call("session/resume", json!({"sessionId":session,"cwd":cwd}))
+            .map(|_| ())
+    }
+    pub(crate) fn load(&self, session: &str, cwd: &str) -> Result<(), Error> {
+        let caps = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| Error::Protocol("initialize must precede load".into()))?;
+        if !caps.load_session {
+            return Err(Error::Unsupported("session/load not advertised".into()));
+        }
+        self.call(
+            "session/load",
+            json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
+        )
+        .map(|_| ())
+    }
+    pub(crate) fn close(&self, session: &str) -> Result<(), Error> {
+        let caps = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| Error::Protocol("initialize must precede close".into()))?;
+        if !caps.close {
+            return Err(Error::Unsupported("session/close not advertised".into()));
+        }
+        self.call("session/close", json!({"sessionId":session}))
+            .map(|_| ())
+    }
+
+    fn request(&self, method: &str, params: Value) -> Result<u64, Error> {
+        let mut n = self
+            .transport
+            .next_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let id = *n;
+        *n = n
+            .checked_add(1)
+            .ok_or_else(|| Error::Protocol("request id exhausted".into()))?;
+        self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
+        Ok(id)
+    }
+    fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
+        let _operation = self
+            .transport
+            .operation
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let id = self.request(method, params)?;
+        loop {
+            let message = self.receive()?;
+            if message.get("id") == Some(&json!(id))
+                && (message.get("result").is_some() || message.get("error").is_some())
+            {
+                if let Some(e) = message.get("error") {
+                    return Err(Error::Protocol(format!(
+                        "{method} failed: {}",
+                        e["message"].as_str().unwrap_or("agent error")
+                    )));
+                }
+                return Ok(message["result"].clone());
+            }
+            if let Some(m) = message["method"].as_str() {
+                if m == "session/request_permission" {
+                    let id = message["id"].clone();
+                    self.write(&json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"cancelled"}}}))?;
+                } else if message.get("id").is_some() {
+                    self.write(&json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Method not found"}}))?;
+                }
+            }
+        }
+    }
+    fn receive(&self) -> Result<Value, Error> {
+        match self
+            .transport
+            .rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .recv()
+        {
+            Ok(Incoming::Message(v)) => Ok(v),
+            Ok(Incoming::Failed(e)) => Err(Error::Protocol(e)),
+            Ok(Incoming::Eof) | Err(_) => Err(Error::Exited),
+        }
+    }
+    fn write(&self, v: &Value) -> Result<(), Error> {
+        write_message(&self.transport.writer, v)
+    }
+}
+
+impl CancelHandle {
+    /// Sends the ACP cancellation notification. The prompt call remains pending until its
+    /// correlated terminal `session/prompt` response arrives.
+    pub(crate) fn cancel(&self, session: &str) -> Result<(), Error> {
+        if session.is_empty() || session.len() > 1024 {
+            return Err(Error::Protocol("invalid session id".into()));
+        }
+        write_message(
+            &self.writer,
+            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}),
+        )
+    }
+}
+
+fn write_message(writer: &Arc<Mutex<ChildStdin>>, v: &Value) -> Result<(), Error> {
+    let mut bytes = serde_json::to_vec(v).map_err(|e| Error::Protocol(e.to_string()))?;
+    if bytes.len() > MAX_MESSAGE {
+        return Err(Error::Protocol("outgoing ACP message exceeds 8 MiB".into()));
+    }
+    bytes.push(b'\n');
+    let mut w = writer.lock().unwrap_or_else(|p| p.into_inner());
+    w.write_all(&bytes)
+        .and_then(|_| w.flush())
+        .map_err(|e| Error::Io(e.to_string()))
+}
+
+fn read_messages(stdout: impl Read, tx: SyncSender<Incoming>) {
+    let mut reader = BufReader::new(stdout);
+    loop {
+        let mut line = Vec::new();
+        loop {
+            let buf = match reader.fill_buf() {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tx.send(Incoming::Failed(e.to_string()));
+                    return;
+                }
+            };
+            if buf.is_empty() {
+                let _ = tx.send(if line.is_empty() {
+                    Incoming::Eof
+                } else {
+                    Incoming::Failed("truncated ACP message".into())
+                });
+                return;
+            }
+            let take = buf
+                .iter()
+                .position(|b| *b == b'\n')
+                .map(|i| i + 1)
+                .unwrap_or(buf.len());
+            if line.len().saturating_add(take) > MAX_MESSAGE {
+                let _ = tx.send(Incoming::Failed(
+                    "incoming ACP message exceeds 8 MiB".into(),
+                ));
+                return;
+            }
+            line.extend_from_slice(&buf[..take]);
+            reader.consume(take);
+            if line.last() == Some(&b'\n') {
+                break;
+            }
+        }
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        let value: Value = match serde_json::from_slice::<Value>(&line) {
+            Ok(v) if v.is_object() && v["jsonrpc"] == "2.0" => v,
+            _ => {
+                let _ = tx.send(Incoming::Failed("malformed ACP JSON-RPC message".into()));
+                return;
+            }
+        };
+        if tx.send(Incoming::Message(value)).is_err() {
+            return;
+        }
+    }
+}
+
+fn known_update(kind: &str) -> bool {
+    matches!(
+        kind,
+        "user_message_chunk"
+            | "agent_message_chunk"
+            | "agent_thought_chunk"
+            | "tool_call"
+            | "tool_call_update"
+            | "plan"
+            | "current_mode_update"
+            | "config_option_update"
+            | "session_info_update"
+            | "usage_update"
+            | "available_commands_update"
+            | "subagent_update"
+            | "session_message"
+            | "session_message_chunk"
+            | "compaction_update"
+            | "compaction_summary_chunk"
+            | "notice"
+    )
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let mut child = self
+            .transport
+            .child
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn schema_is_the_pinned_official_v1_document() {
+        let schema: Value = serde_json::from_str(include_str!("schema-v1.39.1.json")).unwrap();
+        assert_eq!(schema["title"], "Agent Client Protocol");
+        assert_eq!(
+            schema["$schema"],
+            "https://json-schema.org/draft/2020-12/schema"
+        );
+        assert!(schema["$defs"]["InitializeRequest"].is_object());
+        assert!(schema["$defs"]["PromptResponse"].is_object());
+        assert!(schema["$defs"]["RequestPermissionRequest"].is_object());
+    }
+    #[test]
+    fn profile_argv_is_literal_bounded_and_takeover_pinned() {
+        let good = Profile {
+            command: vec!["bob".into(), "acp".into()],
+            takeover: Some(vec!["bob".into(), "--resume".into(), "{session}".into()]),
+            meta: HashMap::new(),
+            permissions: vec![],
+        };
+        assert!(good.validate().is_ok());
+        let bad = Profile {
+            command: vec!["bob".into()],
+            takeover: Some(vec!["bob".into(), "--resume".into()]),
+            meta: HashMap::new(),
+            permissions: vec![],
+        };
+        assert!(bad.validate().is_err());
+    }
+    #[test]
+    fn permission_decisions_bind_all_identity_and_exact_option_id() {
+        let binding = Binding {
+            run_id: "run-a".into(),
+            connection_id: "conn-a".into(),
+            session: "session-a".into(),
+            generation: 3,
+        };
+        let request = PermissionRequest {
+            binding: binding.clone(),
+            request_id: json!(9),
+            tool_call: json!({}),
+            options: vec![PermissionOption {
+                option_id: "allow-once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+        };
+        let accepted = request.decision(Some("allow-once".into()));
+        assert_eq!(request.accepted_option(&accepted), Some("allow-once"));
+        let mut foreign = accepted.clone();
+        foreign.binding.connection_id = "conn-b".into();
+        assert_eq!(request.accepted_option(&foreign), None);
+        let mut stale = accepted.clone();
+        stale.binding.generation += 1;
+        assert_eq!(request.accepted_option(&stale), None);
+        let mut wrong = accepted;
+        wrong.option_id = Some("allow-always".into());
+        assert_eq!(request.accepted_option(&wrong), None);
+    }
+    #[test]
+    fn reader_rejects_oversize_and_malformed_messages() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        read_messages(std::io::Cursor::new(vec![b'x'; MAX_MESSAGE + 2]), tx);
+        assert!(matches!(rx.recv().unwrap(), Incoming::Failed(_)));
+    }
+
+    fn fixture(script: &str) -> Driver {
+        let profile = Profile {
+            command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            takeover: None,
+            meta: HashMap::new(),
+            permissions: vec![],
+        };
+        Driver::spawn(&profile, "/", &HashMap::new()).unwrap()
+    }
+    const INIT: &str = "read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}'; read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fixture-session\"}}';";
+    #[test]
+    fn handshake_session_prompt_events_and_exact_permission_option() {
+        let d = fixture(&format!(
+            "{INIT} read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"fixture-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"ok\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/request_permission\",\"params\":{{\"sessionId\":\"fixture-session\",\"toolCall\":{{}},\"options\":[{{\"optionId\":\"allow-once\",\"name\":\"Allow once\",\"kind\":\"allow_once\"}},{{\"optionId\":\"deny\",\"name\":\"Deny\",\"kind\":\"reject_once\"}}]}}}}'; read decision; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"end_turn\"}}}}'"
+        ));
+        let caps = d.initialize().unwrap();
+        assert!(!caps.load_session && !caps.resume && !caps.close);
+        assert!(matches!(
+            d.resume("fixture-session", "/"),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            d.load("fixture-session", "/"),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            d.close("fixture-session"),
+            Err(Error::Unsupported(_))
+        ));
+        let sid = d.new_session("/").unwrap();
+        assert_eq!(sid, "fixture-session");
+        let binding = Binding {
+            run_id: "run-1".into(),
+            connection_id: "connection-1".into(),
+            session: sid.clone(),
+            generation: 4,
+        };
+        let mut seen = 0;
+        let result = d
+            .prompt(&binding, "hello", |event| match event {
+                Event::Update { binding: b, update } => {
+                    assert_eq!(b, binding);
+                    assert_eq!(update["sessionUpdate"], "agent_message_chunk");
+                    seen += 1;
+                    Ok(None)
+                }
+                Event::PermissionRequest(request) => {
+                    assert_eq!(request.binding, binding);
+                    assert_eq!(request.options.len(), 2);
+                    seen += 1;
+                    Ok(Some(request.decision(Some("allow-once".into()))))
+                }
+                Event::UnknownUpdate { .. } => panic!("unexpected unknown update"),
+            })
+            .unwrap();
+        assert_eq!(result.stop_reason, "end_turn");
+        assert_eq!(seen, 2);
+    }
+    #[test]
+    fn foreign_session_update_is_a_protocol_error() {
+        let d = fixture(&format!(
+            "{INIT} read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"other-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\"}}}}}}'"
+        ));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let binding = Binding {
+            run_id: "run-1".into(),
+            connection_id: "connection-1".into(),
+            session: sid,
+            generation: 1,
+        };
+        assert!(matches!(
+            d.prompt(&binding, "hello", |_| Ok(None)),
+            Err(Error::Protocol(_))
+        ));
+    }
+    #[test]
+    fn cloned_cancel_handle_sends_notification_and_prompt_waits_for_terminal() {
+        let d = Arc::new(fixture(&format!(
+            "{INIT} read line; read cancel; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"cancelled\"}}}}'"
+        )));
+        d.initialize().unwrap();
+        let sid = d.new_session("/").unwrap();
+        let cancel = d.cancel_handle();
+        let binding = Binding {
+            run_id: "run-1".into(),
+            connection_id: "connection-1".into(),
+            session: sid.clone(),
+            generation: 1,
+        };
+        let worker = d.clone();
+        let join = thread::spawn(move || worker.prompt(&binding, "hello", |_| Ok(None)));
+        cancel.cancel(&sid).unwrap();
+        assert_eq!(join.join().unwrap().unwrap().stop_reason, "cancelled");
+    }
+}

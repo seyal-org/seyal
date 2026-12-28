@@ -91,7 +91,7 @@ fn conf_default() -> String {
     "medium".into()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Perm {
     pub name: String,
     #[serde(default)]

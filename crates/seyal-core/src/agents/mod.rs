@@ -7,6 +7,8 @@
 //!
 //! Layout: this file holds shared state, dispatch and helpers; `ext/*` hold one feature family each.
 
+pub(crate) mod acp;
+
 use crate::sync::LockExt;
 use std::{
     cell::RefCell,

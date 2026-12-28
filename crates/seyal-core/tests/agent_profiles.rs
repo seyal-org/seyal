@@ -208,6 +208,16 @@ fn unknown_keys_and_bad_values_are_typed_errors_naming_the_key_and_line() {
         invalid(minimal("[capabilities]\nreply = \"telepathy\"\n")),
         "capabilities.reply"
     );
+    assert_eq!(
+        invalid(minimal("[drivers.acp]\ncommand = []\n")),
+        "drivers.acp"
+    );
+    assert_eq!(
+        invalid(minimal(
+            "[drivers.acp]\ncommand = [\"eta\", \"acp\"]\ntakeover = [\"eta\", \"--resume\"]\n"
+        )),
+        "drivers.acp"
+    );
     assert!(matches!(
         profile::parse("id = \"eta\"\nversion = \"1\"\nengine = 2\n"),
         Err(E::Engine { need: 2 })

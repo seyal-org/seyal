@@ -382,7 +382,7 @@ struct Launch {
 
 #[derive(Deserialize, Default)]
 struct Drivers {
-    acp: Option<Value>,
+    acp: Option<super::acp::Profile>,
 }
 
 #[derive(Deserialize, Default)]
@@ -450,7 +450,7 @@ pub struct ProfileMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acp: Option<Value>,
+    pub acp: Option<super::acp::Profile>,
     /// The ADR-0006 keys of `[integration]` as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<Value>,
@@ -549,6 +549,10 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         input,
         ..
     } = doc;
+    if let Some(acp) = &drivers.acp {
+        acp.validate()
+            .map_err(|why| invalid("drivers.acp", why.to_string()))?;
+    }
     let instructions = doc
         .instructions
         .as_ref()
