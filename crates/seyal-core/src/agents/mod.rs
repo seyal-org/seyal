@@ -1145,6 +1145,16 @@ fn report_dir(
 /// by a runtime that holds the directory's one-writer claim, so none belongs to a live agent; only
 /// inside a private directory, and at most 4096 entries.
 pub(crate) fn sweep_report_dir(state: &std::path::Path) {
+    sweep_report_dir_except(state, &[]);
+}
+
+/// Removes prior-run report and control files except channels held by agents already restored
+/// from a validated live handoff. This is called only by the state-directory owner after the
+/// successor has crossed its release handshake.
+pub(crate) fn sweep_report_dir_except(
+    state: &std::path::Path,
+    retained: &[std::path::PathBuf],
+) {
     let d = state.join(REPORT_DIR);
     if !crate::platform::private_dir_ok(&d) {
         return;
@@ -1157,6 +1167,7 @@ pub(crate) fn sweep_report_dir(state: &std::path::Path) {
         let name = name.to_string_lossy();
         if (name.ends_with(".rep") || name.ends_with(".ctl"))
             && e.file_type().is_ok_and(|t| !t.is_dir())
+            && !retained.iter().any(|path| path == &e.path())
         {
             let _ = std::fs::remove_file(e.path());
         }

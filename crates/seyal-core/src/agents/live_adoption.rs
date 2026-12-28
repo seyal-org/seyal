@@ -351,6 +351,49 @@ pub(crate) fn restore_for_accepted_sessions(
     Ok(())
 }
 
+/// Retire report and control files left by agents that were not adopted. The caller runs this
+/// only after the successor's positive release handshake; on any uncertain identity, cleanup is
+/// skipped so a live channel is never removed.
+pub(crate) fn sweep_unadopted_report_files(rt: &Runtime, accepted_sessions: &[String]) {
+    let accepted: HashSet<&str> = accepted_sessions.iter().map(String::as_str).collect();
+    if accepted.len() != accepted_sessions.len() {
+        return;
+    }
+    let Some(state_dir) = rt.st.dir.as_deref() else {
+        return;
+    };
+    let report_dir = state_dir.join(super::REPORT_DIR);
+    let retained = {
+        let agents = rt.agents.locked();
+        let inner = rt.ext.inner.locked();
+        let mut retained = Vec::new();
+        for agent in agents
+            .values()
+            .filter(|agent| accepted.contains(agent.session.as_str()))
+        {
+            let Some(per) = inner
+                .per
+                .get(&agent.name)
+                .filter(|per| per.session == agent.session)
+            else {
+                return;
+            };
+            let (Some(report), Some(control)) = (&per.report_path, &per.control_path) else {
+                return;
+            };
+            if report.parent() != Some(report_dir.as_path())
+                || control.parent() != Some(report_dir.as_path())
+            {
+                return;
+            }
+            retained.push(report.clone());
+            retained.push(control.clone());
+        }
+        retained
+    };
+    super::sweep_report_dir_except(state_dir, &retained);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +446,36 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap()
+    }
+
+    #[test]
+    fn report_cleanup_keeps_only_validated_live_channels() {
+        let root = TestDir::new();
+        let report_dir = root.0.join(super::super::REPORT_DIR);
+        std::fs::create_dir(&report_dir).unwrap();
+        std::fs::set_permissions(&report_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let retained_report = report_dir.join("kept.rep");
+        let retained_control = report_dir.join("kept.ctl");
+        let stale_report = report_dir.join("stale.rep");
+        let stale_control = report_dir.join("stale.ctl");
+        for path in [
+            &retained_report,
+            &retained_control,
+            &stale_report,
+            &stale_control,
+        ] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+
+        super::super::sweep_report_dir_except(
+            &root.0,
+            &[retained_report.clone(), retained_control.clone()],
+        );
+
+        assert!(retained_report.is_file());
+        assert!(retained_control.is_file());
+        assert!(!stale_report.exists());
+        assert!(!stale_control.exists());
     }
 
     #[test]
