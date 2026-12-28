@@ -287,7 +287,9 @@ fn host_check_reports_setup_without_installing_anything() {
 #[test]
 fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
     let (r, _d) = rt_in("fwd");
-    let h = add(&r, "f", "fwd.ok", json!({}));
+    // The fake SSH reserves `fwd.*` for cancellation tests that hold a forward open.
+    let host = "forwards.ok";
+    let h = add(&r, "f", host, json!({}));
     let req = |port: u16, extra: Value| {
         let mut p =
             json!({"host_id": h, "direction": "local", "listen_port": port, "target_port": 3000});
@@ -305,7 +307,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
     assert_eq!(f["listen"], "127.0.0.1:48001");
     assert_eq!(f["exposed"], false);
     assert!(
-        log_lines("fwd.ok")
+        log_lines(host)
             .iter()
             .any(|l| l.contains("-O forward -L 127.0.0.1:48001:127.0.0.1:3000"))
     );
@@ -366,7 +368,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         "forwards die with the connection"
     );
     assert!(
-        log_lines("fwd.ok")
+        log_lines(host)
             .iter()
             .any(|l| l.contains("-O cancel -R 127.0.0.1:9100"))
     );
