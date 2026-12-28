@@ -418,6 +418,52 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     rt.shutdown(Duration::from_secs(5));
 }
 
+#[test]
+fn setup_without_a_daemon_previews_the_configured_profile() {
+    use std::process::Command;
+
+    let root = common::root().join("offline-profile-setup");
+    let home = root.join("home");
+    let config = root.join("config");
+    let state = root.join("state");
+    let profiles = config.join("seyal/agents");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("zeta.toml"),
+        r#"id = "zeta"
+version = "1"
+engine = 1
+
+[launch]
+command = ["/usr/bin/touch"]
+
+[mcp]
+list = ["/usr/bin/touch", "list"]
+register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &config)
+        .env("XDG_STATE_HOME", &root.join("xdg-state"))
+        .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
+        .env("SEYAL_STATE_DIR", &state)
+        .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
+        .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
+        .env_remove("SEYAL_TOKEN")
+        .env_remove("SEYAL_PANE_TOKEN")
+        .args(["setup", "zeta", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("Registered  (/usr/bin/touch fictional-attach"),
+        "{output:?}"
+    );
+}
+
 const CAPABILITIES: [&str; 7] = [
     "resume",
     "mcp_list",

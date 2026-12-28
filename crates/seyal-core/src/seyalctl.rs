@@ -219,7 +219,17 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                         c.call("agent.manifest", serde_json::json!({"registration": true}))?;
                     serde_json::from_value(info["registration"].clone())?
                 }
-                None => crate::agents::manifest::Manifest::builtin(),
+                None => {
+                    let state_dir = crate::runtime::Runtime::default_state_dir();
+                    let config_agents = crate::userconfig::path()
+                        .and_then(|p| p.parent().map(|d| d.join("agents")));
+                    crate::agents::manifest::Store::with_overrides(
+                        Some(&state_dir),
+                        config_agents.as_deref(),
+                    )
+                    .active
+                    .manifest
+                }
             };
             let agents = match only {
                 Some(a) => vec![a],
