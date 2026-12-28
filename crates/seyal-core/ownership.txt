@@ -100,6 +100,7 @@ vcs work
 vcs_api.rs work
 worktree_repos.rs work
 gitsafe.rs work
+gitsafe work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets
 security security
