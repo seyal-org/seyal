@@ -467,9 +467,8 @@ fn live_check_copy_forward_and_ports() {
 fn live_connection_loss_closes_forwards_and_reconnect_is_independent() {
     let l = need_live!();
     let (r, _d) = rt("loss");
-    // A keepalive value unique to this process: the pkill below must match only this test's own
-    // ssh master, almost never one of a concurrent run of the same test (another checkout, another job).
-    let ka = 100 + std::process::id() % 200; // 100..=299 (profiles cap keepalive at 300)
+    // The keepalive distinguishes these two connections within this fixture's private config.
+    let ka = 120;
     let a = add(&r, "a", "livebox", json!({"keepalive_secs": ka}));
     let b = add(
         &r,
@@ -483,15 +482,38 @@ fn live_connection_loss_closes_forwards_and_reconnect_is_independent() {
         &r,
         json!({"host_id": a, "direction": "local", "target_port": 22}),
     );
-    // Network loss for `a` only: its private ssh master (the one with the unique keepalive
-    // value) dies; b's master and every other test's connection are untouched.
-    assert!(
-        Command::new("pkill")
-            .args(["-f", &format!("ServerAliveInterval={ka} .*ControlMaster")])
-            .status()
-            .unwrap()
-            .success()
-    );
+    // Identify the exact fixture's master using the config created in its isolated directory.
+    let config = l.dir.join("config");
+    let keepalive = format!("ServerAliveInterval={ka}");
+    let processes = Command::new("ps")
+        .args(["-ww", "-axo", "pid=,command="])
+        .output()
+        .unwrap();
+    assert!(processes.status.success());
+    let pids: Vec<_> = String::from_utf8_lossy(&processes.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_ascii_whitespace();
+            let pid = words
+                .next()?
+                .parse()
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)?;
+            let args: Vec<_> = words.collect();
+            let ours = args
+                .windows(2)
+                .any(|pair| pair[0] == "-F" && Path::new(pair[1]) == config);
+            (ours && args.contains(&keepalive.as_str()) && args.contains(&"ControlMaster=yes"))
+                .then_some(pid)
+        })
+        .collect();
+    let [master] = pids.as_slice() else {
+        panic!(
+            "expected a single master for the fixture, found {}",
+            pids.len()
+        );
+    };
+    rustix::process::kill_process(*master, rustix::process::Signal::TERM).unwrap();
     let mut gone = false;
     for _ in 0..40 {
         if ok(&r, "host.status", json!({"host_id": a}))["state"] != "connected" {
