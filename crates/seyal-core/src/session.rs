@@ -528,22 +528,23 @@ impl Session {
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
-        let (mut writer, writer_thread, input_gauge, input_control) =
-            crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
         let interest = Arc::new(Interest::new());
         let engine_interest = interest.clone();
-        let engine_input_control = input_control.clone();
         let reader_state = shared.clone();
         let poll_fd = Arc::new(spawned.pty.duplicate_poll_fd()?);
         let (wake_read, wake_write) = UnixStream::pair()?;
+        let (mut writer, writer_thread, input_gauge, input_control) =
+            crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
+        let engine_input_control = input_control.clone();
         let reader_control = Arc::new(ReaderControl {
             poll_fd: Arc::downgrade(&poll_fd),
             active: std::sync::atomic::AtomicBool::new(!defer_io),
+            stopped: std::sync::atomic::AtomicBool::new(false),
             paused_ack: Mutex::new(false),
             cv: Condvar::new(),
             wake: Mutex::new(wake_write),
         });
-        let reader_thread = handoff::spawn_pty_reader(
+        let reader_thread = match handoff::spawn_pty_reader(
             reader,
             poll_fd,
             wake_read,
@@ -555,7 +556,14 @@ impl Session {
             child.clone(),
             closing.clone(),
             go,
-        )?;
+        ) {
+            Ok(thread) => thread,
+            Err(error) => {
+                input_control.stop();
+                let _ = writer_thread.join();
+                return Err(error.into());
+            }
+        };
 
         let state = shared.clone();
         let pty = Arc::new(Mutex::new(spawned.pty));
@@ -563,7 +571,7 @@ impl Session {
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
         let engine_thread =
-            thread::Builder::new()
+            match thread::Builder::new()
                 .name("seyal-engine".into())
                 .spawn(
                     move || match VtEngine::with_scrollback(cols, rows, scrollback) {
@@ -608,10 +616,32 @@ impl Session {
                             let _ = ready_tx.send(Err(e.to_string()));
                         }
                     },
-                )?;
-        ready
-            .recv()?
-            .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
+                ) {
+                Ok(thread) => thread,
+                Err(error) => {
+                    reader_control.stop();
+                    input_control.stop();
+                    drop(held);
+                    pty.locked().close_master();
+                    let _ = reader_thread.join();
+                    let _ = writer_thread.join();
+                    return Err(error.into());
+                }
+            };
+        if let Err(error) = ready
+            .recv()
+            .map_err(anyhow::Error::from)
+            .and_then(|result| result.map_err(anyhow::Error::msg))
+        {
+            reader_control.stop();
+            input_control.stop();
+            drop(held);
+            pty.locked().close_master();
+            let _ = reader_thread.join();
+            let _ = writer_thread.join();
+            let _ = engine_thread.join();
+            return Err(anyhow::anyhow!("terminal engine: {error}"));
+        }
 
         Ok(Session {
             has_history: std::sync::atomic::AtomicBool::new(has_history),
@@ -1501,6 +1531,8 @@ impl Session {
     /// passes here, so a reader never waits for a `release` that cannot come.
     fn stop_engine(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.input_control.stop();
+        self.reader_control.stop();
         drop(self.held.locked().take());
         let _ = self.tx.try_send(Msg::Stop);
     }

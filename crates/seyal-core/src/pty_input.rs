@@ -26,6 +26,14 @@ enum InputMsg {
     Bytes(Vec<u8>),
     Barrier(mpsc::Sender<()>),
     Park(mpsc::Sender<()>),
+    Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateState {
+    Running,
+    Parked,
+    Stopped,
 }
 
 struct InputQueue(mpsc::SyncSender<InputMsg>, Arc<InputGauge>);
@@ -34,7 +42,7 @@ struct InputQueue(mpsc::SyncSender<InputMsg>, Arc<InputGauge>);
 #[derive(Clone)]
 pub(crate) struct InputControl(
     mpsc::SyncSender<InputMsg>,
-    Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    Arc<(std::sync::Mutex<GateState>, std::sync::Condvar)>,
 );
 
 impl InputControl {
@@ -64,14 +72,26 @@ impl InputControl {
 
     pub(crate) fn activate(&self) {
         let (lock, cv) = &*self.1;
-        *lock.lock().unwrap_or_else(crate::sync::recover) = true;
+        let mut state = lock.lock().unwrap_or_else(crate::sync::recover);
+        if *state != GateState::Stopped {
+            *state = GateState::Running;
+        }
         cv.notify_all();
+    }
+
+    pub(crate) fn stop(&self) {
+        let (lock, cv) = &*self.1;
+        *lock.lock().unwrap_or_else(crate::sync::recover) = GateState::Stopped;
+        cv.notify_all();
+        let _ = self.0.try_send(InputMsg::Stop);
     }
 
     /// Parks the predecessor writer during reversible handoff preparation. It retains its sink
     /// so dropping a platform writer cannot inject a final newline or EOF into the child.
     pub(crate) fn park(&self, deadline: Instant) -> std::io::Result<()> {
-        *self.1.0.lock().unwrap_or_else(crate::sync::recover) = false;
+        if *self.1.0.lock().unwrap_or_else(crate::sync::recover) == GateState::Stopped {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         let (done, answer) = mpsc::channel();
         let mut msg = InputMsg::Park(done);
         loop {
@@ -157,7 +177,11 @@ pub(crate) fn spawn_input_writer(
     let gauge = Arc::new(InputGauge::default());
     let seen = Arc::clone(&gauge);
     let gate = Arc::new((
-        std::sync::Mutex::new(!start_paused),
+        std::sync::Mutex::new(if start_paused {
+            GateState::Parked
+        } else {
+            GateState::Running
+        }),
         std::sync::Condvar::new(),
     ));
     let control = InputControl(tx.clone(), gate.clone());
@@ -165,12 +189,18 @@ pub(crate) fn spawn_input_writer(
         .name("seyal-pty-write".into())
         .spawn(move || {
             let (lock, cv) = &*gate;
-            let mut active = lock.lock().unwrap_or_else(crate::sync::recover);
-            while !*active {
-                active = cv.wait(active).unwrap_or_else(crate::sync::recover);
+            let mut state = lock.lock().unwrap_or_else(crate::sync::recover);
+            while *state == GateState::Parked {
+                state = cv.wait(state).unwrap_or_else(crate::sync::recover);
             }
-            drop(active);
+            if *state == GateState::Stopped {
+                return;
+            }
+            drop(state);
             while let Ok(msg) = rx.recv() {
+                if *lock.lock().unwrap_or_else(crate::sync::recover) == GateState::Stopped {
+                    break;
+                }
                 match msg {
                     InputMsg::Bytes(chunk) => {
                         seen.pending.fetch_sub(1, Ordering::Relaxed);
@@ -182,13 +212,17 @@ pub(crate) fn spawn_input_writer(
                         let _ = reply.send(());
                     }
                     InputMsg::Park(reply) => {
+                        *lock.lock().unwrap_or_else(crate::sync::recover) = GateState::Parked;
                         let _ = reply.send(());
-                        let (lock, cv) = &*gate;
-                        let mut active = lock.lock().unwrap_or_else(crate::sync::recover);
-                        while !*active {
-                            active = cv.wait(active).unwrap_or_else(crate::sync::recover);
+                        let mut state = lock.lock().unwrap_or_else(crate::sync::recover);
+                        while *state == GateState::Parked {
+                            state = cv.wait(state).unwrap_or_else(crate::sync::recover);
+                        }
+                        if *state == GateState::Stopped {
+                            break;
                         }
                     }
+                    InputMsg::Stop => break,
                 }
             }
         })?;
@@ -257,6 +291,44 @@ mod tests {
         control.activate();
         drop(w);
         drop(control);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn stopped_writer_exits_with_control_alive_from_running_paused_and_parked_states() {
+        for initial in [false, true] {
+            let (sink, writer, _, control) =
+                spawn_input_writer(Box::new(Vec::<u8>::new()), initial).unwrap();
+            if initial {
+                control.stop();
+            } else {
+                control
+                    .park(Instant::now() + Duration::from_secs(1))
+                    .unwrap();
+                control.stop();
+            }
+            drop(sink);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !writer.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                writer.is_finished(),
+                "writer remained blocked while control was retained"
+            );
+            writer.join().unwrap();
+            control.activate();
+            control.stop();
+        }
+        let (sink, writer, _, control) =
+            spawn_input_writer(Box::new(Vec::<u8>::new()), false).unwrap();
+        control.stop();
+        drop(sink);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !writer.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(writer.is_finished());
         writer.join().unwrap();
     }
 }
