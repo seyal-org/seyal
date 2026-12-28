@@ -867,6 +867,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // Test-only ACP peers use bounded channels to coordinate simulated adapter messages.
+    ("agents/acp/tests.rs", &[]),
     // ACP initialize and session/new negotiate in the launch wait slot. The turn and
     // permission exchange run off the connection thread. Only a waiting prompt may await it.
     (
