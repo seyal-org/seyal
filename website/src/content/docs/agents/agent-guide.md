@@ -28,4 +28,6 @@ Paste this into the agent you already use:
 4. When monitoring an agent, use `agent.wait` with an explicit timeout and inspect `agent.read` afterward. Verify claimed results using the output or project state.
 5. If an action fails or times out, check the resulting state before retrying. Report the exact error and target, keeping tokens and private output out of anything shared externally.
 
+An eligible live lead can call `agent.guide {}` for the generic orchestration instructions. With Teamwork enabled and managed task/spawn capability, `agent.guide {"workers":true}` returns a bounded list of enabled worker kinds and static PTY/ACP availability. It does not launch agents or qualify a runtime. Kind-specific placement and MCP previews remain owner-only.
+
 See [CLI reference](/reference/cli/), [MCP setup](/reference/mcp/), and [agent automation](/agents/automation/) for command examples and permission details.
