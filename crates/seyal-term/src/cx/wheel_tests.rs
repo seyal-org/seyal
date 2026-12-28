@@ -3,6 +3,7 @@
 //! scrolls it to the end and presses Return (or looks at what Return would press).
 
 use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::*;
@@ -157,7 +158,7 @@ fn import_page() -> Seen {
 }
 
 fn settings() -> Seen {
-    let mut app = App::with_runtime(None, seyal_core::runtime::Runtime::new());
+    let mut app = App::with_runtime(None, Runtime::new());
     app.snapshot_mode = true;
     app.animations = false;
     app.viewport_size = (1300, 820);
