@@ -270,9 +270,14 @@ fn validate_orchestration_values(
             .filter(|key| object.get(**key).is_some_and(|v| !v.is_null()))
             .count();
         if selected != 1 {
-            return Err(InvalidOrchestrationInput(
-                "choose exactly one of to, new or thread".into(),
-            ));
+            let choices = if name == "agent.task" {
+                "to, new or thread"
+            } else {
+                "to or new"
+            };
+            return Err(InvalidOrchestrationInput(format!(
+                "choose exactly one of {choices}"
+            )));
         }
         if let Some(identity) = object
             .get("expected_target_identity")
@@ -547,16 +552,31 @@ mod orchestration_validation_tests {
     #[test]
     fn malformed_orchestration_values_fail_at_action_boundary() {
         for (action, params) in [
-            ("agent.task", json!({"task":"x","after":["ok",991]})),
             (
                 "agent.task",
-                json!({"task":"x","context":{"results":[false]}}),
+                json!({"task":"x","to":"worker","after":["ok",991]}),
             ),
-            ("agent.task", json!({"task":"x","request_id":7})),
-            ("agent.task", json!({"task":"x","request_id":"  "})),
-            ("agent.task", json!({"task":"x","deadline_secs":-1})),
-            ("agent.task", json!({"task":"x","wake":"false"})),
-            ("agent.task", json!({"task":"x","reply":77})),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","context":{"results":[false]}}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","request_id":7}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","request_id":"  "}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","deadline_secs":-1}),
+            ),
+            (
+                "agent.task",
+                json!({"task":"x","to":"worker","wake":"false"}),
+            ),
+            ("agent.task", json!({"task":"x","to":"worker","reply":77})),
             (
                 "agent.task",
                 json!({"task":"x","to":"worker","new":{"cwd":7}}),
@@ -613,6 +633,38 @@ mod orchestration_validation_tests {
                 "{action}: {params}"
             );
         }
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","to":"worker","after":["ok",991]})
+            )
+            .unwrap_err()
+            .contains("after")
+        );
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","to":"worker","request_id":7})
+            )
+            .unwrap_err()
+            .contains("request_id")
+        );
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","to":"worker","context":{"recap":"yes"}})
+            )
+            .unwrap_err()
+            .contains("context.recap")
+        );
+        assert!(
+            validate_call(
+                "agent.handover",
+                &json!({"task":"x","to":"worker","new":{}})
+            )
+            .unwrap_err()
+            .contains("to or new")
+        );
         assert!(
             validate_call(
                 "agent.task",

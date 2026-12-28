@@ -568,6 +568,39 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
         "not_found"
     );
 
+    let malformed = json!({
+        "from":"pane_parent",
+        "new":{"name":"pane_acp_child","kind":"fixture","cwd":7,"driver":"acp"},
+        "task":"inspect fixture",
+        "request_id":"pane-acp-task-one"
+    });
+    assert!(
+        pane.call("agent.task", malformed)
+            .unwrap_err()
+            .to_string()
+            .starts_with("invalid_params")
+    );
+    let malformed_context = json!({
+        "from":"pane_parent",
+        "new":{"name":"pane_acp_child","kind":"fixture","cwd":dir,"driver":"acp"},
+        "task":"inspect fixture",
+        "request_id":"pane-acp-task-one",
+        "context":{"recap":1}
+    });
+    assert!(
+        pane.call("agent.task", malformed_context)
+            .unwrap_err()
+            .to_string()
+            .starts_with("invalid_params")
+    );
+    assert_eq!(
+        rt.call("agent.get", json!({"agent":"pane_acp_child"}))
+            .unwrap_err()
+            .code,
+        "not_found",
+        "invalid calls must not reserve or publish a child"
+    );
+
     let task = pane
         .call(
             "agent.task",
@@ -580,6 +613,19 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
             }),
         )
         .unwrap_or_else(|error| panic!("pane agent.task failed: {error}"));
+    let retried = pane
+        .call(
+            "agent.task",
+            json!({
+                "from":"pane_parent",
+                "new":{"name":"pane_acp_child","kind":"fixture","cwd":dir,"driver":"acp"},
+                "task":"inspect fixture",
+                "request_id":"pane-acp-task-one",
+                "reply":"turn"
+            }),
+        )
+        .unwrap_or_else(|error| panic!("pane agent.task retry failed: {error}"));
+    assert_eq!(retried["task"], task["task"]);
     assert_eq!(task["driver"], "acp", "{task}");
     let child = call(&rt, "agent.get", json!({"agent":"pane_acp_child"}));
     assert_eq!(child["driver"], "acp", "{child}");
