@@ -34,9 +34,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "run.export",
-        description: "Export retained evidence for a run or its descendants as JSON or Markdown",
+        description: "Export stored run evidence as JSON or Markdown; large results continue with a snapshot-bound cursor and reject stale snapshots",
         scope: "read",
-        params: "{run_id, tree?, format?:json|markdown}",
+        params: "{run_id, tree?, format?:json|markdown, limit?, cursor?}",
     },
     ActionSpec {
         name: "run.resume",

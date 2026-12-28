@@ -49,6 +49,16 @@ struct Export {
     run_id: String,
     tree: Option<bool>,
     format: Option<String>,
+    cursor: Option<ExportCursor>,
+    limit: Option<usize>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ExportCursor {
+    snapshot: String,
+    run_id: String,
+    after: u64,
 }
 
 fn run_key(row: &Record) -> (u64, &str) {
@@ -271,8 +281,8 @@ impl Runtime {
 
     fn export_runs(&self, args: Export, quiet: u64) -> CallResult {
         require_id(&args.run_id)?;
-        let format = args.format.as_deref().unwrap_or("json");
-        if !matches!(format, "json" | "markdown") {
+        let format = args.format.clone().unwrap_or_else(|| "json".into());
+        if !matches!(format.as_str(), "json" | "markdown") {
             return Err(err("invalid_params", "format must be json or markdown"));
         }
         let rows = {
@@ -297,21 +307,21 @@ impl Runtime {
                     }
                 }
             }
-            let mut rows = Vec::new();
-            let mut size = 0;
-            for id in ids {
-                let r = &book.rows[id];
-                size += encoded_size(r);
-                if size > PAGE_BYTES {
-                    return Err(err(
-                        "too_large",
-                        "run tree exceeds one response. Export individual runs or read their paged timelines",
-                    ));
-                }
-                rows.push(r.clone());
-            }
+            let mut rows = ids
+                .into_iter()
+                .map(|id| book.rows[id].clone())
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|r| {
+                (r.run_id != args.run_id, r.started_ms, r.run_id.clone())
+            });
             rows
         };
+        if args.cursor.is_some()
+            || args.limit.is_some()
+            || rows.iter().map(encoded_size).sum::<usize>() > PAGE_BYTES
+        {
+            return self.export_page(args, rows, quiet, &format);
+        }
         let mut runs = Vec::new();
         for row in rows {
             let mut detail = row.view(quiet);
@@ -328,6 +338,83 @@ impl Runtime {
             return Err(err(
                 "too_large",
                 "export individual runs or read their paged timelines",
+            ));
+        }
+        Ok(result)
+    }
+
+    fn export_page(&self, args: Export, rows: Vec<Record>, quiet: u64, format: &str) -> CallResult {
+        let snapshot_input = rows
+            .iter()
+            .map(|row| format!("{}:{}:{}", row.run_id, row.revision, row.dropped_events))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let snapshot = crate::work::util::sha256_hex(snapshot_input.as_bytes());
+        let (start_run, after) = if let Some(cursor) = &args.cursor {
+            require_id(&cursor.run_id)?;
+            if cursor.snapshot != snapshot {
+                return Err(err("stale", "run export changed; restart without a cursor"));
+            }
+            let index = rows
+                .iter()
+                .position(|row| row.run_id == cursor.run_id)
+                .ok_or_else(|| err("stale", "run export cursor no longer names a retained run"))?;
+            (index, cursor.after)
+        } else {
+            (0, 0)
+        };
+        let Some(row) = rows.get(start_run) else {
+            return Err(err("stale", "run export cursor is past the snapshot"));
+        };
+        let mut detail = self.redact_value(&row.view(quiet));
+        let mut events = Vec::new();
+        let mut bytes = encoded_size(&detail);
+        let limit = args.limit.unwrap_or(50).clamp(1, 128);
+        for event in row
+            .events
+            .iter()
+            .filter(|event| event.seq > after)
+            .take(limit)
+        {
+            let size = encoded_size(event);
+            if !events.is_empty() && bytes.saturating_add(size) > PAGE_BYTES {
+                break;
+            }
+            bytes = bytes.saturating_add(size);
+            events.push(self.redact_value(&json!(event)));
+            if bytes >= PAGE_BYTES {
+                break;
+            }
+        }
+        detail["events"] = json!(events.clone());
+        let last = events
+            .last()
+            .and_then(|event| event["seq"].as_u64())
+            .unwrap_or(after);
+        let has_more_events = row.events.iter().any(|event| event.seq > last);
+        let next = if has_more_events {
+            Some(ExportCursor {
+                snapshot: snapshot.clone(),
+                run_id: row.run_id.clone(),
+                after: last,
+            })
+        } else {
+            rows.get(start_run + 1).map(|next| ExportCursor {
+                snapshot: snapshot.clone(),
+                run_id: next.run_id.clone(),
+                after: 0,
+            })
+        };
+        let runs = vec![detail];
+        let result = if format == "markdown" {
+            json!({"format":"markdown","markdown":markdown(&runs),"partial":next.is_some(),"snapshot":snapshot,"next":next})
+        } else {
+            json!({"schema":1,"format":"json","run_id":args.run_id,"runs":runs,"partial":next.is_some(),"snapshot":snapshot,"next":next})
+        };
+        if encoded_size(&result) > PAGE_BYTES {
+            return Err(err(
+                "too_large",
+                "one retained run summary exceeds the export page limit",
             ));
         }
         Ok(result)
