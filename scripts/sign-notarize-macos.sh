@@ -115,3 +115,9 @@ ditto -c -k --keepParent "$app" "dist/$archive"
 if [ "$CASK_CHANNEL" != alpha ]; then
   python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
 fi
+
+# The release job uses this result only after independently checking the final ZIP.
+# Diagnostics using a historical fixture leave this unset.
+if [ -n "${SEYAL_NOTARY_RESULT_PATH:-}" ]; then
+  cp "$work/result.json" "$SEYAL_NOTARY_RESULT_PATH"
+fi
