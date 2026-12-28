@@ -299,6 +299,7 @@ impl Runtime {
                 json!({"generation":generation,"text":excerpt,"text_retained":excerpt.is_some()}),
             );
         });
+        self.publish_acp_wait_target(id);
     }
 
     pub(crate) fn record_acp_update(&self, id: &str, generation: u64, label: &Value) {
@@ -373,6 +374,7 @@ impl Runtime {
                 json!({"generation":generation,"data":detail}),
             );
         });
+        self.publish_acp_wait_target(id);
     }
 
     pub(crate) fn record_acp_stop(
@@ -404,6 +406,22 @@ impl Runtime {
             }
         });
         self.flush_run(id);
+        self.publish_acp_wait_target(id);
+    }
+
+    fn publish_acp_wait_target(&self, id: &str) {
+        let target = self
+            .agents
+            .locked()
+            .values()
+            .find(|agent| agent.run.id == id)
+            .map(|agent| crate::agent_wait::WaitTarget {
+                session: agent.session.clone(),
+                run_id: agent.run.id.clone(),
+            });
+        if let Some(target) = target {
+            self.agent_wait.publish_target(&target);
+        }
     }
 
     pub(crate) fn confirm_acp_stopped(&self, id: &str) {

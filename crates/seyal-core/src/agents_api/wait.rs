@@ -45,8 +45,25 @@ impl Runtime {
         let targets = a
             .agents
             .into_iter()
-            .map(|name| self.x_session(&name).map(|session| (name, session)))
+            .map(|name| -> Result<_, crate::proto::ErrorBody> {
+                let session = self.x_session(&name)?;
+                let run_id = self
+                    .agents
+                    .locked()
+                    .get(&name)
+                    .filter(|agent| agent.session == session)
+                    .map(|agent| agent.run.id.clone())
+                    .ok_or_else(|| err("not_found", "agent occupant changed"))?;
+                Ok((
+                    name,
+                    session.clone(),
+                    crate::agent_wait::WaitTarget { session, run_id },
+                ))
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let subscription = self
+            .agent_wait
+            .subscribe(targets.iter().map(|(_, _, target)| target.clone()));
         let begun = Instant::now();
         let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
         let mut first = true;
@@ -55,13 +72,16 @@ impl Runtime {
         loop {
             // Taken before the states are read, so a change while they are computed
             // wakes the next wait at once instead of after the tick.
-            let observed = self.agent_wait.generation();
+            let observed = subscription.generation();
             let mut states = vec![];
             let mut any_matched = false;
             let mut all_matched = true;
-            for (name, sid) in &targets {
+            for (name, sid, target) in &targets {
                 if self.is_acp(name) {
                     let v = self.structured_view(name, Some(sid), false)?;
+                    if v["run_id"].as_str() != Some(target.run_id.as_str()) {
+                        return Err(err("stale", "agent run changed while waiting"));
+                    }
                     let st = serde_json::from_value::<State>(v["lifecycle_state"].clone())
                         .unwrap_or(State::Unknown);
                     let matched = until.contains(&st);
@@ -79,7 +99,7 @@ impl Runtime {
                     .agents
                     .locked()
                     .get(name)
-                    .filter(|agent| agent.session == *sid)
+                    .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
                     .map(|agent| WaitSignature {
                         screen_generation: screen_gen,
                         run_id: agent.run.id.clone(),
@@ -121,15 +141,13 @@ impl Runtime {
                                 true
                             }
                         });
-                    if poll_file {
-                        if let Err(error) = self.poll_report(name, Some(sid)) {
-                            if crate::agents::transient_state_error(&error) {
-                                states.push(json!({"agent":name,"state":State::Unknown,"source":Source::Observed}));
-                                all_matched = false;
-                                continue;
-                            }
-                            return Err(error);
+                    if poll_file && let Err(error) = self.poll_report(name, Some(sid)) {
+                        if crate::agents::transient_state_error(&error) {
+                            states.push(json!({"agent":name,"state":State::Unknown,"source":Source::Observed}));
+                            all_matched = false;
+                            continue;
                         }
+                        return Err(error);
                     }
                     let before_gen = self.get(sid)?.generation();
                     let before_exited = self.get(sid)?.has_exited();
@@ -138,7 +156,7 @@ impl Runtime {
                         .agents
                         .locked()
                         .get(name)
-                        .filter(|agent| agent.session == *sid)
+                        .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
                         .map(|agent| WaitSignature {
                             screen_generation: before_gen,
                             run_id: agent.run.id.clone(),
@@ -168,7 +186,9 @@ impl Runtime {
                                 .agents
                                 .locked()
                                 .get(name)
-                                .filter(|agent| agent.session == *sid)
+                                .filter(|agent| {
+                                    agent.session == *sid && agent.run.id == target.run_id
+                                })
                                 .map(|agent| WaitSignature {
                                     screen_generation: after_gen,
                                     run_id: agent.run.id.clone(),
@@ -198,17 +218,16 @@ impl Runtime {
                                 && let Some(sig) = after_view
                             {
                                 let mut deadline = Instant::now() + Duration::from_secs(86_400);
-                                if has_report_file {
-                                    if let Some(until) = self
+                                if has_report_file
+                                    && let Some(until) = self
                                         .x_per_of(name, sid, |per| {
                                             per.slots
                                                 .get::<WaitReportPollSlot>()
                                                 .and_then(|slot| slot.until)
                                         })
                                         .flatten()
-                                    {
-                                        deadline = deadline.min(until);
-                                    }
+                                {
+                                    deadline = deadline.min(until);
                                 }
                                 if let Some(report_deadline) = view
                                     .evidence
@@ -268,8 +287,7 @@ impl Runtime {
                 );
             }
             first = false;
-            self.agent_wait
-                .wait(observed, left.min(Duration::from_millis(100)));
+            subscription.wait(observed, left.min(Duration::from_millis(100)));
         }
     }
 }
