@@ -365,3 +365,15 @@ fn tab_brings_an_install_keys_row_into_sight() {
     assert_eq!(app.cx.sheets.focus, Some(Ctl::KeyRow(11)));
     assert!(crate::app::cx::cards::rect_of(&app, Ctl::KeyRow(11)).is_some());
 }
+
+#[test]
+fn the_lit_row_of_the_page_menu_stays_what_was_lit_when_groups_appear() {
+    let mut app = narrow_pages_menu();
+    named(&mut app, NamedKey::ArrowUp);
+    assert!(lit(&app)[0].starts_with("Agent Access"));
+    let stub = app.cx.view.stub.as_mut().unwrap();
+    stub.replies
+        .insert("host.list".into(), Ok(Value::Array(grouped(40))));
+    super::core_event(&mut app, &json!({"kind": "host.added", "data": {}}));
+    assert!(lit(&app)[0].starts_with("Agent Access"), "{:?}", lit(&app));
+}

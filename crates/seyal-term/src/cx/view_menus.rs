@@ -206,6 +206,28 @@ pub(super) fn open(app: &mut App, kind: MenuKind, point: Option<[f32; 2]>) {
     reveal(app);
 }
 
+/// What the lit row does, by which it is found again when the rows change by themselves.
+pub(super) fn lit(app: &App) -> Option<Act> {
+    let menu = app.cx.view.menu.as_ref()?;
+    let at = menu.at?;
+    items(app, &menu.kind)
+        .into_iter()
+        .nth(at)
+        .map(|item| item.act)
+}
+
+/// Lights the row that does `act` where it is now; none when it is gone.
+pub(super) fn relight(app: &mut App, act: Option<Act>) {
+    let Some(kind) = app.cx.view.menu.as_ref().map(|m| m.kind.clone()) else {
+        return;
+    };
+    let at = act.and_then(|act| items(app, &kind).iter().position(|i| i.act == act));
+    if let Some(menu) = app.cx.view.menu.as_mut() {
+        menu.at = at;
+    }
+    reveal(app);
+}
+
 /// Scrolls as little as needed for the lit row to show.
 fn reveal(app: &mut App) {
     let Some((_, rows)) = placed(app, &super::frame(app)) else {

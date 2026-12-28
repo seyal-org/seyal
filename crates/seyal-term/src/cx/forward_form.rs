@@ -30,6 +30,9 @@ pub(in crate::app) struct Sheet {
     exposed: bool,
     /// The other machine a reverse rule reaches; Save keeps it.
     beyond: Option<String>,
+    /// In a window too low for the form: where the wheel left it, and the stop that had the
+    /// keyboard then.
+    wheel: Option<(usize, f32)>,
     /// Core's refusal that no field is the place for; it stands over the buttons.
     refusal: Option<String>,
     /// Save was pressed, not Save and Turn On.
@@ -222,6 +225,7 @@ fn sheet(host: &str, editing: Option<String>) -> Box<Sheet> {
         exposed: false,
         beyond: None,
         refusal: None,
+        wheel: None,
         plain: false,
         stash: Vec::new(),
         was: None,
@@ -420,6 +424,8 @@ impl App {
 
 const WIDTH: f32 = 500.0;
 const MARGIN: f32 = 16.0;
+/// The room kept above and under the form in a low window.
+const LOW_MARGIN: f32 = 8.0;
 const PAD: f32 = 18.0;
 const HEAD: f32 = 52.0;
 const RADIO: f32 = 40.0;
@@ -574,6 +580,9 @@ struct Plan {
     words: Vec<(UiRect, String)>,
     help: Vec<(UiRect, String, bool)>,
     name_label: UiRect,
+    /// How far the body is scrolled, and how far it can be.
+    up: f32,
+    most: f32,
 }
 
 fn plan(form: &Form, width: f32, height: f32) -> Plan {
@@ -604,8 +613,10 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
         + LINE
         + 34.0
         + FOOT;
-    let top = ((height - tall) * 0.5).max(MARGIN.min(height * 0.5));
-    let panel = [(width - w) * 0.5, top, w, tall];
+    // A window too low for it: the title and the buttons stay, and what is between scrolls.
+    let shown = tall.min(height - 2.0 * LOW_MARGIN).max(HEAD + FOOT);
+    let top = ((height - shown) * 0.5).max(LOW_MARGIN.min(height * 0.5));
+    let panel = [(width - w) * 0.5, top, w, shown];
     let mut y = top + HEAD;
     let mut boxes: Vec<FieldBox> = Vec::new();
     let mut put = |key: &str, control: UiRect, options: Vec<UiRect>| {
@@ -666,7 +677,40 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
     put("label", [x + 56.0, y, inner - 56.0, INPUT], Vec::new());
     y += LINE;
     put("auto_start", [x, y, inner, 24.0], Vec::new());
-    let foot = top + tall - FOOT + 14.0;
+    let mut boxes = boxes;
+    let mut words = words;
+    let mut help: Vec<(UiRect, String, bool)> = help;
+    let mut name_label = name_label;
+    let (mut scrolled, mut furthest) = (0.0, 0.0);
+    if shown < tall {
+        let body = [top + HEAD - 4.0, top + shown - FOOT];
+        let most = tall - shown;
+        let up = match sheet.wheel.filter(|(focus, _)| *focus == form.focus) {
+            Some((_, up)) => up,
+            None => follow(form, &boxes, body[1]),
+        }
+        .clamp(0.0, most);
+        (scrolled, furthest) = (up, most);
+        let moved = |r: &mut UiRect| {
+            r[1] -= up;
+            let seen = r[1] >= body[0] && r[1] + r[3] <= body[1];
+            if !seen {
+                (r[2], r[3]) = (0.0, 0.0);
+            }
+            seen
+        };
+        for boxed in &mut boxes {
+            moved(&mut boxed.control);
+            for option in &mut boxed.options {
+                moved(option);
+            }
+        }
+        boxes.retain(|b| b.control[3] > 0.0 || b.options.iter().any(|r| r[3] > 0.0));
+        words.retain_mut(|(r, _)| moved(r));
+        help.retain_mut(|(r, ..)| moved(r));
+        moved(&mut name_label);
+    }
+    let foot = top + shown - FOOT + 14.0;
     let right = panel[0] + w - PAD;
     let primary = kit::button_width(&form.submit, None, false);
     let run = [right - primary, foot, primary, kit::BUTTON_HEIGHT];
@@ -692,7 +736,37 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
         words,
         help,
         name_label,
+        up: scrolled,
+        most: furthest,
     }
+}
+
+/// How far the body is scrolled for the field with the keyboard to show above `end`; the
+/// buttons show it all.
+fn follow(form: &Form, boxes: &[FieldBox], end: f32) -> f32 {
+    let Some(at) = boxes.iter().find(|b| b.index == form.focus) else {
+        return f32::MAX;
+    };
+    let chosen = form.fields[at.index].index;
+    let rect = at.options.get(chosen).copied().unwrap_or(at.control);
+    (rect[1] + rect[3] + 8.0 - end).max(0.0)
+}
+
+/// The wheel over the form: whether it is taller than the window and takes it.
+pub(in crate::app) fn wheel(form: &mut Form, width: f32, height: f32, by: f32) -> bool {
+    if !matches!(form.kind, Kind::Forward(_)) {
+        return false;
+    }
+    let before = plan(form, width, height);
+    let focus = form.focus;
+    let Kind::Forward(sheet) = &mut form.kind else {
+        return false;
+    };
+    let now = sheet.wheel.filter(|(at, _)| *at == focus).map(|(_, up)| up);
+    // Following the keyboard: the first turn starts from what shows.
+    let now = now.unwrap_or(before.up);
+    sheet.wheel = Some((focus, (now + by).clamp(0.0, before.most)));
+    before.most > 0.0
 }
 
 /// Where the form's controls are: what `form_ui` hits.

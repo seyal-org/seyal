@@ -1167,3 +1167,43 @@ fn an_import_that_is_out_is_not_asked_again() {
         .filter(|(n, p)| n == import && p["confirm"] == true);
     assert_eq!(saves.count(), 1, "{asked:?}");
 }
+
+/// In a low window every control of a card can be reached and seen.
+#[test]
+fn a_card_in_a_low_window_shows_the_control_with_the_keyboard() {
+    for height in [360u32, 420, 480] {
+        for card in ["test", "install"] {
+            let mut app = opened_with(stub());
+            let keys: Vec<Value> = (0..12)
+                .map(|i| json!({"file": format!("/k/key_{i:02}"), "in_agent": false}))
+                .collect();
+            app.cx_answered("sshkey.list", &json!({ "keys": keys }));
+            app.viewport_size = (900, height);
+            app.cx_card(match card {
+                "test" => Card::Test {
+                    host_id: "h1".into(),
+                },
+                _ => Card::InstallKey {
+                    host_id: "h2".into(),
+                    key: None,
+                },
+            });
+            let bottom = height as f32;
+            let mut seen = 0;
+            for _ in 0..24 {
+                named(&mut app, NamedKey::Tab);
+                let Some(focus) = app.cx.sheets.focus else {
+                    continue;
+                };
+                let at = rect_of(&app, focus)
+                    .unwrap_or_else(|| panic!("{card} {height}: {focus:?} is not shown"));
+                assert!(
+                    at[1] >= 0.0 && at[1] + at[3] <= bottom,
+                    "{card} {height} {at:?}"
+                );
+                seen += 1;
+            }
+            assert!(seen > 0, "{card} {height}");
+        }
+    }
+}

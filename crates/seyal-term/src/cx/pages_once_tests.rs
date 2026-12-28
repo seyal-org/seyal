@@ -89,3 +89,44 @@ fn the_first_attempts_cancel_does_not_clear_the_second() {
     app.cx_answered("host.connect", &reply);
     assert_eq!(launched(&app).last().unwrap().0, "forward.open");
 }
+
+#[test]
+fn the_new_forward_form_fits_a_low_window_and_shows_what_has_the_keyboard() {
+    for height in [360.0_f32, 420.0, 480.0] {
+        let mut form = forward_form::new_form("h1", "orders-db");
+        let stops = form.fields.len() + 2;
+        for stop in 0..stops {
+            form.focus = stop.min(form.fields.len());
+            if stop == form.fields.len() {
+                form.focus = form.submit_stop();
+            } else if stop > form.fields.len() {
+                form.focus = form.cancel_stop();
+            }
+            let layout = forward_form::layout(&form, 640.0, height);
+            let [_, top, _, tall] = layout.panel;
+            assert!(
+                top >= 0.0 && top + tall <= height,
+                "{height} {:?}",
+                layout.panel
+            );
+            for rect in [layout.run, layout.cancel] {
+                assert!(rect[1] >= top && rect[1] + rect[3] <= top + tall);
+            }
+            if let Some(field) = layout.fields.iter().find(|f| f.index == form.focus) {
+                let rect = field.options.get(form.fields[field.index].index);
+                let rect = rect.copied().unwrap_or(field.control);
+                assert!(
+                    rect[3] > 0.0 && rect[1] >= top && rect[1] + rect[3] <= layout.run[1],
+                    "{height} {} {rect:?} {:?}",
+                    form.fields[field.index].key,
+                    layout.run
+                );
+            } else {
+                assert!(
+                    form.focus >= form.fields.len(),
+                    "{height} {stop}: not shown"
+                );
+            }
+        }
+    }
+}

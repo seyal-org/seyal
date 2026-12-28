@@ -476,6 +476,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
     if !ours || (app.overlay != Overlay::ConnectionsView && !app.cx_is_under()) {
         return;
     }
+    let lit = menus::lit(app);
     if kind.starts_with("token.") {
         read_grants(app);
     } else {
@@ -488,6 +489,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
             forget_typed(app, id);
         }
     }
+    menus::relight(app, lit);
     panel::sync(app);
     app.force_dirty = true;
 }
