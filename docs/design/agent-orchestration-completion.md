@@ -118,6 +118,12 @@ At `03a572e5`, malformed run IDs and a different agent’s identity were refused
 
 At `cc685a6f`, a local owner assigned two structured tasks for a PTY lead. Both children retained the lead’s root and parent IDs. The lead retrieved a 64 KiB escaped reply through CLI and MCP, a repeated admission sent no duplicate prompt, and a sibling could neither await nor read it. A separate socket trial validated 38 synthetic messages in both directions against ACP schema 1.39.1 and rejected three malformed controls. At `930ad487` with Teamwork off, the full two-minute start queue wrote once to the worker that became ready and left four other panes untouched. At `f3314cbf` the native task form showed the waiting notice.
 
+At `b1a89ea8`, switching off Teamwork refused eight coordination actions. A shell and an individual agent still received separate input. A manual pane objective stayed out of broad exports and the saved task returned on reenable. A disposable local Git remote also showed one rewrite event after two scans. The run’s private ref retained the previous commit across restart.
+
+At `1175295d`, all 65 Linux task checks passed. The child-close and immediate erase case passed 20 consecutive restarts after failing 10 of 10 on the earlier build. The saved receipt kept the original task ID and prevented replay.
+
+At `9bca919d`, the local ACP fixture moved one owner-managed run to a PTY. A live run owned by a pane grant refused takeover before any close or new process. Cold owner recovery passed after explicit worker closure and separately after the granting pane closed. Each case preserved the run ID and recorded the stopped writer before claiming takeover. One prompt reached the adapter and a second takeover was refused.
+
 The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
 At `23572517`, OpenCode returned both expected markers through the guarded terminal path. Four more checks distinguished the empty composer from typed and pasted drafts, including copies of its displayed hint.
