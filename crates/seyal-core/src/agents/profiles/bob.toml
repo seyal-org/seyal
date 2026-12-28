@@ -13,7 +13,6 @@ process_names = ["bob"]
 [launch]
 command = ["bob", "chat"]
 resume = ["bob", "chat", "--resume", "{session}"]
-hide_presets = true
 
 [drivers.acp]
 command = ["bob", "acp"]

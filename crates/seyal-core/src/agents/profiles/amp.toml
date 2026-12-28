@@ -11,4 +11,3 @@ order = 5
 
 [launch]
 command = ["amp"]
-hide_presets = true

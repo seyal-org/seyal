@@ -22,7 +22,6 @@ contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
 command = ["opencode"]
-hide_presets = true
 
 [input]
 marks = ["┃"]
