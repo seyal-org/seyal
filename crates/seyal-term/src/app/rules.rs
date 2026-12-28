@@ -10,7 +10,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::HashMap,
     hash::Hash,
     time::{Duration, Instant},
 };
@@ -159,30 +159,48 @@ impl<K: Eq + Hash> Drawn<K> {
     }
 }
 
-/// The launches not answered yet, one per action and target.
+/// The launches not answered yet, one per action and target, each with its own number.
 #[derive(Default)]
-pub(crate) struct Once(HashSet<String>);
+pub(crate) struct Once {
+    out: HashMap<String, u64>,
+    begun: u64,
+}
 
-/// The key of what goes with a launch that names it.
+/// The keys of what goes with a launch that name it: what it asks, and which time.
 const ONCE: &str = "once";
+const TIME: &str = "once_time";
 
 impl Once {
     /// What to send along as `asked` (its own fields kept), or `None`: this is asked already.
     pub(crate) fn begin(&mut self, action: &str, target: &str, asked: Value) -> Option<Value> {
         let key = format!("{action} {target}");
-        if !self.0.insert(key.clone()) {
+        if self.out.contains_key(&key) {
             return None;
         }
+        self.begun += 1;
+        self.out.insert(key.clone(), self.begun);
         let mut asked = if asked.is_object() { asked } else { json!({}) };
         asked[ONCE] = json!(key);
+        asked[TIME] = json!(self.begun);
         Some(asked)
     }
 
-    /// A reply arrived with `asked`: its launch may be asked again.
+    /// A reply arrived with `asked`: its own launch may be asked again. A reply to a launch that
+    /// was given up releases nothing begun since. Only a test's hand-made reply names no time.
     pub(crate) fn end(&mut self, asked: &Value) {
-        if let Some(key) = asked[ONCE].as_str() {
-            self.0.remove(key);
+        let Some(key) = asked[ONCE].as_str() else {
+            return;
+        };
+        let time = asked[TIME].as_u64();
+        let own = time.is_some() && self.out.get(key).copied() == time;
+        if own || cfg!(test) && time.is_none() {
+            self.out.remove(key);
         }
+    }
+
+    /// The launch of `action` on `target` was given up: it may be asked again.
+    pub(crate) fn give_up(&mut self, action: &str, target: &str) {
+        self.out.remove(&format!("{action} {target}"));
     }
 }
 
@@ -222,6 +240,27 @@ mod tests {
         assert!(once.begin("forward.close", "r1", Value::Null).is_some());
         once.end(&asked);
         assert!(once.begin("forward.open", "r1", Value::Null).is_some());
+    }
+
+    #[test]
+    fn a_late_or_repeated_reply_releases_only_its_own_launch() {
+        let mut once = Once::default();
+        let first = once.begin("host.connect", "h1", Value::Null).unwrap();
+        once.give_up("host.connect", "h1");
+        let second = once.begin("host.connect", "h1", Value::Null).unwrap();
+        // The cancelled one's answer comes late, and again.
+        for _ in 0..2 {
+            once.end(&first);
+            assert_eq!(once.begin("host.connect", "h1", Value::Null), None);
+        }
+        once.end(&second);
+        let third = once.begin("host.connect", "h1", Value::Null).unwrap();
+        // Out of order: the second's answer again, after the third began.
+        once.end(&second);
+        once.end(&first);
+        assert_eq!(once.begin("host.connect", "h1", Value::Null), None);
+        once.end(&third);
+        assert!(once.begin("host.connect", "h1", Value::Null).is_some());
     }
 
     #[test]

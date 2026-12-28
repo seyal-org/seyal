@@ -114,9 +114,7 @@ pub(in super::super) fn turn_on(app: &mut App, host: &str, rule: &str) {
 
 /// `action` on `target` may be asked again: it was answered, or cancelled.
 pub(super) fn release(app: &mut App, action: &str, target: &str) {
-    app.cx
-        .once
-        .end(&json!({"once": format!("{action} {target}")}));
+    app.cx.once.give_up(action, target);
 }
 
 /// Asks for `action` on `target` unless that is out already.

@@ -879,3 +879,71 @@ fn part_of_a_name_is_a_search_whose_first_match_is_lit() {
     press(&mut app, NamedKey::Enter);
     assert_eq!(launched(&app)[0].1["context"], "prod-eu");
 }
+
+fn pod_list(names: &[&str]) -> Value {
+    let pods: Vec<Value> = names
+        .iter()
+        .map(|n| json!({"name": n, "status": "Running"}))
+        .collect();
+    json!({"pods": pods, "omitted": 0, "as_of": "14:20"})
+}
+
+#[test]
+fn a_selected_pod_that_vanishes_leaves_nothing_chosen() {
+    for failed_first in [false, true] {
+        let mut app = app();
+        pick_context(&mut app, "staging-eu");
+        load(&mut app);
+        answered(&mut app, "kube.pods", &pod_list(&["a", "b", "c"]));
+        focus_on(&app, Focus::Pods(0));
+        press(&mut app, NamedKey::ArrowDown);
+        load(&mut app);
+        if failed_first {
+            let failed = json!({"error": {"code": "timeout", "message": "slow"}});
+            answered(&mut app, "kube.pods", &failed);
+            load(&mut app);
+        }
+        answered(&mut app, "kube.pods", &pod_list(&["a", "c"]));
+        let context = selected(&app).unwrap();
+        let rows = listed(&app, &context).unwrap().rows;
+        assert!(
+            rows.get(app.cx.kube.0.borrow().pod).is_none(),
+            "{failed_first}"
+        );
+        assert!(places(&app, AREA).buttons.is_empty());
+        assert!(!said(&app).iter().any(|w| w.starts_with("Shell: ")));
+        // Nothing acts, and Tab does not land on a pod's button.
+        for _ in 0..6 {
+            press(&mut app, NamedKey::Tab);
+            assert!(!matches!(app.cx.kube.0.borrow().focus, Focus::Pods(_)));
+        }
+        // An arrow from Refresh chooses.
+        focus_on(&app, Focus::Load);
+        press(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.cx.kube.0.borrow().focus, Focus::Pods(0));
+        assert_eq!(app.cx.kube.0.borrow().pod, 0);
+    }
+}
+
+#[test]
+fn a_namespace_suggestion_stays_the_one_lit_when_the_list_moves() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::ArrowDown);
+    let context = selected(&app).unwrap();
+    // The context's own, then `web`, then `ledger`: `web` is lit.
+    assert_eq!(suggestions(&app, &context)[1].0, "web");
+    let mut list = contexts();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    list["recent"] = json!([
+        {"context": "staging-eu", "namespace": "ledger", "last_ms": now},
+        {"context": "staging-eu", "namespace": "web", "last_ms": now - 1000}
+    ]);
+    take_contexts(&app, &list);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(namespace(&app, &context), "web");
+}

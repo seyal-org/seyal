@@ -23,7 +23,13 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let [x, y, w, h] = area;
     let (focus, first, scroll, pod, suggesting) = {
         let s = app.cx.kube.0.borrow();
-        (s.focus, s.list_first, s.scroll, s.pod, s.suggesting)
+        (
+            s.focus,
+            s.list_first,
+            s.scroll,
+            s.pod,
+            s.suggesting.is_some(),
+        )
     };
     let one = w < ONE_COLUMN;
     let panel_w = if one {
@@ -66,7 +72,7 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let open_w = kit::button_width(OPEN_SHELL, None, false) + 18.0;
     out.open = [left + wide - open_w, top, open_w, INPUT];
     out.field = [left, top, wide - open_w - 8.0, INPUT];
-    if suggesting.is_some() {
+    if suggesting {
         let count = suggestions(app, &context).len();
         out.suggest = (0..count)
             .map(|i| {

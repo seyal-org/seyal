@@ -61,6 +61,8 @@ pub(in crate::app) const FORWARD_HELP: &str =
     "Opens a pane that holds the port. Close the pane and the port closes.";
 
 const DEFAULT: &str = "Your default";
+/// No pod is chosen.
+const NO_POD: usize = usize::MAX;
 const NO_MATCH: &str = "No context matches.";
 const ROW: f32 = 52.0;
 const POD: f32 = 48.0;
@@ -123,11 +125,15 @@ struct Inner {
     /// context it was typed for: it is never used for another one.
     typed: Option<(String, String)>,
     error: Option<&'static str>,
-    suggesting: Option<usize>,
+    /// The lit namespace of the open suggestions, by name.
+    suggesting: Option<String>,
     pods: Option<Pods>,
     /// The context, namespace and request number a read is on its way for.
     loading: Option<(String, String, u64)>,
+    /// The lit pod's row; [`NO_POD`] when the one chosen is gone.
     pod: usize,
+    /// The lit pod's name, kept over a read that failed.
+    kept_pod: Option<String>,
     focus: Focus,
     ring: bool,
     list_first: f32,
@@ -264,15 +270,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     {
         let mut state = app.cx.kube.0.borrow_mut();
-        // The selection stays with its pod, not with its row number.
-        let was = state
-            .pods
-            .as_ref()
-            .filter(|p| p.context == read.context && p.namespace == read.namespace)
-            .and_then(|p| p.rows.get(state.pod))
-            .map(|row| row.name.clone());
-        let found = was.and_then(|name| read.rows.iter().position(|r| r.name == name));
-        state.pod = found.unwrap_or_else(|| state.pod.min(read.rows.len().saturating_sub(1)));
+        keep_pod(&mut state, &read);
         state.pods = Some(read);
     }
     app.force_dirty = true;
@@ -280,6 +278,35 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         window.request_redraw();
     }
     true
+}
+
+/// The selection stays with its pod, not with its row number: one that is gone leaves nothing
+/// chosen.
+fn keep_pod(state: &mut Inner, read: &Pods) {
+    let before = state
+        .pods
+        .as_ref()
+        .filter(|p| p.context == read.context && p.namespace == read.namespace);
+    let same = before.is_some();
+    let lit = before.and_then(|p| p.rows.get(state.pod));
+    let was = lit.map(|r| r.name.clone()).or(state.kept_pod.take());
+    if read.problem.is_some() {
+        state.kept_pod = was.filter(|_| same);
+        return;
+    }
+    state.pod = match was.filter(|_| same) {
+        Some(name) => read
+            .rows
+            .iter()
+            .position(|r| r.name == name)
+            .unwrap_or(NO_POD),
+        None if same && state.pod == NO_POD => NO_POD,
+        None if state.pod == NO_POD => 0,
+        None => state.pod.min(read.rows.len().saturating_sub(1)),
+    };
+    if state.pod == NO_POD && matches!(state.focus, Focus::Pods(_)) {
+        state.focus = Focus::Load;
+    }
 }
 
 fn none_title(app: &App) -> &'static str {
@@ -839,7 +866,7 @@ fn draw_panel(
             _ => {}
         }
     }
-    let suggesting = app.cx.kube.0.borrow().suggesting;
+    let suggesting = app.cx.kube.0.borrow().suggesting.clone();
     if let (Some(lit), Some(first), Some(last)) =
         (suggesting, at.suggest.first(), at.suggest.last())
     {
@@ -850,13 +877,13 @@ fn draw_panel(
             last.1[1] + last.1[3] - first.1[1] + 8.0,
         ];
         kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        for ((i, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
+        for ((_, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
             let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
             let spec = kit::RowSpec {
                 hint: Some(&note),
                 ..kit::RowSpec::new(&name)
             };
-            let state = if *i == lit || contains(row, app.logical_pointer()) {
+            let state = if name == lit || contains(row, app.logical_pointer()) {
                 kit::RowState::Selected
             } else {
                 kit::RowState::Normal
@@ -979,6 +1006,7 @@ fn choose(app: &App, name: &str) {
         state.typed = None;
         state.error = None;
         state.pod = 0;
+        state.kept_pod = None;
         state.scroll = 0.0;
     }
     state.suggesting = None;
@@ -1110,7 +1138,8 @@ fn stops(app: &App) -> Vec<Focus> {
         return out;
     };
     out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
-    if listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
+    let chosen = app.cx.kube.0.borrow().pod != NO_POD;
+    if chosen && listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
         out.extend((0..pods::ACTS.len()).map(Focus::Pods));
     }
     out
@@ -1158,29 +1187,39 @@ fn move_pod(app: &App, down: bool) {
     let area = app.cx.kube.0.borrow().area;
     let below = places(app, area).below;
     let mut state = app.cx.kube.0.borrow_mut();
-    state.pod = if down {
-        (state.pod + 1).min(count - 1)
-    } else {
-        state.pod.saturating_sub(1)
+    state.pod = match state.pod {
+        NO_POD => 0,
+        at if down => (at + 1).min(count - 1),
+        at => at.saturating_sub(1),
     };
     let room = (area[1] + area[3] - below).max(POD);
     let top = state.pod as f32 * POD;
     state.scroll = state.scroll.clamp((top + POD - room).max(0.0), top);
 }
 
+/// Opens the suggestions with the first lit.
+fn open_suggestions(app: &App) {
+    let first = selected(app).and_then(|c| suggestions(app, &c).into_iter().next());
+    app.cx.kube.0.borrow_mut().suggesting = first.map(|s| s.0);
+}
+
 fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
-    let Some(at) = app.cx.kube.0.borrow().suggesting else {
+    let Some(lit) = app.cx.kube.0.borrow().suggesting.clone() else {
         return false;
     };
     let Some(context) = selected(app) else {
         return false;
     };
     let all = suggestions(app, &context);
+    // A lit name that is no longer offered: nothing is lit until an arrow lights one.
+    let at = all.iter().position(|s| s.0 == lit);
+    let name = |at: usize| all.get(at).map(|s| s.0.clone());
+    let last = all.len().saturating_sub(1);
     let next = match key {
-        WinitKey::Named(NamedKey::ArrowDown) => Some((at + 1).min(all.len() - 1)),
-        WinitKey::Named(NamedKey::ArrowUp) => Some(at.saturating_sub(1)),
+        WinitKey::Named(NamedKey::ArrowDown) => name(at.map_or(0, |at| (at + 1).min(last))),
+        WinitKey::Named(NamedKey::ArrowUp) => name(at.map_or(last, |at| at.saturating_sub(1))),
         WinitKey::Named(NamedKey::Enter) => {
-            pick(app, all.get(at).map(|s| s.0.clone()));
+            pick(app, at.and_then(name));
             return true;
         }
         WinitKey::Named(NamedKey::Escape) => None,
@@ -1243,8 +1282,11 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
             match focus {
                 Focus::List => move_context(app, down),
                 Focus::Pods(_) => move_pod(app, down),
-                Focus::Namespace if down => {
-                    app.cx.kube.0.borrow_mut().suggesting = Some(0);
+                Focus::Namespace if down => open_suggestions(app),
+                // With no pod chosen, an arrow from the buttons above the list chooses one.
+                Focus::Open | Focus::Load if app.cx.kube.0.borrow().pod == NO_POD => {
+                    app.cx.kube.0.borrow_mut().pod = 0;
+                    focus_on(app, Focus::Pods(0));
                 }
                 _ => {}
             }
@@ -1346,7 +1388,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
         }
     } else if inside(at.field) {
         focus_on(app, Focus::Namespace);
-        app.cx.kube.0.borrow_mut().suggesting = Some(0);
+        open_suggestions(app);
     } else if inside(at.open) {
         focus_on(app, Focus::Open);
         open_shell(app, app.modifiers.alt_key());
@@ -1402,7 +1444,7 @@ fn keep_lit_in_view(app: &App) {
     let count = selected(app)
         .and_then(|c| listed(app, &c))
         .map_or(0, |p| p.rows.len());
-    if count > 0 {
+    if count > 0 && pod != NO_POD {
         app.cx.kube.0.borrow_mut().pod = pod.clamp(first, past - 1).min(count - 1);
     }
 }
