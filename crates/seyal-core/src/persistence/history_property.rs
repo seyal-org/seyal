@@ -187,7 +187,7 @@ fn program(seed: u64) -> usize {
                 let lines = saved[&source].clone();
                 let block = restored_block(&format!("s{source}"), &lines, &tag);
                 let owners = vec![(source, false); lines.len() + 2];
-                let out = coloured(&restored_text(&lines, &json!(1), &tag), &owners);
+                let out = coloured(&restored_text(&lines, &json!(1), &tag, None), &owners);
                 put(&mut history, &panes[at].id(), block);
                 panes[at].engine.feed(&out);
             }
@@ -292,6 +292,134 @@ fn program(seed: u64) -> usize {
         }
     }
     checked
+}
+
+#[test]
+fn saving_after_a_program_repaints_one_restored_row_keeps_the_repaint() {
+    let mut pane = Pane {
+        number: 2,
+        engine: engine(),
+        alt: false,
+    };
+    let mut history = HistoryWrites::default();
+    let lines = vec!["restored first".to_owned(), "restored second".to_owned()];
+    let tag = "repaint";
+    pane.engine
+        .feed_history(&restored_text(&lines, &json!(1), tag, Some(1)));
+    pane.engine.feed(b"\x1b[3;1H\x1b[2Knew output\r\n");
+
+    let mut screen = pane.screen();
+    screen.owned = pane.engine.owned_history().expect("owned text");
+    let saved = history.own(&pane.id(), screen, history.put);
+    assert!(saved.iter().any(|line| line == "new output"), "{saved:?}");
+    assert!(
+        !saved.iter().any(|line| line.contains("restored")),
+        "{saved:?}"
+    );
+    history.remember_cleared(1);
+    let owned = pane
+        .engine
+        .owned_history()
+        .expect("owned text")
+        .expect("marked text");
+    let carried = owned_to_carry(&history, 2, 0, owned);
+    let carried: Vec<String> = carried
+        .iter()
+        .map(|line| history_owned::text(line))
+        .collect();
+    assert!(
+        carried.iter().any(|line| line == "new output"),
+        "{carried:?}"
+    );
+    assert!(
+        !carried.iter().any(|line| line.contains("restored")),
+        "{carried:?}"
+    );
+}
+
+#[test]
+fn wrapped_sources_keep_their_identity_after_resize_reconnect_and_clear() {
+    let mut vt = VtEngine::with_scrollback(13, 32, SCROLLBACK).expect("engine");
+    vt.feed_history(&restored_text(
+        &["first-source has several wrapped rows".into()],
+        &json!(1),
+        "first",
+        Some(1),
+    ));
+    vt.feed_history(&restored_text(
+        &["second-source also wraps".into()],
+        &json!(2),
+        "second",
+        Some(2),
+    ));
+    vt.feed(b"\x1b[H\x1b[2Knew program output\x1b[24;1H\x1b[2Kkeep another row");
+    vt.resize(23, 30).expect("resize");
+    let lines = owned(&mut vt);
+    assert!(lines.iter().flatten().any(|span| span.source == Some(1)));
+    assert!(lines.iter().flatten().any(|span| span.source == Some(2)));
+    let saved = joined(&history_owned::keep(lines.clone(), |_| true));
+    assert!(saved.contains("new program output"), "{saved:?}");
+    assert!(saved.contains("keep another row"), "{saved:?}");
+    assert!(!saved.contains("source"), "{saved:?}");
+
+    let carried = history_owned::prepare(lines, 3, &[], 200);
+    let mut next = VtEngine::with_scrollback(16, 45, SCROLLBACK).expect("engine");
+    next.feed_history(&reconnect_owned(&carried, &reconnect_line("09:30"), 3));
+    let mut history = HistoryWrites::default();
+    history.remember_cleared(1);
+    let kept = joined(&owned_to_carry(&history, 4, 0, owned(&mut next)));
+    assert!(!kept.contains("first-source"), "{kept:?}");
+    assert!(kept.contains("second-source"), "{kept:?}");
+    assert!(kept.contains("new program output"), "{kept:?}");
+}
+
+fn owned(engine: &mut VtEngine) -> Lines {
+    engine
+        .owned_history()
+        .expect("owned text")
+        .expect("marked text")
+}
+
+fn joined(lines: &Lines) -> String {
+    lines
+        .iter()
+        .map(|line| history_owned::text(line))
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn an_own_duplicate_stays_at_the_scrollback_limit_and_after_handoff() {
+    let mut vt = VtEngine::with_scrollback(24, 25, 8_192).expect("engine");
+    let imported = (0..1200)
+        .map(|n| format!("same line {n:04}"))
+        .collect::<Vec<_>>();
+    vt.feed_history(&restored_text(&imported, &json!(1), "scroll", Some(1)));
+    vt.feed(b"same line 1199\r\nnew session line\r\n");
+    let all = owned(&mut vt);
+    assert!(!joined(&all).contains("restored history: #scroll"));
+    assert!(
+        all.iter()
+            .flatten()
+            .any(|span| span.source == Some(1) && span.text.contains("1199"))
+    );
+    assert_eq!(vt.hyperlink_at(0, 0).expect("link"), None);
+
+    let replay = vt
+        .history_replay()
+        .expect("handoff")
+        .expect("has imported glyphs");
+    let mut next = VtEngine::with_scrollback(24, 25, 8_192).expect("engine");
+    next.feed_history(cell_history::adopt(&replay).expect("adopt").as_bytes());
+    let mut history = HistoryWrites::default();
+    history.remember_cleared(1);
+    for screen in [all, owned(&mut next)] {
+        assert_eq!(
+            joined(&owned_to_carry(&history, 2, 0, screen)),
+            "same line 1199\nnew session line"
+        );
+    }
 }
 
 #[test]

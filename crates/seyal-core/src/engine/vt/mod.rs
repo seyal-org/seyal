@@ -38,6 +38,8 @@ use super::marks;
 use host::Host;
 use marks::{Event, Scanner, ShellPhase};
 
+pub(crate) mod history;
+
 /// Installs the PNG decoder. The engine takes it once per process and only before it is used for
 /// anything else, so everything here that calls the engine without a terminal comes through this
 /// first. The error repeats for every caller: without the decoder no terminal is made.
@@ -102,6 +104,7 @@ pub struct VtEngine {
     option_as_alt: bool,
     scanner: Scanner,
     guard: guard::Guard,
+    history_links: bool,
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
@@ -251,6 +254,7 @@ impl VtEngine {
             clipboard,
             scanner: Scanner::default(),
             guard: Default::default(),
+            history_links: false,
             other_keys: Default::default(),
             prompts: Vec::new(),
             cwd: None,

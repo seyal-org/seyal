@@ -53,10 +53,14 @@ pub(super) fn run(
             processed_screen_updates += usize::from(m.needs_screen_update());
             viewport_changed |= m.may_move_viewport();
             match m {
-                Msg::Output(bytes, received_at) => {
+                Msg::Output(bytes, received_at, owned) => {
                     output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
-                    engine.feed(&bytes);
+                    if owned {
+                        engine.feed_history(&bytes);
+                    } else {
+                        engine.feed(&bytes);
+                    }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
                         let _ = writer.write_all(&reply);
@@ -218,8 +222,20 @@ pub(super) fn run(
                 }
                 Msg::Shown(reply) => {
                     let alt = engine.alt_screen();
-                    let text = engine.history_text(0, usize::MAX, false, true).ok();
-                    let _ = reply.send(text.map(|(text, rows)| Shown { text, rows, alt }));
+                    let captured = (|| {
+                        let owned = engine.owned_history().ok()?;
+                        let (text, rows) = engine.history_text(0, usize::MAX, false, true).ok()?;
+                        Some(Shown {
+                            text,
+                            rows,
+                            alt,
+                            owned,
+                        })
+                    })();
+                    let _ = reply.send(captured);
+                }
+                Msg::HistoryReplay(reply) => {
+                    let _ = reply.send(engine.history_replay().map_err(|_| EngineTimeout));
                 }
                 Msg::Stop => done = true,
             }

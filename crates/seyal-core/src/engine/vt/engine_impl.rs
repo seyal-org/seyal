@@ -3,6 +3,44 @@
 use super::{keys::physical, *};
 
 impl VtEngine {
+    pub(super) fn history_format(
+        &self,
+        back: u64,
+        count: usize,
+        styled: bool,
+        unwrap: bool,
+        raw: bool,
+    ) -> Result<(String, u64)> {
+        let total = self.terminal.scrollbar()?.total;
+        let cols = self.terminal.cols()?;
+        if total == 0 || cols == 0 || count == 0 {
+            return Ok((String::new(), total));
+        }
+        let end = total.saturating_sub(1).saturating_sub(back);
+        let start = end.saturating_sub(count as u64 - 1);
+        let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+        let sel = Selection::new(
+            &self.terminal,
+            self.terminal.grid_ref(Point::Screen(Coordinate {
+                x: 0,
+                y: clamp(start),
+            }))?,
+            self.terminal.grid_ref(Point::Screen(Coordinate {
+                x: cols - 1,
+                y: clamp(end),
+            }))?,
+            false,
+        );
+        let format = if styled { Format::Vt } else { Format::Plain };
+        let text = formatted(&self.terminal, sel, format, unwrap)?;
+        let text = if styled && !raw {
+            text_and_styles(&text)
+        } else {
+            text
+        };
+        Ok((text, total))
+    }
+
     /// Whether the other (full screen) screen is up.
     pub(crate) fn alt_screen(&self) -> bool {
         matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate))
@@ -258,28 +296,7 @@ impl Engine for VtEngine {
         styled: bool,
         unwrap: bool,
     ) -> Result<(String, u64)> {
-        let total = self.terminal.scrollbar()?.total;
-        let cols = self.terminal.cols()?;
-        if total == 0 || cols == 0 || count == 0 {
-            return Ok((String::new(), total));
-        }
-        let end = total.saturating_sub(1).saturating_sub(back);
-        let start = end.saturating_sub(count as u64 - 1);
-        let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-        let sel = Selection::new(
-            &self.terminal,
-            self.terminal.grid_ref(Point::Screen(Coordinate {
-                x: 0,
-                y: clamp(start),
-            }))?,
-            self.terminal.grid_ref(Point::Screen(Coordinate {
-                x: cols - 1,
-                y: clamp(end),
-            }))?,
-            false,
-        );
-        let format = if styled { Format::Vt } else { Format::Plain };
-        Ok((format_text(&self.terminal, sel, format, unwrap)?, total))
+        self.history_format(back, count, styled, unwrap, false)
     }
 
     fn selected_text(&mut self) -> Result<Option<String>> {
@@ -494,7 +511,6 @@ impl Engine for VtEngine {
                         ));
                     }
                 }
-                x = x.saturating_add(1);
                 let mut fg = cell.fg_color()?.map_or(default_fg, rgb);
                 let mut bg = cell.bg_color()?.map_or(default_bg, rgb);
                 if style.inverse {
@@ -522,9 +538,12 @@ impl Engine for VtEngine {
                 if cell.is_selected()? {
                     flags |= SELECTED;
                 }
-                if cell.raw_cell()?.has_hyperlink()? {
+                if cell.raw_cell()?.has_hyperlink()?
+                    && !(self.history_links && history::private_cell(&self.terminal, x, y))
+                {
                     flags |= HYPERLINK;
                 }
+                x = x.saturating_add(1);
                 let mut text = String::new();
                 if !is_placeholder && !style.invisible && cell.graphemes_len()? > 0 {
                     cell.graphemes_utf8(&mut text)?;
@@ -672,7 +691,11 @@ impl Engine for VtEngine {
         // The address is chosen by the program that printed it. Past the length a URI may have,
         // or with a control character in it, it is not a link we hand to anything.
         let uri = String::from_utf8_lossy(&buf).into_owned();
-        Ok((len > 0 && len <= MAX_URI && !uri.chars().any(char::is_control)).then_some(uri))
+        Ok((len > 0
+            && len <= MAX_URI
+            && !history::private_link(&uri)
+            && !uri.chars().any(char::is_control))
+        .then_some(uri))
     }
 
     fn encode_key(&mut self, press: &KeyPress) -> Result<Vec<u8>> {
@@ -793,6 +816,19 @@ fn format_text(
     format: Format,
     unwrap: bool,
 ) -> Result<String> {
+    let text = formatted(terminal, selection, format, unwrap)?;
+    Ok(match format {
+        Format::Vt => text_and_styles(&text),
+        _ => text,
+    })
+}
+
+fn formatted(
+    terminal: &Terminal<'static>,
+    selection: Selection<'_>,
+    format: Format,
+    unwrap: bool,
+) -> Result<String> {
     let mut formatter = Formatter::new(terminal)?;
     formatter
         .set_format(format)?
@@ -801,11 +837,7 @@ fn format_text(
         .set_trim(true)?
         .set_selection(Some(selection))?;
     let bytes = formatter.format_alloc(None)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(match format {
-        Format::Vt => text_and_styles(&text),
-        _ => text.into_owned(),
-    })
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Styled text as Seyal hands it out: text, colours and attributes. It is read as well as

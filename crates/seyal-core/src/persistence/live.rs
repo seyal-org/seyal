@@ -35,6 +35,8 @@ use crate::{
 };
 
 const SCHEMA: &str = "seyal.handoff.live/1";
+// A predecessor with marked cells needs a successor that can keep their owners.
+const HISTORY_SCHEMA: &str = "seyal.handoff.live/2";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
@@ -48,6 +50,11 @@ pub fn set_socket(path: &Path) {
 
 /// VT text that redraws `s` on a blank terminal of the same size.
 pub fn replay(s: &Screen) -> String {
+    replay_owned(s, |_, _| None)
+}
+
+pub(crate) fn replay_owned(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
+    use crate::engine::vt::history;
     let mut o = String::from("\x1b[0m");
     if s.alt_screen {
         o.push_str("\x1b[?1049h");
@@ -66,13 +73,14 @@ pub fn replay(s: &Screen) -> String {
         (c.text.is_empty() || c.text == " ") && c.bg == s.background && c.flags & UNDERLINE == 0
     };
     let mut last: Option<(crate::engine::api::Rgb, crate::engine::api::Rgb, u8)> = None;
+    let mut owner = None;
     for (i, row) in s.rows.iter().enumerate() {
         if i > 0 {
             o.push_str("\r\n");
         }
         let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
         let mut skip = false;
-        for c in &row[..end] {
+        for (x, c) in row[..end].iter().enumerate() {
             if std::mem::take(&mut skip) && c.text.is_empty() {
                 continue;
             }
@@ -93,9 +101,22 @@ pub fn replay(s: &Screen) -> String {
                 ));
                 last = Some(key);
             }
+            let source = source_at(x, i);
+            if source != owner {
+                if owner.is_some() {
+                    history::close(&mut o);
+                }
+                if let Some(source) = source {
+                    history::handoff_open(&mut o, source);
+                }
+                owner = source;
+            }
             o.push_str(if c.text.is_empty() { " " } else { &c.text });
             skip = c.flags & WIDE != 0;
         }
+    }
+    if owner.is_some() {
+        history::close(&mut o);
     }
     o.push_str("\x1b[0m");
     match s.cursor {
@@ -315,6 +336,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": s.generation(), "login_shell": s.is_login_shell(),
             "replay": replay(&snap.screen)});
+        if let Some(owned) = s
+            .history_replay()
+            .map_err(|_| bad("could not read the history of a live session"))?
+        {
+            session["history_replay"] = json!(owned);
+            session["replay"] = Value::Null;
+        }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -390,8 +418,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid()) {
         return Err(abort(&mut child, "handoff peer is another user".into()));
     }
+    let schema = if sessions
+        .iter()
+        .any(|session| session["history_replay"].is_string())
+    {
+        HISTORY_SCHEMA
+    } else {
+        SCHEMA
+    };
     let body = serde_json::to_vec(
-        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
+        &json!({"schema": schema, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
         "history": crate::persistence::restore::history_to_wire(rt)}),
     )
@@ -461,7 +497,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
 /// A successor only takes over from a predecessor speaking the same wire protocol; anything
 /// else is refused so the predecessor keeps serving (and a cold restart stays the fallback).
 pub fn check_compat(msg: &Value) -> Result<(), String> {
-    if msg["schema"] != SCHEMA {
+    if msg["schema"] != SCHEMA && msg["schema"] != HISTORY_SCHEMA {
         return Err(format!("unsupported handoff schema {}", msg["schema"]));
     }
     let theirs = msg["daemon"]["protocol"].as_u64();
@@ -521,13 +557,28 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
         // An out-of-bound size is a bad record, handled like the other bad records above: the
         // handoff fails with an error to the predecessor, which keeps its sessions.
         crate::runtime::check_grid(cols, rows).map_err(|e| fail(&mut conn, e.message))?;
+        let owned_replay = s["history_replay"]
+            .as_str()
+            .map(|template| {
+                crate::engine::vt::history::adopt(template).ok_or_else(|| {
+                    fail(
+                        &mut conn,
+                        "cannot identify the source of replayed history".into(),
+                    )
+                })
+            })
+            .transpose()?;
+        let replay = owned_replay
+            .as_deref()
+            .or_else(|| s["replay"].as_str())
+            .unwrap_or("");
         rt.adopt_session(
             id,
             fd,
             pid,
             cols,
             rows,
-            s["replay"].as_str().unwrap_or("").as_bytes(),
+            replay.as_bytes(),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,

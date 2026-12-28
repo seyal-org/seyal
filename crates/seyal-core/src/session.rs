@@ -63,13 +63,14 @@ const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
 /// What a terminal shows, as one reply of its engine.
 pub(crate) struct Shown {
     pub text: String,
+    pub owned: Option<Vec<Vec<crate::engine::vt::history::Span>>>,
     /// Rows of history and screen.
     pub rows: u64,
     pub alt: bool,
 }
 
 enum Msg {
-    Output(Vec<u8>, std::time::Instant),
+    Output(Vec<u8>, std::time::Instant, bool),
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -119,6 +120,7 @@ enum Msg {
     History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
     /// The whole text and which screen it is, of one moment.
     Shown(mpsc::Sender<Option<Shown>>),
+    HistoryReplay(mpsc::Sender<Result<Option<String>, EngineTimeout>>),
     Stop,
 }
 
@@ -256,6 +258,8 @@ pub struct Session {
     /// Keeps the reader of a held start waiting; see [`Session::release`].
     held: Mutex<Option<mpsc::Sender<()>>>,
     tx: SyncSender<Msg>,
+    /// Only sessions with restored output need to consult the engine for handoff provenance.
+    has_history: std::sync::atomic::AtomicBool,
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     /// Whether a client reads this session: it sets how often the screen is rebuilt.
@@ -440,9 +444,10 @@ impl Session {
 
         let mut reader = spawned.reader;
         let out = tx.clone();
+        let has_history = !replay.is_empty() && crate::engine::vt::history::is_owned_replay(replay);
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
-            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
+            let _ = tx.send(Msg::Output(replay.to_vec(), received_at, has_history));
         }
         // Dropping the sender (released, or the session discarded) lets the reader start.
         let (held, go) = mpsc::channel::<()>();
@@ -476,7 +481,7 @@ impl Session {
                                     }
                                 }
                                 if out
-                                    .send(Msg::Output(buf[..n].to_vec(), received_at))
+                                    .send(Msg::Output(buf[..n].to_vec(), received_at, false))
                                     .is_err()
                                 {
                                     return;
@@ -543,6 +548,7 @@ impl Session {
             .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
 
         Ok(Session {
+            has_history: std::sync::atomic::AtomicBool::new(has_history),
             tx,
             held: Mutex::new(held),
             tap,
@@ -657,8 +663,18 @@ impl Session {
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
     /// itself is not touched; used to clear or reset the emulator without killing the child.
     pub fn inject_output(&self, bytes: Vec<u8>) {
+        self.inject(bytes, false);
+    }
+
+    pub(crate) fn inject_history(&self, bytes: Vec<u8>) {
+        self.has_history
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.inject(bytes, true);
+    }
+
+    fn inject(&self, bytes: Vec<u8>, owned: bool) {
         let received_at = self.shared.0.locked().register_output();
-        let _ = self.tx.send(Msg::Output(bytes, received_at));
+        let _ = self.tx.send(Msg::Output(bytes, received_at, owned));
     }
 
     pub fn key(&self, press: KeyPress) {
@@ -1003,6 +1019,14 @@ impl Session {
     /// All of history and screen as plain unwrapped text, and which screen that is.
     pub(crate) fn shown(&self) -> Result<Option<Shown>, EngineTimeout> {
         Ok(self.ask(ENGINE_REPLY_TIMEOUT, Msg::Shown)?.flatten())
+    }
+
+    pub(crate) fn history_replay(&self) -> Result<Option<String>, EngineTimeout> {
+        if !self.has_history.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.ask(ENGINE_REPLY_TIMEOUT, Msg::HistoryReplay)?
+            .ok_or(EngineTimeout)?
     }
 
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.
