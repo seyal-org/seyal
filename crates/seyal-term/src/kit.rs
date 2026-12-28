@@ -259,11 +259,6 @@ pub(super) enum Leading<'a> {
     Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 18 pt, or 20 pt on a two-line row.
     Tile(TileKind<'a>),
-    /// A status dot, 8 pt: filled in the colour, or a hollow ring when `hollow` (nothing is up).
-    Dot {
-        color: UiColor,
-        hollow: bool,
-    },
     /// A check column, then a 16 pt workspace orb in the colour.
     Orb {
         color: UiColor,
@@ -401,26 +396,6 @@ pub(super) fn menu_row(
             left += 14.0 + 8.0;
             super::workspaces::orb(scene, [left + 8.0, mid], 16.0, color);
             left += 16.0 + 10.0;
-        }
-        Leading::Dot { color, hollow } => {
-            let color = if state == RowState::Selected {
-                tokens::ON_LENS
-            } else {
-                color
-            };
-            let dot = [left + 1.0, mid - 4.0, 8.0, 8.0];
-            if hollow {
-                scene.shape(UiShape {
-                    rect: dot,
-                    border: color,
-                    border_width: Some(1.5),
-                    radii: [4.0; 4],
-                    ..UiShape::default()
-                });
-            } else {
-                fill_shape(scene, dot, 4.0, color);
-            }
-            left += 10.0 + 12.0;
         }
         Leading::Tile(kind) => {
             let size = if two_line {
@@ -1244,6 +1219,17 @@ pub(super) fn section_header(
 pub(super) fn wheel_window(first: usize, total: usize, capacity: usize, rows: isize) -> usize {
     let last_first = total.saturating_sub(capacity);
     first.saturating_add_signed(rows).min(last_first)
+}
+
+/// The lit row once the wheel has moved a list: the one under the pointer, else `lit` brought to
+/// the nearest of the `shown` rows from `first`. Return never acts on a row that is out of sight.
+pub(super) fn lit_after_wheel(
+    lit: usize,
+    first: usize,
+    shown: usize,
+    under: Option<usize>,
+) -> usize {
+    under.unwrap_or_else(|| lit.clamp(first, first + shown.saturating_sub(1)))
 }
 
 /// `first`, moved only as far as needed for `selected` to be inside `capacity` rows.

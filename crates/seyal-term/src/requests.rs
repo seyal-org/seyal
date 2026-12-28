@@ -1,9 +1,9 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(super) fn approval_key_enabled(focused: bool, shown_at: Option<Instant>, now: Instant) -> bool {
     focused
         && shown_at
-            .is_some_and(|shown| now.saturating_duration_since(shown) >= Duration::from_millis(500))
+            .is_some_and(|shown| now.saturating_duration_since(shown) >= super::rules::SETTLED)
 }
 
 /// What a key does to the approval on screen: `Some(true)` approves, `Some(false)` denies, `None`
@@ -57,6 +57,7 @@ pub(super) fn shown_at_after_refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn only_a_fully_shown_request_can_be_approved_and_denying_always_works() {

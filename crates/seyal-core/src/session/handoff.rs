@@ -76,10 +76,12 @@ pub(super) fn spawn_pty_reader(
     reader_state: Arc<(Mutex<Shared>, Condvar)>,
     reap_child: Arc<Mutex<Box<dyn crate::pty::Child + Send + Sync>>>,
     reap_closing: Arc<std::sync::atomic::AtomicBool>,
+    go: std::sync::mpsc::Receiver<()>,
 ) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new()
         .name("seyal-pty-read".into())
         .spawn(move || {
+            let _ = go.recv();
             use rustix::event::{PollFd, PollFlags, poll};
             let mut buf = vec![0u8; READ_CHUNK];
             loop {
@@ -133,7 +135,7 @@ pub(super) fn spawn_pty_reader(
                             }
                         }
                         if out
-                            .send(Msg::Output(buf[..n].to_vec(), received_at))
+                            .send(Msg::Output(buf[..n].to_vec(), received_at, false))
                             .is_err()
                         {
                             return;

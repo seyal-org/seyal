@@ -5,146 +5,171 @@
 
 use serde_json::{Value, json};
 
+use crate::remote::machine::names;
+use crate::remote::profile::{Profile, valid_user};
+use crate::remote::ssh_text::{
+    Destination, keyword, login, scan, split_target, written_name as plain,
+};
 use crate::sync::LockExt;
 
-/// What the person asked `ssh` to reach.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Destination {
-    pub host: String,
-    pub user: Option<String>,
-    pub port: Option<u16>,
-    /// `-o HostName=`: where the connection goes instead of `host`.
-    pub hostname: Option<String>,
-}
-
-/// Options that take no argument.
-const FLAGS: &str = "46AaCfgKkMnqsTtvXxYy";
-/// Options that take one.
-const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpRSw";
 /// The destination of an `ssh` argument list (program first). `None` for a call that opens no
 /// session in this terminal (`-G`, `-N`, `-V`, `-Q`, `-W`, `-O`), for an option this does not
-/// know, and for a destination that is not a plain name or address.
-pub(super) fn parse(argv: &[String]) -> Option<Destination> {
-    let mut words = argv.iter().skip(1).map(String::as_str);
-    let (mut target, mut user, mut port, mut hostname) = (None, None, None, None);
-    let mut options = true;
-    while let Some(word) = words.next() {
-        if options && word == "--" {
-            options = false;
-            continue;
-        }
-        let Some(letters) = word.strip_prefix('-').filter(|l| options && !l.is_empty()) else {
-            if target.is_some() {
-                break; // The remote command starts here; its words are not ssh's.
-            }
-            target = Some(word);
-            continue;
-        };
-        for (at, letter) in letters.char_indices() {
-            if FLAGS.contains(letter) {
-                continue;
-            }
-            if !WITH_VALUE.contains(letter) || matches!(letter, 'O' | 'Q' | 'W') {
-                return None;
-            }
-            let rest = &letters[at + letter.len_utf8()..];
-            let value = if rest.is_empty() { words.next()? } else { rest };
-            match letter {
-                'l' => user = Some(value.to_owned()),
-                'p' => port = Some(value.parse().ok()?),
-                'o' => {
-                    // `Key=value`, `Key value` and `Key = value` are all accepted by ssh.
-                    let gap = |c: char| c == '=' || c.is_whitespace();
-                    if let Some((key, v)) = value.trim().split_once(gap)
-                        && key.eq_ignore_ascii_case("hostname")
-                    {
-                        // ssh keeps the first value it is given.
-                        hostname = hostname.or_else(|| plain(v.trim_matches(gap)));
-                    }
-                }
-                _ => {}
-            }
-            break;
-        }
+/// know, and for a destination that is not a plain name or address. The user and port are the
+/// ones `login` reads; one that cannot be read is left out, never replaced by a later one.
+pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
+    let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
+    let target = split_target(read.target?)?;
+    // A `:` would be a password in a URI: never repeat it.
+    if target
+        .user
+        .as_deref()
+        .is_some_and(|name| name.contains(':') || name.to_ascii_lowercase().contains("%3a"))
+    {
+        return None;
     }
-    let mut target = target?;
-    let uri = target.strip_prefix("ssh://");
-    if let Some(rest) = uri {
-        target = rest.strip_suffix('/').unwrap_or(rest);
+    // A URI says the user encoded; what is no name once read gives nothing.
+    if target.uri
+        && target.user.as_deref().is_some_and(|name| {
+            name.starts_with('-') || name.chars().any(|c| c.is_whitespace() || c == '/')
+        })
+    {
+        return None;
     }
-    if let Some((name, host)) = target.rsplit_once('@') {
-        // A `:` would be a password in a URI: never repeat it.
-        if name.contains(':') {
-            return None;
-        }
-        user = Some(name.to_owned());
-        target = host;
+    // A `-p` or URI port that is no number: nothing is said at all.
+    let numbers = read.options.iter().filter(|o| o.letter == 'p');
+    if numbers
+        .filter_map(|o| o.value)
+        .chain(target.port)
+        .any(|p| p.parse::<u16>().is_err())
+    {
+        return None;
     }
-    if uri.is_some() {
-        if let Some(inner) = target.strip_prefix('[') {
-            let (host, after) = inner.split_once(']')?;
-            if let Some(p) = after.strip_prefix(':') {
-                port = Some(p.parse().ok()?);
-            }
-            target = host;
-        } else if let Some((host, p)) = target.split_once(':') {
-            port = Some(p.parse().ok()?);
-            target = host;
-        }
-    }
+    let (user, port) = login(&read, &target);
+    let hostname = read
+        .options
+        .iter()
+        .filter(|o| o.letter == 'o')
+        .filter_map(|o| keyword(o.value?))
+        // ssh keeps the first value it is given.
+        .filter(|(key, _)| key.eq_ignore_ascii_case("hostname"))
+        .find_map(|(_, v)| plain(v.trim_matches('"')));
     Some(Destination {
-        host: plain(target)?,
-        user,
-        port,
+        host: plain(target.host)?,
+        user: user.filter(|u| !u.contains(':')).map(str::to_owned),
+        port: port.and_then(|p| p.parse().ok()),
         hostname,
     })
 }
 
-/// A host name or address, without the trailing dot of a fully qualified name.
-fn plain(host: &str) -> Option<String> {
-    let host = host.strip_suffix('.').unwrap_or(host);
-    let ok = !host.is_empty()
-        && host.len() <= 255
-        && host
-            .chars()
-            .all(|c| c.is_alphanumeric() || ".-_:%".contains(c));
-    ok.then(|| host.to_owned())
+/// A `HostName` value as ssh reads it for the typed `host`: outer quotes are not part of it,
+/// `%h` is the typed name and `%%` a percent sign. `None` for any other `%` token: what it
+/// stands for is not known here.
+fn host_name(value: &str, host: &str) -> Option<String> {
+    let value = value.trim_matches('"');
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            'h' => out.push_str(host),
+            '%' => out.push('%'),
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
-fn names(p: &crate::remote::profile::Profile, host: &str) -> bool {
-    p.ssh_alias.as_deref() == Some(host) || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
+/// Whether `p` answers to `host` when a saved host is picked: in any letter case, either name
+/// with or without its root dot. Another way of writing an address picks nothing; it is
+/// only protected ([`names`]).
+fn answers_to(p: &Profile, host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    p.ssh_alias
+        .as_deref()
+        .is_some_and(|alias| alias.trim_end_matches('.').eq_ignore_ascii_case(host))
+        || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
+}
+
+/// Whether `p` is what `host` means as written. An ssh alias, and a bare word ssh could read as
+/// one, keep their case; a dotted name or an address is DNS, which ignores it.
+fn names_exactly(p: &Profile, host: &str) -> bool {
+    let saved = p.host.trim_end_matches('.');
+    // The root dot says nothing about which machine a DNS name is.
+    let name = host.trim_end_matches('.');
+    p.ssh_alias.as_deref() == Some(host)
+        || saved == name
+        || host.contains(['.', ':']) && saved.eq_ignore_ascii_case(name)
+}
+
+/// Saved for the same account and port as typed, where both say.
+fn same_login(p: &Profile, d: &Destination) -> bool {
+    (d.user.is_none() || p.user.is_none() || d.user == p.user)
+        && d.port.is_none_or(|port| port == p.port.unwrap_or(22))
 }
 
 impl crate::runtime::Runtime {
-    /// The saved hosts a typed destination means, each with its label and environment. A host
-    /// matches by its ssh alias or host name, and not when the typed user or port says something
-    /// else than the saved one.
-    fn saved_matches(&self, d: &Destination) -> Vec<(String, Option<String>)> {
+    /// The saved hosts a typed destination means, each with its id, label and environment: by
+    /// ssh alias or host name (and label with `by_label`) as written; only when none is, those
+    /// that differ in case. A caller picks one only when the list holds exactly one.
+    pub(crate) fn saved_matches(
+        &self,
+        d: &Destination,
+        by_label: bool,
+    ) -> Vec<(String, String, Option<String>)> {
         let labels = self.labels();
-        self.rx()
-            .hosts
-            .locked()
+        let hosts = self.rx().hosts.locked();
+        let near: Vec<&Profile> = hosts
             .profiles
             .iter()
-            .filter(|p| {
-                names(p, &d.host)
-                    && (d.user.is_none() || p.user.is_none() || d.user == p.user)
-                    && d.port.is_none_or(|port| port == p.port.unwrap_or(22))
-            })
+            .filter(|p| same_login(p, d))
+            .filter(|p| answers_to(p, &d.host) || by_label && p.label.eq_ignore_ascii_case(&d.host))
+            .collect();
+        let named = |p: &&Profile| {
+            by_label && (p.label == d.host || p.ssh_alias.as_deref() == Some(&d.host))
+        };
+        let mut picked: Vec<&Profile> = near.iter().copied().filter(named).collect();
+        if picked.is_empty() {
+            picked = near
+                .iter()
+                .copied()
+                .filter(|p| names_exactly(p, &d.host))
+                .collect();
+        }
+        if picked.is_empty() {
+            picked = near;
+        }
+        picked
+            .into_iter()
             .map(|p| {
                 let env = crate::remote::environments::for_host(
                     &labels,
                     p.environment.as_deref(),
                     p.group.as_deref(),
                 );
-                (p.label.clone(), env)
+                (p.id.clone(), p.label.clone(), env)
             })
             .collect()
     }
 
+    /// Whether the label, alias or address of the saved host `id` is `host` as typed, byte for
+    /// byte. A DNS name in another case, or with its root dot, finds a host and is no such
+    /// match: an ssh alias of that very spelling may name another machine.
+    pub(crate) fn matched_as_written(&self, id: &str, host: &str, by_label: bool) -> bool {
+        let hosts = self.rx().hosts.locked();
+        hosts.profiles.iter().any(|p| {
+            p.id == id
+                && (by_label && p.label == host
+                    || p.ssh_alias.as_deref() == Some(host)
+                    || p.host == host)
+        })
+    }
+
     /// The protected label of any saved host on the machine a typed destination names. Another
     /// user or port is still that machine, so neither lifts the protection.
-    fn protected_destination(&self, d: &Destination) -> Option<String> {
+    pub(crate) fn protected_destination(&self, d: &Destination) -> Option<String> {
         let labels = self.labels();
         let found: Vec<String> = self
             .rx()
@@ -152,7 +177,13 @@ impl crate::runtime::Runtime {
             .locked()
             .profiles
             .iter()
-            .filter(|p| names(p, &d.host) || d.hostname.as_deref().is_some_and(|h| names(p, h)))
+            .filter(|p| {
+                names(p, &d.host)
+                    || d.hostname
+                        .as_deref()
+                        .and_then(|h| host_name(h, &d.host))
+                        .is_some_and(|h| names(p, &h))
+            })
             .filter_map(|p| {
                 crate::remote::environments::for_host(
                     &labels,
@@ -166,21 +197,29 @@ impl crate::runtime::Runtime {
 
     /// The identity fields for a typed `ssh`: the destination, the label of the saved host it
     /// matches, and the environment: a protected one of that machine first.
-    pub(super) fn typed_destination(&self, d: &Destination) -> Value {
-        let matches = self.saved_matches(d);
+    pub(crate) fn typed_destination(&self, d: &Destination) -> Value {
+        let matches = self.saved_matches(d, false);
         // Two saved hosts for one destination: name neither.
         let label = match matches.as_slice() {
-            [(label, _)] => Some(label.clone()),
+            [(_, label, _)] => Some(label.clone()),
             _ => None,
         };
         let environment = self
             .protected_destination(d)
-            .or_else(|| matches.iter().find_map(|(_, env)| env.clone()));
-        json!({
+            .or_else(|| matches.iter().find_map(|(.., env)| env.clone()));
+        let mut to = json!({
             "destination": d.host,
             "saved_label": label,
             "environment": environment.map(|name| self.label_view(&name)),
-        })
+        });
+        // What a client needs to write the address again; a value that is not plain is left out.
+        if let Some(user) = d.user.as_deref().filter(|u| valid_user(u)) {
+            to["user"] = json!(user);
+        }
+        if let Some(port) = d.port.filter(|p| *p != 0) {
+            to["port"] = json!(port);
+        }
+        to
     }
 
     /// The protected label an `ssh` in front of `session` was told to reach, read now (CONN-004).
@@ -275,10 +314,11 @@ mod tests {
             &["ssh", "-o", "ServerAliveInterval 30", "prod"][..],
             &["ssh", "-i", "/Users/a/my keys", "prod"],
             &["ssh", "-o", "ProxyCommand=nc %h %p", "prod"],
-            &["ssh", "prod."],
         ] {
             assert_eq!(argv(a).unwrap().host, "prod", "{a:?}");
         }
+        // The root dot is part of the name as written.
+        assert_eq!(argv(&["ssh", "prod."]).unwrap().host, "prod.");
         for a in [
             &["ssh", "-o", "HostName=db.example", "jump"][..],
             &["ssh", "-oHostName db.example.", "jump"],
@@ -286,10 +326,240 @@ mod tests {
         ] {
             let d = argv(a).unwrap();
             assert_eq!(
-                (d.host.as_str(), d.hostname.as_deref()),
+                (
+                    d.host.as_str(),
+                    d.hostname.as_deref().map(|h| h.trim_end_matches('.'))
+                ),
                 ("jump", Some("db.example")),
                 "{a:?}"
             );
         }
+    }
+
+    fn words(line: &str) -> Destination {
+        destination(line).unwrap_or_else(|| panic!("{line}"))
+    }
+
+    #[test]
+    fn user_and_port_are_the_first_value_given_wherever_it_stands() {
+        for (line, user, port) in [
+            ("ssh -o User=x me@h", Some("x"), None),
+            ("ssh me@h -o User=x", Some("me"), None),
+            ("ssh -l y me@h", Some("y"), None),
+            ("ssh me@h -l y", Some("me"), None),
+            ("ssh -l a -l b h", Some("a"), None),
+            ("ssh -oUser=x -l y h", Some("x"), None),
+            ("ssh -p 22 -o Port=2200 h", None, Some(22)),
+            ("ssh -oPort=2200 -p 22 h", None, Some(2200)),
+            ("ssh -p 2 ssh://u@h:9", Some("u"), Some(2)),
+            ("ssh ssh://u@h:9 -p 2", Some("u"), Some(9)),
+            // The first value cannot be read: nothing is said, never the next one.
+            ("ssh -o User=a:b me@h", None, None),
+            ("ssh -o Port=abc -p 22 h", None, None),
+        ] {
+            let d = words(line);
+            assert_eq!((d.user.as_deref(), d.port), (user, port), "{line}");
+            assert_eq!(d.host, "h", "{line}");
+        }
+    }
+
+    #[test]
+    fn options_never_lift_the_protection_of_a_machine() {
+        let rt = crate::runtime::Runtime::new();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "10.1.1.1", "user": "deploy", "port": 2200,
+                "environment": "prod"}),
+        )
+        .unwrap();
+        for line in [
+            "ssh 10.1.1.1",
+            "ssh -o User=other 10.1.1.1",
+            "ssh -o User=a:b 10.1.1.1",
+            "ssh -o Port=1 10.1.1.1",
+            "ssh -o Port=abc 10.1.1.1",
+            "ssh -l a -o User=deploy -p 9 10.1.1.1",
+            "ssh -o HostName=10.1.1.1 jump",
+            "ssh -o User=other -o HostName=10.1.1.1 -o Port=1 jump",
+            "ssh -o HostName=$x -o HostName=10.1.1.1 jump",
+        ] {
+            let d = words(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+            assert_eq!(
+                rt.typed_destination(&d)["environment"]["name"],
+                "prod",
+                "{line}"
+            );
+        }
+        // The saved host is named only for its own account and port.
+        let label = |line: &str| rt.typed_destination(&words(line))["saved_label"].clone();
+        assert_eq!(label("ssh -o User=deploy -o Port=2200 10.1.1.1"), "db");
+        assert_eq!(label("ssh -o User=other -p 2200 10.1.1.1"), Value::Null);
+        assert_eq!(label("ssh -oPort=1 10.1.1.1"), Value::Null);
+    }
+
+    fn saved(
+        rt: &std::sync::Arc<crate::runtime::Runtime>,
+        label: &str,
+        host: &str,
+        alias: Option<&str>,
+    ) -> String {
+        let v = rt
+            .call("host.add", json!({"label": label, "host": host}))
+            .unwrap();
+        let id = v["host_id"].as_str().unwrap().to_owned();
+        if let Some(alias) = alias {
+            // Only an import sets an alias; written as one would leave it.
+            let mut hosts = rt.rx().hosts.locked();
+            let p = hosts.profiles.iter_mut().find(|p| p.id == id).unwrap();
+            p.ssh_alias = Some(alias.to_owned());
+        }
+        id
+    }
+
+    #[test]
+    fn a_typed_port_of_22_stays_apart_from_none() {
+        let port = |line: &str| to(line).map(|d| d.2);
+        assert_eq!(port("ssh -p 22 web"), Some(Some(22)));
+        assert_eq!(port("ssh web"), Some(None));
+    }
+
+    /// A pasted command runs as written, so a saved host's label says nothing about it.
+    #[test]
+    fn a_command_is_never_read_as_the_host_labelled_by_its_destination() {
+        let rt = crate::runtime::Runtime::new();
+        let web = saved(&rt, "web", "10.0.0.2", None);
+        let picked = |text: &str| {
+            rt.call("host.read_address", json!({"text": text})).unwrap()["saved_host_id"].clone()
+        };
+        assert_eq!(picked("web"), web);
+        for line in ["ssh -l deploy web", "ssh -p 22 web", "ssh web"] {
+            assert_eq!(picked(line), Value::Null, "{line}");
+        }
+        assert_eq!(picked("ssh -l deploy 10.0.0.2"), web);
+    }
+
+    /// A host found by case alone is said to be a guess.
+    #[test]
+    fn read_address_says_whether_the_host_was_found_as_written() {
+        let rt = crate::runtime::Runtime::new();
+        saved(&rt, "Solo", "10.0.0.4", Some("Edge"));
+        saved(&rt, "n", "Box.example", None);
+        let said = |text: &str| {
+            let reply = rt.call("host.read_address", json!({"text": text})).unwrap();
+            (
+                reply["saved_host_id"].is_string(),
+                reply["saved_exact"].clone(),
+            )
+        };
+        for text in ["Solo", "Edge", "10.0.0.4", "Box.example"] {
+            assert_eq!(said(text), (true, json!(true)), "{text}");
+        }
+        // A DNS name in another case, or with its root dot, is found and said to be a guess.
+        for text in ["solo", "edge", "box.example", "Box.example."] {
+            assert_eq!(said(text), (true, json!(false)), "{text}");
+        }
+        assert_eq!(said("other"), (false, Value::Null));
+    }
+
+    #[test]
+    fn a_saved_host_is_picked_exactly_else_only_when_one_differs_in_case() {
+        let rt = crate::runtime::Runtime::new();
+        let upper = saved(&rt, "Db", "10.0.0.1", None);
+        let lower = saved(&rt, "db", "10.0.0.2", None);
+        let alias = saved(&rt, "z", "10.0.0.3", Some("Edge"));
+        let only = saved(&rt, "Solo", "10.0.0.4", None);
+        let picked = |text: &str| {
+            rt.call("host.read_address", json!({"text": text})).unwrap()["saved_host_id"].clone()
+        };
+        assert_eq!(picked("Db"), upper.as_str());
+        assert_eq!(picked("db"), lower.as_str());
+        assert_eq!(picked("DB"), Value::Null, "two differ only in case");
+        assert_eq!(picked("Edge"), alias.as_str());
+        assert_eq!(picked("edge"), alias.as_str(), "the only one");
+        assert_eq!(picked("solo"), only.as_str());
+        let long = "n".repeat(64);
+        let id = saved(&rt, &long, "10.0.0.5", None);
+        assert_eq!(picked(&long), id.as_str());
+        assert_eq!(picked(&long[..63]), Value::Null);
+    }
+
+    #[test]
+    fn the_row_names_the_saved_host_of_the_exact_alias() {
+        let rt = crate::runtime::Runtime::new();
+        saved(&rt, "upper", "10.0.0.1", Some("Web"));
+        saved(&rt, "lower", "10.0.0.2", Some("web"));
+        let label = |line: &str| rt.typed_destination(&words(line))["saved_label"].clone();
+        assert_eq!(label("ssh Web"), "upper");
+        assert_eq!(label("ssh web"), "lower");
+        assert_eq!(label("ssh WEB"), Value::Null);
+    }
+
+    #[test]
+    fn protection_ignores_the_case_of_an_alias() {
+        let rt = crate::runtime::Runtime::new();
+        let id = saved(&rt, "p", "10.0.0.9", Some("Prod-db"));
+        rt.call("host.edit", json!({"host_id": id, "environment": "prod"}))
+            .unwrap();
+        for line in ["ssh Prod-db", "ssh PROD-DB", "ssh -o HostName=prod-db jump"] {
+            let d = words(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_root_dot_does_not_lift_protection_or_hide_the_saved_host() {
+        let rt = crate::runtime::Runtime::new();
+        saved(&rt, "p", "db.example", None);
+        let id = saved(&rt, "q", "10.0.0.9", Some("prod-db"));
+        rt.call("host.edit", json!({"host_id": id, "environment": "prod"}))
+            .unwrap();
+        let p = rt.rx().hosts.locked().profiles[0].id.clone();
+        rt.call("host.edit", json!({"host_id": p, "environment": "prod"}))
+            .unwrap();
+        for line in [
+            "ssh db.example.",
+            "ssh DB.example.",
+            "ssh prod-db.",
+            "ssh -o HostName=db.example. jump",
+        ] {
+            let d = words(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            rt.typed_destination(&words("ssh db.example."))["saved_label"],
+            "p"
+        );
+        assert_eq!(
+            rt.typed_destination(&words("ssh db.example."))["destination"],
+            "db.example."
+        );
+    }
+
+    /// Another way of writing an address protects the same machine and picks no saved host.
+    #[test]
+    fn another_form_of_an_address_is_protected_and_is_no_saved_host() {
+        let rt = crate::runtime::Runtime::new();
+        let p = json!({"label": "db", "host": "10.0.0.1", "environment": "prod"});
+        rt.call("host.add", p).unwrap();
+        let read = rt
+            .call("host.read_address", json!({"text": "10.1"}))
+            .unwrap();
+        assert_eq!(read["saved_host_id"], Value::Null, "{read}");
+        let d = crate::remote::ssh_text::parse("10.1").unwrap();
+        let d = crate::remote::open_typed::destination(&d);
+        assert_eq!(rt.protected_destination(&d).as_deref(), Some("prod"));
     }
 }

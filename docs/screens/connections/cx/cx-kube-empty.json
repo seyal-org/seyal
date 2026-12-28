@@ -1,0 +1,6 @@
+[
+  {"action": "settings.set", "params": {"key": "kube.kubectl_path", "value": "/nonexistent/kubectl"}},
+  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes"}},
+  {"wait_ms": 500},
+  {"snapshot": "docs/screens/connections/cx/cx-kube-empty.png"}
+]

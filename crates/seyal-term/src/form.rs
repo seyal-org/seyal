@@ -242,7 +242,7 @@ pub(super) enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FormKey {
     Text(String),
-    /// Clipboard text for the focused field (first line, cleaned).
+    /// Clipboard or composed text for the focused field, taken whole or not at all.
     Paste(String),
     /// Select everything in the focused field.
     SelectAll,
@@ -285,6 +285,8 @@ pub(super) enum Kind {
     /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
     /// Cancel returns to the view.
     Pods,
+    /// The sentence that saves a port forward (`cx/forward_form.rs`).
+    Forward(Box<super::cx::forward_form::Sheet>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -318,10 +320,104 @@ pub(super) struct Form {
     pub wheel: f32,
     /// Run with ⌥⏎: open beside the focused pane rather than in a new tab.
     pub split: bool,
+    /// A second way to run the form, a button between Cancel and the submit button.
+    pub also: Option<String>,
 }
 
 /// The most a paste adds to one field.
 const MAX_PASTE: usize = 1024;
+/// Several lines in a field that connects.
+pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
+/// Several lines in any other field.
+pub(crate) const PASTE_LINE: &str = "Paste one line at a time";
+/// A paste into a number field that holds anything else.
+pub(crate) const PASTE_NUMBER: &str = "Paste a number only";
+/// Why a line that would be run or saved is not taken: cleaning it would change it.
+pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
+pub(crate) const TOO_LONG_PASTE: &str =
+    "Too long for this field (1024 characters). Nothing was added.";
+
+/// The one line `text` stands for where it is run or saved: trailing newlines go, a line ending
+/// in a backslash joins the next, and `None` when any further line says something.
+pub(super) fn one_line(text: &str) -> Option<String> {
+    // Typed text, a space included, is what it is.
+    if !text.contains(['\n', '\r']) {
+        return Some(text.to_owned());
+    }
+    let joined = text.replace("\r\n", "\n").replace("\\\n", "");
+    let mut lines = joined
+        .split(['\n', '\r'])
+        .filter(|line| !line.trim().is_empty());
+    let first = lines.next().unwrap_or("");
+    lines.next().is_none().then(|| first.to_owned())
+}
+
+/// `text` as the one line a field whose Return can open or run something takes, else why it is
+/// not taken. Nothing in it is changed or left out: several lines, and a line that cleaning
+/// would change, are refused whole. Newlines go and joined lines join as in [`one_line`].
+pub(crate) fn field_line(text: &str) -> Result<String, &'static str> {
+    let line = one_line(text).ok_or(PASTE_LINE)?;
+    if crate::app::text_safe::needs_clean(&line) {
+        return Err(UNSHOWN_TEXT);
+    }
+    Ok(line)
+}
+
+/// [`field_line`] for a field that connects, which speaks of commands.
+pub(crate) fn connection_line(text: &str) -> Result<String, &'static str> {
+    field_line(text).map_err(|why| if why == PASTE_LINE { PASTE_ONE } else { why })
+}
+
+/// Whether the form of `action` says where to connect or what to save about it.
+fn connects(action: &str) -> bool {
+    ["host.", "remote.", "forward.", "key.", "token.", "kube."]
+        .iter()
+        .any(|family| action.starts_with(family))
+}
+
+/// `text` without the plain spaces at its ends. Any other space character is part of what was
+/// typed.
+pub(crate) fn trim_spaces(text: &str) -> &str {
+    text.trim_matches(' ')
+}
+
+/// `text` as a typed query and a row are compared: lower case in any script, except that a
+/// letter beyond ASCII whose lower case is or holds an ASCII one (the Kelvin sign, a dotted
+/// capital I) stays itself, so it is only ever equal to itself. Words are then parted by plain
+/// spaces only, and any other space is a character like any other.
+pub(crate) fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if folds_to_ascii(c) {
+            out.push(c);
+        } else if c == 'ς' {
+            // The small sigma at the end of a word is the letter it is anywhere else.
+            out.push('σ');
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+fn folds_to_ascii(c: char) -> bool {
+    !c.is_ascii() && c.to_lowercase().any(|l| l.is_ascii())
+}
+
+/// Whether a row ranked by Core's own search stays listed for `query`. Core folds and parts
+/// words its own way: where that could differ, this window's comparison has to find it too.
+pub(crate) fn also_found(row: &serde_json::Value, query: &str) -> bool {
+    let differs = |c: char| !c.is_ascii() && (c.is_whitespace() || folds_to_ascii(c));
+    if !query.chars().any(differs) {
+        return true;
+    }
+    let fields = row.as_object().into_iter().flatten();
+    let words: Vec<&str> = fields.filter_map(|(_, value)| value.as_str()).collect();
+    let words = fold(&words.join(" "));
+    fold(trim_spaces(query))
+        .split(' ')
+        .all(|word| words.contains(word))
+}
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with
 /// control and bidirectional-override characters dropped so a paste cannot hide or reorder what
@@ -377,6 +473,7 @@ impl Form {
             cancel: "Cancel".into(),
             wheel: 0.0,
             split: false,
+            also: None,
         }
     }
 
@@ -384,8 +481,19 @@ impl Form {
         self.fields.len()
     }
 
+    pub(super) fn also_stop(&self) -> Option<usize> {
+        self.also.as_ref().map(|_| self.fields.len() + 1)
+    }
+
     pub(super) fn submit_stop(&self) -> usize {
-        self.fields.len() + 1
+        self.fields.len() + 1 + usize::from(self.also.is_some())
+    }
+
+    /// The second button was chosen (`plain`) or another way of running the form.
+    pub(super) fn choose_also(&mut self, plain: bool) {
+        if let Kind::Forward(sheet) = &mut self.kind {
+            sheet.plain = plain;
+        }
     }
 
     fn folder_at_focus(&self) -> bool {
@@ -398,7 +506,7 @@ impl Form {
     /// then Cancel, then the submit button.
     fn move_focus(&mut self, forward: bool) {
         self.selected = false;
-        let stops = self.fields.len() + 2;
+        let stops = self.submit_stop() + 1;
         if forward {
             if self.folder_at_focus() && !self.on_choose {
                 self.on_choose = true;
@@ -472,17 +580,19 @@ impl Form {
                 if self.on_choose {
                     return Outcome::ChooseFolder(self.focus);
                 }
+                self.choose_also(Some(self.focus) == self.also_stop());
                 return self.try_submit();
             }
             FormKey::Space if self.on_choose => return Outcome::ChooseFolder(self.focus),
             _ => {}
         }
-        if self.focus == self.cancel_stop() || self.focus == self.submit_stop() {
+        if self.focus >= self.cancel_stop() && self.focus <= self.submit_stop() {
             return match key {
                 FormKey::Space => {
                     if self.focus == self.cancel_stop() {
                         Outcome::Cancel
                     } else {
+                        self.choose_also(Some(self.focus) == self.also_stop());
                         self.try_submit()
                     }
                 }
@@ -501,6 +611,58 @@ impl Form {
             return Outcome::Nothing;
         }
         let at = self.focus;
+        // A paste goes in whole or not at all, and says why not.
+        let key = match key {
+            FormKey::Paste(text) => {
+                let replacing = self.selected;
+                let line = if connects(&self.action) {
+                    connection_line
+                } else {
+                    field_line
+                };
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        let held = if replacing {
+                            0
+                        } else {
+                            field.text.chars().count()
+                        };
+                        let number = matches!(field.control, Control::Number { .. });
+                        let why = match line(&text).and_then(|line| {
+                            // A number goes in as pasted, never as the digits found in it.
+                            if !number {
+                                return Ok(line);
+                            }
+                            let line = trim_spaces(&line).to_owned();
+                            let digit = |c: char| c.is_ascii_digit() || matches!(c, '-' | '.');
+                            line.chars().all(digit).then_some(line).ok_or(PASTE_NUMBER)
+                        }) {
+                            Err(why) => why,
+                            Ok(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
+                            Ok(line) => return self.put(at, FormKey::Paste(line)),
+                        };
+                        field.error = Some(why.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Paste(text),
+                }
+            }
+            FormKey::Text(text) if crate::app::text_safe::needs_clean(&text) => {
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        field.error = Some(UNSHOWN_TEXT.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Text(text),
+                }
+            }
+            key => key,
+        };
+        self.put(at, key)
+    }
+
+    /// [`Form::key`] once a paste is known to fit.
+    fn put(&mut self, at: usize, key: FormKey) -> Outcome {
         let replacing = std::mem::take(&mut self.selected);
         if replacing
             && let Some(field) = self.fields.get_mut(at)
@@ -670,6 +832,9 @@ impl Form {
                 }
             }
         }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::changed(self, at);
+        }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
@@ -790,6 +955,9 @@ impl Form {
                 }
                 ok &= field.error.is_none();
             }
+        }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::reword(self);
         }
         if ok && matches!(self.kind, Kind::StartAgent { .. }) {
             ok = super::agent_form::check(self);
@@ -938,6 +1106,23 @@ fn step_number(field: &mut Field, delta: f64) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lower-cased name finds its capitals in any script, a look-alike never its plain letter.
+    #[test]
+    fn folding_keeps_letters_apart_and_cases_together() {
+        for (typed, name) in [
+            ("ärger", "Ärger"),
+            ("москва", "Москва"),
+            ("σοφος", "ΣΟΦΟΣ"),
+            ("σοφοσ", "Σοφος"),
+            ("İstanbul", "İSTANBUL"),
+        ] {
+            assert_eq!(super::fold(typed), super::fold(name), "{typed}");
+        }
+        for (typed, name) in [("\u{212a}iosk", "kiosk"), ("istanbul", "İstanbul")] {
+            assert_ne!(super::fold(typed), super::fold(name), "{typed}");
+        }
+    }
 
     #[test]
     fn a_long_command_can_be_reviewed_and_edited_at_either_end() {
@@ -1162,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_line_is_the_first_one_cleaned_and_bounded() {
+    fn a_pasted_line_is_one_line_cleaned_and_bounded() {
         assert_eq!(clean_line("one\ntwo", 50), "one");
         assert_eq!(clean_line("a\u{202e}b\u{7}c\u{2066}d", 50), "abcd");
         assert_eq!(
@@ -1172,7 +1357,28 @@ mod tests {
         );
         let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
         form.key(FormKey::Paste("path/to\nsecond".into()));
+        assert_eq!(form.fields[0].text, "", "never the first line alone");
+        assert_eq!(form.fields[0].error.as_deref(), Some(PASTE_LINE));
+        form.key(FormKey::Paste("path/\\\nto\n".into()));
         assert_eq!(form.fields[0].text, "path/to");
+    }
+
+    /// A field a form runs with is never given part of a paste.
+    #[test]
+    fn a_paste_past_the_limit_is_refused_whole() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        form.key(FormKey::Paste("a".repeat(1024)));
+        assert_eq!(form.fields[0].text.len(), 1024);
+        form.key(FormKey::Paste("b".into()));
+        assert_eq!(form.fields[0].text.len(), 1024);
+        assert_eq!(form.fields[0].error.as_deref(), Some(TOO_LONG_PASTE));
+        form.key(FormKey::SelectAll);
+        form.key(FormKey::Paste("c".repeat(1025)));
+        assert_eq!(
+            form.fields[0].text,
+            "a".repeat(1024),
+            "nothing was replaced"
+        );
     }
 
     #[test]

@@ -162,7 +162,7 @@ pub struct RowEntry {
 }
 
 /// What a palette or sidebar row can stand for; each is also a reference `kind` of a parameter.
-pub(crate) const ROW_KINDS: [&str; 5] = ["layout", "agent", "tab", "pane", "workspace"];
+pub(crate) const ROW_KINDS: [&str; 6] = ["layout", "agent", "tab", "pane", "workspace", "host"];
 
 /// A fully resolved presentation.
 #[derive(Clone, Debug, PartialEq, Eq)]

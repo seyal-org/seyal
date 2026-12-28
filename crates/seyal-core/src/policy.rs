@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 29;
+pub const POLICY_REVISION: u32 = 30;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -160,7 +160,10 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // Recovery consumes a single-writer claim before launching the next adapter or PTY.
     // Neither a schedule nor a delegated approval may exercise the owner's claim.
     let owner_recovery = matches!(name, "run.takeover" | "run.resume");
-    let special_dispatch = name == "remote.open_session";
+    let special_dispatch = matches!(
+        name,
+        "remote.open_session" | "remote.open_typed" | "remote.reopen_session" | "connections.show"
+    );
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";
     let approvable = !privileged

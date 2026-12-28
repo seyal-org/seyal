@@ -454,6 +454,7 @@ impl Runtime {
         }
         self.apply_workspace_colors(parsed.workspace_colors);
         self.apply_environments(parsed.environments);
+        *self.palette_words.locked() = parsed.scopes;
         if apply_keys {
             self.emit("keys.changed", json!({"action": "config.reload"}));
         }

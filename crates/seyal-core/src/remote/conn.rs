@@ -7,6 +7,7 @@ use super::ssh::SshTransport;
 use crate::proto::ErrorBody;
 use crate::remote::Output;
 use crate::remote::hosts::Conn;
+use crate::remote::hosts::Hosts;
 use crate::remote::hosts::exit_master;
 use crate::remote::hosts::fail_err;
 use crate::remote::ssh::{self, Transport};
@@ -56,7 +57,21 @@ impl Runtime {
 
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
     pub(crate) fn note_fail(&self, id: &str, f: Fail, msg: &str) {
+        self.note_fail_if(id, f, msg, |_| true);
+    }
+
+    /// [`Runtime::note_fail`] only while `still` holds under the hosts lock; false when not.
+    pub(crate) fn note_fail_if(
+        &self,
+        id: &str,
+        f: Fail,
+        msg: &str,
+        still: impl FnOnce(&Hosts) -> bool,
+    ) -> bool {
         let mut h = self.rx().hosts.locked();
+        if !still(&h) {
+            return false;
+        }
         // The same failure again is no news: a check may be repeated without announcing it twice.
         let (attempts, known) = match h.conns.get(id) {
             Some(Conn::Failed { attempts, fail, .. }) => (attempts + 1, *fail == f),
@@ -72,9 +87,10 @@ impl Runtime {
         );
         drop(h);
         if known {
-            return;
+            return true;
         }
         self.emit("host.state", json!({"host_id": id, "state": Self::state_name(&Conn::Failed{fail:f,message:String::new(),attempts})}));
+        true
     }
 
     pub(crate) fn state_name(c: &Conn) -> &'static str {
@@ -99,6 +115,7 @@ impl Runtime {
             .filter(|x| x.host_id == p.id)
             .count();
         let ending = self.grants_ending_on(p);
+        let last_end = self.last_end(&p.id);
         let h = self.rx().hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
@@ -113,6 +130,9 @@ impl Runtime {
             v["source"] = json!(p.source);
         }
         v["upload_dir"] = json!(p.upload_dir);
+        if let Some(end) = last_end {
+            v["last_end"] = end;
+        }
         // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
         v["environment"] = json!(p.environment);
         v["environment_label"] = super::environments::for_host(
@@ -198,22 +218,33 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
+        self.master_alive_unless(p, &|| false)
+    }
+
+    /// [`Runtime::master_alive`], given up (and false) as soon as `stop` says so.
+    pub(crate) fn master_alive_unless(&self, p: &Profile, stop: &dyn Fn() -> bool) -> bool {
         let Ok(Some(c)) = self.rx().ctl_path(p) else {
             return false;
         };
-        // census: host.connect, host.status
+        // census: host.connect, host.status, host.check
         let mut cmd = crate::childenv::command(ssh::program());
-        cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
-        matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        cmd.args(ssh::argv_check(p, &c, 5));
+        succeeds(cmd, stop)
     }
 
-    pub(crate) fn start_master(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
+    /// `stop` is polled while ssh is waited for: when it says so, ssh is killed.
+    pub(crate) fn start_master(
+        &self,
+        p: &Profile,
+        to: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), (Fail, String)> {
         let ctl = self
             .rx()
             .ctl_path(p)
             .map_err(|e| (Fail::Other, e))?
             .ok_or((Fail::Other, "no control path".into()))?;
-        self.open_master(p, &ctl, &format!("{}.err", p.id), "900", to)
+        self.open_master(p, &ctl, &format!("{}.err", p.id), "900", to, stop)
     }
 
     /// The sign-in test for an unmanaged profile, which runs no remote command. When the user's
@@ -221,12 +252,13 @@ impl Runtime {
     /// is the answer: it may hold a sign-in BatchMode cannot repeat (MFA). Otherwise a master on a
     /// private control path used only for this call is opened with `-N` and closed again at once;
     /// its short ControlPersist ends it even if the close fails.
-    pub(crate) fn link_test(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
-        // census: host.connect
-        let mut users = crate::childenv::command(ssh::program());
-        users.args(ssh::argv(p, None, 5, &["-O", "check"]));
-        if matches!(crate::remote::run(users, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
-        {
+    pub(crate) fn link_test(
+        &self,
+        p: &Profile,
+        to: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), (Fail, String)> {
+        if users_master_alive(p, stop) {
             return Ok(());
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -236,7 +268,7 @@ impl Runtime {
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
             .join(format!("{}.t{n}.sock", p.id));
-        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "5", to);
+        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "5", to, stop);
         if r.is_ok() {
             let _ = exit_master(p, &ctl);
         }
@@ -251,6 +283,7 @@ impl Runtime {
         err_name: &str,
         persist: &str,
         to: Duration,
+        stop: &dyn Fn() -> bool,
     ) -> Result<(), (Fail, String)> {
         let _ = std::fs::remove_file(ctl); // stale socket from a dead master
         let errf = self
@@ -283,20 +316,38 @@ impl Runtime {
             .stdout(Stdio::null())
             .stderr(sink);
         crate::childenv::clean(&mut c);
+        // Its own group, so that a cancel also ends what ssh started (a proxy command).
+        crate::childenv::own_group(&mut c);
+        // A cancel since the last look: no child is started for it.
+        if stop() {
+            let _ = std::fs::remove_file(&errf);
+            return Err((Fail::Other, "cancelled".into()));
+        }
         let mut child = c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?;
         let end = Instant::now() + to + Duration::from_secs(5);
         let status = loop {
             if let Some(s) = child.try_wait().map_err(|e| (Fail::Other, e.to_string()))? {
                 break s;
             }
+            if stop() {
+                crate::childenv::kill_group(&mut child);
+                // The master may be up already, ssh just not returned.
+                if ctl.exists() {
+                    let _ = exit_master(p, ctl);
+                    let _ = std::fs::remove_file(ctl);
+                }
+                let _ = std::fs::remove_file(&errf);
+                return Err((Fail::Other, "cancelled".into()));
+            }
             if Instant::now() >= end {
-                let _ = child.kill();
-                let _ = child.wait();
+                crate::childenv::kill_group(&mut child);
+                let _ = std::fs::remove_file(&errf);
                 return Err((Fail::Timeout, "timed out connecting".into()));
             }
             std::thread::sleep(Duration::from_millis(20));
         };
         let msg = std::fs::read_to_string(&errf).unwrap_or_default();
+        let msg = crate::redact::mask_user_info(&msg);
         let _ = std::fs::remove_file(&errf);
         if status.success() {
             Ok(())
@@ -318,6 +369,8 @@ impl Runtime {
     }
 
     pub(crate) fn disconnect(&self, p: &Profile) {
+        // First, so that a connect still waiting can no longer mark the host connected.
+        self.rx().hosts.locked().cancel_connects(&p.id);
         // Cancel our forwards first, then end the master (which also ends anything left).
         self.drop_forwards(&p.id, Some(p));
         if let Ok(Some(c)) = self.rx().ctl_path(p) {
@@ -330,4 +383,42 @@ impl Runtime {
             json!({"host_id": p.id, "state": "disconnected"}),
         );
     }
+}
+
+/// Runs a short local question to ssh (`-O check`) and says whether it exited 0. Nothing is
+/// started once `stop` says so, and a run it reaches is killed.
+fn succeeds(mut c: std::process::Command, stop: &dyn Fn() -> bool) -> bool {
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::childenv::clean(&mut c);
+    crate::childenv::own_group(&mut c);
+    if stop() {
+        return false;
+    }
+    let Ok(mut child) = c.spawn() else {
+        return false;
+    };
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < end && !stop() => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                crate::childenv::kill_group(&mut child);
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether the user's own ssh connection sharing (their config's ControlMaster) is up for the
+/// host: an ordinary run of an unmanaged profile would go over it.
+pub(crate) fn users_master_alive(p: &Profile, stop: &dyn Fn() -> bool) -> bool {
+    // census: host.connect, host.check
+    let mut users = crate::childenv::command(ssh::program());
+    users.args(ssh::argv(p, None, 5, &["-O", "check"]));
+    succeeds(users, stop)
 }

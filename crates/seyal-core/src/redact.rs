@@ -100,6 +100,32 @@ pub fn strip_url_userinfo(text: &str) -> String {
     out
 }
 
+/// Whether `destination` carries a password in its user information: a `:`, plain or encoded,
+/// before the last `@`. The one rule for every place that takes or records a machine.
+pub(crate) fn carries_password(destination: &str) -> bool {
+    let Some(at) = destination.rfind('@') else {
+        return false;
+    };
+    let user = destination[..at].to_ascii_lowercase();
+    let user = user.rfind("://").map_or(&user[..], |i| &user[i + 3..]);
+    user.contains(':') || user.contains("%3a")
+}
+
+/// Masks every password that [`carries_password`] finds in the words of `text`.
+pub(crate) fn mask_user_info(text: &str) -> String {
+    let words = text.split_inclusive(char::is_whitespace);
+    words.map(mask_user_info_word).collect()
+}
+
+fn mask_user_info_word(word: &str) -> String {
+    if !carries_password(word) {
+        return word.to_owned();
+    }
+    let at = word.rfind('@').unwrap_or_default();
+    let scheme = word[..at].find("://").map_or(0, |i| i + 3);
+    format!("{}***{}", &word[..scheme], &word[at..])
+}
+
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub fn sanitize_text(s: &str, max: usize, multiline: bool) -> String {
     let mut out = String::new();
@@ -245,12 +271,24 @@ pub fn is_invisible(c: char) -> bool {
 /// 32), not to the patterns' lengths. Falls back to one `replace_ci` per literal, longest first,
 /// if a matcher cannot be built.
 pub fn mask_literals(text: &str, literals: &[String], with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in literal_ranges(text, literals) {
+        out.push_str(&text[copied..start]);
+        out.push_str(with);
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+fn literal_ranges(text: &str, literals: &[String]) -> Vec<(usize, usize)> {
     use std::sync::{Arc, Mutex, OnceLock};
     type Cached = (Vec<String>, Option<Arc<Vec<regex::Regex>>>);
     static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
     let mut lits: Vec<&String> = literals.iter().filter(|l| !l.is_empty()).collect();
     if lits.is_empty() {
-        return text.to_string();
+        return Vec::new();
     }
     lits.sort_by(|a, b| {
         b.chars()
@@ -290,48 +328,34 @@ pub fn mask_literals(text: &str, literals: &[String], with: &str) -> String {
         }
         c.1.clone()
     };
-    let Some(res) = res else {
-        return pats
-            .iter()
-            .fold(text.to_string(), |s, l| replace_ci(&s, l, with));
-    };
     // Every occurrence, overlapping ones included (`abab` in `ababab` covers all six characters;
     // a plain `find_iter` would skip the second one and leave `ab` of the secret behind).
     let mut spans: Vec<(usize, usize)> = vec![];
-    for re in res.iter() {
-        let mut at = 0;
-        while let Some(m) = re.find_at(text, at) {
-            spans.push((m.start(), m.end()));
-            let step = text[m.start()..].chars().next().map_or(1, char::len_utf8);
-            at = m.start() + step;
+    if let Some(res) = res {
+        for re in res.iter() {
+            let mut at = 0;
+            while let Some(m) = re.find_at(text, at) {
+                spans.push((m.start(), m.end()));
+                let step = text[m.start()..].chars().next().map_or(1, char::len_utf8);
+                at = m.start() + step;
+            }
         }
-    }
-    if spans.is_empty() {
-        return text.to_string();
+    } else {
+        spans.extend(
+            pats.iter()
+                .flat_map(|literal| ranges_ci(text, literal, true)),
+        );
     }
     spans.sort_unstable();
-    let mut out = String::with_capacity(text.len());
-    let (mut copied, mut cur): (usize, Option<(usize, usize)>) = (0, None);
-    let flush = |out: &mut String, span: (usize, usize), copied: &mut usize| {
-        out.push_str(&text[*copied..span.0]);
-        out.push_str(with);
-        *copied = span.1;
-    };
+    let mut merged: Vec<(usize, usize)> = Vec::new();
     for (s, e) in spans {
-        cur = match cur {
-            Some((cs, ce)) if s < ce => Some((cs, ce.max(e))),
-            Some(done) => {
-                flush(&mut out, done, &mut copied);
-                Some((s, e))
-            }
-            None => Some((s, e)),
-        };
+        if let Some((_, end)) = merged.last_mut().filter(|(_, end)| s < *end) {
+            *end = (*end).max(e);
+        } else {
+            merged.push((s, e));
+        }
     }
-    if let Some(done) = cur {
-        flush(&mut out, done, &mut copied);
-    }
-    out.push_str(&text[copied..]);
-    out
+    merged
 }
 
 /// Replaces every case-insensitive occurrence of `needle` in `text` with `with`.
@@ -341,9 +365,21 @@ pub fn mask_literals(text: &str, literals: &[String], with: &str) -> String {
 /// (`İ`, `ß`, ...). A character whose lowercase form only partly overlaps the needle's end is not
 /// a match. Never panics.
 pub fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in ranges_ci(text, needle, false) {
+        out.push_str(&text[copied..start]);
+        out.push_str(with);
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+fn ranges_ci(text: &str, needle: &str, overlaps: bool) -> Vec<(usize, usize)> {
     let n: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
     if n.is_empty() {
-        return text.to_string();
+        return Vec::new();
     }
     let at: Vec<(usize, char)> = text.char_indices().collect();
     // Index (into `at`) just past a match starting at `i`.
@@ -361,21 +397,18 @@ pub fn replace_ci(text: &str, needle: &str, with: &str) -> String {
         }
         Some(j)
     };
-    let mut out = String::with_capacity(text.len());
-    let (mut i, mut copied) = (0, 0);
+    let mut found = Vec::new();
+    let mut i = 0;
     while i < at.len() {
         match match_end(i) {
             Some(end) => {
-                out.push_str(&text[copied..at[i].0]);
-                out.push_str(with);
-                copied = at.get(end).map_or(text.len(), |x| x.0);
-                i = end;
+                found.push((at[i].0, at.get(end).map_or(text.len(), |x| x.0)));
+                i = if overlaps { i + 1 } else { end };
             }
             None => i += 1,
         }
     }
-    out.push_str(&text[copied..]);
-    out
+    found
 }
 
 #[allow(
@@ -394,6 +427,54 @@ static SECRETS: LazyLock<regex::Regex> = LazyLock::new(|| {
 pub fn scrub(text: &str, literals: &[String]) -> String {
     let s = SECRETS.replace_all(text, "[redacted]").into_owned();
     mask_literals(&s, literals, "[redacted]")
+}
+
+/// Scrub one logical line whose spans belong to different sources. Text outside each match keeps
+/// its source; the replacement belongs to the source where that match began.
+pub(crate) fn scrub_spans<S: Copy>(
+    parts: Vec<(S, String)>,
+    literals: &[String],
+) -> Vec<(S, String)> {
+    let text = |spans: &[(S, String)]| {
+        spans
+            .iter()
+            .map(|(_, part)| part.as_str())
+            .collect::<String>()
+    };
+    let full = text(&parts);
+    let parts = replace_spans(
+        parts,
+        SECRETS.find_iter(&full).map(|m| (m.start(), m.end())),
+    );
+    let ranges = literal_ranges(&text(&parts), literals);
+    replace_spans(parts, ranges)
+}
+
+fn replace_spans<S: Copy>(
+    parts: Vec<(S, String)>,
+    ranges: impl IntoIterator<Item = (usize, usize)>,
+) -> Vec<(S, String)> {
+    let mut ranges = ranges.into_iter().peekable();
+    let mut end = 0;
+    let mut covered = 0;
+    let mut out = Vec::new();
+    for (source, part) in parts {
+        let start = end;
+        end += part.len();
+        let mut pos = start.max(covered);
+        while let Some((from, to)) = ranges.next_if(|(from, _)| *from < end) {
+            if from > pos {
+                out.push((source, part[pos - start..from - start].to_owned()));
+            }
+            out.push((source, "[redacted]".to_owned()));
+            covered = to;
+            pos = to;
+        }
+        if end > pos {
+            out.push((source, part[pos - start..].to_owned()));
+        }
+    }
+    out
 }
 
 /// Copy of `v` with every string scrubbed on its own (see [`scrub`]) and the value under a secret

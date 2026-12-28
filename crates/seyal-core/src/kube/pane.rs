@@ -164,7 +164,11 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
             None => return Ok(unknown("its kubeconfig sets no current context")),
         },
     };
-    let namespace = view.context(&context).and_then(|c| c.namespace.clone());
+    let found = view.context(&context);
+    if let Some(why) = found.and_then(|c| c.unusable) {
+        return Ok(unknown(&format!("its context cannot be used: {why}")));
+    }
+    let namespace = found.and_then(|c| c.namespace.clone());
     Ok(
         json!({"pane": a.pane, "context": context, "namespace": namespace,
         "source": "process_environment", "program": name, "basis": basis}),

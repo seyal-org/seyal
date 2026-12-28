@@ -239,6 +239,10 @@ const METADATA_METHODS: &[&str] = &[
     "kube.contexts",
     "kube.pods",
     "connections.environments",
+    // A dry run lists a row per alias, and a confirm names every alias it refused: both pass a
+    // control frame on a large config, and a confirm may already have saved hosts. A very large
+    // config can pass this class too; `compact` pages it.
+    "host.import_ssh_config",
     "worktree.repositories",
 ];
 

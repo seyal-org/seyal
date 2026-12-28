@@ -254,8 +254,35 @@ impl App {
             sheet.hover = None;
             sheet.note_anim("scroll", "thumb", 0.0);
         }
+        self.settings_keep_focus_in_view(if dy > 0.0 { 1 } else { -1 });
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// The wheel table's Settings row: a control has the keyboard, the sheet is scrolled to
+    /// the end, and whether the control Return presses is still on screen.
+    #[cfg(test)]
+    pub(in crate::app) fn wheel_probe(&mut self) -> (String, bool) {
+        for _ in 0..60 {
+            if self
+                .settings_sheet
+                .as_ref()
+                .is_some_and(|s| s.focus.in_rows())
+            {
+                break;
+            }
+            self.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+        }
+        assert!(
+            self.settings_sheet
+                .as_ref()
+                .is_some_and(|s| s.focus.in_rows())
+        );
+        self.settings_wheel(1e6);
+        let built = self.settings_built().expect("open");
+        let focus = self.settings_sheet.as_ref().expect("open").focus.clone();
+        let shows = built.hits.iter().any(|h| h.target == focus) || !focus.in_rows();
+        (format!("{focus:?}"), shows)
     }
 
     /// Asks for a frame only when the hovered control changed.
@@ -706,38 +733,55 @@ impl App {
 
     /// Typed text goes to the search field, the open text field or the colour field.
     pub(in crate::app) fn settings_text(&mut self, text: &str) {
+        if self.settings_sheet.is_none() {
+            return;
+        }
+        // Return can save and act on these fields: the text is taken as it is or not at all.
+        let Some(clean) = self.field_text(text) else {
+            return;
+        };
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
-        let clean: String = text.chars().filter(|c| !hidden_char(*c)).collect();
         if clean.is_empty() {
             return;
         }
+        // Return picks or saves what these hold: all of the text goes in, or none.
         if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-            // Add the '#', then cut to seven characters on a character boundary.
+            // Add the '#'; a colour is seven characters.
             let mut next = format!("{hex}{clean}");
             if !next.starts_with('#') {
                 next.insert(0, '#');
             }
-            *hex = take_room(&next, 7);
+            if next.len() > 7 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            *hex = next;
         } else if let Some(Popup::Select {
             filter, highlight, ..
         }) = &mut sheet.popup
         {
-            filter.push_str(&take_room(&clean, 60usize.saturating_sub(filter.len())));
+            if filter.len() + clean.len() > 60 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            filter.push_str(&clean);
             *highlight = 0;
         } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
-            sheet.binding_filter.push_str(&take_room(
-                &clean,
-                60usize.saturating_sub(sheet.binding_filter.len()),
-            ));
+            if sheet.binding_filter.len() + clean.len() > 60 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            sheet.binding_filter.push_str(&clean);
         } else if let Some((_, buffer)) = &mut sheet.editing {
-            buffer.push_str(&take_room(&clean, 1024usize.saturating_sub(buffer.len())));
+            if buffer.len() + clean.len() > 1024 {
+                // The limit is in bytes, so the refusal says bytes.
+                return self.failed("Not added", "A value here holds at most 1024 bytes");
+            }
+            buffer.push_str(&clean);
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {
-            sheet.query.push_str(&take_room(
-                &clean,
-                120usize.saturating_sub(sheet.query.len()),
-            ));
+            if sheet.query.len() + clean.len() > 120 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            sheet.query.push_str(&clean);
             sheet.scroll = 0;
             sheet.scroll_px = 0.0;
             self.settings_search();
@@ -933,8 +977,7 @@ impl App {
             }
             "v" => {
                 if let Ok(text) = clipboard.get_text() {
-                    let line = text.lines().next().unwrap_or("").to_owned();
-                    self.settings_text(&line);
+                    self.settings_text(&text);
                 }
             }
             _ => {}

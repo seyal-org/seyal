@@ -23,6 +23,7 @@
 mod front;
 mod jobs;
 mod pane;
+mod recent;
 
 pub(crate) use jobs::audit_command;
 pub(crate) use jobs::{JobKind, PaneJob};
@@ -125,6 +126,15 @@ pub(crate) struct PanelView {
 }
 
 impl PanelView {
+    /// Whether the pane is known to have left the context it was opened on: its front file was
+    /// changed, or its shell said KUBECONFIG no longer starts with it. A program in front of an
+    /// unchanged shell is not that.
+    pub(crate) fn left_context(&self, session: &str, running: Option<&Session>) -> bool {
+        self.launched.get(session).is_some_and(|place| {
+            place.is_none() || running.is_some_and(|s| s.kube_front() == Some(false))
+        })
+    }
+
     /// Adds `kube` (the context and namespace `kube.open_pane` started the pane on) and
     /// `kube_tool` (a `kube.tools` program holds the pane's terminal: `front` is its process
     /// group when that is not the pane's own command) to a row. The program is found as
@@ -198,6 +208,22 @@ pub(crate) struct Context {
     pub cluster: Option<String>,
     pub user: Option<String>,
     pub namespace: Option<String>,
+    /// Why nothing may be opened or read on it: one of its names is over [`MAX_NAME`]. Using it
+    /// without that name would silently take another cluster, user or namespace.
+    pub unusable: Option<&'static str>,
+}
+
+impl Context {
+    /// Refuses a context that cannot be used as written.
+    fn usable(&self) -> Result<(), crate::proto::ErrorBody> {
+        match self.unusable {
+            None => Ok(()),
+            Some(why) => Err(err(
+                "invalid_params",
+                format!("context {} cannot be used: {why}", self.name),
+            )),
+        }
+    }
 }
 
 /// What Seyal keeps of `kubectl config view -o json`.
@@ -205,13 +231,17 @@ pub(crate) struct Context {
 pub(crate) struct View {
     pub current: Option<String>,
     pub contexts: Vec<Context>,
-    /// Contexts left out: beyond the count cap, or named longer than the name cap.
+    /// Contexts left out: beyond the count cap.
     pub omitted: usize,
 }
 
 impl View {
+    /// The context called `name`, a usable one first.
     fn context(&self, name: &str) -> Option<&Context> {
-        self.contexts.iter().find(|c| c.name == name)
+        let named = || self.contexts.iter().filter(|c| c.name == name);
+        named()
+            .find(|c| c.unusable.is_none())
+            .or_else(|| named().next())
     }
 }
 
@@ -244,18 +274,31 @@ pub(crate) fn parse_view(bytes: &[u8], limit: usize) -> Option<View> {
     let total = all.iter().filter(|c| !c.name.is_empty()).count();
     let contexts: Vec<Context> = all
         .into_iter()
-        .filter(|c| !c.name.is_empty() && c.name.len() <= MAX_NAME)
+        .filter(|c| !c.name.is_empty())
         .take(limit)
         .map(|c| {
             let ctx = c.context;
             let (cluster, user, namespace) = ctx
                 .map(|x| (x.cluster, x.user, x.namespace))
                 .unwrap_or_default();
+            let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > MAX_NAME);
+            let unusable = if c.name.len() > MAX_NAME {
+                Some("its name is over 253 bytes")
+            } else if over(&cluster) {
+                Some("its cluster name is over 253 bytes")
+            } else if over(&user) {
+                Some("its user name is over 253 bytes")
+            } else if over(&namespace) {
+                Some("its namespace is over 253 bytes")
+            } else {
+                None
+            };
             Context {
-                name: c.name,
+                name: shown(c.name),
                 cluster: name(cluster),
                 user: name(user),
                 namespace: name(namespace),
+                unusable,
             }
         })
         .collect();
@@ -264,6 +307,20 @@ pub(crate) fn parse_view(bytes: &[u8], limit: usize) -> Option<View> {
         omitted: total - contexts.len(),
         contexts,
     })
+}
+
+/// A context's name as listed. One over the limit is cut for display only: its context is
+/// unusable, so the cut name never reaches kubectl.
+fn shown(mut name: String) -> String {
+    if name.len() > MAX_NAME {
+        let mut end = MAX_NAME - '\u{2026}'.len_utf8();
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+        name.push('\u{2026}');
+    }
+    name
 }
 
 /// Where the kubeconfig list came from.
@@ -337,21 +394,36 @@ fn namespace_ok(ns: &str) -> bool {
 }
 
 /// The `kube.contexts` reply.
-fn contexts_reply(view: &View, paths: &[PathBuf], source: Source) -> Value {
+fn contexts_reply(
+    view: &View,
+    paths: &[PathBuf],
+    source: Source,
+    recent: &[recent::Item],
+) -> Value {
     let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
     json!({
         "current_context": view.current,
-        "contexts": view.contexts.iter().map(|c| json!({
-            "name": c.name, "cluster": c.cluster, "user": c.user,
-            "namespace": c.namespace,
-            "current": view.current.as_deref() == Some(c.name.as_str()),
-        })).collect::<Vec<_>>(),
+        "contexts": view.contexts.iter().map(|c| {
+            let mut row = json!({
+                "name": c.name, "cluster": c.cluster, "user": c.user,
+                "namespace": c.namespace,
+                "current": view.current.as_deref() == Some(c.name.as_str()),
+            });
+            if let Some(why) = c.unusable {
+                row["unusable"] = json!(why);
+            }
+            row
+        }).collect::<Vec<_>>(),
+        "unusable": view.contexts.iter().filter(|c| c.unusable.is_some()).count(),
         "kubeconfig": paths,
         "kubeconfig_source": source.name(),
         "missing": missing,
         "omitted": view.omitted,
+        "recent": recent,
     })
 }
+
+pub(crate) use crate::remote::grant_reach::{PANE_FOCUS, PANE_SPLIT, PANE_TAB};
 
 impl Runtime {
     pub(crate) fn kube_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
@@ -363,7 +435,8 @@ impl Runtime {
                 let _: None_ = params(p)?;
                 let (paths, source) = self.kube_paths();
                 let view = self.kube_view(&join_paths(&paths), None, MAX_CONTEXTS)?;
-                Ok(contexts_reply(&view, &paths, source))
+                let recent = self.kube_recent(&view);
+                Ok(contexts_reply(&view, &paths, source, &recent))
             }
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
@@ -503,7 +576,10 @@ impl Runtime {
         }
         let a: Open = params(p)?;
         if a.context.is_empty() || a.context.len() > MAX_NAME || a.context.contains('\0') {
-            return Err(err("invalid_params", "context must name a context"));
+            return Err(err(
+                "invalid_params",
+                "context must name a context, at most 253 bytes",
+            ));
         }
         if let Some(ns) = &a.namespace
             && !namespace_ok(ns)
@@ -526,6 +602,7 @@ impl Runtime {
                 format!("no context {} in your kubeconfig", a.context),
             )
         })?;
+        ctx.usable()?;
         if a.namespace.is_some() && (ctx.cluster.is_none() || ctx.user.is_none()) {
             return Err(err(
                 "invalid_params",
@@ -599,7 +676,11 @@ impl Runtime {
             front::remove(&file);
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call("pane.focus", json!({"pane": pane}))?;
+        self.call(PANE_FOCUS, json!({"pane": pane}))?;
+        // Recent is the person's own list, as for typed ssh: an agent's opens are not in it.
+        if crate::remote::the_person_asks() {
+            self.kube_remember(&ctx.name, a.namespace.as_deref());
+        }
         Ok(
             json!({"pane": pane, "session": session, "context": ctx.name,
             "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,
@@ -631,7 +712,8 @@ impl Runtime {
     }
 
     /// Splits the focused pane of the active tab, or opens a tab (also when there is no pane),
-    /// with the pane's KUBECONFIG.
+    /// with the pane's KUBECONFIG. The caller then focuses the new pane ([`PANE_FOCUS`]); one
+    /// that may not is refused here, before any pane is made.
     fn kube_spawn(
         self: &Arc<Self>,
         dir: &str,
@@ -639,6 +721,7 @@ impl Runtime {
         kubeconfig: &str,
         argv: Option<&[String]>,
     ) -> CallResult {
+        self.gate(&crate::access::current(), PANE_FOCUS, &json!({"pane": ""}))?;
         let mut env = json!({"KUBECONFIG": kubeconfig});
         // A shell pane reports at each prompt whether this file is still the first one.
         if argv.is_none() {
@@ -658,7 +741,7 @@ impl Runtime {
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("pane.split", a)
+                self.call(PANE_SPLIT, a)
             }
             _ => {
                 let workspace = match workspace {
@@ -672,7 +755,7 @@ impl Runtime {
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("tab.create", a)
+                self.call(PANE_TAB, a)
             }
         }
     }
@@ -697,13 +780,15 @@ mod tests {
                     name: "dev".into(),
                     cluster: Some("c".into()),
                     user: Some("u".into()),
-                    namespace: Some("a".into())
+                    namespace: Some("a".into()),
+                    unusable: None
                 },
                 Context {
                     name: "bare".into(),
                     cluster: None,
                     user: None,
-                    namespace: None
+                    namespace: None,
+                    unusable: None
                 },
             ]
         );
@@ -718,7 +803,7 @@ mod tests {
     /// The largest listing (every context and name at its cap) fits the metadata frame its reply
     /// class gives it.
     #[test]
-    fn the_largest_listing_fits_its_frame() {
+    fn the_reply_still_fits_its_frame() {
         let long = "n".repeat(MAX_NAME);
         let view = View {
             current: Some(long.clone()),
@@ -728,6 +813,7 @@ mod tests {
                     cluster: Some(long.clone()),
                     user: Some(long.clone()),
                     namespace: Some(long.clone()),
+                    unusable: Some("its namespace is over 253 bytes"),
                 })
                 .collect(),
             omitted: usize::MAX,
@@ -735,7 +821,8 @@ mod tests {
         let paths: Vec<PathBuf> = (0..MAX_PATHS)
             .map(|_| PathBuf::from("p".repeat(MAX_PATH_BYTES)))
             .collect();
-        let reply = contexts_reply(&view, &paths, Source::Setting).to_string();
+        let recent = recent::largest(&long);
+        let reply = contexts_reply(&view, &paths, Source::Setting, &recent).to_string();
         assert_eq!(
             seyal_protocol::limits::reply_class("kube.contexts"),
             seyal_protocol::limits::FrameClass::Metadata

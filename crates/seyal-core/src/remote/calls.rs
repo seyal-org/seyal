@@ -4,6 +4,7 @@ use super::profile::MAX_PROFILES;
 use super::profile::Profile;
 use super::ssh::Fail;
 use crate::remote::Output;
+use crate::remote::cancel::Attempt;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::dur;
 use crate::remote::hosts::fail_err;
@@ -20,11 +21,30 @@ use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
 
 /// Whether the current caller is admin-equivalent: every scope and no target or action limit.
 pub(crate) fn holds_every_scope() -> bool {
     crate::access::acts_for_person(&crate::access::current())
+}
+
+/// What `remote.open_session` asks of a grant besides the gate: one issued for that single action,
+/// naming this saved host and this pane. `token.list` asks the same.
+pub(crate) fn opens_saved_host(grant: &token::Grant, host_id: &str, pane: &str) -> bool {
+    let holds = |list: &Option<Vec<String>>, one: &str| {
+        list.as_ref().is_some_and(|l| l.iter().any(|x| x == one))
+    };
+    grant.authenticatable(token::now())
+        && grant.profile.is_none()
+        && grant.policy_revision == Some(crate::policy::POLICY_REVISION)
+        && grant.origin == Some(token::Origin::User)
+        && grant
+            .actions
+            .as_ref()
+            .is_some_and(|a| a.len() == 1 && a[0] == "remote.open_session")
+        && grant.scopes.iter().any(|scope| scope == "read")
+        && grant.scopes.iter().any(|scope| scope == "control")
+        && holds(&grant.hosts, host_id)
+        && holds(&grant.panes, pane)
 }
 
 impl Runtime {
@@ -45,6 +65,14 @@ impl Runtime {
             "activity.remote_list" => self.activity_remote_list(&p),
             "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
+            "remote.open_typed" => self.remote_open_typed(p),
+            "remote.reopen_session" => self.remote_reopen_session(p),
+            "host.known_hosts_path" => self.host_known_hosts_path(p),
+            "host.read_address" => self.host_read_address(p),
+            "host.rename_group" => self.host_rename_group(p),
+            "connections.show" => self.connections_show(p),
+            "host.typed_list" => self.host_typed_list(p),
+            "host.typed_remove" => self.host_typed_remove(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
             "host.install_key" => self.host_install_key(p),
@@ -110,6 +138,10 @@ impl Runtime {
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
+                    // Under the lock that saves: a connect either read the new host or stops.
+                    if profile::connection_changed(&old, &new) {
+                        h.cancel_connects(&new.id);
+                    }
                     self.rx().save_hosts(&h);
                 }
                 let dropped = profile::connection_changed(&old, &new)
@@ -131,8 +163,11 @@ impl Runtime {
                 self.disconnect(&prof);
                 let mut h = self.rx().edit_hosts()?;
                 h.profiles.retain(|x| x.id != prof.id);
+                h.cancel_connects(&prof.id);
                 h.conns.remove(&prof.id);
                 self.rx().save_hosts(&h);
+                drop(h);
+                self.forget_ends(&prof.id);
                 Ok(Value::Null)
             }
             "connections.environments" => Ok(self.environments_view()),
@@ -147,33 +182,50 @@ impl Runtime {
                 ))
             }
             "host.connect" => {
-                let prof = self.host(need(&p, "host_id")?)?;
+                let id = self.host(need(&p, "host_id")?)?.id;
+                // Before the host is read: a later edit, disconnect or removal cancels this.
+                let attempt = Attempt::begin(self, &id)?;
+                let prof = self.host(&id)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 20_000);
-                if prof.managed_control && self.master_alive(&prof) {
-                    self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                let stop = || attempt.cancelled();
+                if prof.managed_control && self.master_alive_unless(&prof, &stop) {
+                    if !attempt.mark_up() {
+                        return Err(attempt.abandon(&prof));
+                    }
                     self.tell_host(&prof.id);
                     let mut v = self.host_view(&prof);
-                    v["forwards"] = json!(self.auto_start_forwards(&prof));
+                    v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
+                    if attempt.cancelled() {
+                        return Err(attempt.abandon(&prof));
+                    }
                     return Ok(v);
+                }
+                if attempt.cancelled() {
+                    return Err(attempt.abandon(&prof));
                 }
                 self.grant_kind_admit("host")?;
                 self.note_remote_activity("connection", m, &prof.id);
                 let r = if prof.managed_control {
-                    let r = self.start_master(&prof, to);
+                    let r = self.start_master(&prof, to, &stop);
                     // The grant that brought the connection up owns it (revoking it disconnects).
-                    if r.is_ok() {
+                    if r.is_ok() && !attempt.cancelled() {
                         self.note_owned("host", &prof.id, None);
                     }
                     r
                 } else {
                     // Unmanaged: no shared connection; this is only a sign-in test, and it runs
                     // no remote command (#446).
-                    self.link_test(&prof, to)
+                    self.link_test(&prof, to, &stop)
                 };
+                if attempt.cancelled() {
+                    return Err(attempt.abandon(&prof));
+                }
                 match r {
                     Ok(()) => {
-                        self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                        if !attempt.mark_up() {
+                            return Err(attempt.abandon(&prof));
+                        }
                         self.tell_host(&prof.id);
                         self.emit(
                             "host.state",
@@ -186,12 +238,17 @@ impl Runtime {
                         // CONN-005: the host's auto-start forward rules open with an explicit
                         // connect only (over the managed connection).
                         if prof.managed_control {
-                            v["forwards"] = json!(self.auto_start_forwards(&prof));
+                            v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
+                        }
+                        if attempt.cancelled() {
+                            return Err(attempt.abandon(&prof));
                         }
                         Ok(v)
                     }
                     Err((f, msg)) => {
-                        self.note_fail(&prof.id, f, &msg);
+                        if !attempt.mark_failed(f, &msg) {
+                            return Err(attempt.abandon(&prof));
+                        }
                         Err(fail_err(f, &msg))
                     }
                 }
@@ -742,11 +799,22 @@ impl Runtime {
                 )
             }
             "token.list" => {
-                let mut list: Vec<Value> = self.tokens().items.iter().map(|g| g.view()).collect();
-                for v in &mut list {
-                    let id = v["token_id"].as_str().unwrap_or_default();
-                    v["ending_on_hosts"] = json!(self.hosts_ending(id));
-                }
+                let grants: Vec<token::Grant> = self.tokens().items.clone();
+                // Worked out after the table is released: it asks the gate's own checks.
+                let saved = self.rx().hosts.locked().profiles.clone();
+                let list: Vec<Value> = grants
+                    .iter()
+                    .map(|g| {
+                        let mut v = g.view();
+                        let protected = |to: &str| {
+                            self.destination_environment(to)
+                                .is_some_and(|name| self.label_protected(&name))
+                        };
+                        v["remote"] = crate::remote::grant_reach::of(g, &saved, protected);
+                        v["ending_on_hosts"] = json!(self.hosts_ending(&g.id));
+                        v
+                    })
+                    .collect();
                 Ok(json!(list))
             }
             "token.revoke" => {
@@ -803,28 +871,9 @@ impl Runtime {
         }
         if let Some(token_id) = crate::access::ambient().and_then(|caller| caller.token) {
             let tokens = self.tokens();
-            let grant = tokens
-                .items
-                .iter()
-                .find(|grant| grant.id == token_id && grant.authenticatable(token::now()));
-            let exact_saved_host_grant = grant.is_some_and(|grant| {
-                grant.profile.is_none()
-                    && grant.policy_revision == Some(crate::policy::POLICY_REVISION)
-                    && grant.origin == Some(token::Origin::User)
-                    && grant.actions.as_ref().is_some_and(|actions| {
-                        actions.len() == 1 && actions[0] == "remote.open_session"
-                    })
-                    && grant.scopes.iter().any(|scope| scope == "read")
-                    && grant.scopes.iter().any(|scope| scope == "control")
-                    && grant
-                        .hosts
-                        .as_ref()
-                        .is_some_and(|hosts| hosts.contains(&a.host_id))
-                    && grant
-                        .panes
-                        .as_ref()
-                        .is_some_and(|panes| panes.contains(&a.pane))
-            });
+            let grant = tokens.items.iter().find(|grant| grant.id == token_id);
+            let exact_saved_host_grant =
+                grant.is_some_and(|grant| opens_saved_host(grant, &a.host_id, &a.pane));
             if !exact_saved_host_grant {
                 return Err(err(
                     "denied",
@@ -836,51 +885,14 @@ impl Runtime {
             crate::runtime::PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
         let prof = self.host(&a.host_id)?;
         prof.validate().map_err(|e| err("invalid_params", e))?;
-        if self.model.locked().workspace_of_pane(&a.pane).is_none() {
-            return Err(err("not_found", format!("no pane {}", a.pane)));
-        }
-        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
-            err(
-                "busy",
-                "saved-host pane startup overlaps live handoff; retry when handoff finishes",
-            )
-        })?;
-        self.refuse_layout_if_handed_off()?;
-        if self.occupied_session_count() >= self.max_sessions() {
-            return Err(err("busy", "too many sessions"));
-        }
-        self.grant_kind_admit("session")?;
-        let session = self.reserve_session_id()?;
+        let (_handoff, session) = self.placed_session_ready(&a.pane)?;
         let endpoint = ssh::destination(&prof);
-        let port_route = prof
-            .port
-            .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
         // census: remote.open_session
         let result = self.spawn_placed_session(
             &session,
             &ssh::pane_argv(&prof),
             placement,
-            crate::runtime::state::SessMeta {
-                host: Some(endpoint.clone()),
-                pane_origin: Some(crate::runtime::state::PaneOrigin {
-                    pack: "remote",
-                    id: prof.id.clone(),
-                    label: prof.label.clone(),
-                    route: format!(
-                        "{}|{}|{}|{}",
-                        prof.id,
-                        endpoint,
-                        port_route,
-                        prof.proxy_jump.as_deref().unwrap_or("")
-                    ),
-                }),
-                environment: super::environments::for_host(
-                    &self.labels(),
-                    prof.environment.as_deref(),
-                    prof.group.as_deref(),
-                ),
-                ..Default::default()
-            },
+            self.saved_host_meta(&prof),
         )?;
         self.stamp_opened(&prof.id);
         self.emit(
@@ -897,7 +909,7 @@ impl Runtime {
     }
 
     /// Records that a pane was opened from this profile (the Recent section, CONN-003).
-    fn stamp_opened(&self, id: &str) {
+    pub(super) fn stamp_opened(&self, id: &str) {
         let mut h = self.rx().hosts.locked();
         if let Some(x) = h.profiles.iter_mut().find(|x| x.id == id) {
             x.last_opened_ms = Some(crate::platform::now_ms());

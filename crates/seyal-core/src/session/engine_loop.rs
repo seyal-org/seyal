@@ -60,10 +60,14 @@ pub(super) fn run(
             processed_screen_updates += usize::from(m.needs_screen_update());
             viewport_changed |= m.may_move_viewport();
             match m {
-                Msg::Output(bytes, received_at) => {
+                Msg::Output(bytes, received_at, owned) => {
                     output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
-                    engine.feed(&bytes);
+                    if owned {
+                        engine.feed_history(&bytes);
+                    } else {
+                        engine.feed(&bytes);
+                    }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
                         let _ = writer.write_all(&reply);
@@ -230,6 +234,17 @@ pub(super) fn run(
                         .barrier(std::time::Instant::now() + std::time::Duration::from_secs(5))
                         .map_err(|e| e.to_string());
                     handoff_reply = Some((reply, barrier));
+                }
+                Msg::Shown(reply) => {
+                    let captured = (|| {
+                        let owned = engine.owned_history().ok()?;
+                        let (text, _) = engine.history_text(0, usize::MAX, false, true).ok()?;
+                        Some(Shown { text, owned })
+                    })();
+                    let _ = reply.send(captured);
+                }
+                Msg::HistoryReplay(reply) => {
+                    let _ = reply.send(engine.history_replay().map_err(|_| EngineTimeout));
                 }
                 Msg::Stop => done = true,
             }

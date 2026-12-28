@@ -80,13 +80,13 @@ pub(super) enum Target {
 /// The keyboard-selectable rows in order: the matching workspaces, then "Create" for a query
 /// that names no workspace exactly.
 pub(super) fn rows(app: &App, colors: ChromeColors) -> Vec<(Target, Option<Entry>)> {
-    let query = app.query.trim();
-    let lower = query.to_lowercase();
+    let query = crate::app::form::trim_spaces(&app.query);
+    let lower = crate::app::form::fold(query);
     let all = entries(app, colors);
-    let exact = all.iter().any(|e| e.name.to_lowercase() == lower);
+    let exact = all.iter().any(|e| crate::app::form::fold(&e.name) == lower);
     let mut out: Vec<_> = all
         .into_iter()
-        .filter(|e| lower.is_empty() || e.name.to_lowercase().contains(&lower))
+        .filter(|e| lower.is_empty() || crate::app::form::fold(&e.name).contains(&lower))
         .map(|e| (Target::Workspace(e.id.clone()), Some(e)))
         .collect();
     if !query.is_empty() && !exact {

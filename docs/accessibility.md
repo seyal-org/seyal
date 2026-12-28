@@ -9,6 +9,21 @@ Status: **partially implemented, not qualified.** No screen-reader, zoom or cont
 - **Structured views (`view.*`)** are plain data (`json`, `table`, `diff`, `artifact`); control characters are replaced, so they are safe to read aloud or render as text.
 - **Events** (`events.poll`) allow live-region announcements without scraping the screen.
 
+## Connections surfaces (**Not in release 2026.12.16**)
+
+Quick Connect, the Connections view (rail, list, host panel and each page), scope pills, New Host, the Test Connection and Install Key cards, the SSH config pages, the pane chip menus and the recovery cards give the AccessKit tree a name with its state for each row and control. Nothing typed into them reaches a pane. State is in words, never colour alone: a protected host says `protected`, a host in trouble says why. The keys are in `docs/term-keys.md`. (**Not in release 2026.12.16**)
+
+Examples of what a node says (**Not in release 2026.12.16**):
+
+- A host: `orders-db, Production, prod, protected, 2 panes open, 1 forward, favorite` (in Quick Connect the word of what Return does follows).
+- A host in trouble: `gpu-box, Lab, dev, likely no answer`.
+- A scope pill's field: `SSH, filter. Find a host, or type an address. 12 hosts.`
+- A recovery card, announced when first seen: `gpu-box likely did not answer. Retry, button.`
+- A finished test is announced, for example `Test passed.` or `Test failed at sign-in.`
+- A narrow window slides the host panel without motion when reduced motion is on.
+
+Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`). No screen reader has read these surfaces, so they are **unverified** with VoiceOver, NVDA or Orca. (**Not in release 2026.12.16**)
+
 ## Verified / unverified
 | Item | Status | Evidence |
 |---|---|---|

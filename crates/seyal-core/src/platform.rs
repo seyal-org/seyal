@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 pub(crate) mod process;
 pub(crate) mod sys;
+pub(crate) mod zone;
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use process::SERVICE_MALLOC_ARENAS;

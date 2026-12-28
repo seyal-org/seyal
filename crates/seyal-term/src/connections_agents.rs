@@ -1,519 +1,694 @@
-//! The Agents view of the Connections popover (#457): the agent grants that reach one saved
-//! host, each with a one-click Revoke.
-//!
-//! Everything shown comes from Core's `token.list`, a read of local records (no network, no
-//! polling): a grant is listed when it is active, not revoked and names the host in `hosts`.
-//! Revoke is the typed Core action `token.revoke {token_id}`. A grant's text is untrusted and is
-//! cleaned like every other row. Kubernetes contexts a grant names are not shown yet: Term has no
-//! context section.
+//! The words of agent access: what each live grant of `token.list` (a local record) reaches on
+//! saved hosts, ssh destinations and Kubernetes contexts, for the Agent Access page, a host's tab
+//! and the count beside it. What a grant reaches and can do there is the service's answer
+//! (`remote`); a service from before it is read from the grant's lists, never for less, and
+//! worded as what may be.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::App;
-use super::appearance::Status;
-use super::chrome::Icon;
-use super::gpu::{UiRect, UiScene};
-use super::kit::{self, Leading, RowSpec, RowState};
-use super::process_tile::TileKind;
+/// How far a grant goes on hosts, or on contexts.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Reach {
+    All,
+    /// Only these, exactly as the grant names them.
+    Named(Vec<String>),
+    #[default]
+    Nothing,
+}
 
-const WIDTH: f32 = 420.0;
-const PAD: f32 = kit::SURFACE_PADDING;
-const ROW: f32 = kit::ROW_TWO_LINE;
-const MENU: f32 = kit::ROW_MENU;
-const EMPTY: f32 = 110.0;
-const EMPTY_DETAIL: &str =
-    "No agent grant names this host. Grants issued with no host limit are not listed here.";
-const REVOKE: &str = "Revoke";
+impl Reach {
+    fn named(&self) -> &[String] {
+        match self {
+            Reach::Named(named) => named,
+            _ => &[],
+        }
+    }
+}
 
-/// One grant that reaches the host.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// An ssh destination a grant names, as the service says it.
+struct Destination {
+    to: String,
+    /// The saved hosts on the machine it names.
+    host_ids: Vec<String>,
+    /// Those of them it names as they are saved.
+    own_ids: Vec<String>,
+    /// It is protected now, whether or not it is one of them.
+    protected: bool,
+    /// The entry is shaped like a saved host's id as well: it is that host's row, or a removed
+    /// host's, besides being an ssh name.
+    literal: bool,
+}
+
+/// One live grant.
+#[derive(Default)]
+struct Grant {
+    /// Exactly as the service says it: it is what Stop Access sends.
+    token_id: String,
+    label: String,
+    hosts: Reach,
+    contexts: Reach,
+    /// What it can do on a saved host, in a context, and on an ssh destination.
+    host_can: Vec<String>,
+    kube_can: Vec<String>,
+    destination_can: Vec<String>,
+    /// The entries of its host list that are ssh destinations.
+    destinations: Vec<Destination>,
+    protected: bool,
+    /// The service says it may not reach protected targets.
+    unprotected: bool,
+    expires: Option<u64>,
+    /// The service said what it reaches; else the words are what may be.
+    sure: bool,
+}
+
+/// One row: the grant to stop, its name and what it may do there.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
     pub token_id: String,
-    pub title: String,
+    pub label: String,
     pub detail: String,
 }
 
-/// The Agents view of one host, kept while it is shown.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct View {
-    pub host_id: String,
-    pub label: String,
+/// The rows under one heading of the page.
+#[derive(Debug)]
+pub(super) struct Group {
+    /// Which group this is, apart from its title: two names may be drawn alike.
+    pub key: String,
+    pub title: String,
     pub rows: Vec<Row>,
-    /// Rows, then All Hosts.
-    pub selected: usize,
-    pub first: usize,
 }
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-/// `expires in 2h`, from the expiry and the current time (both Unix seconds).
-pub(super) fn expiry_words(expires: u64, now: u64) -> String {
-    let left = expires.saturating_sub(now);
-    let (n, unit) = match left {
-        0 => return "expired".to_owned(),
-        1..=59 => return "expires in under a minute".to_owned(),
-        60..=3599 => (left / 60, "m"),
-        3600..=86_399 => (left / 3600, "h"),
-        _ => (left / 86_400, "d"),
-    };
-    format!("expires in {n}{unit}")
-}
-
-fn live(grant: &Value) -> bool {
-    grant["active"].as_bool().unwrap_or(false) && !grant["revoked"].as_bool().unwrap_or(false)
-}
-
-fn names(grant: &Value, host_id: &str) -> bool {
-    grant["hosts"]
-        .as_array()
-        .is_some_and(|hosts| hosts.iter().any(|h| h.as_str() == Some(host_id)))
-}
-
-/// How many active grants name `host_id`, from a `token.list` answer.
-pub(super) fn count_for(list: &Value, host_id: &str) -> usize {
-    list.as_array().map_or(0, |all| {
-        all.iter().filter(|g| live(g) && names(g, host_id)).count()
+fn strings(value: &Value) -> Option<Vec<String>> {
+    value.as_array().map(|all| {
+        all.iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
     })
 }
 
-/// The rows for `host_id` from a `token.list` answer, at `now` (Unix seconds).
-pub(super) fn parse_rows(list: &Value, host_id: &str, now: u64) -> Vec<Row> {
+/// `remote`'s word for hosts or contexts, with the grant's own list. A word or a list that does
+/// not read is taken for everything.
+fn said(word: &Value, named: &Value) -> (Reach, bool) {
+    match (word.as_str(), strings(named)) {
+        (Some("none"), _) => (Reach::Nothing, true),
+        (Some("listed"), Some(named)) => (Reach::Named(named), true),
+        (Some("all"), _) => (Reach::All, true),
+        _ => (Reach::All, false),
+    }
+}
+
+fn parse(grant: &Value) -> Option<Grant> {
+    let live = grant["active"] == true && grant["revoked"] != true;
+    let token_id = grant["token_id"].as_str().filter(|_| live)?.to_owned();
+    let label = super::panels::plain(grant["label"].as_str().unwrap_or(""), 64);
+    let label = if label.is_empty() {
+        "Agent grant".to_owned()
+    } else {
+        label
+    };
+    let remote = &grant["remote"];
+    let mut read = if remote["host_can"].is_array() {
+        from_remote(grant)
+    } else {
+        from_lists(grant)
+    };
+    read.token_id = token_id;
+    read.label = label;
+    read.protected = grant["protected"] == true;
+    read.unprotected = grant["protected"] == false;
+    read.expires = grant["expires"].as_u64();
+    Some(read)
+}
+
+/// What the service says the grant reaches; the rest is filled in by [`parse`].
+fn from_remote(grant: &Value) -> Grant {
+    let remote = &grant["remote"];
+    let (hosts, hosts_sure) = said(&remote["hosts"], &grant["hosts"]);
+    let (contexts, contexts_sure) = said(&remote["kube_contexts"], &grant["kube_contexts"]);
+    let destinations = remote["destinations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let to = d["to"].as_str()?.to_owned();
+            Some(Destination {
+                to,
+                host_ids: strings(&d["host_ids"]).unwrap_or_default(),
+                own_ids: strings(&d["own_ids"]).unwrap_or_default(),
+                protected: d["protected"] == true,
+                literal: d["literal"] == true,
+            })
+        })
+        .collect();
+    Grant {
+        hosts,
+        contexts,
+        host_can: strings(&remote["host_can"]).unwrap_or_default(),
+        kube_can: strings(&remote["kube_can"]).unwrap_or_default(),
+        destination_can: strings(&remote["destination_can"]).unwrap_or_default(),
+        destinations,
+        sure: hosts_sure && contexts_sure,
+        ..Grant::default()
+    }
+}
+
+/// A service from before `remote` says what it reaches: a grant with no list at all reaches
+/// everything, and its families say what it may do.
+fn from_lists(grant: &Value) -> Grant {
+    let free = ["sessions", "panes", "hosts", "kube_contexts"]
+        .iter()
+        .all(|list| grant[*list].is_null());
+    let reach = |list: &str| match strings(&grant[list]) {
+        Some(named) => Reach::Named(named),
+        None if free => Reach::All,
+        None => Reach::Nothing,
+    };
+    let held = strings(&grant["families"]);
+    let holds = |family: &str| held.as_ref().is_none_or(|h| h.iter().any(|x| x == family));
+    let of = |words: &[(&str, &str)]| -> Vec<String> {
+        words
+            .iter()
+            .filter(|(_, family)| holds(family))
+            .map(|(word, _)| (*word).to_owned())
+            .collect()
+    };
+    let mut host_can = of(&[
+        ("exec", "exec"),
+        ("open_pane", "open_pane"),
+        ("forward", "forward"),
+        ("copy", "copy"),
+    ]);
+    host_can.push("connect".to_owned());
+    if held.is_none() {
+        host_can.push("edit".to_owned());
+    }
+    let (hosts, destination_can) = (
+        reach("hosts"),
+        of(&[
+            ("exec", "exec"),
+            ("files", "exec"),
+            ("open_pane", "open_pane"),
+        ]),
+    );
+    Grant {
+        // Destinations are not told apart from saved hosts by such a service.
+        destination_can: if hosts == Reach::All {
+            destination_can
+        } else {
+            Vec::new()
+        },
+        hosts,
+        contexts: reach("kube_contexts"),
+        host_can,
+        kube_can: of(&[
+            ("pods", "kube.read"),
+            ("logs", "kube.read"),
+            ("exec", "kube.exec"),
+            ("port_forward", "kube.exec"),
+            ("open_pane", "open_pane"),
+        ]),
+        ..Grant::default()
+    }
+}
+
+fn grants(list: &Value) -> Vec<Grant> {
     list.as_array()
         .into_iter()
         .flatten()
-        .filter(|g| live(g) && names(g, host_id))
-        .take(64)
-        .filter_map(|g| {
-            let token_id = super::panels::plain(g["token_id"].as_str()?, 64);
-            let label = super::panels::plain(g["label"].as_str().unwrap_or(""), 64);
-            let families = match g["families"].as_array() {
-                None => "every action family".to_owned(),
-                Some(f) => {
-                    let list: Vec<String> = f
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|s| super::panels::plain(s, 24))
-                        .filter(|s| !s.is_empty())
-                        .take(8)
-                        .collect();
-                    if list.is_empty() {
-                        "no action family".to_owned()
-                    } else {
-                        list.join(", ")
+        .filter_map(parse)
+        .collect()
+}
+
+/// How many live grants reach `host_id`, from a `token.list` answer.
+pub(super) fn count_for(list: &Value, host_id: &str) -> usize {
+    grants(list)
+        .iter()
+        .filter(|g| g.on(host_id).is_some())
+        .count()
+}
+
+/// How many live grants reach a host or a context: those the page has a row for.
+pub(super) fn count_reaching(list: &Value) -> usize {
+    let reaches = |r: &Reach| *r == Reach::All || !r.named().is_empty();
+    grants(list)
+        .iter()
+        .filter(|g| reaches(&g.hosts) || reaches(&g.contexts))
+        .count()
+}
+
+// ---------------------------------------------------------------- protected targets
+
+/// What is known of the protected targets, as the labels apply now (the switch included).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Protection {
+    /// Protection is on.
+    on: bool,
+    /// The contexts whose label is protected.
+    contexts: Vec<String>,
+}
+
+impl Protection {
+    /// From a `connections.environments` answer; `None` when it says nothing, so that nothing
+    /// is guessed.
+    pub(super) fn parse(reply: &Value) -> Option<Self> {
+        let on = reply["protection"].as_bool()?;
+        let mut seen: Vec<&str> = Vec::new();
+        let mut contexts = Vec::new();
+        // The first label that lists a context is its label, as Core takes it.
+        for label in reply["labels"].as_array()? {
+            let named = label["contexts"].as_array().into_iter().flatten();
+            for context in named.filter_map(Value::as_str) {
+                if !seen.contains(&context) {
+                    seen.push(context);
+                    if label["protected"] == true {
+                        contexts.push(context.to_owned());
                     }
                 }
-            };
-            let mut detail = format!(
-                "{families} \u{b7} {}",
-                g["expires"]
-                    .as_u64()
-                    .map_or_else(|| "no expiry known".to_owned(), |e| expiry_words(e, now))
-            );
-            if g["protected"].as_bool().unwrap_or(false) {
-                detail.push_str(" \u{b7} protected");
             }
-            Some(Row {
-                title: if label.is_empty() {
-                    "Agent grant".to_owned()
-                } else {
-                    label
-                },
-                token_id,
-                detail,
+        }
+        Some(Self { on, contexts })
+    }
+}
+
+// ---------------------------------------------------------------- the page's words
+
+/// `48 min left`, from the expiry and the current time (both Unix seconds).
+pub(super) fn left_words(expires: u64, now: u64) -> String {
+    let left = expires.saturating_sub(now);
+    match left {
+        0 => "expired".to_owned(),
+        1..=59 => "under a minute left".to_owned(),
+        60..=3599 => format!("{} min left", left / 60),
+        3600..=86_399 => format!("{} h left", left / 3600),
+        86_400..=172_799 => "1 day left".to_owned(),
+        _ => format!("{} days left", left / 86_400),
+    }
+}
+
+fn listed(parts: &[String], none: &str) -> String {
+    match parts {
+        [] => none.to_owned(),
+        [one] => one.clone(),
+        [first, last] => format!("{first}, and {last}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+/// How a grant reaches one saved host: by its id, and as an ssh destination it names.
+#[derive(Clone, Copy)]
+struct On {
+    by_id: bool,
+    by_destination: bool,
+}
+
+/// Every host: its id and any ssh destination.
+const EVERY: On = On {
+    by_id: true,
+    by_destination: true,
+};
+
+/// Whether a row stands for protected targets, of each kind; `None` where that is not read yet.
+#[derive(Clone, Copy)]
+struct Guarded {
+    /// Saved hosts, reached by their id.
+    hosts: Option<bool>,
+    destinations: Option<bool>,
+    contexts: Option<bool>,
+}
+
+impl Guarded {
+    /// A row on hosts.
+    fn hosts(hosts: Option<bool>, destinations: Option<bool>) -> Self {
+        Self {
+            hosts,
+            destinations,
+            contexts: Some(false),
+        }
+    }
+}
+
+fn holds(held: &[String], word: &str) -> bool {
+    held.iter().any(|h| h == word)
+}
+
+impl Grant {
+    fn can(&self) -> &'static str {
+        if self.sure { "can" } else { "may" }
+    }
+
+    /// How this grant reaches the saved host `id`, if it does.
+    fn on(&self, id: &str) -> Option<On> {
+        if self.hosts == Reach::All {
+            return Some(EVERY);
+        }
+        let by_id = self.hosts.named().iter().any(|n| n == id);
+        let by_destination = self
+            .destinations
+            .iter()
+            .any(|d| d.host_ids.iter().any(|n| n == id));
+        (by_id || by_destination).then_some(On {
+            by_id,
+            by_destination,
+        })
+    }
+
+    /// What it can do on hosts reached as `on` says. `this` is how the host is named after
+    /// "change or remove".
+    fn on_hosts(&self, on: On, user: &str, this: &str) -> String {
+        let host = |word: &str| on.by_id && holds(&self.host_can, word);
+        let to = |word: &str| on.by_destination && holds(&self.destination_can, word);
+        // As the saved host's user only, unless a destination may name another.
+        let run = if user.is_empty() || to("exec") {
+            "run commands".to_owned()
+        } else {
+            format!("run commands as {user}")
+        };
+        let words: Vec<String> = [
+            (host("exec") || to("exec"), run),
+            (host("open_pane"), "open panes".to_owned()),
+            (to("open_pane"), "open ssh sessions".to_owned()),
+            (host("forward"), "use forwards".to_owned()),
+            (host("copy"), "copy files".to_owned()),
+            (
+                to("files") && !host("copy"),
+                "read and write files".to_owned(),
+            ),
+            (host("edit"), format!("change or remove {this}")),
+        ]
+        .into_iter()
+        .filter_map(|(held, words)| held.then_some(words))
+        .collect();
+        let none = if host("connect") {
+            "check, connect and disconnect it only"
+        } else {
+            "look at its connection only"
+        };
+        listed(&words, none)
+    }
+
+    fn on_contexts(&self) -> String {
+        let has = |word: &str| holds(&self.kube_can, word);
+        let looking = match (has("pods"), has("logs")) {
+            (true, true) => "list pods and look at logs",
+            (true, false) => "list pods",
+            _ => "look at logs",
+        };
+        let words: Vec<String> = [
+            (has("pods") || has("logs"), looking),
+            (has("exec"), "run commands in pods"),
+            (has("port_forward"), "forward pod ports"),
+            (has("open_pane"), "open panes"),
+        ]
+        .into_iter()
+        .filter(|(held, _)| *held)
+        .map(|(_, words)| words.to_owned())
+        .collect();
+        listed(&words, "look at its connection only")
+    }
+
+    /// What Core refuses this grant on protected targets, of what its row names: commands and
+    /// uploads on a protected host or destination, everything on the pods of a protected
+    /// context. Opening panes, forwards and downloads are not refused. While the labels are not
+    /// read, only that is said.
+    fn refused(&self, hosts: Option<On>, contexts: bool, guarded: Guarded) -> Option<String> {
+        if !self.unprotected {
+            return None;
+        }
+        // For one thing to do: by id and as a destination, each with what is known there.
+        let does = |host: &str, to: &str| {
+            let by_id = hosts.is_some_and(|on| on.by_id && holds(&self.host_can, host));
+            let by_to =
+                hosts.is_some_and(|on| on.by_destination && holds(&self.destination_can, to));
+            [(by_id, guarded.hosts), (by_to, guarded.destinations)]
+        };
+        let pods = contexts && self.kube_can.iter().any(|w| w != "open_pane");
+        let named = [
+            ("commands", does("exec", "exec")),
+            ("uploads", does("copy", "files")),
+            ("pods", [(pods, guarded.contexts), (false, None)]),
+        ];
+        let unread = |sides: &[(bool, Option<bool>); 2]| {
+            sides.iter().any(|(held, known)| *held && known.is_none())
+        };
+        if named.iter().any(|(_, sides)| unread(sides)) {
+            return Some("Protected limits not read".to_owned());
+        }
+        let refused: Vec<&str> = named
+            .iter()
+            .filter(|(_, sides)| {
+                sides
+                    .iter()
+                    .any(|(held, known)| *held && *known == Some(true))
             })
+            .map(|(what, _)| *what)
+            .collect();
+        let what = match refused.as_slice() {
+            [] => return None,
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        Some(format!("{what} not on Protected"))
+    }
+
+    /// What a row under the host `id` says of the destinations on its machine that are not
+    /// written as it is saved: another user or name.
+    fn as_given(&self, id: &str) -> Option<String> {
+        let other: Vec<&String> = self
+            .destinations
+            .iter()
+            .filter(|d| d.host_ids.iter().any(|n| n == id) && !d.own_ids.iter().any(|n| n == id))
+            .map(|d| &d.to)
+            .collect();
+        a_few(&other, 253).map(|names| format!("as {names}"))
+    }
+
+    /// Whether any of the destinations it names that `which` picks is protected.
+    fn protected_among(&self, which: impl Fn(&Destination) -> bool) -> bool {
+        self.destinations.iter().any(|d| d.protected && which(d))
+    }
+
+    /// `Can …`, or `May …`, then what else is true of the grant.
+    fn row(&self, words: &str, also: Option<&str>, refused: Option<String>, now: u64) -> Row {
+        let mut letters = words.chars();
+        let first = letters.next().map(|c| c.to_ascii_uppercase());
+        let mut detail: String = first.into_iter().chain(letters).collect();
+        for more in also
+            .into_iter()
+            .map(str::to_owned)
+            .chain(self.protected.then(|| "allowed on Protected".to_owned()))
+            .chain(refused)
+            .chain(self.expires.map(|expires| left_words(expires, now)))
+        {
+            detail.push_str(&format!(" \u{b7} {more}"));
+        }
+        Row {
+            token_id: self.token_id.clone(),
+            label: self.label.clone(),
+            detail,
+        }
+    }
+
+    fn host_row(
+        &self,
+        (on, user, this): (On, &str, &str),
+        also: Option<&str>,
+        guarded: Guarded,
+        now: u64,
+    ) -> Row {
+        let words = format!("{} {}", self.can(), self.on_hosts(on, user, this));
+        let refused = self.refused(Some(on), false, guarded);
+        self.row(&words, also, refused, now)
+    }
+
+    fn context_row(&self, guarded: Option<bool>, now: u64) -> Row {
+        let words = format!("{} {}", self.can(), self.on_contexts());
+        let known = Guarded {
+            hosts: Some(false),
+            destinations: Some(false),
+            contexts: guarded,
+        };
+        let refused = self.refused(None, true, known);
+        self.row(&words, None, refused, now)
+    }
+}
+
+/// The first three of `names`, cleaned for drawing, and how many more there are.
+fn a_few(names: &[&String], max: usize) -> Option<String> {
+    let shown: Vec<String> = names
+        .iter()
+        .take(3)
+        .map(|n| super::panels::plain(n, max))
+        .collect();
+    let shown = shown.join(", ");
+    match names.len() {
+        0 => None,
+        1..=3 => Some(shown),
+        more => Some(format!("{shown} and {} more", more - 3)),
+    }
+}
+
+/// The rows of one host's tab: the grants that reach it, those that reach every host saying so.
+pub(super) fn host_rows(
+    list: &Value,
+    host_id: &str,
+    user: &str,
+    guarded: bool,
+    now: u64,
+) -> Vec<Row> {
+    grants(list)
+        .iter()
+        .filter_map(|g| {
+            let on = g.on(host_id)?;
+            let every = (g.hosts == Reach::All).then_some("every host");
+            // A grant for every host has no destinations of its own: the host's label holds.
+            let to = every.is_some() && guarded
+                || g.protected_among(|d| d.host_ids.iter().any(|id| id == host_id));
+            let known = Guarded::hosts(Some(guarded), Some(to));
+            let also = every.map(str::to_owned).or_else(|| g.as_given(host_id));
+            Some(g.host_row((on, user, "this host"), also.as_deref(), known, now))
         })
         .collect()
 }
 
-/// What a press or Enter runs.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Target {
-    Revoke(usize),
-    Back,
+/// A saved host as the page needs it, and whether its label is protected.
+pub(super) struct Saved<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    pub user: &'a str,
+    pub address: &'a str,
+    pub protected: bool,
 }
 
-pub(super) struct Layout {
-    pub panel: UiRect,
-    pub header: UiRect,
-    /// (row rect, row index, Revoke slot)
-    pub rows: Vec<(UiRect, usize, UiRect)>,
-    pub empty: Option<UiRect>,
-    pub rule: f32,
-    pub back: UiRect,
-    pub first: usize,
-}
-
-pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
-    let anchor = app.host_anchor();
-    let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
-    let bottom = (anchor[1] - 6.0).min(height - 8.0);
-    let top_limit = super::scene::TITLE_HEIGHT + 8.0;
-    let fixed = PAD * 2.0 + kit::CAPTION_HEIGHT + kit::RULE_HEIGHT + MENU;
-    let room = (bottom - top_limit - fixed).max(ROW);
-    let capacity = ((room / ROW).floor() as usize).max(1);
-    let total = view.rows.len();
-    let selected = view.selected.min(total.saturating_sub(1));
-    let first = kit::keep_in_view(view.first, selected, total, capacity);
-    let shown = total.saturating_sub(first).min(capacity);
-    let body = if total == 0 {
-        EMPTY
-    } else {
-        shown as f32 * ROW
+/// The page: the grants that reach everything, then each saved host, each context a grant
+/// names, the ssh destinations that are no saved host, and the hosts it names that are not
+/// listed. Every live grant that reaches a host or a context has at least one row.
+pub(super) fn page_groups(
+    list: &Value,
+    hosts: &[Saved<'_>],
+    protection: Option<&Protection>,
+    hosts_unread: bool,
+    now: u64,
+) -> Vec<Group> {
+    let all = grants(list);
+    let mut groups = Vec::new();
+    let mut group = |key: String, title: String, rows: Vec<Row>| {
+        if !rows.is_empty() {
+            groups.push(Group { key, title, rows });
+        }
     };
-    let panel_h = fixed + body;
-    let y = (bottom - panel_h).max(top_limit);
-    let inner = WIDTH - 2.0 * PAD;
-    let mut top = y + PAD;
-    let header = [x + PAD, top, inner, kit::CAPTION_HEIGHT];
-    top += kit::CAPTION_HEIGHT;
-    let mut rows = Vec::new();
-    let mut empty = None;
-    if total == 0 {
-        empty = Some([x + PAD, top, inner, EMPTY]);
-        top += EMPTY;
-    }
-    for index in first..first + shown {
-        let rect = [x + PAD, top, inner, ROW];
-        let span = kit::text_width(REVOKE, 12.0) + 20.0;
-        let slot = [
-            rect[0] + rect[2] - 12.0 - span,
-            rect[1],
-            span + 12.0,
-            rect[3],
-        ];
-        rows.push((rect, index, slot));
-        top += ROW;
-    }
-    let rule = top;
-    top += kit::RULE_HEIGHT;
-    let back = [x + PAD, top, inner, MENU];
-    top += MENU + PAD;
-    Layout {
-        panel: [x, y, WIDTH, top - y],
-        header,
-        rows,
-        empty,
-        rule,
-        back,
-        first,
-    }
-}
-
-impl Layout {
-    /// The selectable index under `point`: a row, or `rows.len()` for All Hosts.
-    pub(super) fn index_at(&self, view: &View, point: [f32; 2]) -> Option<usize> {
-        if super::scene::contains(self.back, point) {
-            return Some(view.rows.len());
-        }
-        self.rows
-            .iter()
-            .find(|(rect, _, _)| super::scene::contains(*rect, point))
-            .map(|(_, index, _)| *index)
-    }
-
-    /// Only the Revoke word revokes; the rest of a row just selects it.
-    pub(super) fn hit(&self, point: [f32; 2]) -> Option<Target> {
-        if super::scene::contains(self.back, point) {
-            return Some(Target::Back);
-        }
-        self.rows
-            .iter()
-            .find(|(_, _, slot)| super::scene::contains(*slot, point))
-            .map(|(_, index, _)| Target::Revoke(*index))
-    }
-}
-
-pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, height: f32) {
-    let colors = app.chrome_colors();
-    let lay = layout(app, view, width, height);
-    kit::popover_surface(scene, lay.panel, kit::Radius::Popover, colors);
-    kit::section_header(
-        scene,
-        lay.header,
-        &format!("Agents \u{b7} {}", view.label),
-        None,
-        None,
-        kit::HeaderStyle::Caption(None),
-        colors,
+    let everywhere = |on_hosts: bool, on_contexts: bool| {
+        all.iter().filter(move |g| {
+            (g.hosts == Reach::All) == on_hosts && (g.contexts == Reach::All) == on_contexts
+        })
+    };
+    // Whether the groups of everything hold protected targets, when that is known.
+    let on = protection.map(|p| p.on);
+    let both = everywhere(true, true).map(|g| {
+        let words = format!(
+            "{} {} \u{b7} Kubernetes: {} {}",
+            g.can(),
+            g.on_hosts(EVERY, "", "hosts"),
+            g.can(),
+            g.on_contexts()
+        );
+        let known = Guarded {
+            hosts: on,
+            destinations: on,
+            contexts: on,
+        };
+        let refused = g.refused(Some(EVERY), true, known);
+        g.row(&words, None, refused, now)
+    });
+    group(
+        "every".into(),
+        "Every host and context".into(),
+        both.collect(),
     );
-    let pointer = app.logical_pointer();
-    let on_footer = super::scene::contains(lay.back, pointer);
-    if let Some(rect) = lay.empty {
-        kit::empty_state(
-            scene,
-            rect,
-            TileKind::Host,
-            "No agent grants",
-            EMPTY_DETAIL,
-            None,
-            colors,
-        );
-    }
-    for (rect, index, _) in &lay.rows {
-        let row = &view.rows[*index];
-        let lens = *index == view.selected && !on_footer;
-        let text_w = rect[2] - 34.0 - 100.0;
-        let title = kit::fit_end(&row.title, 13.0, kit::Weight::Medium, text_w);
-        let detail = kit::fit_end(&row.detail, 11.0, kit::Weight::Regular, text_w);
-        kit::menu_row(
-            scene,
-            *rect,
-            &RowSpec {
-                leading: Leading::Dot {
-                    color: colors.status_color(Status::Succeeded),
-                    hollow: false,
-                },
-                detail: Some(&detail),
-                hint: Some(REVOKE),
-                ..RowSpec::new(&title)
-            },
-            if lens {
-                RowState::Selected
-            } else {
-                RowState::Normal
-            },
-            colors,
-        );
-    }
-    kit::menu_rule(scene, lay.panel[0], lay.rule, WIDTH, colors);
-    let n = view.rows.len();
-    let hot = super::scene::contains(lay.back, pointer);
-    kit::menu_row(
-        scene,
-        lay.back,
-        &RowSpec {
-            leading: Leading::Icon(Icon::Remote),
-            hint: Some("Esc"),
-            ..RowSpec::new("All Hosts")
-        },
-        if view.selected == n || hot {
-            RowState::Selected
+    let rows = everywhere(true, false)
+        .map(|g| g.host_row((EVERY, "", "hosts"), None, Guarded::hosts(on, on), now));
+    group("every-host".into(), "Every host".into(), rows.collect());
+    let rows = everywhere(false, true).map(|g| g.context_row(on, now));
+    group(
+        "every-context".into(),
+        "Every Kubernetes context".into(),
+        rows.collect(),
+    );
+    for host in hosts {
+        let rows = all
+            .iter()
+            .filter(|g| g.hosts != Reach::All)
+            .filter_map(|g| {
+                let on = g.on(host.id)?;
+                let how = (on, host.user, "this host");
+                let to = g.protected_among(|d| d.host_ids.iter().any(|id| id == host.id));
+                let known = Guarded::hosts(Some(host.protected), Some(to));
+                Some(g.host_row(how, g.as_given(host.id).as_deref(), known, now))
+            });
+        // Two hosts may be called alike: then the address tells them apart.
+        let twice = hosts.iter().filter(|h| h.label == host.label).count() > 1;
+        let title = if twice {
+            let address = super::panels::plain(host.address, 253);
+            format!("{} ({address})", host.label)
         } else {
-            RowState::Normal
-        },
-        colors,
-    );
-    if let (Some(first), Some(last)) = (lay.rows.first(), lay.rows.last()) {
-        let list = [
-            first.0[0],
-            first.0[1],
-            first.0[2],
-            last.0[1] + last.0[3] - first.0[1],
-        ];
-        kit::scroll_affordance(
-            scene,
-            list,
-            lay.first,
-            lay.rows.len(),
-            n,
-            kit::surface_fill(colors),
-            colors,
-        );
+            host.label.to_owned()
+        };
+        group(format!("host {}", host.id), title, rows.collect());
     }
-}
-
-// ---------------------------------------------------------------- the app side
-
-impl App {
-    /// Fills each saved host's count of agent grants from one `token.list` read.
-    pub(super) fn count_agent_grants(&mut self) {
-        let list = self.call("token.list", json!({}));
-        for host in &mut self.conn.hosts {
-            host.agents = count_for(&list, &host.id).min(999);
-        }
-    }
-
-    /// Shows the Agents view of a saved host inside the Connections popover.
-    pub(super) fn open_agents(&mut self, host_id: &str) {
-        let label = self
-            .conn
-            .hosts
+    let mut contexts: Vec<&String> = all.iter().flat_map(|g| g.contexts.named()).collect();
+    contexts.sort();
+    contexts.dedup();
+    for context in contexts {
+        let rows = all
             .iter()
-            .find(|h| h.id == host_id)
-            .map(|h| h.label.clone())
-            .unwrap_or_else(|| host_id.to_owned());
-        self.conn.agents = Some(View {
-            host_id: host_id.to_owned(),
-            label,
-            ..View::default()
+            .filter(|g| g.contexts.named().contains(context))
+            .map(|g| {
+                let guarded = protection.map(|p| p.on && p.contexts.contains(context));
+                g.context_row(guarded, now)
+            });
+        let title = format!("Kubernetes: {}", super::panels::plain(context, 253));
+        group(format!("context {context}"), title, rows.collect());
+    }
+    let saved = |id: &String| hosts.iter().any(|h| h.id == id);
+    // The entries of each grant's list that have no heading of their own: what it can do
+    // there, then their names.
+    let unlisted = |destinations: bool| {
+        let rows = all.iter().filter_map(move |g| {
+            let named: Vec<&String> = g
+                .hosts
+                .named()
+                .iter()
+                .filter(|n| match g.destinations.iter().find(|d| d.to == **n) {
+                    Some(d) if destinations => !d.host_ids.iter().any(saved),
+                    // As a host it is gone too, unless it is only ever an ssh name.
+                    Some(d) => d.literal && !saved(n),
+                    None => !destinations && !saved(n),
+                })
+                .collect();
+            let names = a_few(&named, if destinations { 253 } else { 64 })?;
+            let on = On {
+                by_id: !destinations,
+                by_destination: destinations,
+            };
+            // Nothing is known of the label of a host that is not listed.
+            let to = g.protected_among(|d| named.iter().any(|n| **n == d.to));
+            let known = Guarded::hosts(Some(false), Some(to));
+            Some(g.host_row((on, "", "hosts"), Some(&names), known, now))
         });
-        self.refresh_agents();
-    }
-
-    /// Reads the shown host's grants again (a local record read).
-    pub(super) fn refresh_agents(&mut self) {
-        let Some(host_id) = self.conn.agents.as_ref().map(|v| v.host_id.clone()) else {
-            return;
-        };
-        let list = self.call("token.list", json!({}));
-        if let Some(view) = self.conn.agents.as_mut() {
-            view.rows = parse_rows(&list, &host_id, unix_now());
-            view.selected = view.selected.min(view.rows.len());
-        }
-        self.force_dirty = true;
-    }
-
-    /// An answer from `token.revoke`: the grants and the host counts changed.
-    pub(super) fn agents_answered(&mut self) {
-        self.refresh_hosts();
-        self.refresh_agents();
-    }
-
-    pub(super) fn run_agents_target(&mut self, target: Target) {
-        let Some(view) = self.conn.agents.clone() else {
-            return;
-        };
-        match target {
-            Target::Back => self.conn.agents = None,
-            Target::Revoke(index) => {
-                let Some(row) = view.rows.get(index) else {
-                    return;
-                };
-                self.launch_action("token.revoke".to_owned(), json!({"token_id": row.token_id}));
-                // Without an event loop (scripted captures, tests) the answer is already in.
-                if self.proxy.is_none() {
-                    self.agents_answered();
-                }
-            }
-        }
-        self.force_dirty = true;
-    }
-
-    fn agents_target(view: &View) -> Option<Target> {
-        let n = view.rows.len();
-        match view.selected {
-            i if i == n => Some(Target::Back),
-            i => view.rows.get(i).map(|_| Target::Revoke(i)),
-        }
-    }
-
-    /// Keys while the Agents view is shown. Always consumes the key.
-    pub(super) fn agents_key(&mut self, key: &winit::keyboard::Key) {
-        use winit::keyboard::{Key as WinitKey, NamedKey};
-        let Some(mut view) = self.conn.agents.clone() else {
-            return;
-        };
-        let count = view.rows.len() + 1;
-        match key {
-            WinitKey::Named(NamedKey::Escape | NamedKey::Backspace) => {
-                self.conn.agents = None;
-                self.force_dirty = true;
-                return;
-            }
-            WinitKey::Named(NamedKey::ArrowDown) => {
-                view.selected = (view.selected + 1).min(count - 1);
-            }
-            WinitKey::Named(NamedKey::ArrowUp) => {
-                view.selected = view.selected.saturating_sub(1);
-            }
-            WinitKey::Named(NamedKey::Enter) => {
-                if let Some(target) = Self::agents_target(&view) {
-                    self.run_agents_target(target);
-                }
-                return;
-            }
-            _ => return,
-        }
-        let [_, _, width, height] = self.geometry().viewport;
-        view.first = layout(self, &view, width, height).first;
-        self.conn.agents = Some(view);
-        self.force_dirty = true;
-    }
-
-    /// A press while the Agents view is shown. True when it took the press.
-    pub(super) fn agents_click(&mut self) -> bool {
-        let Some(view) = self.conn.agents.clone() else {
-            return false;
-        };
-        let point = self.logical_pointer();
-        let [_, _, width, height] = self.geometry().viewport;
-        let lay = layout(self, &view, width, height);
-        if let Some(target) = lay.hit(point) {
-            self.run_agents_target(target);
-            return true;
-        }
-        if super::scene::contains(lay.panel, point) {
-            return true;
-        }
-        self.conn.agents = None;
-        self.set_overlay(super::Overlay::None);
-        true
-    }
-
-    /// Hovering a row moves the lens there.
-    pub(super) fn agents_hover(&mut self) {
-        let Some(view) = self.conn.agents.as_ref() else {
-            return;
-        };
-        let [_, _, width, height] = self.geometry().viewport;
-        let picked = layout(self, view, width, height).index_at(view, self.logical_pointer());
-        if let Some(index) = picked
-            && let Some(view) = self.conn.agents.as_mut()
-            && view.selected != index
-        {
-            view.selected = index;
-            self.force_dirty = true;
-        }
-    }
-
-    /// The accessibility rows of the Agents view: each grant, its Revoke, then All Hosts.
-    pub(super) fn accessible_agents(&self, view: &View) -> super::panels::AccessiblePanel {
-        let mut rows = Vec::new();
-        for (i, row) in view.rows.iter().enumerate() {
-            let base = A11Y_AGENTS + 1 + (i as u64) * STRIDE;
-            rows.push((
-                base,
-                format!("{}, {}", row.title, row.detail),
-                i == view.selected,
-            ));
-            rows.push((base + 1, format!("Revoke: {}", row.title), false));
-        }
-        rows.push((
-            A11Y_AGENTS_BACK,
-            "All Hosts".into(),
-            view.selected == view.rows.len(),
-        ));
-        super::panels::AccessiblePanel {
-            id: super::connections::A11Y_CONNECTIONS,
-            label: format!("Agents on {}", view.label),
-            rows,
-        }
-    }
-
-    /// A screen reader's press in the Agents view. True when it was one of ours.
-    pub(super) fn accessible_agents_click(&mut self, node: accesskit::NodeId) -> bool {
-        let Some(view) = self.conn.agents.clone() else {
-            return false;
-        };
-        let target = match node.0 {
-            A11Y_AGENTS_BACK => Target::Back,
-            id => {
-                let Some(slot) = id.checked_sub(A11Y_AGENTS + 1) else {
-                    return false;
-                };
-                let index = (slot / STRIDE) as usize;
-                if view.rows.get(index).is_none() {
-                    return false;
-                }
-                // The row itself (k == 0) selects nothing destructive; only its Revoke runs.
-                if slot % STRIDE != 1 {
-                    return true;
-                }
-                Target::Revoke(index)
-            }
-        };
-        self.run_agents_target(target);
-        true
-    }
+        rows.collect::<Vec<Row>>()
+    };
+    group(
+        "destinations".into(),
+        "Other ssh destinations".into(),
+        unlisted(true),
+    );
+    let title = if hosts_unread {
+        "Hosts that could not be read"
+    } else {
+        "Hosts no longer saved"
+    };
+    group("gone".into(), title.into(), unlisted(false));
+    groups
 }
-
-const STRIDE: u64 = 4;
-const A11Y_AGENTS: u64 = 0x7803_0000;
-const A11Y_AGENTS_BACK: u64 = A11Y_AGENTS + 0x1000;
 
 #[cfg(test)]
 #[path = "connections_agents_tests.rs"]
