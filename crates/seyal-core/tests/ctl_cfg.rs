@@ -77,7 +77,9 @@ fn hook_install_is_a_dry_run_until_confirmed_and_uninstall_restores() {
     let (c, out, _) = ctl(&d, &["hook", "install", "claude"]);
     assert_eq!(c, 0);
     assert!(
-        out.contains("added ") && out.contains("repeat with --yes"),
+        out.contains("added ")
+            && out.contains("agent hook claude UserPromptSubmit")
+            && out.contains("repeat with --yes"),
         "{out}"
     );
     assert_eq!(
@@ -89,7 +91,10 @@ fn hook_install_is_a_dry_run_until_confirmed_and_uninstall_restores() {
     assert_eq!(c, 0);
     assert!(out.contains("written"), "{out}");
     let text = std::fs::read_to_string(&f).unwrap();
-    assert!(text.contains("agent report working") && text.contains("# seyal-hook"));
+    assert!(
+        text.contains("agent hook claude UserPromptSubmit") && text.contains("# seyal-hook"),
+        "{text}"
+    );
     assert_eq!(
         std::fs::read_to_string(d.join(".claude/settings.json.before-seyal")).unwrap(),
         original

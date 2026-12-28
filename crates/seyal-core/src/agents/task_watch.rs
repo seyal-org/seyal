@@ -309,7 +309,7 @@ impl Runtime {
         {
             return (r, "hook");
         }
-        if let Some((provider_session, provider_turn)) =
+        if let Some((provider_session, provider_turn, cursor)) =
             self.hook_join_provider_identity(child, session, task_id, generation)
         {
             let named = self
@@ -327,10 +327,11 @@ impl Runtime {
                 });
                 if let Some(profile) = profile {
                     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                    if let Ok(Some(text)) = super::transcript::read_bound_reply(
+                    if let Ok(Some(text)) = super::transcript::read_bound_reply_after(
                         &named.path,
                         &profile,
                         home.as_deref(),
+                        &cursor,
                         &provider_session,
                         &provider_turn,
                         &self.redactions(),
@@ -342,7 +343,14 @@ impl Runtime {
                                     current.path == named.path && current.kind == named.kind
                                 })
                         });
-                        if still_named {
+                        let still_bound = self
+                            .hook_join_provider_identity(child, session, task_id, generation)
+                            == Some((
+                                provider_session.clone(),
+                                provider_turn.clone(),
+                                cursor.clone(),
+                            ));
+                        if still_named && still_bound {
                             return (text, "transcript");
                         }
                     }

@@ -35,6 +35,7 @@ struct Binding {
     profile_revision: String,
     provider_session: Option<String>,
     provider_key: Option<String>,
+    transcript_cursor: Option<crate::agents::transcript::AppendCursor>,
     reply: Option<String>,
     settled_at: Option<Instant>,
 }
@@ -101,6 +102,7 @@ impl crate::runtime::Runtime {
             digest,
             provider_session: None,
             provider_key: None,
+            transcript_cursor: None,
             reply: None,
             settled_at: None,
             profile_revision: profile_revision.to_owned(),
@@ -131,10 +133,27 @@ impl crate::runtime::Runtime {
             .locked()
             .get(name)
             .filter(|a| a.session == session && a.pane.as_deref() == Some(pane))
-            .map(|a| (a.run.id.clone(), a.submission_generation));
-        let Some((run_id, generation)) = identity else {
+            .map(|a| {
+                (
+                    a.run.id.clone(),
+                    a.submission_generation,
+                    a.transcript.clone(),
+                )
+            });
+        let Some((run_id, generation, named)) = identity else {
             return;
         };
+        let cursor = named.and_then(|named| {
+            let profile = self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&kind)
+                    .and_then(|k| k.transcript.clone())
+            })?;
+            profile.reply.as_ref()?;
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            crate::agents::transcript::append_cursor(&named.path, &profile, home.as_deref()).ok()
+        });
         let mut joins = self.hook_joins.locked();
         let Some(run) = joins.runs.get_mut(&run_id).filter(|r| !r.disabled) else {
             return;
@@ -162,6 +181,7 @@ impl crate::runtime::Runtime {
             (None, None) => {
                 binding.provider_session = Some(provider_session.into());
                 binding.provider_key = Some(provider_key.into());
+                binding.transcript_cursor = cursor;
             }
             (Some(old_session), Some(old_key))
                 if old_session == provider_session && old_key == provider_key => {}
@@ -313,7 +333,7 @@ impl crate::runtime::Runtime {
         session: &str,
         task_id: &str,
         generation: u64,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, crate::agents::transcript::AppendCursor)> {
         let run_id = {
             let agents = self.agents.locked();
             let agent = agents
@@ -328,6 +348,7 @@ impl crate::runtime::Runtime {
         Some((
             binding.provider_session.clone()?,
             binding.provider_key.clone()?,
+            binding.transcript_cursor.clone()?,
         ))
     }
 
@@ -356,10 +377,30 @@ mod tests {
         String,
     ) {
         let rt = crate::runtime::Runtime::new();
+        rt.x_inner(|i| {
+            let profile = i
+                .manifest
+                .active
+                .manifest
+                .kinds
+                .values()
+                .find(|kind| {
+                    kind.hooks
+                        .as_ref()
+                        .is_some_and(|hooks| hooks.correlation.is_some())
+                })
+                .expect("a bundled profile declares hook correlation")
+                .clone();
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .insert("fixture-agent".into(), profile);
+        });
         let started = rt
             .call(
                 "agent.start",
-                json!({"name":"join", "kind":"claude",
+                json!({"name":"join", "kind":"fixture-agent",
             "placement":"tab", "argv":["/bin/sh","-c","sleep 60"]}),
             )
             .unwrap();
@@ -371,7 +412,7 @@ mod tests {
             crate::hooks::profile_revision(
                 i.manifest
                     .active
-                    .kind("claude")
+                    .kind("fixture-agent")
                     .unwrap()
                     .hooks
                     .as_ref()
@@ -406,7 +447,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "prompt-key-1",
                 profile_revision: revision,
@@ -417,12 +458,12 @@ mod tests {
             rt.take_hook_join_reply(&name, &session, generation)
                 .is_none()
         );
-        rt.call("pane.report", json!({"pane":pane, "hook":{"kind":"claude",
+        rt.call("pane.report", json!({"pane":pane, "hook":{"kind":"fixture-agent",
             "event":"UserPromptSubmit", "revision":revision,
             "fields":{"session_id":provider_session, "prompt_id":"prompt-key-1", "prompt":digest}}})).unwrap();
         rt.call(
             "pane.report",
-            json!({"pane":pane, "hook":{"kind":"claude",
+            json!({"pane":pane, "hook":{"kind":"fixture-agent",
             "event":"Stop", "revision":revision,
             "fields":{"session_id":provider_session, "prompt_id":"prompt-key-1",
                 "last_assistant_message":"qualified reply"}}}),
@@ -442,7 +483,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "prompt-key-1",
                 profile_revision: revision,
@@ -464,7 +505,7 @@ mod tests {
                 name: &name,
                 pane: "other-pane",
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -476,7 +517,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: "replaced-session",
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -488,7 +529,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "codex",
+                kind: "other-fixture",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -500,7 +541,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: "other-provider-session",
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -512,7 +553,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -524,7 +565,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: "stale-profile-revision",
@@ -536,7 +577,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -552,7 +593,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -564,7 +605,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-b",
                 profile_revision: revision,
@@ -576,7 +617,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-a",
                 profile_revision: revision,
@@ -588,7 +629,7 @@ mod tests {
                 name: &name,
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: &provider_session,
                 provider_key: "key-b",
                 profile_revision: revision,
@@ -639,7 +680,7 @@ mod tests {
                 name: "join",
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: "provider-session",
                 provider_key: "key-2",
                 profile_revision: revision,
@@ -651,7 +692,7 @@ mod tests {
                 name: "join",
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: "provider-session",
                 provider_key: "key-2",
                 profile_revision: revision,
@@ -667,7 +708,7 @@ mod tests {
                 name: "join",
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: "provider-session",
                 provider_key: "key-2",
                 profile_revision: revision,
@@ -679,7 +720,7 @@ mod tests {
                 name: "join",
                 pane: &pane,
                 session: &session,
-                kind: "claude",
+                kind: "fixture-agent",
                 provider_session: "provider-session",
                 provider_key: "key-2",
                 profile_revision: revision,
@@ -698,7 +739,7 @@ mod tests {
         let (rt, name, pane, _session, _provider_session, _text, _generation, _binding) = fixture();
         rt.call(
             "pane.report",
-            json!({"pane":pane, "hook":{"kind":"claude", "event":"Stop",
+            json!({"pane":pane, "hook":{"kind":"fixture-agent", "event":"Stop",
             "fields":{"session_id":"provider-session", "prompt_id":"orphan-key",
                 "last_assistant_message":"unbound reply must not be public"}}}),
         )
