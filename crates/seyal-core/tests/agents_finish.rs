@@ -266,31 +266,9 @@ fn record_first_screens_of_installed_harnesses() {
 
 // ---------------------------------------------------------------- AGT-015 recorded screens
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/screens")
-        .join(name)
-}
-
-fn show_file(r: &Arc<Runtime>, agent: &str, kind: &str, file: &Path, wrap: bool) {
-    let script = if kind == "codex"
-        && file
-            .file_name()
-            .is_some_and(|name| name == "codex-first.txt")
-    {
-        format!("cat '{}'; printf '\\033[19;2H'; sleep 60", file.display())
-    } else if wrap {
-        // a launcher in front: banner lines and a gutter on every line, as a container or VM
-        // wrapper would draw them
-        format!(
-            "echo '[wrapper] starting sandbox...'; sed 's/^/| /' '{}'; sleep 60",
-            file.display()
-        )
-    } else {
-        format!("cat '{}'; sleep 60", file.display())
-    };
-    start(r, agent, kind, &script);
-}
+#[path = "agents_finish/screen_fixtures.rs"]
+mod screen_fixtures;
+use screen_fixtures::{fixture, show_file};
 
 #[test]
 fn recorded_harness_screens_are_classified_without_guessing() {
