@@ -35,8 +35,12 @@ pub(crate) struct TaskExt {
     pub cwd: Option<String>,
     /// Canonical owning folder held by this task's writer reservation.
     pub folder: Option<String>,
+    /// Device/inode of the exact launch cwd, independent of the owning folder identity.
+    pub directory_identity: Option<(u64, u64)>,
     pub folder_identity: Option<(u64, u64)>,
     pub access_read: bool,
+    /// Explicit reservation state; `None` is a legacy/unknown held writer.
+    pub writer_held: Option<bool>,
     pub shared_writer: bool,
     pub mixed_changes: bool,
     pub writer_warning: bool,

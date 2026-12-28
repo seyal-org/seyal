@@ -10,6 +10,60 @@ use super::task_scope::TaskScope;
 use super::{now_ms, task::TaskExt, team::Task};
 use crate::runtime::{Runtime, err};
 
+type Folder = (String, Option<(u64, u64)>);
+
+fn live_folder(rt: &Runtime, name: &str, session: &str) -> Option<Folder> {
+    let cwd = super::task_scope::target_cwd(rt, name, session)?;
+    let path = std::path::Path::new(&cwd).canonicalize().ok()?;
+    let owner = crate::vcs::root_of(&path).ok().unwrap_or(path);
+    let folder = owner.display().to_string();
+    let identity = super::task_scope::physical_identity(&folder);
+    Some((folder, identity))
+}
+
+fn folders_overlap(a: Option<&str>, aid: Option<(u64, u64)>, b: Option<&str>, bid: Option<(u64, u64)>) -> bool {
+    if aid.is_some() && aid == bid {
+        return true;
+    }
+    let (Some(a), Some(b)) = (a, b) else { return true };
+    let a = std::path::Path::new(a);
+    let b = std::path::Path::new(b);
+    if a == b || a.starts_with(b) || b.starts_with(a) {
+        // Equal paths with a changed inode indicate replacement while the reservation lived.
+        return true;
+    }
+    if aid.is_some() && bid.is_some() {
+        return false;
+    }
+    // Missing physical identity is not evidence that different-looking paths are unrelated.
+    true
+}
+
+fn same_worker(task: &Task, name: &str, session: &str, run: &str, submission: u64) -> bool {
+    task.child == name
+        && task.child_session == session
+        && task.ext.as_ref().is_some_and(|ext| {
+            ext.run_id.as_deref() == Some(run) && ext.submission == Some(submission)
+        })
+}
+
+fn exact_read_assignment<'a>(
+    mut tasks: impl Iterator<Item = &'a Task>,
+    name: &str,
+    session: &str,
+    run: &str,
+    submission: u64,
+) -> bool {
+    tasks.any(|task| {
+        matches!(task.status.as_str(), "running" | "blocked" | "needs_attention" | "cancel_requested" | "result_ready")
+            && task.ext.as_ref().is_some_and(|ext| {
+                ext.access_read
+                    && same_worker(task, name, session, run, submission)
+                    && ext.submission == Some(submission)
+            })
+    })
+}
+
 impl Runtime {
     pub(super) fn root_of(&self, name: &str) -> String {
         let a = self.agents.locked();
@@ -46,33 +100,19 @@ impl Runtime {
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
         let root = self.root_of(from);
-        let lead_working_folder = if root == from {
-            let lead = self.agents.locked().get(from).map(|agent| {
-                (
-                    agent.session.clone(),
-                    agent.last_display_state == crate::agent::State::Working,
-                )
-            });
-            lead.and_then(|(session, working)| {
-                working.then(|| {
-                    self.get(&session)
-                        .ok()
-                        .and_then(|session| crate::runtime::state::verified_cwd(&session))
-                })
+        let lead_identity = {
+            let agents = self.agents.locked();
+            agents.get(&root).and_then(|agent| {
+                matches!(agent.last_display_state, crate::agent::State::Working | crate::agent::State::Blocked)
+                    .then(|| (agent.name.clone(), agent.session.clone(), agent.run.id.clone()))
             })
-            .flatten()
-            .and_then(|cwd| std::path::Path::new(&cwd).canonicalize().ok())
-            .map(|path| {
-                crate::vcs::root_of(&path)
-                    .ok()
-                    .unwrap_or(path)
-                    .display()
-                    .to_string()
-            })
-        } else {
-            None
         };
-        let mut live_sessions: Vec<(String, String, String)> = self
+        let lead = lead_identity.map(|(name, session, run)| {
+            let folder = live_folder(self, &name, &session);
+            (name, session, run, folder)
+        });
+        let lead_working_folder = lead.as_ref().and_then(|(_, _, _, folder)| folder.clone());
+        let mut live_sessions: Vec<(String, String, String, u64)> = self
             .agents
             .locked()
             .values()
@@ -87,54 +127,51 @@ impl Runtime {
                     agent.name.clone(),
                     agent.session.clone(),
                     agent.run.id.clone(),
+                    agent.submission_generation,
                 )
             })
             .collect();
         live_sessions.sort();
-        let live_writer_folders: Vec<(String, String, String, Option<String>)> = live_sessions
+        let live_writer_folders: Vec<(String, String, String, u64, Option<Folder>)> = live_sessions
             .iter()
             .cloned()
-            .map(|(name, session, run)| {
-                let folder = self
-                    .get(&session)
-                    .ok()
-                    .and_then(|session| crate::runtime::state::verified_cwd(&session))
-                    .and_then(|cwd| std::path::Path::new(&cwd).canonicalize().ok())
-                    .map(|path| {
-                        crate::vcs::root_of(&path)
-                            .ok()
-                            .unwrap_or(path)
-                            .display()
-                            .to_string()
-                    });
-                (name, session, run, folder)
+            .map(|(name, session, run, submission)| {
+                let folder = live_folder(self, &name, &session);
+                (name, session, run, submission, folder)
             })
             .collect();
+        let admission_sessions: Vec<(String, String, String, u64)> = {
+            let agents = self.agents.locked();
+            agents.values()
+                .filter(|agent| matches!(agent.last_display_state, crate::agent::State::Working | crate::agent::State::Blocked))
+                .map(|agent| (agent.name.clone(), agent.session.clone(), agent.run.id.clone(), agent.submission_generation))
+                .collect()
+        };
+        let admission_live: Vec<(String, String, String, u64, Option<Folder>)> = admission_sessions
+            .into_iter()
+            .map(|(name, session, run, submission)| {
+                let folder = live_folder(self, &name, &session);
+                (name, session, run, submission, folder)
+            })
+            .collect();
+        let lead_working_folder = admission_live
+            .iter()
+            .find(|(name, _, _, _, _)| name == &root)
+            .and_then(|(_, _, _, _, folder)| folder.clone())
+            .or(lead_working_folder);
         // A tool in a pane is already held to children and depth (and asked about them once) by
         // the pane-spawn gate that wraps its call; asking again would spend one yes twice.
         let creates_limits = creates && crate::pane_spawn::origin().is_none();
-        let target_binding = p["to"]
-            .as_str()
-            .and_then(|name| {
-                self.x_session(name)
-                    .ok()
-                    .map(|session| (name.to_owned(), session))
-            })
-            .or_else(|| {
-                p["thread"].as_str().and_then(|id| {
-                    self.x_team(|i| {
-                        i.tasks
-                            .get(id)
-                            .map(|t| (t.child.clone(), t.child_session.clone()))
-                    })
-                })
-            });
+        let candidate_identity = scope
+            .folder
+            .as_deref()
+            .and_then(super::task_scope::physical_identity);
         let place = |rt: &Runtime,
                      check: Option<(usize, usize, usize)>|
          -> Result<(String, bool), String> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
-                let mut current_live: Vec<(String, String, String)> = agents
+                let mut current_live: Vec<(String, String, String, u64)> = agents
                     .values()
                     .filter(|agent| {
                         matches!(
@@ -142,10 +179,40 @@ impl Runtime {
                             crate::agent::State::Working | crate::agent::State::Blocked
                         )
                     })
-                    .map(|agent| (agent.name.clone(), agent.session.clone(), agent.run.id.clone()))
+                        .map(|agent| (agent.name.clone(), agent.session.clone(), agent.run.id.clone(), agent.submission_generation))
                     .collect();
                 current_live.sort();
-                if current_live != live_sessions {
+                let unseen_live_race = !scope.read_only && current_live.iter().any(|binding| {
+                    !live_sessions.contains(binding)
+                        && !admission_live.iter().any(|(name, session, run, submission, _)| {
+                            (name, session, run, submission) == (&binding.0, &binding.1, &binding.2, &binding.3)
+                        })
+                        && !exact_read_assignment(
+                            i.tasks.values(),
+                            &binding.0,
+                            &binding.1,
+                            &binding.2,
+                            binding.3,
+                        )
+                        && binding.0 != root
+                });
+                let changed_overlapping_live_writer = !scope.read_only
+                    && (live_writer_folders.iter().any(|(name, session, run, submission, folder)| {
+                        let binding = (name.clone(), session.clone(), run.clone(), *submission);
+                        if current_live.contains(&binding)
+                            || lead.as_ref().is_some_and(|(lead_name, lead_session, _, _)| name == lead_name && session == lead_session)
+                        { return false; }
+                        let Some((existing, identity)) = folder else { return true };
+                        folders_overlap(scope.folder.as_deref(), candidate_identity, Some(existing), *identity)
+                    }) || admission_live.iter().any(|(name, session, run, submission, folder)| {
+                        let binding = (name.clone(), session.clone(), run.clone(), *submission);
+                        if live_sessions.contains(&binding) || current_live.contains(&binding)
+                            || lead.as_ref().is_some_and(|(lead_name, lead_session, _, _)| name == lead_name && session == lead_session)
+                        { return false; }
+                        let Some((existing, identity)) = folder else { return true };
+                        folders_overlap(scope.folder.as_deref(), candidate_identity, Some(existing), *identity)
+                    }));
+                if unseen_live_race || changed_overlapping_live_writer {
                     return Err(
                         "shared_writer: live agent activity changed during admission; retry this call"
                             .to_string(),
@@ -163,36 +230,27 @@ impl Runtime {
                 if i.tasks.len() >= super::orch::MAX_TASKS {
                     super::task_table::evict_finished(i);
                 }
-                let active = |t: &Task| matches!(t.status.as_str(),
-                    "reserving" | "waiting" | "queued" | "running" | "blocked" | "needs_attention" | "cancel_requested" | "uncertain" | "suspended" | "orphaned");
-                let owns_writer = |t: &Task| t.ext.as_ref().is_none_or(|e| {
-                    !e.access_read && !e.finished && t.delivery != "not_sent"
-                });
-                let has_writer = i.tasks.values().any(|t| {
-                    if !owns_writer(t) { return false; }
-                    if target_binding.as_ref().is_some_and(|(name,session)| t.child == *name && t.child_session == *session) { return false; }
+                let has_writer = i.tasks.iter().any(|(id, t)| {
+                    if !super::task_table::writer_held(id, t) { return false; }
                     let Some(ext) = t.ext.as_ref() else { return true; };
-                    if ext.access_read { return false; }
-                    match (&scope.folder, &ext.folder) {
-                        (Some(folder), Some(existing)) => folder == existing,
-                        // An older reservation or delivery with no trustworthy folder owns an
-                        // unknown slot until it settles. Do not infer that it is harmless.
-                        _ => true,
-                    }
+                    folders_overlap(scope.folder.as_deref(), candidate_identity, ext.folder.as_deref(), ext.folder_identity)
                 });
-                let has_live_writer = live_writer_folders.iter().any(|(name, session, _run, folder)| {
-                    if (name == from && session == from_session)
-                        || target_binding.as_ref().is_some_and(|(target,target_session)| name == target && session == target_session) { return false; }
-                    let read_assignment = i.tasks.values().any(|task| active(task)
-                        && task.child == *name && task.child_session == *session
-                        && task.ext.as_ref().is_some_and(|ext| ext.access_read && ext.submission.is_some()));
+                let has_live_writer = admission_live.iter().any(|(name, session, run, submission, folder)| {
+                    if name == &root || lead.as_ref().is_some_and(|(lead_name, lead_session, _, _)| name == lead_name && session == lead_session) { return false; }
+                    let read_assignment = exact_read_assignment(i.tasks.values(), name, session, run, *submission);
                     if read_assignment { return false; }
-                    match (&scope.folder, folder) {
-                        (Some(candidate), Some(existing)) => candidate == existing,
-                        _ => true,
-                    }
+                    let Some((existing, identity)) = folder else { return true };
+                        folders_overlap(scope.folder.as_deref(), candidate_identity, Some(existing), *identity)
                 });
-                if !scope.read_only && (has_writer || has_live_writer) && !scope.share && !scope.separate_worktree {
+                let lead_overlap = lead_working_folder.as_ref().is_some_and(|(folder, identity)| folders_overlap(
+                    scope.folder.as_deref(), candidate_identity,
+                    Some(folder), *identity));
+                let unknown_lead_folder = lead.as_ref().is_some_and(|(_, _, _, folder)| folder.is_none());
+                if !scope.read_only
+                    && (has_writer || has_live_writer || unknown_lead_folder)
+                    && !scope.share
+                    && !scope.separate_worktree
+                {
                     return Err("shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true".to_string());
                 }
                 if i.tasks.len() >= super::orch::MAX_TASKS {
@@ -247,9 +305,13 @@ impl Runtime {
                 }
                 i.next_task += 1;
                 let id = format!("t{}", i.next_task);
+                let writer_warning_key = candidate_identity
+                    .map(|(dev, ino)| format!("physical:{dev}:{ino}"))
+                    .or_else(|| scope.folder.clone())
+                    .unwrap_or_default();
                 let writer_warning = !scope.read_only && !scope.share && !scope.separate_worktree
-                    && scope.folder.as_ref().is_some_and(|folder| Some(folder) == lead_working_folder.as_ref())
-                    && i.writer_warnings.insert(scope.folder.clone().unwrap_or_default());
+                    && lead_overlap
+                    && i.writer_warnings.insert(writer_warning_key);
                 i.tasks.insert(
                     id.clone(),
                     Task {
@@ -271,10 +333,11 @@ impl Runtime {
                             request_scope: request.map(|x| x.1.to_string()),
                             request_fingerprint: request.map(|x| x.2.to_string()),
                             folder: if scope.separate_worktree { None } else { scope.folder.clone() },
+                            folder_identity: if scope.separate_worktree { None } else { candidate_identity },
                             access_read: scope.read_only,
+                            writer_held: Some(!scope.read_only),
                             shared_writer: scope.share,
-                            mixed_changes: has_writer || has_live_writer
-                                || scope.folder.as_ref().is_some_and(|folder| Some(folder) == lead_working_folder.as_ref()),
+                            mixed_changes: !scope.read_only && (has_writer || has_live_writer || lead_overlap),
                             writer_warning,
                             requested_target: p["to"].as_str().map(String::from)
                                 .or_else(|| p["thread"].as_str().map(|x| format!("thread:{x}")))
@@ -505,5 +568,31 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(denied.code, "shared_writer");
+    }
+
+    #[test]
+    fn physical_aliases_and_nested_unknown_folders_overlap_conservatively() {
+        assert!(folders_overlap(Some("/canonical/repo"), Some((7, 9)), Some("/alias/repo"), Some((7, 9))));
+        assert!(folders_overlap(Some("/workspace"), Some((7, 9)), Some("/workspace/nested"), Some((7, 10))));
+        assert!(folders_overlap(Some("/one"), None, Some("/two"), Some((7, 10))));
+        assert!(!folders_overlap(Some("/one"), Some((7, 9)), Some("/two"), Some((7, 10))));
+    }
+
+    #[test]
+    fn read_assignments_are_bound_to_full_worker_and_submission_identity() {
+        let task = Task {
+            parent: "lead".into(), child: "same-name".into(),
+            parent_session: "p".into(), child_session: "session-1".into(),
+            depth: 1, status: "running".into(), result: None, created_ms: 1,
+            summary: String::new(), delivery: "delivered".into(), kind: "task",
+            ext: Some(Box::new(TaskExt { access_read: true,
+                run_id: Some("run-1".into()), submission: Some(7), ..Default::default() })),
+        };
+        assert!(exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-1", 7));
+        assert!(!exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-2", 7));
+        assert!(!exact_read_assignment(std::iter::once(&task), "same-name", "session-1", "run-1", 8));
+        let mut replaced = task;
+        replaced.child_session = "session-2".into();
+        assert!(!exact_read_assignment(std::iter::once(&replaced), "same-name", "session-1", "run-1", 7));
     }
 }
