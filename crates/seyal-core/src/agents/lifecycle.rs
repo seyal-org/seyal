@@ -5,9 +5,10 @@
 //! - `agent.close` ends the agent record *and* its pane's process (children are detached, not
 //!   killed; delegations are reported as orphaned). A working or blocked agent needs `confirm`.
 //! - `agent.close {detach:true}` ends only the record: the pane and its process stay as a plain
-//!   pane (the program keeps running; nothing tracks it as an agent).
+//!   pane (the program keeps running; nothing tracks it as an agent), except while approval is
+//!   unresolved: detaching would remove the safety guard while leaving the PTY writable.
 //! - `pane.terminate`, `pane.close`, `tab.close` and `workspace.close` end sessions; the agent
-//!   record on each ends with its session (`finish_agent`), so no record outlives its process.
+//!   record on each ends with its session through `agent_session_ended`.
 
 use crate::sync::LockExt;
 use std::sync::Arc;
@@ -449,8 +450,15 @@ impl Runtime {
         expected: &str,
         reason: &str,
     ) -> Result<(Agent, Value), ErrorBody> {
-        self.finish_agent_inner(name, expected, reason, false)?
-            .ok_or_else(|| err("not_found", format!("no agent {name}")))
+        self.finish_agent_inner(name, expected, reason, true)?
+            .ok_or_else(|| {
+                err(
+                    "approval_pending",
+                    format!(
+                        "agent {name} has an unresolved approval. Use an authorized pane or session termination to end it."
+                    ),
+                )
+            })
     }
 
     /// Ends an observed record only while it has no unresolved approval guard. The check and
@@ -515,7 +523,7 @@ impl Runtime {
             .find(|a| a.session == session)
             .map(|a| a.name.clone());
         if let Some(n) = name {
-            let _ = self.finish_agent(&n, session, "session_ended");
+            let _ = self.finish_agent_inner(&n, session, "session_ended", false);
         }
     }
 
@@ -566,7 +574,9 @@ impl Runtime {
         let mut running = false;
         for n in &names {
             let Ok(v) = self.x_view(n) else { continue };
-            let busy = matches!(v["state"].as_str(), Some("working" | "blocked"));
+            let busy = matches!(v["state"].as_str(), Some("working" | "blocked"))
+                || v["approval_pending"] == true
+                || (v["text_withheld"] == "foreground_changed" && v["process"]["exited"] == false);
             running |= busy;
             let kids: Vec<String> = self
                 .agents

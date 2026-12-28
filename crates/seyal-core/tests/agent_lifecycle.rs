@@ -528,6 +528,89 @@ fn closing_a_working_agent_asks_and_detach_keeps_the_process() {
 }
 
 #[test]
+fn a_scoped_caller_cannot_detach_an_unresolved_approval_then_send_input() {
+    let rt = Runtime::new();
+    let started = ok(
+        &rt,
+        "agent.start",
+        json!({"name": "approval-owner", "kind": "standin", "argv": standin(), "placement": "tab"}),
+    );
+    let pane = s(&started["pane"]);
+    let session = s(&started["session"]);
+    ready(&rt, "approval-owner");
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval"}}),
+    );
+    assert_eq!(
+        ok(
+            &rt,
+            "agent.close_impact",
+            json!({"agent": "approval-owner"})
+        )["running"],
+        true,
+        "an unresolved approval remains a live close impact"
+    );
+
+    let mut scoped = seyal_core::access::Caller::full();
+    scoped.scopes = vec!["control".into(), "input".into()];
+    scoped.actions = Some(vec![
+        "agent.close".into(),
+        "agent.prompt".into(),
+        "session.send_text".into(),
+    ]);
+    let detached = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.close",
+            json!({"agent": "approval-owner", "detach": true}),
+        )
+    })
+    .expect_err("detach cannot discard an unresolved approval guard");
+    assert_eq!(detached.code, "approval_pending");
+    let closed = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.close",
+            json!({"agent": "approval-owner", "confirm": true}),
+        )
+    })
+    .expect_err("confirming agent.close cannot remove the guard before pane teardown");
+    assert_eq!(closed.code, "approval_pending");
+
+    let submitted = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.prompt",
+            json!({"agent": "approval-owner", "text": "must-not-be-sent"}),
+        )
+    })
+    .expect_err("the unresolved approval still blocks scoped managed input");
+    assert_eq!(submitted.code, "blocked");
+    let raw = seyal_core::access::with_caller(Some(scoped), || {
+        rt.call(
+            "session.send_text",
+            json!({"session": session, "text": "raw-must-not-be-sent\n"}),
+        )
+    })
+    .expect_err("the unresolved approval also blocks scoped raw PTY input");
+    assert_eq!(raw.code, "blocked");
+    assert!(
+        !screen(&rt, "approval-owner").contains("must-not-be-sent"),
+        "the rejected input never reaches the PTY"
+    );
+
+    ok(
+        &rt,
+        "pane.terminate",
+        json!({"pane": pane, "confirm": true}),
+    );
+    assert_eq!(
+        code(&rt, "agent.get", json!({"agent": "approval-owner"})),
+        "not_found",
+        "authorized real pane teardown ends the guarded agent"
+    );
+}
+
+#[test]
 fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let rt = Runtime::new();
     let ws = s(&ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]);
