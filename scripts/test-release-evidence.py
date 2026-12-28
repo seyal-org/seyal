@@ -23,6 +23,7 @@ CONTEXT = {
     "commit": "a" * 40, "tag": "v0.1.0-beta.1", "channel": "beta",
     "run_id": "123", "repository": "fixture/seyal",
     "workflow_ref": "fixture/seyal/.github/workflows/release.yml@refs/heads/main",
+    "cargo_lock_sha256": "a" * 64,
 }
 TOOLS = {"rustc": "rustc test", "cargo": "cargo test", "xcode": "Xcode test", "sdk": "test"}
 TEAM = "AAAAAAAAAA"
@@ -39,6 +40,16 @@ class ReleaseEvidence(unittest.TestCase):
         self.notary = self.root / "notary.json"
         evidence.json_write(self.notary, {"status": "Accepted", "id": SUBMISSION})
         evidence.json_write(self.root / evidence.BUILD, {"release": CONTEXT, "tools": TOOLS})
+        evidence.json_write(self.root / evidence.SBOM, {
+            "bomFormat": "CycloneDX", "specVersion": "1.5",
+            "metadata": {"component": {"name": "Seyal", "version": CONTEXT["tag"][1:]},
+                         "properties": [{"name": "target", "value": "aarch64-apple-darwin"},
+                                        {"name": "source-commit", "value": CONTEXT["commit"]},
+                                        {"name": "cargo-lock-sha256", "value": "a" * 64}]},
+            "components": [{"name": name} for name in
+                           ("seyal-core", "seyal-client", "wgpu", "winit", "ghostty")],
+        })
+        (self.root / evidence.NOTICES).write_text("fixture notices")
         evidence.record(self.root, self.notary, CONTEXT, TEAM)
         self.receipt = self.root / evidence.RECEIPT
 
@@ -82,6 +93,37 @@ class ReleaseEvidence(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     evidence.verify(self.root, CONTEXT)
 
+    def test_sbom_and_notices_tampering(self):
+        notices = self.root / evidence.NOTICES
+        notices.write_text("tampered")
+        with self.assertRaisesRegex(ValueError, "SBOM/notices digest mismatch"):
+            evidence.verify(self.root, CONTEXT)
+        notices.write_text("fixture notices")
+        sbom = self.root / evidence.SBOM
+        data = json.loads(sbom.read_text())
+        data["metadata"]["properties"][1]["value"] = "b" * 40
+        evidence.json_write(sbom, data)
+        with self.assertRaisesRegex(ValueError, "SBOM target/source mismatch"):
+            evidence.verify(self.root, CONTEXT)
+
+    def test_wrong_workspace_lock_digest(self):
+        sbom = self.root / evidence.SBOM
+        data = json.loads(sbom.read_text())
+        data["metadata"]["properties"][2]["value"] = "b" * 64
+        evidence.json_write(sbom, data)
+        with self.assertRaisesRegex(ValueError, "SBOM lock digest"):
+            evidence.verify(self.root, CONTEXT)
+
+    def test_alpha_preserves_receipt_without_public_sbom(self):
+        alpha = dict(CONTEXT, tag="v2026.12.28", channel="alpha")
+        (self.root / evidence.SBOM).unlink()
+        (self.root / evidence.NOTICES).unlink()
+        evidence.archive_path(self.root, alpha).write_bytes(b"alpha fixture")
+        evidence.json_write(self.root / evidence.BUILD, {"release": alpha, "tools": TOOLS})
+        evidence.record(self.root, self.notary, alpha, TEAM)
+        receipt = evidence.verify(self.root, alpha)
+        self.assertNotIn("dependency_inventory", receipt)
+
     def test_missing_receipt(self):
         self.receipt.unlink()
         with self.assertRaises(FileNotFoundError):
@@ -100,6 +142,69 @@ class ReleaseEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             evidence.record(self.root, self.notary, CONTEXT, TEAM)
         self.assertFalse(self.receipt.exists())
+
+
+class DesktopInventory(unittest.TestCase):
+    def test_desktop_and_core_closure(self):
+        generator_path = ROOT / "crates/seyal-core/scripts/supply-chain.py"
+        generator_spec = importlib.util.spec_from_file_location("desktop_supply_chain", generator_path)
+        generator = importlib.util.module_from_spec(generator_spec)
+        generator_spec.loader.exec_module(generator)
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            packages = []
+            for name in ("seyal-term", "seyal-core", "gpu", "build-only", "dev-only", "other"):
+                packages.append({"id": name, "name": name,
+                                 "manifest_path": str(workspace / "crates" / name / "Cargo.toml")})
+            def dep(name, kind):
+                return {"pkg": name, "dep_kinds": [{"kind": kind}]}
+            metadata = {"packages": packages, "resolve": {"nodes": [
+                {"id": "seyal-term", "deps": [dep("gpu", None), dep("dev-only", "dev")]},
+                {"id": "seyal-core", "deps": [dep("build-only", "build")]},
+                *({"id": name, "deps": []} for name in ("gpu", "build-only", "dev-only", "other")),
+            ]}}
+            root, seen, kinds = generator.resolved_closure(
+                metadata, workspace, ("seyal-term", "seyal-core"))
+            self.assertEqual(root, "seyal-term")
+            self.assertEqual(set(seen), {"seyal-term", "seyal-core", "gpu", "build-only"})
+            self.assertEqual(kinds["build-only"], {"build"})
+            _, core, _ = generator.resolved_closure(metadata, workspace, ("seyal-core",))
+            self.assertEqual(set(core), {"seyal-core", "build-only"})
+
+
+class AttestationInvocation(unittest.TestCase):
+    def test_exact_signer_and_source_and_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in (evidence.RECEIPT, evidence.SBOM, evidence.NOTICES,
+                         "PROVENANCE.sigstore.json", evidence.archive_path(root, CONTEXT).name):
+                (root / name).write_text("fixture")
+            mock = root / "gh"
+            mock.write_text('''#!/bin/bash
+set -eu
+[[ "$*" == *'--repo fixture/seyal'* ]]
+[[ "$*" == *'--signer-workflow fixture/seyal/.github/workflows/release.yml'* ]]
+[[ "$*" == *"--source-digest $GITHUB_SHA"* ]]
+[[ "$*" == *'--source-ref refs/heads/main'* ]]
+[[ "$*" == *'--deny-self-hosted-runners'* ]]
+[[ "$*" == *'--bundle '* ]]
+printf '%s\n' "$3" >> "$FIXTURE_LOG"
+exit "$FIXTURE_RETURN"
+'''.replace("\\n", "\n"))
+            mock.chmod(0o700)
+            log = root / "calls"
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                       GITHUB_REPOSITORY=CONTEXT["repository"], GITHUB_SHA=CONTEXT["commit"],
+                       GITHUB_REF="refs/heads/main", RELEASE_VERSION=CONTEXT["tag"][1:],
+                       FIXTURE_LOG=str(log), FIXTURE_RETURN="0")
+            args = ["bash", str(ROOT / "scripts/verify-release-attestation.sh"), str(root)]
+            subprocess.run(args, env=env, check=True, capture_output=True)
+            self.assertEqual(len(log.read_text().splitlines()), 4)
+            failed = subprocess.run(args, env=dict(env, FIXTURE_RETURN="1"), capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            (root / "PROVENANCE.sigstore.json").unlink()
+            missing = subprocess.run(args, env=env, capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
 
 
 class FinalZipGate(unittest.TestCase):
