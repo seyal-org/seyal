@@ -192,7 +192,9 @@ impl Runtime {
                 args.extend(["-p", parent_commit]);
             }
             args.extend(["-m", "seyal immutable task verification candidate"]);
-            super::git_out(&root, &args)
+            // Internal checkpoint only. The private Git helper supplies the same neutral
+            // identity used by snapshots, independent of the person's Git configuration.
+            crate::vcs::git(&root, &args, None)
         };
         let added = match pin {
             Ok(commit) => super::git_out(

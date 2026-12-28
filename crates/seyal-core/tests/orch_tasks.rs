@@ -375,6 +375,16 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     let sock = tmp_sock(rt.clone());
     ok(&rt, "agent.start", tab_child("boss8"));
     let clean = git_repo("orch-clean");
+    // The disposable verification commit must never require a person's Git identity.
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&clean)
+            .args(["config", "user.useConfigOnly", "true"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let dirty = git_repo("orch-dirty");
     std::fs::write(dirty.join("wip.txt"), "unsaved").unwrap();
     let mk = |name: &str, dir: &Path, verify: Value| {
