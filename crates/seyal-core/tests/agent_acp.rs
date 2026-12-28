@@ -291,6 +291,10 @@ takeover=["/bin/sh","{}","{{session}}"]
     let init = dir.join("initialize-started");
     let end = Instant::now() + Duration::from_secs(5);
     while !init.exists() {
+        if task.is_finished() {
+            let response = task.join().expect("task worker panicked");
+            panic!("task returned before ACP initialize barrier: {response:?}");
+        }
         assert!(Instant::now() < end, "ACP initialize was not reached");
         std::thread::sleep(Duration::from_millis(10));
     }

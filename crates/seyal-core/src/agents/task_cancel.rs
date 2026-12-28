@@ -8,6 +8,64 @@ use super::{now_ms, req_str, task::is_terminal};
 use crate::runtime::{CallResult, Runtime, err};
 use crate::sync::LockExt;
 
+#[derive(Clone)]
+struct StopTarget {
+    agent: String,
+    session: String,
+    run_id: String,
+    generation: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_stop_target_cannot_interrupt_a_successor_in_the_same_session() {
+        let runtime = Runtime::new();
+        let started = runtime
+            .call(
+                "agent.start",
+                json!({"name":"same-session-cancel","kind":"shell",
+                    "argv":["/bin/sh","-c","echo ready; sleep 60"],"placement":"tab"}),
+            )
+            .unwrap();
+        let session = started["session"].as_str().unwrap().to_owned();
+        let target = {
+            let agents = runtime.agents.locked();
+            let agent = agents.get("same-session-cancel").unwrap();
+            StopTarget {
+                agent: agent.name.clone(),
+                session: agent.session.clone(),
+                run_id: agent.run.id.clone(),
+                generation: Some(agent.submission_generation),
+            }
+        };
+        runtime.agents.locked().get_mut("same-session-cancel").unwrap().run.id =
+            "successor-run".into();
+        let err = runtime
+            .interrupt_stop_target(
+                &target.agent,
+                &target.session,
+                &target.run_id,
+                target.generation,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "turn_replaced");
+        assert_eq!(
+            runtime.agents.locked().get("same-session-cancel").unwrap().session,
+            session,
+            "the successor still occupies the same session"
+        );
+        runtime
+            .call(
+                "agent.close",
+                json!({"agent":"same-session-cancel","confirm":true}),
+            )
+            .unwrap();
+    }
+}
+
 /// A claim made under the task lock. Clear it on all exits, including unwind.
 pub(super) struct CancelClaim<'a>(pub(super) &'a Runtime, pub(super) &'a str);
 
@@ -70,11 +128,14 @@ impl Runtime {
         if let Some(refused) = self.replaced_task_turn(id) {
             return (vec![refused], vec![]);
         }
-        let mut agents: Vec<(String, String, String, Option<u64>)> = if tree {
+        let mut agents: Vec<StopTarget> = if tree {
             self.descendants_deepest_first(&child, &child_session)
                 .into_iter()
-                .map(|(name, session, run, generation)| {
-                    (name, session, run, Some(generation))
+                .map(|(agent, session, run_id, generation)| StopTarget {
+                    agent,
+                    session,
+                    run_id,
+                    generation: Some(generation),
                 })
                 .collect()
         } else {
@@ -82,13 +143,18 @@ impl Runtime {
         };
         let subtree: HashSet<String> = agents
             .iter()
-            .map(|(_, session, _, _)| session.clone())
+            .map(|target| target.session.clone())
             .chain(std::iter::once(child_session.clone()))
             .collect();
         let Some(child_run) = child_run else {
             return (vec![], vec![]);
         };
-        agents.push((child, child_session.clone(), child_run, child_generation));
+        agents.push(StopTarget {
+            agent: child,
+            session: child_session.clone(),
+            run_id: child_run,
+            generation: child_generation,
+        });
         let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
         let task_ownership = |rt: &Runtime, session: &str, is_child: bool| {
             rt.x_team(|i| {
@@ -111,7 +177,13 @@ impl Runtime {
                 (mine, others)
             })
         };
-        for (agent, session, run_id, sampled_generation) in agents {
+        for target in agents {
+            let StopTarget {
+                agent,
+                session,
+                run_id,
+                generation: sampled_generation,
+            } = target;
             if let Some(refused) = self.replaced_task_turn(id) {
                 order.push(refused);
                 break;
@@ -145,12 +217,7 @@ impl Runtime {
             }
             let generation = sampled_generation;
             self.discard_screen_reply(&session, generation);
-            let r = self.x_cancel_in_session(
-                &json!({"agent": agent, "wait_ms": 1500}),
-                Some(&session),
-                Some(&run_id),
-                generation,
-            );
+            let r = self.interrupt_stop_target(&agent, &session, &run_id, generation);
             match r {
                 Ok(v) => {
                     let confirmed = v["confirmed"] == true;
@@ -174,6 +241,21 @@ impl Runtime {
             }
         }
         (order, left)
+    }
+
+    fn interrupt_stop_target(
+        self: &Arc<Self>,
+        agent: &str,
+        session: &str,
+        run_id: &str,
+        generation: Option<u64>,
+    ) -> CallResult {
+        self.x_cancel_in_session(
+            &json!({"agent": agent, "wait_ms": 1500}),
+            Some(session),
+            Some(run_id),
+            generation,
+        )
     }
 
     pub(super) fn x_task_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
