@@ -329,8 +329,19 @@ impl Runtime {
         let git = git_dir
             .as_deref()
             .map(|dir| {
-                self.authorize_repo(std::path::Path::new(dir))
-                    .map_err(|e| err("denied", e.message))?;
+                let selected_cross_folder = cross_confirmed
+                    && canonical_target.as_deref().is_some_and(|target| {
+                        std::path::Path::new(dir)
+                            .canonicalize()
+                            .ok()
+                            .is_some_and(|canonical| canonical.to_string_lossy() == target)
+                            && super::task_scope::physical_identity(target)
+                                == scope.target_identity
+                    });
+                if !selected_cross_folder {
+                    self.authorize_repo(std::path::Path::new(dir))
+                        .map_err(|e| err("denied", e.message))?;
+                }
                 self.git_state(dir)
             })
             .transpose()?;
@@ -492,7 +503,23 @@ impl Runtime {
                     if shape == Shape::Task && sp["focus"].is_null() {
                         sp["focus"] = json!(false);
                     }
-                    let r = self.ext_call("agent.start", sp)?;
+                    let start = || self.ext_call("agent.start", sp);
+                    let r = if cross_confirmed
+                        && let Some(target) = canonical_target.as_deref()
+                    {
+                        crate::roots::with_task_approved_repo(
+                            std::path::Path::new(target),
+                            start,
+                        )
+                        .ok_or_else(|| {
+                            err(
+                                "target_changed",
+                                "the approved task directory changed before launch",
+                            )
+                        })??
+                    } else {
+                        start()?
+                    };
                     // From here a program ran: a failure no longer gives the yes back.
                     started.set(true);
                     crate::pane_spawn::mark_started();

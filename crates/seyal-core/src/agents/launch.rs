@@ -119,7 +119,7 @@ impl Loaded {
         resume: Option<&str>,
     ) -> Result<Resolved, ErrorBody> {
         let explicit = argv.filter(|v| !v.is_empty());
-        let resolved = match (resume, explicit) {
+        let mut resolved = match (resume, explicit) {
             (Some(_), Some(_)) => {
                 return Err(err(
                     "invalid_params",
@@ -146,6 +146,23 @@ impl Loaded {
                 origin: Origin::Kind,
             },
         };
+        if resolved.origin != Origin::Explicit
+            && let Some(program) = resolved.argv.first_mut()
+            && program.contains('/')
+            && !std::path::Path::new(program).is_absolute()
+        {
+            let service_path = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| cwd.join(&*program).canonicalize().ok())
+                .filter(|path| path.is_file())
+                .ok_or_else(|| {
+                    err(
+                        "not_installed",
+                        "the configured profile program path does not exist from the service directory",
+                    )
+                })?;
+            *program = service_path.to_string_lossy().into_owned();
+        }
         check_argv(&resolved.argv)?;
         Ok(resolved)
     }

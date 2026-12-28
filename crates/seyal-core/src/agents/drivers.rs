@@ -96,12 +96,11 @@ impl Runtime {
         if Self::grant_token().is_some() {
             return fallback("this grant cannot launch a structured driver");
         }
-        if params["worktree"].is_null()
-            && !params["cwd"]
-                .as_str()
-                .is_some_and(|s| Path::new(s).is_absolute() && Path::new(s).is_dir())
+        if !params["cwd"]
+            .as_str()
+            .is_some_and(|s| Path::new(s).is_absolute() && Path::new(s).is_dir())
         {
-            return fallback("an ACP session needs an explicit absolute cwd or worktree");
+            return fallback("an ACP session needs an explicit absolute cwd; prepare any checkout first");
         }
         profile
             .validate()

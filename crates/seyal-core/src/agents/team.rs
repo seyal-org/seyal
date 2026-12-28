@@ -126,6 +126,7 @@ pub(crate) struct Attempt {
     pub launch_profile_sha256: Option<String>,
     pub command_path: String,
     pub worktree: std::path::PathBuf,
+    pub worktree_identity: (u64, u64),
     pub branch: String,
     pub baseline: String,
     pub status: String,

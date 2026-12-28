@@ -57,6 +57,8 @@ Agents and programs using a token do not hold the `approve` scope, so they get `
 
 A kind that names a `command` is listed by `integration.inventory`, with `source: manifest` (a built-in kind shows `source: builtin` until you override its command), and `agent.start` launches it from that command when you give no `argv`.
 
+For a profile command whose program contains a path separator, Seyal resolves a relative path from the service's working directory and stores the absolute path for that launch. It does not resolve the path from the agent's selected checkout. A bare program name is resolved through the configured agent command path.
+
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh
