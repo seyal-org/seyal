@@ -155,52 +155,25 @@ without a grant; close only what it opened. `agent.guide` returns the same text 
 a skill system.
 
 ## Hand-off to an agent in another folder (AGT-079)
-**Why.** Many agents, especially under company policy, may only work inside the folder they were
-opened in. When the person's work spans two repositories, the agent can only offer "open another
-agent in that folder yourself" and the person copies the context across by hand. That limit is the
-agent's and the company's to set; Seyal must not weaken it. What Seyal can do is what the person
-would do by hand: open a second, separate agent session in the other folder, with consent, and
-carry the selected context and the result.
+**Development build.** The local owner can open **Hand Off Work…** from a managed pane.
+Term asks Core for `agent.handover.preview` with the agent name, pane, session and run ID.
+A qualified, settled task reply for that submission can supply an editable brief. An unavailable
+reply leaves it empty. The same flow works across enabled profiles without parsing refusal text
+or widening access to the sender’s folders.
 
-**Rules (same for every kind; nothing here names or special-cases an agent).**
-- **Never widen an agent's own access**: no restart with extra folders, no extra-directory flags,
-  no answering the agent's own menus, no editing its settings.
-- **Never detect the refusal.** Each agent words "outside the workspace" differently and no hook
-  reports it; parsing screens for it would be per-agent and fragile. The hand-off is offered as a
-  general action, not as a reaction to a detected refusal.
-- **The person decides.** Person-started hand-offs are consent by themselves; agent-requested ones
-  always show a confirmation card. There is no pre-approved mode for agent requests.
-- **Only selected content crosses**, inline in the brief, bounded by `agents.handoff_max_bytes`
-  (256 KiB); larger is refused with "trim the selection". Nothing is written into the target folder.
-- `agents.cross_workspace` = `ask` (default) | `off`. `off` refuses both paths with a reason the
-  agent can relay, for organizations that forbid moving content between projects (Seyal cannot
-  know a project's sensitivity, so it does not guess).
+On **Review Handoff**, a second preview call binds the source, target folder, receiver profile,
+brief and selected notes. Each text field is bounded to 4,096 UTF-8 bytes. The one-use
+`preview_id` expires after 120 seconds. Core keeps at most 32 pending previews in memory.
+Confirmation calls `agent.handover` with the reviewed values. The receiver starts in a new tab
+in the selected directory. The form passes text inline and creates no file in the destination.
+The existing task receipt and labelled result paths apply.
 
-**Person-started (primary path).** Pane menu and palette: "Hand off to an agent in another
-folder…". The sheet: target folder (folder picker plus recent folders), agent kind (a list built
-from enabled profiles' `display`, default the pane's current kind), placement (split | tab), the
-brief prefilled from the agent's last reply (`agent.reply`, sanitized) and editable, optional
-attachments (files or a diff from the source run's changes, each shown with its size), and "send
-the result back to this agent" (default on). Submit = `agent.task {new: {kind, cwd, placement},
-task, context, reply_to: <source run>}` with `started_by: Person`.
-
-**Agent-requested.** An agent calls `agent.task` with `new.cwd` outside its run's folders (the run's
-repositories and worktrees, AGT-077, plus its start cwd). Core turns it into a request in the
-inbox (`run.inbox`) with a card: source agent, target folder, kind, task text and every attached
-item with its size; Allow once | Deny. Approval rules and grants (AGT-069) do not apply to this
-request kind. While pending, `agent.task` returns `{status: "needs_person", request}`; denial ends
-the task `refused` with the reason.
-
-**Result.** The child is a normal task: own pane, own run (parent = source run, `how: handoff`),
-follow-ups through `thread`. With `reply_to`, the result is delivered to the source agent as
-labelled, untrusted text through the existing mail path when it is idle; the source agent cannot
-read the target folder and gets nothing beyond the result text.
-
-**Skill text (identical for every kind).** "If a path is refused because it is outside your
-workspace, do not work around it. Tell the person they can hand the work off to an agent in that
-folder through Seyal (pane menu: Hand off to an agent in another folder), or request it with
-`agent.task {new: {cwd}}`, which the person must confirm." The skill only advises; the menu path
-works whether or not the agent follows it.
+`agents.cross_workspace` is a boolean, enabled by default. Disabling it refuses both routes
+outside the sender’s recorded folders. An agent requesting such a task receives
+`approval_required`. It can repeat the exact request after the person approves the destination
+and content. The approval is bound to the physical directory. No saved grant replaces that
+decision. A folder picker with attachments, automatic diff selection and placement controls
+remain proposals beyond the current form.
 
 ## Wake
 When a task of an idle orchestrator finishes, Seyal uses the metadata-only wake (AGT-043): one
@@ -256,7 +229,7 @@ Hand-off (AGT-079), with stand-in agents of two kinds and two temp repos: person
 pane → child in the other folder with the edited brief and attachments, nothing written there,
 result back to the source as labelled mail; agent-requested with an outside cwd → card, pending
 status, allow → delivered, deny → `refused`; an inside cwd → no card; a grant or rule does not
-auto-approve it; `cross_workspace = off` refuses both; oversize content refused; the kind list
+auto-approve it; `agents.cross_workspace = false` refuses both; oversize content refused; the kind list
 equals the enabled profiles; no source string or menu entry names an agent.
 
 The reference workflow end to end with stand-in agents of three made-up kinds (and live with real

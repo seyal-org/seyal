@@ -30,6 +30,16 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
+### Review a handoff to another folder
+
+**Not in release 2026.12.16.** In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
+
+The brief and selected notes each carry up to 4,096 UTF-8 bytes. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
+
+A preview lasts two minutes and can be used once. Reopen the form if the source starts a new turn, the agent changes, the folder is replaced or the preview expires. Set `agents.cross_workspace` to `false` to refuse handoffs outside the sender’s recorded folders. With the setting enabled, an agent that requests a task outside its folders still needs the person’s approval. After `approval_required`, retry the exact request only once approval is granted.
+
+## Follow a turn
+
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
