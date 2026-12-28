@@ -1277,20 +1277,6 @@ fn safe_provider_session(session: &str) -> bool {
         && !session.chars().any(char::is_control)
 }
 
-#[cfg(test)]
-mod takeover_tests {
-    use super::safe_provider_session;
-
-    #[test]
-    fn provider_session_is_a_single_safe_literal_operand() {
-        assert!(safe_provider_session("provider-session-42"));
-        assert!(!safe_provider_session(""));
-        assert!(!safe_provider_session("--resume"));
-        assert!(!safe_provider_session(" provider"));
-        assert!(!safe_provider_session("provider\n--other"));
-    }
-}
-
 fn driver_error(error: Error) -> crate::proto::ErrorBody {
     let (code, detail) = match &error {
         Error::Unsupported(detail) => ("unsupported_capability", detail.as_str()),
@@ -1374,4 +1360,18 @@ fn validate_resolved_argv(argv: &[String]) -> Result<(), crate::proto::ErrorBody
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod takeover_tests {
+    use super::safe_provider_session;
+
+    #[test]
+    fn provider_session_is_a_single_safe_literal_operand() {
+        assert!(safe_provider_session("provider-session-42"));
+        assert!(!safe_provider_session(""));
+        assert!(!safe_provider_session("--resume"));
+        assert!(!safe_provider_session(" provider"));
+        assert!(!safe_provider_session("provider\n--other"));
+    }
 }

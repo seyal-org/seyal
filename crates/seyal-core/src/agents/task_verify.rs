@@ -85,7 +85,8 @@ impl Runtime {
 
     /// A verification gate accepts only a successful check bound to this exact predecessor
     /// task, worker occupancy, and submission generation, while the source tree still matches.
-    pub(super) fn dependency_evidence(&self, id: &str) -> Result<(), String> {
+    pub(super) fn dependency_evidence(&self, id: &str) -> Result<(), crate::proto::ErrorBody> {
+        let stale = |why: &str| crate::runtime::err("dependency_failed", format!("{id} {why}"));
         let Some((required, verified, cwd, run_id, session, submission)) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 let e = t.ext.as_ref();
@@ -99,42 +100,38 @@ impl Runtime {
                 )
             })
         }) else {
-            return Err(format!("{id} is gone"));
+            return Err(stale("is gone"));
         };
         if !required {
             return Ok(());
         }
         let Some(verified) = verified else {
-            return Err(format!("{id} has no verification result"));
+            return Err(stale("has no verification result"));
         };
         if verified["passed"] != true {
-            return Err(format!("{id} verification did not pass"));
+            return Err(stale("verification did not pass"));
         }
         let Some(tree) = verified["candidate_tree"].as_str() else {
-            return Err(format!(
-                "{id} verification has no immutable candidate identity"
-            ));
+            return Err(stale("verification has no immutable candidate identity"));
         };
         if verified["task"] != id
             || verified["run_id"].as_str() != run_id.as_deref()
             || verified["session"].as_str() != Some(session.as_str())
             || verified["submission_generation"].as_u64() != submission
         {
-            return Err(format!(
-                "{id} verification belongs to a different run or turn"
-            ));
+            return Err(stale("verification belongs to a different run or turn"));
         }
         let Some(cwd) = cwd else {
-            return Err(format!("{id} candidate directory is unknown"));
+            return Err(stale("candidate directory is unknown"));
         };
         let source = self
             .verification_source(&cwd)
             .filter(|s| verified["checkout_id"].as_str() == Some(s.stamp.as_str()))
-            .ok_or_else(|| format!("{id} verified checkout changed or is no longer authorized"))?;
+            .ok_or_else(|| stale("verified checkout changed or is no longer authorized"))?;
         let current = crate::vcs::snapshot_tree(&source.root)
-            .map_err(|e| format!("{id} current candidate cannot be inspected: {e}"))?;
+            .map_err(|e| stale(&format!("current candidate cannot be inspected: {e}")))?;
         if current != tree {
-            return Err(format!("{id} candidate changed after verification"));
+            return Err(stale("candidate changed after verification"));
         }
         Ok(())
     }

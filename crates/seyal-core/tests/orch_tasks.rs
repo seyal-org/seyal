@@ -527,6 +527,70 @@ fn a_verified_dependency_is_not_released_after_its_candidate_changes() {
 }
 
 #[test]
+fn a_verified_dependency_changed_while_queued_refuses_the_claim_without_requeueing() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("gate-lead"));
+    let dir = git_repo("orch-gate-queued");
+    let mut worker = tab_child("gate-first");
+    worker["cwd"] = json!(dir);
+    let predecessor = ok(
+        &rt,
+        "agent.task",
+        json!({
+            "from":"gate-lead", "new":worker, "task":"produce",
+            "verify":{"command":"exit 0"}
+        }),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("predecessor delivery", || {
+        screen(&rt, "gate-first")
+            .contains("got: Task")
+            .then_some(())
+    });
+    report(&rt, &sock, "gate-first", &predecessor, "done");
+    let first = await_rt(&rt, &predecessor, 15_000);
+    assert_eq!(first["verify"]["passed"], true, "{first}");
+
+    // Only the test controls the readiness transition. Put the readiness file outside
+    // the verified checkout so only the explicit edit can invalidate the candidate.
+    let gate = common::unique_dir("task-ready").join("release");
+    let mut next = tab_child("gate-second");
+    let script = format!("echo starting; while [ ! -e \"$1\" ]; do sleep 0.05; done; {STANDIN}");
+    next["argv"] = json!(["/bin/sh", "-c", script, "gate", gate]);
+    let id = ok(
+        &rt,
+        "agent.task",
+        json!({
+            "from":"gate-lead", "new":next, "task":"never-send-this",
+            "after":[predecessor], "context":{"results":[predecessor]}
+        }),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("successor passed its first dependency check", || {
+        let row = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":50}));
+        (row["pending"][0]["status"] == "queued" && screen(&rt, "gate-second").contains("starting"))
+            .then_some(())
+    });
+    std::fs::write(dir.join("late-change.txt"), "after queue admission").unwrap();
+    std::fs::write(gate, "ready").unwrap();
+    let refused = await_rt(&rt, &id, 12_000);
+    assert_eq!(refused["status"], "dependency_failed", "{refused}");
+    assert_eq!(refused["delivery"], "not_sent", "{refused}");
+    assert!(
+        refused["why"]
+            .as_str()
+            .is_some_and(|s| s.contains("changed after verification")),
+        "{refused}"
+    );
+    assert!(!screen(&rt, "gate-second").contains("never-send-this"));
+}
+
+#[test]
 fn a_finished_task_wakes_an_idle_orchestrator_with_metadata_only() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
@@ -1370,7 +1434,7 @@ fn cross_workspace_off_refuses_a_new_folder_before_launch() {
             json!({"from":"scope-boss", "new":same, "task":"same folder work"}),
         )
         .unwrap();
-    assert_eq!(accepted["task"].as_str().is_some(), true, "{accepted}");
+    assert!(accepted["task"].as_str().is_some(), "{accepted}");
 }
 
 #[test]

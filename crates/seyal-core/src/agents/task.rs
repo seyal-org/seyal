@@ -549,8 +549,11 @@ impl Runtime {
             let deadline_ms = p["deadline_secs"]
                 .as_u64()
                 .map(|s| now_ms() + s.clamp(1, 24 * 3600) * 1000);
-            let verify_source = cwd.as_deref().filter(|_| verify.is_some())
-                .and_then(|d| self.verification_source(d)).map(|s| s.stamp);
+            let verify_source = cwd
+                .as_deref()
+                .filter(|_| verify.is_some())
+                .and_then(|d| self.verification_source(d))
+                .map(|s| s.stamp);
             // The cycle check and the record of what this task waits on are one step.
             let cycle = self.x_team(|i| {
                 if !after.is_empty()
@@ -885,7 +888,7 @@ impl Runtime {
                 match self.x_team(|i| i.tasks.get(dep).map(|t| t.status.clone())) {
                     Some(s) if s == "done" => {
                         if let Err(why) = self.dependency_evidence(dep) {
-                            self.set_status(id, "dependency_failed", Some(&why));
+                            self.set_status(id, "dependency_failed", Some(&why.message));
                             return false;
                         }
                     }
@@ -1302,7 +1305,8 @@ impl Runtime {
         let changes = ext.cwd.as_deref().and_then(|d| {
             let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
             if let Some(expected) = &ext.verify_source
-                && self.verification_source(d)?.stamp != *expected {
+                && self.verification_source(d)?.stamp != *expected
+            {
                 return None;
             }
             super::git_out(&path, &["status", "--porcelain"])

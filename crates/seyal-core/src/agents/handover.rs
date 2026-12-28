@@ -366,13 +366,12 @@ impl Runtime {
                                 .map(|e| e.after.clone())
                                 .unwrap_or_default()
                         });
-                        let moved = dependencies.iter().find_map(|dependency| {
-                            rt.dependency_evidence(dependency)
-                                .err()
-                                .map(|why| (dependency.clone(), why))
-                        });
-                        if let Some((dependency, why)) = moved {
-                            unclaim(&rt);
+                        let moved = dependencies
+                            .iter()
+                            .find_map(|dependency| rt.dependency_evidence(dependency).err());
+                        if let Some(why) = moved {
+                            // The claim must remain ours until the terminal refusal is recorded.
+                            // Releasing it first would strand the task in the queue.
                             let changed = rt.x_team(|i| {
                                 if let Some(x) = i.tasks.get_mut(t)
                                     && x.status == "running"
@@ -381,8 +380,8 @@ impl Runtime {
                                     x.status = "dependency_failed".into();
                                     x.delivery = "not_sent".into();
                                     if let Some(ext) = x.ext.as_mut() {
-                                        ext.delivery_note =
-                                            Some(format!("dependency {dependency}: {why}"));
+                                        ext.delivery_note = Some("dependency_failed".into());
+                                        ext.close_note = Some(json!({"why": why.message}));
                                     }
                                     true
                                 } else {
