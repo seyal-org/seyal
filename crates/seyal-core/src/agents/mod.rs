@@ -58,6 +58,7 @@ mod task_borrowed;
 mod task_budget;
 mod task_cancel;
 mod task_limits;
+mod task_launch;
 mod task_model;
 mod task_ready;
 mod task_receipt;

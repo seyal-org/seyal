@@ -238,6 +238,97 @@ fn structured_worker_uses_task_identity_and_a_bounded_untrusted_reply() {
 }
 
 #[test]
+fn cancelling_while_acp_start_is_blocked_never_resurrects_or_delivers_the_task() {
+    let dir = common::unique_dir("acp-task-cancel-race");
+    let adapter = dir.join("adapter.sh");
+    fs::write(
+        &adapter,
+        r#"#!/bin/sh
+set -eu
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*) touch initialize-started; echo initialize >> requests
+        while [ ! -e release-initialize ]; do sleep 0.01; done
+        reply '{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}' ;;
+      *'"method":"session/new"'*) reply '{"sessionId":"cancel-race-session"}' ;;
+      *'"method":"session/prompt"'*) echo prompt >> requests; reply '{"stopReason":"end_turn"}' ;;
+      *'"method":"session/close"'*) echo close >> requests; reply '{}' ;;
+      *) exit 11 ;;
+    esac
+done
+"#,
+    )
+    .unwrap();
+    let takeover = dir.join("takeover.sh");
+    fs::write(&takeover, "exec /bin/cat\n").unwrap();
+    let rt = service(&dir);
+    call(
+        &rt,
+        "agent.manifest_load",
+        json!({"json":format!(r#"id="fixture"
+version="1"
+engine=1
+[launch]
+command=["/bin/cat"]
+[drivers.acp]
+command=["/bin/sh","{}"]
+takeover=["/bin/sh","{}","{{session}}"]
+"#, adapter.display(), takeover.display())}),
+    );
+
+    let task_rt = rt.clone();
+    let task_dir = dir.clone();
+    let request = json!({"new":{"name":"cancel-race","kind":"fixture","cwd":dir,"driver":"acp"},
+        "task":"must never be delivered","request_id":"cancel-during-init"});
+    let task_request = request.clone();
+    let task = std::thread::spawn(move || {
+        let mut request = task_request;
+        request["new"]["cwd"] = json!(task_dir);
+        task_rt.call("agent.task", request)
+    });
+    let init = dir.join("initialize-started");
+    let end = Instant::now() + Duration::from_secs(5);
+    while !init.exists() {
+        assert!(Instant::now() < end, "ACP initialize was not reached");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A fresh service starts task numbering at t1. The pending admission is visible before the
+    // child launch can return, which lets this test cancel at the exact adapter barrier.
+    let canceled = call(&rt, "agent.task_cancel", json!({"task":"t1"}));
+    assert_eq!(canceled["status"], "cancelled", "{canceled}");
+    fs::write(dir.join("release-initialize"), "go").unwrap();
+
+    let response = task.join().unwrap();
+    let error = response.unwrap_err();
+    assert_eq!(error.code, "cancelled", "{}", error.message);
+    let settled = call(&rt, "agent.await", json!({"tasks":["t1"],"timeout_ms":100}));
+    assert_eq!(settled["done"][0]["status"], "cancelled", "{settled}");
+    assert_eq!(settled["done"][0]["delivery"], "not_sent", "{settled}");
+    let replay = call(&rt, "agent.task", request);
+    assert_eq!(replay["task"], "t1", "{replay}");
+    assert_eq!(replay["replayed"], true, "{replay}");
+    assert_eq!(
+        count(&dir, "prompt"),
+        0,
+        "a cancelled task never writes a prompt"
+    );
+    assert_eq!(
+        count(&dir, "initialize"),
+        1,
+        "a replay cannot launch another child"
+    );
+    assert!(
+        call(&rt, "agent.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["agent"] != "cancel-race")
+    );
+}
+
+#[test]
 fn an_active_permission_cannot_be_answered_by_typing_or_replayed_after_a_decision() {
     let (rt, dir) = fixture();
     let started = start(&rt, &dir);
