@@ -98,7 +98,9 @@ fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|r| r.as_str().map(String::from))
+        .filter_map(|r| r.as_str())
+        // Recheck the ambient caller's scope and the nearest checkout marker before invoking Git.
+        .filter_map(|repo| rt.authorized_checkout_root(std::path::Path::new(repo)))
         .collect();
     // The home repository leads; the others keep the order they were entered in.
     repos.sort_by_key(|r| Some(r.as_str()) != home);

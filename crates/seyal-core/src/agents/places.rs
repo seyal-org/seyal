@@ -113,6 +113,125 @@ impl Places {
 }
 
 impl Runtime {
+    /// Finds the nearest checkout using only bounded `.git` metadata. Callers must authorize the
+    /// exact directory before invoking this; the returned root is authorized again before it is
+    /// exposed or passed to a Git reader.
+    pub(crate) fn authorized_checkout_root(&self, path: &Path) -> Option<String> {
+        let path = std::fs::canonicalize(path).ok()?;
+        self.authorize_repo(&path).ok()?;
+        let mut current = path;
+        for _ in 0..32 {
+            let git = current.join(".git");
+            if let Ok(meta) = std::fs::symlink_metadata(&git)
+                && (meta.is_dir() || meta.is_file())
+            {
+                let authorized = self.authorize_repo(&current).ok()?;
+                let resolved = std::fs::canonicalize(&current).ok()?;
+                if authorized != resolved {
+                    return None;
+                }
+                return Some(resolved.display().to_string());
+            }
+            if !current.pop() {
+                break;
+            }
+        }
+        None
+    }
+
+    /// Projects locations only after checking the current caller's repository scope. Saved
+    /// observations are display hints and never grant access to a repository.
+    pub(crate) fn scoped_agent_places(&self, name: &str, session: &str) -> Value {
+        let Some((mut home, known, observed, stored_more)) = self.x_inner(|inner| {
+            inner
+                .per
+                .get(name)
+                .filter(|per| per.session == session)
+                .map(|per| (
+                    per.places.home.clone(),
+                    per.places.repos.clone(),
+                    per.places.observed_dirs.clone(),
+                    per.places.more,
+                ))
+        }) else {
+            return Places::default().view();
+        };
+        if let Some(saved) = &mut home {
+            if self.authorize_repo(Path::new(&saved.path)).is_err() {
+                home = None;
+            } else {
+                saved.repo = saved
+                    .repo
+                    .as_deref()
+                    .and_then(|repo| self.authorized_checkout_root(Path::new(repo)));
+            }
+        }
+
+        let mut candidates = Vec::new();
+        if let Some(repo) = home.as_ref().and_then(|saved| saved.repo.clone()) {
+            candidates.push(repo);
+        }
+        for repo in known {
+            if let Some(root) = self.authorized_checkout_root(Path::new(&repo))
+                && !candidates.contains(&root)
+            {
+                candidates.push(root);
+            }
+        }
+        for dir in observed {
+            if let Some(root) = self.authorized_checkout_root(Path::new(&dir))
+                && !candidates.contains(&root)
+            {
+                candidates.push(root);
+            }
+        }
+        // A current OS-qualified directory can be shown to this caller after exact session
+        // occupancy and repository authorization checks. It is never read from screen text.
+        let current_cwd = self
+            .agents
+            .locked()
+            .get(name)
+            .filter(|agent| agent.session == session)
+            .and_then(|_| self.session(session))
+            .filter(|current| !current.exit_recorded())
+            .and_then(|current| crate::runtime::state::verified_cwd(&current));
+        if let Some(dir) = current_cwd {
+            let root = self.authorized_checkout_root(Path::new(&dir));
+            let still_current = self
+                .agents
+                .locked()
+                .get(name)
+                .filter(|agent| agent.session == session)
+                .and_then(|_| self.session(session))
+                .filter(|current| !current.exit_recorded())
+                .and_then(|current| crate::runtime::state::verified_cwd(&current))
+                .is_some_and(|current| current == dir);
+            if still_current
+                && let Some(root) = root
+                && !candidates.contains(&root)
+            {
+                candidates.push(root);
+            }
+        }
+        let caller = crate::access::current();
+        let more = candidates.len().saturating_sub(MAX_REPOS) as u64;
+        candidates.truncate(MAX_REPOS);
+        if let Some(saved) = &mut home
+            && saved.repo.as_ref().is_none_or(|repo| !candidates.contains(repo))
+        {
+            home = None;
+        }
+        json!({
+            "home": home.as_ref().map(|h| json!({
+                "path": h.path,
+                "repo": h.repo,
+                "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
+            })),
+            "repos": candidates,
+            "repos_more": if caller.unlimited() { stored_more.max(more) } else { more },
+        })
+    }
+
     /// Fixes a new agent's home from its start: the worktree made for it, else its folder.
     pub(crate) fn note_agent_home(&self, name: &str, session: &str, p: &Value) {
         let path = p["worktree_created"]["path"]
@@ -135,9 +254,9 @@ impl Runtime {
             };
             (text("name"), text("branch"))
         });
-        // Its repository is known from the start, even if the process has left it by the time
-        // anyone looks.
-        let repo = crate::vcs::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
+        // Its repository is fixed from the authorized launch folder using only `.git` metadata,
+        // even if the process has left it by the time anyone looks.
+        let repo = self.authorized_checkout_root(Path::new(path));
         let home = Home {
             path: path.to_owned(),
             repo,
@@ -273,6 +392,29 @@ impl Runtime {
 mod tests {
     use super::*;
 
+    fn scoped_repo(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "seyal-agent-places-scope-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(path.join(".git")).unwrap();
+        path
+    }
+
+    fn start(rt: &std::sync::Arc<Runtime>, name: &str, cwd: &Path) -> String {
+        let workspace = rt.call("workspace.create", json!({"name": name})).unwrap();
+        rt.call(
+            "agent.start",
+            json!({"name":name,"kind":"worker","workspace":workspace["workspace"],"cwd":cwd,
+                "placement":"tab","argv":["/bin/sh","-c","sleep 60"]}),
+        )
+        .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     #[test]
     fn the_first_folder_is_the_home_when_none_was_set_and_repeats_are_kept_once() {
         let mut p = Places::default();
@@ -294,5 +436,30 @@ mod tests {
         }
         assert_eq!(p.repos.len(), MAX_REPOS);
         assert_eq!(p.more, 3);
+    }
+
+    #[test]
+    fn a_scoped_caller_does_not_learn_a_foreign_agents_repo_or_count() {
+        let allowed = scoped_repo("allowed");
+        let foreign = scoped_repo("foreign");
+        let rt = Runtime::new();
+        let caller_session = start(&rt, "scope-caller", &allowed);
+        let target_session = start(&rt, "scope-target", &foreign);
+        let full = rt.scoped_agent_places("scope-target", &target_session);
+        assert_eq!(full["home"]["repo"], foreign.display().to_string());
+        assert_eq!(full["repos"], json!([foreign.display().to_string()]));
+
+        let mut caller = crate::access::Caller::full();
+        caller.sessions = Some(vec![caller_session]);
+        let scoped = crate::access::with_caller(Some(caller), || {
+            rt.scoped_agent_places("scope-target", &target_session)
+        });
+        assert!(scoped["home"].is_null(), "foreign home is hidden: {scoped}");
+        assert_eq!(scoped["repos"], json!([]), "foreign list is filtered");
+        assert_eq!(scoped["repos_more"], 0, "hidden entries do not affect counts");
+        let _ = rt.call("agent.close", json!({"agent":"scope-caller","confirm":true}));
+        let _ = rt.call("agent.close", json!({"agent":"scope-target","confirm":true}));
+        let _ = std::fs::remove_dir_all(allowed);
+        let _ = std::fs::remove_dir_all(foreign);
     }
 }
