@@ -420,7 +420,7 @@ impl Runtime {
             argv.extend(pm.args.clone());
             applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
         }
-        self.resolve_program(&km.command[0], super::launch::Origin::Kind)?;
+        argv[0] = self.resolve_program(&km.command[0], super::launch::Origin::Kind)?;
         Ok((argv, applied))
     }
 
@@ -430,7 +430,7 @@ impl Runtime {
             return Err(err("unsupported", "only host local is supported"));
         }
         let (argv, applied) = self.preset_argv(kind, p)?;
-        let mut sp = json!({"kind": kind, "argv": argv});
+        let mut sp = json!({"kind": kind});
         // Where and how it starts is `agent.start`'s own business; the preset only adds options.
         for k in [
             "name",
@@ -452,7 +452,13 @@ impl Runtime {
                 sp[k] = p[k].clone();
             }
         }
-        let mut r = self.ext_call("agent.start", sp)?;
+        let resolved = super::launch::Resolved {
+            argv: argv.clone(),
+            origin: super::launch::Origin::Kind,
+        };
+        let mut r = super::launch::with_resolved(resolved, || {
+            self.call_implied("agent.start", sp)
+        })?;
         r["preset"] = json!({"applied": applied, "argv": argv});
         Ok(r)
     }

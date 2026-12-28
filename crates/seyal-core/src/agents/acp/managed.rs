@@ -138,6 +138,12 @@ impl Runtime {
         }
         let cwd = std::fs::canonicalize(cwd)
             .map_err(|_| err("invalid_params", "cwd cannot be resolved"))?;
+        let authorized_cwd = self.authorize_repo(&cwd)?;
+        let authorized_cwd = std::fs::canonicalize(authorized_cwd)
+            .map_err(|_| err("stale", "authorized ACP cwd changed before launch"))?;
+        if authorized_cwd != cwd {
+            return Err(err("stale", "authorized ACP cwd changed before launch"));
+        }
         let parent_run = {
             let agents = self.agents.locked();
             if agents.contains_key(&a.name) {
@@ -189,7 +195,8 @@ impl Runtime {
         let token = crate::agents::random_token()
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut env = HashMap::new();
-        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        if let Some(path) =
+            crate::agent_path::child_path_for(&self.setting_str("agents.command_path"), true)
         {
             env.insert("PATH".into(), path);
         }
@@ -1231,7 +1238,8 @@ impl Runtime {
         }
         let initial_git = self.prepare_run_git(&json!({"cwd":cwd_text}));
         let mut env = HashMap::new();
-        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        if let Some(path) =
+            crate::agent_path::child_path_for(&self.setting_str("agents.command_path"), true)
         {
             env.insert("PATH".into(), path);
         }

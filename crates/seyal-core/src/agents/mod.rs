@@ -987,7 +987,11 @@ impl Runtime {
         if !p["resume"].is_null() && resume.is_none() {
             return Err(err("invalid_params", "resume must be a string"));
         }
-        let launch = match self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()) {
+        let launch_override = launch::take_resolved();
+        let launch = match launch_override
+            .map(Ok)
+            .unwrap_or_else(|| self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()))
+        {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
                 Some(launch)
@@ -1038,7 +1042,10 @@ impl Runtime {
             ));
         }
         // The agent's own PATH is the user's, not the app's short one.
-        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        if let Some(path) = crate::agent_path::child_path_for(
+            &self.setting_str("agents.command_path"),
+            launch.as_ref().is_some_and(|launch| launch.origin != launch::Origin::Explicit),
+        )
         {
             env.push(("PATH".to_string(), path));
         }
@@ -1123,11 +1130,18 @@ impl Runtime {
                 })
         };
         if cmd.contains('/') {
+            if origin != launch::Origin::Explicit && !std::path::Path::new(cmd).is_absolute() {
+                return Err(err(
+                    "not_installed",
+                    "profile launch programs with a path must use an absolute path",
+                ));
+            }
             return crate::agent_path::find_in(cmd, &[])
                 .ok_or_else(|| refuse(&[]))
                 .and_then(resolved);
         }
-        let own = crate::agent_path::search_dirs(&setting, false);
+        let absolute_only = origin != launch::Origin::Explicit;
+        let own = crate::agent_path::search_dirs_for(&setting, false, absolute_only);
         if let Some(path) = crate::agent_path::find_in(cmd, &own) {
             return if origin == launch::Origin::Explicit && setting.trim().is_empty() {
                 Ok(cmd.to_string())
@@ -1135,7 +1149,7 @@ impl Runtime {
                 resolved(path)
             };
         }
-        let all = crate::agent_path::search_dirs(&setting, true);
+        let all = crate::agent_path::search_dirs_for(&setting, true, absolute_only);
         crate::agent_path::find_in(cmd, &all)
             .ok_or_else(|| refuse(&all))
             .and_then(resolved)

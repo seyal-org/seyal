@@ -122,7 +122,9 @@ pub(crate) struct Attempt {
     pub idx: usize,
     pub agent: String,
     pub kind: String,
-    pub argv: Option<Vec<String>>,
+    pub launch: Option<super::launch::Resolved>,
+    pub launch_profile_sha256: Option<String>,
+    pub command_path: String,
     pub worktree: std::path::PathBuf,
     pub branch: String,
     pub baseline: String,
@@ -142,6 +144,8 @@ pub(crate) struct Fan {
     /// When it was made: the oldest finished fan is the first to go when the table is full.
     pub created_ms: u64,
     pub prompt: String,
+    /// The admission caller owns deferred launches; a later status poller cannot widen it.
+    pub caller: crate::access::Caller,
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,
     pub selected: Option<(usize, String, u64)>,

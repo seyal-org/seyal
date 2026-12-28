@@ -8,12 +8,26 @@ impl Runtime {
         launch: Option<crate::agents::launch::Resolved>,
     ) -> CallResult {
         self.grant_work_admit()?;
-        let a: Start = params(p)?;
+        let mut a: Start = params(p)?;
         if !valid_name(&a.name) {
             return Err(err(
                 "invalid_params",
                 "name must match [a-z][a-z0-9_-]{0,31}",
             ));
+        }
+        if let Some(cwd) = a.place.cwd.as_deref() {
+            let canonical = std::fs::canonicalize(cwd)
+                .map_err(|_| err("invalid_params", "cwd must be an existing absolute directory"))?;
+            if !canonical.is_dir() {
+                return Err(err("invalid_params", "cwd must be an existing absolute directory"));
+            }
+            let authorized = self.authorize_repo(&canonical)?;
+            let authorized = std::fs::canonicalize(authorized)
+                .map_err(|_| err("stale", "authorized cwd changed before launch"))?;
+            if authorized != canonical {
+                return Err(err("stale", "authorized cwd changed before launch"));
+            }
+            a.place.cwd = Some(canonical.to_string_lossy().into_owned());
         }
         if self.agents.locked().contains_key(&a.name) {
             return Err(err("conflict", format!("agent {} already exists", a.name)));
