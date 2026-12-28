@@ -564,7 +564,7 @@ jobs:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        run: bash scripts/sign-notarize-macos-test.sh
+        run: bash scripts/sign-notarize-macos.sh
   publish-test:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'
     needs: sign-test

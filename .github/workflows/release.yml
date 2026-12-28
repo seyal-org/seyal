@@ -31,6 +31,7 @@ jobs:
       contents: read
       issues: read
       checks: read
+      actions: read
     outputs:
       version: ${{steps.tag.outputs.version}}
     env:
@@ -111,7 +112,43 @@ jobs:
             exit 1
           fi
 
+      - name: Find unsigned build from a previous attempt
+        id: unsigned
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          count=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=seyal-unsigned&per_page=100" \
+            --jq '[.artifacts[] | select(.name == "seyal-unsigned" and .expired == false)] | length')
+          case "$count" in
+            0)
+              echo "No retained unsigned build. A fresh build is required."
+              echo "reuse=false" >> "$GITHUB_OUTPUT"
+              ;;
+            1)
+              echo "Reusing the retained unsigned build from this workflow run."
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Multiple candidate unsigned artifacts. Refusing an ambiguous restore."
+              exit 1
+              ;;
+          esac
+
+      - name: Restore unsigned build
+        if: steps.unsigned.outputs.reuse == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-unsigned
+          path: dist
+          github-token: ${{github.token}}
+          run-id: ${{github.run_id}}
+
       - name: Build the Apple Silicon app
+        if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
@@ -126,6 +163,7 @@ jobs:
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
 
       - name: Package and verify the app
+        if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
           CASK_CHANNEL: ${{inputs.channel}}
@@ -146,6 +184,35 @@ jobs:
           if [ "$CASK_CHANNEL" != "alpha" ]; then
             python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
           fi
+
+      - name: Record the unsigned build identity
+        if: steps.unsigned.outputs.reuse == 'false'
+        run: |
+          printf '%s\n' "$GITHUB_SHA" "$RELEASE_TAG" "$RELEASE_CHANNEL" "$GITHUB_RUN_ID" > dist/unsigned-build.txt
+
+      - name: Retain the unsigned build before signing
+        if: steps.unsigned.outputs.reuse == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+      - name: Verify the unsigned build matches this release
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+        run: |
+          printf '%s\n' "$GITHUB_SHA" "$RELEASE_TAG" "$RELEASE_CHANNEL" "$GITHUB_RUN_ID" | cmp - dist/unsigned-build.txt
+          archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
+          (cd dist && shasum -a 256 "$archive" | cmp - SHA256SUMS)
+          if [ "$RELEASE_CHANNEL" != alpha ]; then
+            python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
+          fi
+          # Keep provenance in the unsigned artifact only, not in public release assets.
+          rm dist/unsigned-build.txt
 
       - name: Sign, notarize and verify Seyal
         env:
