@@ -209,7 +209,26 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
 
 #[test]
 fn cross_folder_handoff_ignores_unbound_status_text_and_binds_reviewed_content() {
+    use std::os::unix::fs::PermissionsExt;
     let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    let fixture = crate::test_support::unique_dir("handoff-profile").join("fixture-agent");
+    std::fs::write(&fixture, b"fixture executable").unwrap();
+    std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let loaded = app.call(
+        "agent.manifest_load",
+        json!({"json":json!({"version":1,"kinds":{"fixture-handoff":{"command":[fixture]}}}).to_string()}),
+    );
+    assert_ne!(
+        loaded["error"], true,
+        "manifest fixture was not accepted: {loaded}"
+    );
+    let installed = app.call("agent.presets", json!({}));
+    assert!(
+        installed.as_array().is_some_and(|all| all
+            .iter()
+            .any(|p| p["kind"] == "fixture-handoff" && p["installed"] == true)),
+        "fixture profile was not installed: {installed}"
+    );
     let started = app.call("agent.start", json!({"name":"handoff-source","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}));
     let pane = started["pane"].as_str().unwrap();
     let agent = started["agent"].as_str().unwrap();
@@ -220,6 +239,19 @@ fn cross_folder_handoff_ignores_unbound_status_text_and_binds_reviewed_content()
     app.open_cross_folder_handoff(agent, pane);
     let mut form = app.form.clone().expect("handoff form");
     assert_eq!(form.kind, form::Kind::Handover);
+    let kind = form
+        .fields
+        .iter_mut()
+        .find(|field| field.key == "kind")
+        .unwrap();
+    let form::Control::Pick(choices) = &kind.control else {
+        panic!("the handoff kind is a picker");
+    };
+    kind.index = choices
+        .iter()
+        .position(|choice| choice.value == "fixture-handoff")
+        .expect("the isolated profile appears in the picker");
+    kind.unset = false;
     assert_eq!(
         form.fields
             .iter()
@@ -299,6 +331,7 @@ fn cross_folder_handoff_ignores_unbound_status_text_and_binds_reviewed_content()
     );
     assert_eq!(card.confirm_value, None);
     crate::test_support::remove_own(target).unwrap();
+    crate::test_support::remove_own(fixture.parent().unwrap()).unwrap();
 }
 
 #[test]
