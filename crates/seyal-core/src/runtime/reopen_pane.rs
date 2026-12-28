@@ -226,8 +226,10 @@ mod tests {
             let read = r.call("session.read", json!({"session": new})).unwrap();
             let text = read["text"].as_str().unwrap();
             let line = text.rfind("— reconnected ").unwrap();
-            let at = text.find(&marker).unwrap_or_else(|| panic!("{n}: {text}"));
-            assert!(line < at, "{n}: {text}");
+            let at = text
+                .find(&marker)
+                .unwrap_or_else(|| panic!("reconnect {n}: missing fresh output"));
+            assert!(line < at, "reconnect {n}: output preceded the boundary");
             r.call(
                 "session.send_key",
                 json!({"session": new, "key": "d", "ctrl": true}),
@@ -372,10 +374,13 @@ mod tests {
             /// Only the line and what the new program printed.
             fn shows_nothing_old(&mut self) {
                 let (shown, text) = self.reopen();
-                assert_eq!(shown, 0, "{text}");
-                assert!(!text.contains("marker"), "{text}");
+                assert_eq!(shown, 0, "reconnect carried old lines");
+                assert!(!text.contains("marker"), "old fixture text is visible");
                 let line = text.find("— reconnected ").unwrap();
-                assert!(line < text.find("new-output").unwrap(), "{text}");
+                assert!(
+                    line < text.find("new-output").unwrap(),
+                    "output preceded the boundary"
+                );
             }
         }
 
@@ -396,12 +401,12 @@ mod tests {
                 json!({"redact": ["zebra-phrase-crossing"]}),
             );
             let (shown, text) = e.reopen();
-            assert!(shown >= 3, "{text}");
+            assert!(shown >= 3, "reconnect carried only {shown} lines");
             let joined: String = text.split('\n').collect();
             for gone in ["hunter2", "zebra", "phrase-cross"] {
-                assert!(!joined.contains(gone), "{gone}: {text}");
+                assert!(!joined.contains(gone), "redaction was incomplete");
             }
-            assert!(joined.contains("old-marker-line"), "{text}");
+            assert!(joined.contains("old-marker-line"), "missing prior output");
         }
 
         #[test]
@@ -451,14 +456,17 @@ mod tests {
             let first = e.session.clone();
             e.read_output_then_exit(&first, "two");
             let (shown, text) = e.reopen();
-            assert!(shown >= 2 && text.contains("old-marker-line"), "{text}");
+            assert!(
+                shown >= 2 && text.contains("old-marker-line"),
+                "missing prior output"
+            );
             // Cleared after it was already carried into the next session: what that one printed
             // itself is still shown.
             let p = json!({"session": first, "confirm": "clear"});
             ok(&e.r, "history.clear", p);
             let (shown, text) = e.reopen();
-            assert_eq!(shown, 1, "{text}");
-            assert!(!text.contains("marker"), "{text}");
+            assert_eq!(shown, 1, "reconnect should carry only its own output");
+            assert!(!text.contains("marker"), "cleared fixture text is visible");
         }
 
         /// With saved history off (the default) nothing is deleted: the lines show, and are kept
@@ -467,7 +475,7 @@ mod tests {
         fn show_without_saved_history_and_are_kept_nowhere() {
             let mut e = ended("off", PRINT);
             let (_, text) = e.reopen();
-            assert!(text.contains("old-marker-line"), "{text}");
+            assert!(text.contains("old-marker-line"), "missing prior output");
             assert!(!e.d.join("more/history").exists());
         }
 
@@ -504,7 +512,7 @@ mod tests {
             let get = ok(&e.r, "history.get", json!({"session": e.session})).to_string();
             assert!(
                 get.contains("old-marker-line") && !get.contains("zebra"),
-                "{get}"
+                "saved fixture output was missing or unredacted"
             );
             let other = ok(
                 &e.r,
@@ -524,10 +532,16 @@ mod tests {
                 if text.contains("old-marker-line") {
                     break text;
                 }
-                assert!(std::time::Instant::now() < end, "never shown: {text}");
+                assert!(
+                    std::time::Instant::now() < end,
+                    "restored output never appeared"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             };
-            assert!(!text.contains("zebra"), "{text}");
+            assert!(
+                !text.contains("zebra"),
+                "restored fixture text escaped redaction"
+            );
         }
 
         const SECRET: &str = "zebra-a";
@@ -561,7 +575,10 @@ mod tests {
                 if text.contains(word) {
                     return text;
                 }
-                assert!(std::time::Instant::now() < end, "no {word}: {text}");
+                assert!(
+                    std::time::Instant::now() < end,
+                    "expected fixture text never appeared"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
@@ -589,12 +606,18 @@ mod tests {
                         let p = json!({"session": into, "from": session});
                         ok(&self.r, "history.restore", p);
                         let text = screen_with(&self.r, &into, "end of restored history");
-                        assert!(!text.contains(word), "{case}: restore: {text}");
+                        assert!(
+                            !text.contains(word),
+                            "{case}: restore showed cleared fixture text"
+                        );
                     }
                 }
                 self.settle(&self.session);
                 let (_, text) = self.reopen();
-                assert!(!text.contains(word), "{case}: reconnect: {text}");
+                assert!(
+                    !text.contains(word),
+                    "{case}: reconnect showed cleared fixture text"
+                );
             }
 
             /// Another pane, its program still running.
@@ -695,8 +718,11 @@ mod tests {
             assert!(files(&e.d).contains("own-b"));
             // A session showing restored lines of a cleared one carries its own only.
             let (shown, text) = e.end_and_reopen(&other);
-            assert!(shown > 0, "{text}");
-            assert!(text.contains("own-b") && !text.contains(SECRET), "{text}");
+            assert!(shown > 0, "reconnect carried no lines");
+            assert!(
+                text.contains("own-b") && !text.contains(SECRET),
+                "reconnect carried the wrong fixture output"
+            );
         }
 
         /// Restored lines leave a save by where they are: what the program prints afterwards
@@ -726,12 +752,16 @@ mod tests {
             let lines = got["lines"].as_array().unwrap();
             let count = |want: &str| lines.iter().filter(|l| l.as_str() == Some(want)).count();
             // Typed once: the terminal's echo and what `cat` wrote.
-            assert_eq!(count("zebra-a"), 2, "{got}");
-            assert_eq!(count("own-last"), 2, "{got}");
+            assert_eq!(
+                count("zebra-a"),
+                2,
+                "program output matching the restored line"
+            );
+            assert_eq!(count("own-last"), 2, "program output after restore");
             for mark in &marks {
                 // Saved, and made not to be a mark.
                 let copy = mark.trim_end().replacen("──", "--", 1);
-                assert_eq!(count(&copy), 2, "{got}");
+                assert_eq!(count(&copy), 2, "program output matching the boundary");
             }
         }
 
@@ -755,13 +785,25 @@ mod tests {
                 }
                 e.save(&other);
                 let got = e.saved_of(&other);
-                assert!(got.contains("own-1") && got.contains("own-2"), "{got}");
-                assert!(!got.contains("zebra"), "{got}");
+                assert!(
+                    got.contains("own-1") && got.contains("own-2"),
+                    "missing the program's output"
+                );
+                assert!(
+                    !got.contains("zebra"),
+                    "the save included restored fixture text"
+                );
                 // The copies are saved as text that is no mark.
-                assert!(got.contains("-- restored history: #1, x"), "{got}");
+                assert!(
+                    got.contains("-- restored history: #1, x"),
+                    "missing the program's copy of the boundary"
+                );
             }
             let (_, text) = e.end_and_reopen(&other);
-            assert!(text.contains("own-2") && !text.contains("zebra"), "{text}");
+            assert!(
+                text.contains("own-2") && !text.contains("zebra"),
+                "reconnect carried the wrong fixture output"
+            );
         }
 
         /// H4: a session that showed a since-cleared one's lines keeps its own on Reconnect.
@@ -782,9 +824,12 @@ mod tests {
             let (_, text) = e.end_and_reopen(&other);
             assert!(
                 text.contains("own-before") && text.contains("own-after"),
-                "{text}"
+                "missing program output around the cleared block"
             );
-            assert!(!text.contains(SECRET), "{text}");
+            assert!(
+                !text.contains(SECRET),
+                "reconnect showed cleared fixture text"
+            );
         }
 
         fn imported_lines(r: &Arc<Runtime>, session: &str, from: &str) -> usize {
@@ -881,11 +926,17 @@ mod tests {
                 // An explicit save is a new snapshot of its screen.
                 e.save(&live);
                 let got = e.saved_of(&live);
-                assert!(got.contains(SECRET) && got.contains("later-line"), "{got}");
+                assert!(
+                    got.contains(SECRET) && got.contains("later-line"),
+                    "explicit save did not snapshot the fixture screen"
+                );
                 // Reconnect shows nothing of it, also not what it printed afterwards.
                 let (shown, text) = e.end_and_reopen(&live);
-                assert_eq!(shown, 0, "{what}: {text}");
-                assert!(!text.contains("later-line"), "{what}: {text}");
+                assert_eq!(shown, 0, "{what}: reconnect carried fixture output");
+                assert!(
+                    !text.contains("later-line"),
+                    "{what}: reconnect included later fixture output"
+                );
             }
         }
 
@@ -922,8 +973,8 @@ mod tests {
             screen_with(&e.r, &live, "-more");
             crate::persistence::restore::save_all(&e.r);
             assert!(!files(&e.d).contains(SECRET));
-            let (shown, text) = e.end_and_reopen(&live);
-            assert_eq!(shown, 0, "{text}");
+            let (shown, _) = e.end_and_reopen(&live);
+            assert_eq!(shown, 0, "reconnect carried the cleared line");
         }
 
         /// M5: a program that prints the line a Reconnect shows loses nothing of its own.
@@ -946,9 +997,12 @@ mod tests {
             let got = e.saved_of(&e.session);
             assert!(
                 got.contains("own-before") && got.contains("own-after"),
-                "{got}"
+                "missing program output around the copied boundary"
             );
-            assert!(!got.contains(SECRET), "{got}");
+            assert!(
+                !got.contains(SECRET),
+                "the save included old fixture output"
+            );
         }
 
         /// M6: a session cleared before a Reconnect carries nothing, its ancestors' lines
@@ -959,8 +1013,8 @@ mod tests {
             e.history_on();
             e.reopen();
             e.clear(&e.session);
-            let (shown, text) = e.reopen();
-            assert_eq!(shown, 0, "{text}");
+            let (shown, _) = e.reopen();
+            assert_eq!(shown, 0, "reconnect carried output after a clear");
         }
 
         #[test]
@@ -1010,8 +1064,12 @@ mod tests {
                 crate::persistence::restore::save_all(&e.r);
                 let file = e.d.join(format!("more/history/{}.json", e.session));
                 assert_eq!(file.exists(), !deleted);
-                let (shown, text) = e.reopen();
-                assert_eq!(shown == 0, deleted, "{text}");
+                let (shown, _) = e.reopen();
+                assert_eq!(
+                    shown == 0,
+                    deleted,
+                    "unexpected carryover from an older service"
+                );
             }
         }
 
@@ -1042,8 +1100,8 @@ mod tests {
                 let file = e.d.join(format!("more/history/{}.json", e.session));
                 assert!(!file.exists(), "{case}");
                 e.save(&e.session);
-                let (shown, text) = e.reopen();
-                assert_eq!(shown, 0, "{case}: {text}");
+                let (shown, _) = e.reopen();
+                assert_eq!(shown, 0, "{case}: reconnect carried fixture output");
             }
         }
 
@@ -1107,7 +1165,10 @@ mod tests {
                 if !restored || text.contains("end of restored history") {
                     return text;
                 }
-                assert!(std::time::Instant::now() < end, "nothing restored: {text}");
+                assert!(
+                    std::time::Instant::now() < end,
+                    "restored history boundary never appeared"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
@@ -1157,14 +1218,28 @@ mod tests {
                         .call("history.get", json!({"session": session}))
                         .map_or_else(|e| e.code.to_string(), |v| v.to_string());
                     let case = format!("{case}, restart {n}");
-                    assert_eq!(screen.contains("marker-own"), !gone, "{case}: {screen}");
-                    assert_eq!(got.contains("marker-own"), !gone, "{case}: {got}");
+                    assert_eq!(
+                        screen.contains("marker-own"),
+                        !gone,
+                        "{case}: placed fixture output"
+                    );
+                    assert_eq!(
+                        got.contains("marker-own"),
+                        !gone,
+                        "{case}: saved fixture output"
+                    );
                     if !gone {
                         ok(&r, "history.save", json!({"session": session}));
                         let resaved =
                             ok(&r, "history.get", json!({"session": session})).to_string();
-                        assert!(resaved.contains("marker-own"), "{case}: {resaved}");
-                        assert!(!resaved.contains("restored history"), "{case}: {resaved}");
+                        assert!(
+                            resaved.contains("marker-own"),
+                            "{case}: missing program output"
+                        );
+                        assert!(
+                            !resaved.contains("restored history"),
+                            "{case}: saved a restore boundary"
+                        );
                     }
                     // Another session's lines: the pane's saved history does not hold them.
                     assert!(!screen.contains("marker-old") && !got.contains("marker-old"));
