@@ -63,10 +63,10 @@ mod agent_changes;
 mod outcomes;
 #[path = "panel_ctl/run_io.rs"]
 mod run_io;
-#[path = "panel_ctl/run_tasks.rs"]
-mod run_tasks;
 #[path = "panel_ctl/run_reply.rs"]
 mod run_reply;
+#[path = "panel_ctl/run_tasks.rs"]
+mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
