@@ -66,7 +66,7 @@ ended without a result. At timeout → `pending`; the caller loops (keeps MCP to
 `agent.task_cancel {task, tree?: true}`: children first; ACP `session/cancel`, else the profile's
 cancel capability, else the interrupt key; outcome `requested` vs `confirmed` (AGT-026).
 
-`agent.reply {task | run, turn?}` targets the final response for one settled turn. A live structured reply can contain up to 64 KiB. Available text depends on its source and retention. The run archive’s `runs.save_text` setting controls short excerpts only.
+`agent.reply {task}` belongs to Teamwork. It uses the same task-giver boundary as `agent.await`. The local owner can also call `run.reply {run_id, turn?}` with Teamwork off. `turn` is the numeric submission generation. Both paths can return up to 64 KiB of a live structured reply after a qualified end. Receipt text and the optional 500-character retained run excerpt have separate limits. Every response identifies its source, provenance, availability and untrusted text.
 
 **Fix loop.** A wrong or failed result is followed up on the same child with `thread` (same run,
 same context, same pane). If that child was closed meanwhile, `agent.task {thread}` answers
@@ -205,7 +205,7 @@ agent.await {tasks:[t1b]} → done, verified:true on current candidate
 # Only now submit task 3 using the accepted corrected result; do not attach t1.
 t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1b,t2],
                  context:{results:[t1b,t2]}}
-agent.await {tasks:[t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
+agent.await {tasks:[t3]} → done → agent.reply {task:t3} → check availability and evidence → summarize
 ```
 This example uses explicit caller verification before submission; an optional team recipe would enforce the same readiness condition in Core before dispatch, without relying on the lead to obey instructions. If the accepted candidate changes, the gate must revalidate; no automatic correction or retry.
 

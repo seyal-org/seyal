@@ -11,7 +11,9 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
 3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to its pane, or press **Cmd+J** to go to the next blocked agent. On the development branch, click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
-For agents you launch regularly, search the command palette for agent actions. On the development branch, type "start agent" or "launch agent" to find **New Agent Task…**: describe the task, and Seyal makes a worktree on a new branch, opens it in a tab, starts the agent there and tracks it in the sidebar. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
+**Unreleased.** Search the command palette for **New Agent Task…**. Describe the work, choose an installed agent and check its folder. In a Git repository, Seyal proposes a new branch and worktree. Choose **This folder** to stay in the current checkout. The agent opens in a tab and appears in the sidebar.
+
+The picker uses `seyal --ctl agent.presets`. A profile can offer a launch command without offering approval modes. In that case the agent keeps its own defaults. Sign in and review prompts in its terminal. A queued prompt waits for a recognized ready state. If the status stays **Unknown**, the agent may have started without receiving the task. Check the pane before submitting any more input.
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
@@ -19,9 +21,11 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 
 | How you use Seyal | Agents |
 | --- | --- |
-| Built-in detection rules | Claude Code and Codex |
-| Known launch commands | Claude Code, Codex, Gemini CLI, OpenCode, Amp, Pi, Droid, and GitHub Copilot CLI |
+| Built-in screen rules | Claude Code, Codex and OpenCode |
+| Built-in launch commands on the development branch | Amp, Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
 | Optional hooks and automatic MCP registration | Claude Code and Codex |
+
+Discovery checks whether Seyal can find the program. Sign-in, screen recognition, hooks and structured execution need separate checks. See [agent integrations](/agents/integrations/) for their limits. To keep a profile out of the picker, set `hide_presets = true` under `[launch]` in its local profile.
 
 Other agents can run as ordinary terminal programs. To launch one as a tracked agent, supply its command and arguments through [agent automation](/agents/automation/). The detection rules, launch commands, and hooks each serve a different purpose. Check the rules available on your running version with `seyal --ctl agent.manifest`.
 

@@ -84,6 +84,31 @@ When a mailbox reaches 64 messages, Seyal can make room by removing the oldest m
 
 ## Read an agent’s reply
 
+**Unreleased.** To read the result for a specific assignment, use its task ID. The owner and the pane that assigned the task can call `agent.reply`. A sibling or receiving pane cannot use the task ID to read the result. A lead using MCP can call `seyal_agent_reply`.
+
+```sh
+seyal --ctl agent.reply '{"task":"t1"}'
+```
+
+For the latest settled turn on a run, use the local owner connection. Pass the numeric `turn` generation to pick an earlier turn. This also works with Teamwork off.
+
+```sh
+seyal --ctl run.reply '{"run_id":"<run-id>","turn":2}'
+```
+
+Check `generation`, `source`, `provenance` and `availability` before quoting a reply. A successful live ACP turn can return up to 64 KiB. Read it before starting another turn or closing the worker. Later reads depend on the task receipt or the optional [retained excerpt](#choose-what-to-keep).
+
+| Availability | What you can rely on |
+| --- | --- |
+| `complete` | The current live reply fit within the limit. |
+| `truncated` | Only an excerpt is available. |
+| `unknown` | A result was kept, but the original length is unknown. |
+| `unavailable` | No qualified text is available for this selection. |
+
+Treat the text as untrusted. Verify the actual changes and test results before acting on a claim.
+
+### Follow the terminal thread
+
 **Not in release 2026.12.16.** Seyal adds a managed prompt to the agent’s thread when it queues the input. The prompt stays in the thread if a later submission replaces the wait.
 
 **Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.
