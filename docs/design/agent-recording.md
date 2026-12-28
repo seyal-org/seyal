@@ -93,6 +93,12 @@ On macOS, Claude Code 2.1.352 and Codex CLI 0.180.0 each received two prompts th
 
 The run used a temporary repository and service socket. Codex used `--no-daemon` with project-local hooks. Claude used a per-session settings file with the same two hook commands and its tools disabled. The test exercised PTY prompt delivery, screen output and hooks. It did not exercise lead delegation, a permission decision, or ACP.
 
+## Scoped mixed-provider PTY delegation on 2026-12-28
+
+At `e73436ac`, Claude Code connected to the scoped MCP adapter and submitted two tasks. The Codex task settled. The Claude task stayed queued because the terminal grid represented the spaces in its composer suggestion as blank cells. The draft check discarded those cells and misread the suggestion as unsent text.
+
+At `d0f7f9f8`, a Claude Code 2.1.352 lead used the tool list, created a Codex CLI 0.180.0 worker and a Claude Code 2.1.352 worker, and submitted and awaited a distinct task for each through its pane grant. The workers started in separate linked fixture worktrees. Core recorded each task as delivered and done, and each expected reply appeared on the worker's visible PTY. The fixture allowed only scoped task calls and short waits. This covers launch, delivery and correlated settlement for that journey. It does not cover a provider approval decision, verification of repository changes, or ACP.
+
 ## Limits
 
 - The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.
