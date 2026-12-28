@@ -25,7 +25,6 @@ const VERIFY_MAX_NODES: usize = 8192;
 const VERIFY_MAX_BYTES: u64 = 256 << 20;
 const VERIFY_MAX_PATH_BYTES: usize = 1 << 20;
 const VERIFY_GIT_OUTPUT: usize = 4 << 20;
-const VERIFY_GIT_CONFIG_RESERVE: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 enum VerificationError {
@@ -67,7 +66,6 @@ fn verify_git(
         index,
         VerifyGitBudget {
             deadline,
-            reserve: VERIFY_GIT_CONFIG_RESERVE,
             cap,
             exhausted: "verification preparation time budget exhausted",
             timeout: "git exceeded the bounded verification phase",
@@ -77,7 +75,6 @@ fn verify_git(
 
 struct VerifyGitBudget {
     deadline: Instant,
-    reserve: Duration,
     cap: usize,
     exhausted: &'static str,
     timeout: &'static str,
@@ -102,10 +99,7 @@ fn run_verify_git(
         .env("GIT_AUTHOR_EMAIL", "seyal@localhost")
         .env("GIT_COMMITTER_NAME", "seyal")
         .env("GIT_COMMITTER_EMAIL", "seyal@localhost");
-    let remaining = budget
-        .deadline
-        .saturating_duration_since(Instant::now())
-        .saturating_sub(budget.reserve);
+    let remaining = budget.deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(budget.exhausted.into());
     }
@@ -137,7 +131,6 @@ fn verify_git_budgeted(
         None,
         VerifyGitBudget {
             deadline,
-            reserve: Duration::ZERO,
             cap,
             exhausted: "verification read budget exhausted",
             timeout: "git exceeded the await changes budget",
@@ -302,9 +295,7 @@ fn snapshot_candidate(
             .ok_or("verification preparation time budget exhausted")?;
         seed.env("GIT_INDEX_FILE", &index)
             .args(["update-index", "-z", "--index-info"]);
-        let remaining = deadline
-            .saturating_duration_since(Instant::now())
-            .saturating_sub(VERIFY_GIT_CONFIG_RESERVE);
+        let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("verification preparation time budget exhausted".into());
         }
@@ -1019,6 +1010,26 @@ impl Runtime {
 #[cfg(test)]
 mod materialization_tests {
     use super::*;
+
+    #[test]
+    fn verification_git_uses_a_five_second_remaining_deadline() {
+        let root = crate::test_support::unique_dir("verify-git-short-deadline");
+        let initialized = std::process::Command::new("git")
+            .args(["init", "-q", "--template="])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(initialized.status.success());
+        let top = verify_git(
+            &root,
+            &["rev-parse", "--show-toplevel"],
+            None,
+            Instant::now() + Duration::from_secs(5),
+            8192,
+        )
+        .expect("ordinary Git should use the time remaining after preflight");
+        assert_eq!(PathBuf::from(top), std::fs::canonicalize(root).unwrap());
+    }
 
     #[test]
     fn raw_materialization_checks_bytes_mode_and_file_bound() {
