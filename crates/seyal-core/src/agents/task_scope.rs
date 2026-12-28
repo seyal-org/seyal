@@ -53,7 +53,11 @@ pub(super) fn worktree_belongs_to(source: &str, worktree: &str) -> bool {
     let common = |root: &std::path::Path| {
         let value = crate::vcs::git(root, &["rev-parse", "--git-common-dir"], None).ok()?;
         let path = std::path::PathBuf::from(value);
-        let path = if path.is_absolute() { path } else { root.join(path) };
+        let path = if path.is_absolute() {
+            path
+        } else {
+            root.join(path)
+        };
         path.canonicalize().ok()
     };
     let Some(source_common) = common(&source_root) else {
@@ -83,9 +87,10 @@ pub(super) fn launch_directory_matches(
     });
     let worktree_matches = !scope.separate_worktree
         || !created
-        || scope.repo.as_deref().is_some_and(|repo| {
-            cwd.is_some_and(|worktree| worktree_belongs_to(repo, worktree))
-        });
+        || scope
+            .repo
+            .as_deref()
+            .is_some_and(|repo| cwd.is_some_and(|worktree| worktree_belongs_to(repo, worktree)));
     selected_matches && worktree_matches
 }
 

@@ -60,7 +60,7 @@ pub(super) fn retire_stopped_source(
         managed.session == session
             && managed.connection_id == connection_id
             && managed.generation == generation
-                    && managed.status == Status::TakingOver
+            && managed.status == Status::TakingOver
     });
     if !agent_matches || !source_matches {
         return false;

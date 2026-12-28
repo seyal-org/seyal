@@ -978,8 +978,7 @@ impl Runtime {
                     .tasks
                     .get_mut(&id)
                     .filter(|task| !is_terminal(&task.status))
-                {
-                    if let Some(ext) = t.ext.as_mut() {
+                    && let Some(ext) = t.ext.as_mut() {
                         ext.launch_claimed = false;
                         if stale_target_cleanup_confirmed.get() {
                             t.status = "undelivered".into();
@@ -992,7 +991,6 @@ impl Runtime {
                             t.delivery = "uncertain".into();
                         }
                     }
-                }
             });
             self.persist_task(&id);
         }
