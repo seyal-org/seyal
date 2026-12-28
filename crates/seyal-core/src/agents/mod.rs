@@ -47,6 +47,7 @@ pub(crate) mod spawn;
 pub(crate) mod task;
 mod task_borrowed;
 mod task_budget;
+mod task_cancel;
 mod task_limits;
 mod task_ready;
 mod task_shape;
@@ -673,12 +674,22 @@ impl Runtime {
         holder: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
+        self.x_guard_with_evidence(name, holder, expected)
+            .map(|(view, session, _)| (view, session))
+    }
+
+    fn x_guard_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        holder: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<(Value, String, StateEvidence), ErrorBody> {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
         self.x_check_holder(name, &sid, holder)?;
-        let (v, sid) = self.x_state_in_session(name, Some(&sid))?;
+        let (view, sid, evidence) = self.x_state_with_evidence(name, Some(&sid))?;
         self.x_check_holder(name, &sid, holder)?;
-        Ok((v, sid))
+        Ok((view, sid, evidence))
     }
 
     pub(crate) fn x_check_holder(

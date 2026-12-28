@@ -104,9 +104,16 @@ pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
 
 impl crate::runtime::Runtime {
     /// The agents below `root`, deepest first (bounded).
-    pub(super) fn descendants_deepest_first(&self, root: &str) -> Vec<String> {
+    pub(super) fn descendants_deepest_first(
+        &self,
+        root: &str,
+        root_session: &str,
+    ) -> Vec<(String, String)> {
         let a = self.agents.locked();
-        let mut out: Vec<(usize, String)> = vec![];
+        if a.get(root).is_none_or(|agent| agent.session != root_session) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
         let mut stack = vec![(root.to_string(), 0usize)];
         while let Some((n, d)) = stack.pop() {
             for k in a
@@ -114,7 +121,7 @@ impl crate::runtime::Runtime {
                 .filter(|x| x.parent.as_deref() == Some(n.as_str()))
             {
                 if out.len() < 64 {
-                    out.push((d + 1, k.name.clone()));
+                    out.push((d + 1, (k.name.clone(), k.session.clone())));
                     stack.push((k.name.clone(), d + 1));
                 }
             }

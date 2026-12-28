@@ -14,6 +14,11 @@ use crate::{
 
 const MAX_KEYS: usize = 64;
 
+pub(super) fn cancel_finished(view: &Value) -> bool {
+    view["process"]["exited"] == true
+        || matches!(view["lifecycle_state"].as_str(), Some("idle" | "done" | "failed"))
+}
+
 /// "Enter", "a", "ctrl+c", "C-c", "alt+x", "shift+Tab", "F5" ...
 pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
     let mut mods = Mods::default();
@@ -429,9 +434,32 @@ impl Runtime {
     }
 
     fn x_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
+        self.x_cancel_in_session(p, None, None)
+    }
+
+    /// A task interrupt must use its recorded session and hold the approval safety gate at
+    /// dispatch. Interactive cancellation retains the normal direct-action access checks.
+    pub(super) fn x_cancel_in_session(
+        self: &Arc<Self>,
+        p: &Value,
+        task_session: Option<&str>,
+        task_generation: Option<u64>,
+    ) -> CallResult {
         let name = req_str(p, "agent")?;
-        let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let was_working = v["state"] == "working";
+        let holder = p["holder"].as_str();
+        let (v, sid, evidence) = self.x_guard_with_evidence(name, holder, task_session)?;
+        if task_generation.is_some_and(|generation| generation != evidence.generation) {
+            return Err(err("turn_replaced", "the worker has a different submission now"));
+        }
+        let hard = p["hard"] == true;
+        let was_working = v["lifecycle_state"] == "working";
+        let caller = crate::access::current();
+        let protected = task_session.is_some() || !caller.unlimited();
+        if protected && (evidence.approval_guard.is_some()
+            || (v["lifecycle_state"] == "blocked" && v["wait"]["kind"] != "input"))
+        {
+            return Err(err("blocked", "the agent is waiting for a person's approval"));
+        }
         // An agent that negotiated `cancel` is asked through its control file and is not sent a
         // signal; any other agent is interrupted from the terminal.
         let adapter_cancel = self.more.live.locked().adapters.get(name).is_some_and(|a| {
@@ -439,18 +467,42 @@ impl Runtime {
                 .as_array()
                 .is_some_and(|l| l.iter().any(|c| c["capability"] == "cancel"))
         });
-        let control = adapter_cancel
-            .then(|| {
+        let reserve_control = || {
+            adapter_cancel.then(|| {
                 self.x_inner(|i| {
                     let per = i.per.get_mut(name).filter(|per| per.session == sid)?;
+                    let path = per.control_path.clone()?;
                     per.cancel_acked = false;
                     per.control_seq += 1;
-                    per.control_path
-                        .clone()
-                        .map(|c| (c, per.control_seq, per.turn.clone()))
+                    Some((path, per.control_seq, per.turn.clone()))
                 })
-            })
-            .flatten();
+            }).flatten()
+        };
+        let control = if protected {
+            let session = self.get(&sid)?;
+            let agents = self.agents.locked();
+            let agent = agents.get(name).ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+            self.check_agent_session(name, &agent.session, Some(&sid))?;
+            self.x_check_holder(name, &sid, holder)?;
+            evidence.check_agent(agent)?;
+            if evidence.discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
+                return Err(err("foreground_changed", "discovered foreground changed"));
+            }
+            if !session.matches_screen(evidence.screen_generation, false) {
+                return Err(err("screen_changed", "terminal changed before cancellation"));
+            }
+            let control = reserve_control();
+            if control.is_none() {
+                session.try_submit_interrupt(KeyPress {
+                    key: if hard { Key::Char('c') } else { Key::Escape },
+                    mods: Mods { ctrl: hard, ..Default::default() },
+                    text: None,
+                }, evidence.screen_generation)?;
+            }
+            control
+        } else {
+            reserve_control()
+        };
         let method = if let Some((path, seq, turn)) = control {
             use std::io::Write;
             let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
@@ -474,19 +526,31 @@ impl Runtime {
                 .map_err(|e| err("io", format!("control channel: {e}")))?;
             "adapter"
         } else {
-            self.interrupt_session(&sid, p["hard"] == true)?;
+            if !protected {
+                self.interrupt_session(&sid, hard)?;
+            }
             "interrupt"
         };
         let wait = p["wait_ms"].as_u64().unwrap_or(2000).min(10_000);
         let end = std::time::Instant::now() + Duration::from_millis(wait);
         let (mut state, mut source) = (v["state"].clone(), v["source"].clone());
+        let mut confirmed = false;
         while was_working && std::time::Instant::now() < end {
             self.poll_reports();
-            let (n, _) = self.x_state_in_session(name, Some(&sid))?;
-            state = n["state"].clone();
-            source = n["source"].clone();
-            if state != "working" {
-                break;
+            match self.x_state_in_session(name, Some(&sid)) {
+                Ok((n, _)) => {
+                    if n["submission"] != v["submission"] {
+                        break;
+                    }
+                    state = n["state"].clone();
+                    source = n["source"].clone();
+                    if cancel_finished(&n) {
+                        confirmed = true;
+                        break;
+                    }
+                }
+                Err(e) if super::transient_state_error(&e) => {}
+                Err(_) => break,
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -496,14 +560,13 @@ impl Runtime {
                 .get(name)
                 .is_some_and(|per| per.session == sid && per.cancel_acked)
         });
-        let confirmed = was_working && state != "working";
         if let Some(t) = p["task"].as_str() {
             self.packs.on_agent_cancel(self, &sid, t, confirmed);
         }
         Ok(
             json!({"agent": name, "requested": true, "method": method, "adapter_ack": acked, "confirmed": confirmed, "was_working": was_working,
-            "state": state, "source": source,
-            "note": "confirmed means the screen no longer shows work; a request alone is not a cancellation"}),
+            "state": state, "source": source, "submission": v["submission"],
+            "note": "confirmed means the same agent is idle or has ended after working"}),
         )
     }
 

@@ -509,6 +509,62 @@ fn an_agent_that_stops_when_asked_confirms_and_the_task_reads_cancelled() {
 }
 
 #[test]
+fn a_cancel_and_deadline_leave_an_approval_guarded_pty_untouched() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("approval-lead"));
+    for (worker, deadline) in [("guarded-cancel", None), ("guarded-deadline", Some(5))] {
+        let t = ok(
+            &rt,
+            "agent.task",
+            json!({"from":"approval-lead", "new":tab_with(worker, STOPS_WHEN_ASKED),
+                "task":"work", "deadline_secs":deadline}),
+        )["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        until("the worker is reading interrupts", || {
+            screen(&rt, worker)
+                .contains("esc to interrupt")
+                .then_some(())
+        });
+        let view = ok(&rt, "agent.get", json!({"agent":worker}));
+        let mut client = Client::connect(&sock).unwrap();
+        call(
+            &mut client,
+            "core.auth",
+            json!({"token":token_of(&rt, worker)}),
+        );
+        call(
+            &mut client,
+            "pane.report",
+            json!({"pane":view["pane"], "state":"blocked",
+            "wait":{"kind":"approval"}}),
+        );
+        let verdict = if deadline.is_some() {
+            let task = until("deadline recorded", || {
+                let task = await_rt(&rt, &t, 200);
+                (task["status"] == "deadline").then_some(task)
+            });
+            task["cancel"].clone()
+        } else {
+            let cancel = ok(&rt, "agent.task_cancel", json!({"task":t}));
+            assert_eq!(cancel["changed"], false, "{cancel}");
+            assert!(!matches!(
+                cancel["status"].as_str(),
+                Some("cancelled" | "cancel_requested")
+            ));
+            cancel
+        };
+        assert_eq!(verdict["order"][0]["code"], "blocked", "{verdict}");
+        assert_eq!(verdict["order"][0]["requested"], false, "{verdict}");
+        assert_eq!(verdict["order"][0]["confirmed"], false, "{verdict}");
+        assert!(verdict["requested_ms"].is_null(), "{verdict}");
+        assert!(!screen(&rt, worker).contains("standin-stopped"));
+    }
+}
+
+#[test]
 fn cancelling_a_task_that_was_never_delivered_does_not_interrupt_or_deliver_it() {
     let rt = Runtime::new();
     let _sock = tmp_sock(rt.clone());

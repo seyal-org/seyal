@@ -1,0 +1,173 @@
+//! Cancellation of task delivery and session-bound worker trees.
+
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
+use serde_json::{Value, json};
+
+use super::{now_ms, req_str, task::is_terminal};
+use crate::runtime::{CallResult, Runtime, err};
+
+impl Runtime {
+    /// Stops the work of a delivered task: what its agent started (children first, deepest first),
+    /// then the agent. Only tasks given from inside that subtree, and the named one, are marked;
+    /// tasks other callers gave the same agent are reported and left alone. Returns what was done
+    /// per agent (requested versus confirmed) and what was left alone.
+    pub(super) fn stop_work(self: &Arc<Self>, id: &str, tree: bool) -> (Vec<Value>, Vec<Value>) {
+        let Some((child, child_session, child_generation)) = self.x_team(|i| {
+            i.tasks.get(id).map(|t| (
+                t.child.clone(), t.child_session.clone(), t.ext.as_ref().and_then(|e| e.submission)))
+        }) else {
+            return (vec![], vec![]);
+        };
+        let mut agents = if tree {
+            self.descendants_deepest_first(&child, &child_session)
+        } else {
+            vec![]
+        };
+        let subtree: HashSet<String> = agents.iter().map(|(_, session)| session.clone())
+            .chain(std::iter::once(child_session.clone())).collect();
+        agents.push((child, child_session.clone()));
+        let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+        for (agent, session) in agents {
+            let is_child = session == child_session;
+            let (mine, others) = self.x_team(|i| {
+                let (mut m, mut o) = (vec![], vec![]);
+                for (k, t) in i
+                    .tasks
+                    .iter()
+                    .filter(|(_, t)| t.child_session == session && !is_terminal(&t.status))
+                {
+                    if k == id || (!is_child && subtree.contains(&t.parent_session)) {
+                        m.push(k.clone());
+                    } else {
+                        let occupies_worker = !matches!(t.status.as_str(), "queued" | "waiting" | "reserving");
+                        o.push((k.clone(), t.parent.clone(), occupies_worker));
+                    }
+                }
+                (m, o)
+            });
+            let shared = others.iter().any(|(_, _, occupies)| !is_child || *occupies);
+            left.extend(others.into_iter().map(|(task, from, occupies)| {
+                let why = if !is_child || occupies {
+                    "another caller has work on this agent; it was not interrupted"
+                } else {
+                    "given by someone else; left queued"
+                };
+                json!({"task": task, "from": from, "agent": agent, "why": why})
+            }));
+            if shared {
+                continue;
+            }
+            let generation = if is_child { child_generation } else { None };
+            let r = self.x_cancel_in_session(&json!({"agent": agent, "wait_ms": 1500}), Some(&session), generation);
+            match r {
+                Ok(v) => {
+                    let confirmed = v["confirmed"] == true;
+                    for t in &mine {
+                        self.x_team(|i| {
+                            if let Some(x) = i.tasks.get_mut(t)
+                                && !is_terminal(&x.status)
+                            {
+                                x.status = if confirmed { "cancelled" } else { "cancel_requested" }.into();
+                                if let Some(e) = x.ext.as_mut() {
+                                    e.cancel = Some(json!({"requested_ms": now_ms(), "confirmed": confirmed, "submission": v["submission"]}));
+                                }
+                            }
+                        });
+                        self.persist_task(t);
+                    }
+                    order.push(json!({"agent": agent, "requested": true, "confirmed": confirmed,
+                        "method": v["method"], "was_working": v["was_working"], "tasks": mine}));
+                }
+                Err(e) => order.push(json!({"agent": agent, "requested": false, "confirmed": false, "code": e.code, "error": e.message, "tasks": mine})),
+            }
+        }
+        (order, left)
+    }
+
+    pub(super) fn x_task_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "task")?;
+        let tree = p["tree"] != false;
+        enum Was {
+            Ended(String),
+            NotSent,
+            Delivering,
+            Delivered,
+            Requested,
+            Cancelling,
+        }
+        // Decided and recorded in one step, so a delivery that is claiming the task meanwhile
+        // either sees it cancelled (and does not send) or is waited for, for up to 5 s: while its text
+        // is being written the agent is not stopped. An outlasting delivery remains in progress,
+        // so that a cancellation cannot land before the text it was supposed to interrupt.
+        let decide = || {
+            self.x_team(|i| {
+            let t = i.tasks.get_mut(id)?;
+            Some(match t.status.as_str() {
+                s if is_terminal(s) || matches!(s, "closed" | "parent_closed") => Was::Ended(s.to_string()),
+                "waiting" | "queued" | "reserving" => {
+                    t.status = "cancelled".into();
+                    t.delivery = "not_sent".into();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.cancel = Some(json!({"requested_ms": now_ms(), "confirmed": true, "why": "it had not been delivered"}));
+                    }
+                    Was::NotSent
+                }
+                "running" if t.delivery == "delivering" => Was::Delivering,
+                "cancel_requested" => Was::Requested,
+                _ => {
+                    let ext = t.ext.get_or_insert_with(Default::default);
+                    if ext.cancel_in_progress {
+                        Was::Cancelling
+                    } else {
+                        ext.cancel_in_progress = true;
+                        Was::Delivered
+                    }
+                }
+            })
+        })
+        };
+        let mut was = decide();
+        for _ in 0..50 {
+            if !matches!(was, Some(Was::Delivering)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            was = decide();
+        }
+        let Some(was) = was else {
+            return Err(err("not_found", format!("no task {id}")));
+        };
+        match was {
+            Was::Ended(status) => {
+                return Ok(
+                    json!({"task": id, "status": status, "changed": false, "order": [], "left_alone": [],
+                    "note": "the task had already ended; nothing was stopped"}),
+                );
+            }
+            Was::NotSent => {
+                self.persist_task(id);
+                return Ok(
+                    json!({"task": id, "status": "cancelled", "changed": true, "order": [], "left_alone": [],
+                    "note": "the task had not been delivered, so it is simply not sent; the agent was not interrupted"}),
+                );
+            }
+            Was::Delivering => return Err(err("busy", "task delivery is still in progress")),
+            Was::Cancelling => return Err(err("busy", "task cancellation is still in progress")),
+            Was::Requested => return Ok(json!({"task": id, "status": "cancel_requested",
+                "changed": false, "order": [], "left_alone": [],
+                "note": "the agent has already been asked to stop"})),
+            Was::Delivered => {}
+        }
+        let (order, left) = self.stop_work(id, tree);
+        self.x_team(|i| {
+            if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                e.cancel_in_progress = false;
+            }
+        });
+        let changed = order.iter().any(|outcome| outcome["requested"] == true);
+        Ok(json!({"task": id, "order": order, "left_alone": left, "changed": changed,
+            "status": self.shown_status(id),
+            "note": "requested means the agent was asked to stop; confirmed means the same agent became idle or ended"}))
+    }
+}

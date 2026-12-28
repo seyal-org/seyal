@@ -821,6 +821,15 @@ impl Session {
         self.try_submit(Msg::Raw(bytes), expected_screen, true)
     }
 
+    /// Queue an automated interrupt against the live screen that allowed it.
+    pub(crate) fn try_submit_interrupt(
+        &self,
+        key: KeyPress,
+        expected_screen: u64,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::Key(key), expected_screen, false)
+    }
+
     fn try_submit(
         &self,
         msg: Msg,
@@ -850,6 +859,7 @@ impl Session {
         if !self.input_gauge.has_room(1) {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
         }
+        let leaves_draft = matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
@@ -860,8 +870,8 @@ impl Session {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
             });
-        if sent.is_ok() {
-            // The line was sent (a forced merge included): no draft is left to protect.
+        if sent.is_ok() && !leaves_draft {
+            // The line was sent (a forced merge included), or an interrupt cleared it.
             self.clear_person_unsent();
         }
         sent
