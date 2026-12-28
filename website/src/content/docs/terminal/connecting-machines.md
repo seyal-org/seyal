@@ -133,7 +133,7 @@ In the Connections view, choose **New Host**. One field is enough: an address, a
 
 When the `ssh` of a pane opened on a **saved** host fails, a card appears under its output. It appears only after `ssh` has exited, and only when `ssh` itself failed (exit status 255, or a signal). A shell you leave normally shows no card. A host you typed, or a plain `ssh` command, gets none. (**Not in release 2026.12.16**)
 
-The card says the host key likely changed only when `ssh` said so; a key `ssh` does not know yet, or one you answered **no** to, is not called changed. The reason is read from the last lines on screen. The far side can print text too, so every card says **likely**, and the reason changes only the words. Nothing is retried by itself. There is no button to trust a host key. (**Not in release 2026.12.16**)
+The card says the host key likely changed only when `ssh` said so; a key `ssh` does not know yet, or one you answered **no** to, is not called changed. The reason is read from the last lines on screen. The far side can print text too, so every card says **likely**, and the reason changes only the words. Nothing is retried by itself. A card takes a key only after it has been on screen for half a second with nothing typed, so a line you were typing when the connection dropped presses nothing, and a key held down presses nothing anywhere in the window. There is no button to trust a host key. (**Not in release 2026.12.16**)
 
 | Card | Buttons | Availability |
 |---|---|---|
