@@ -67,7 +67,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.handover",
         description: "Hand over a task from one agent to another (an existing recipient or a new agent in the sender's authorized folders). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender. Cross-folder hand-offs use the owner-reviewed New Agent Task flow.",
         scope: "control",
-        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
+        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?:string, holder?:string, access?:read|write, worktree?:boolean, share?:boolean, context?:object, delivery_timeout_secs?:integer}",
     },
     ActionSpec {
         name: "agent.handovers",
@@ -85,13 +85,13 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.task",
         description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. Concurrent writers in one owning folder are refused with shared_writer; choose access:read, worktree:true, or share:true. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
         scope: "control",
-        params: "{to?, new?, thread?, task, request_id?, expected_target_identity?:[device,inode], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+        params: "{to?:string, new?:object, thread?:string, task:string, request_id?:string, expected_target_identity?:[integer,integer], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:object, after?:[string], reply?:result|turn|auto, verify?:object, close?:never|when_clean, deadline_secs?:integer, delivery_timeout_secs?:integer, wake?:boolean, from?:string}",
     },
     ActionSpec {
         name: "agent.await",
         description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. Returns early when a task is blocked, needs attention, orphaned, or has an inferred reply, with other unfinished rows still pending. Refuses an await that would close a wait cycle",
         scope: "read",
-        params: "{tasks:[task], mode?, timeout_ms?, from?}",
+        params: "{tasks:[string], mode?:any|all, timeout_ms?:integer, from?:string}",
     },
     ActionSpec {
         name: "agent.reply",
@@ -103,7 +103,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.task_cancel",
         description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer distinguishes an interrupt request from confirmation that the same worker became idle or ended. Pending approvals are left for an authorized person",
         scope: "control",
-        params: "{task, tree?}",
+        params: "{task:string, tree?:boolean}",
     },
     ActionSpec {
         name: "agent.result",
