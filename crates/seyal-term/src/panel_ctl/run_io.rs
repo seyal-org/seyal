@@ -37,6 +37,14 @@ pub(in crate::app) struct RunIoReply {
     pub result: Value,
 }
 
+fn export_page_matches(result: &Value, run_id: &str) -> bool {
+    result["run_id"] == run_id
+        && (result["partial"] != true
+            || (result["next"]["root_run_id"] == run_id
+                && result["next"]["run_id"].as_str().is_some()
+                && result["next"]["snapshot"].as_str().is_some()))
+}
+
 pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) -> RunIoReply {
     let mut conn = None;
     let call = |conn: &mut Option<seyal_client::Client>, method: &str, params: Value| {
@@ -144,6 +152,9 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                 if result.get("error").is_some() {
                     break result;
                 }
+                if !export_page_matches(&result, &run_id) {
+                    break json!({"error":"stale","message":"run export page did not match the selected run"});
+                }
                 if let Some(text) = result["markdown"].as_str() {
                     if !markdown.is_empty() && !text.is_empty() {
                         markdown.push('\n');
@@ -199,6 +210,17 @@ mod tests {
         assert!(!exact_agent_for_run(
             &run,
             &json!({"run_id":"run-a","session":"session-b"})
+        ));
+    }
+
+    #[test]
+    fn export_pages_keep_the_explicit_root_and_cursor_bound() {
+        let page = json!({"run_id":"run-a","partial":true,"next":{"root_run_id":"run-a","run_id":"run-b","snapshot":"digest"}});
+        assert!(export_page_matches(&page, "run-a"));
+        assert!(!export_page_matches(&page, "run-b"));
+        assert!(!export_page_matches(
+            &json!({"run_id":"run-b","partial":false}),
+            "run-a"
         ));
     }
 }

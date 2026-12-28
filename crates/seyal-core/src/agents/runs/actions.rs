@@ -338,7 +338,7 @@ impl Runtime {
         }
         runs.sort_unstable_by_key(|r| (r["run_id"] != args.run_id, r["started_ms"].as_u64()));
         let result = if format == "markdown" {
-            json!({"format":"markdown","markdown":markdown(&runs)})
+            json!({"format":"markdown","run_id":args.run_id,"markdown":markdown(&runs)})
         } else {
             json!({"schema":1,"format":"json","run_id":args.run_id,"runs":runs})
         };
@@ -448,7 +448,7 @@ impl Runtime {
             };
             let runs = vec![detail.clone()];
             let result = if format == "markdown" {
-                json!({"format":"markdown","markdown":markdown(&runs),"partial":next.is_some(),"snapshot":snapshot,"next":next,"first_retained_seq":first_retained_seq,"gap":after.saturating_add(1)<first_retained_seq})
+                json!({"format":"markdown","run_id":args.run_id,"markdown":markdown(&runs),"partial":next.is_some(),"snapshot":snapshot,"next":next,"first_retained_seq":first_retained_seq,"gap":after.saturating_add(1)<first_retained_seq})
             } else {
                 json!({"schema":1,"format":"json","run_id":args.run_id,"runs":runs,"partial":next.is_some(),"snapshot":snapshot,"next":next,"first_retained_seq":first_retained_seq,"gap":after.saturating_add(1)<first_retained_seq})
             };
