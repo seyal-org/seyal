@@ -80,8 +80,14 @@ impl Runtime {
                 super::git_journal::PublishState::Committed(row) => row,
                 super::git_journal::PublishState::CommittedUncertain(row, problem) => {
                     let mut book = self.runs.locked();
-                    if let Some(latest) = book.rows.get_mut(id) { *latest = row; latest.problem = Some(problem); }
-                    return Err(err("persistence_unavailable", "Git scan was written but directory durability is uncertain"));
+                    if let Some(latest) = book.rows.get_mut(id) {
+                        *latest = row;
+                        latest.problem = Some(problem);
+                    }
+                    return Err(err(
+                        "persistence_unavailable",
+                        "Git scan was written but directory durability is uncertain",
+                    ));
                 }
                 super::git_journal::PublishState::Unresolved(problem) => {
                     if let Some(latest) = self.runs.locked().rows.get_mut(id) {

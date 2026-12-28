@@ -16,15 +16,21 @@ use crate::runtime::{CallResult, Runtime};
 static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn materialization_safe(root: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(root) else { return false };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return false;
+    };
     for entry in entries {
         let Ok(entry) = entry else { return false };
         let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return false;
+        };
         if meta.file_type().is_symlink() {
             return false;
         } else if meta.is_dir() {
-            if !materialization_safe(&path) { return false; }
+            if !materialization_safe(&path) {
+                return false;
+            }
         } else if !meta.is_file() {
             return false;
         }
@@ -33,20 +39,49 @@ fn materialization_safe(root: &Path) -> bool {
 }
 
 fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
-    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-z", tree], None) else { return false };
+    let Ok(listing) = crate::vcs::git(repo, &["ls-tree", "-r", "-z", tree], None) else {
+        return false;
+    };
     let mut expected = 0usize;
     for entry in listing.split('\0').filter(|e| !e.is_empty()) {
-        let Some((meta, raw_path)) = entry.split_once('\t') else { return false };
+        let Some((meta, raw_path)) = entry.split_once('\t') else {
+            return false;
+        };
         let mut fields = meta.split_whitespace();
-        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next()) else { return false };
-        if kind != "blob" || !matches!(mode, "100644" | "100755") { return false; }
+        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return false;
+        };
+        if kind != "blob" || !matches!(mode, "100644" | "100755") {
+            return false;
+        }
         let path = Path::new(raw_path);
-        if path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) { return false; }
-        let Ok(meta) = std::fs::symlink_metadata(candidate.join(path)) else { return false };
-        if !meta.is_file() || meta.file_type().is_symlink() { return false; }
-        let Some(path_arg) = path.to_str() else { return false };
-        let Ok(actual) = crate::vcs::git(candidate, &["hash-object", "--no-filters", "--", path_arg], None) else { return false };
-        if actual.trim() != oid { return false; }
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return false;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(candidate.join(path)) else {
+            return false;
+        };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return false;
+        }
+        let Some(path_arg) = path.to_str() else {
+            return false;
+        };
+        let Ok(actual) = crate::vcs::git(
+            candidate,
+            &["hash-object", "--no-filters", "--", path_arg],
+            None,
+        ) else {
+            return false;
+        };
+        if actual.trim() != oid {
+            return false;
+        }
         expected += 1;
     }
     fn count_files(dir: &Path, candidate: &Path) -> Option<usize> {
@@ -57,8 +92,16 @@ fn raw_tree_matches(repo: &Path, candidate: &Path, tree: &str) -> bool {
                 continue;
             }
             let m = std::fs::symlink_metadata(&p).ok()?;
-            if m.file_type().is_symlink() { return None; }
-            if m.is_dir() { n += count_files(&p, candidate)?; } else if m.is_file() { n += 1; } else { return None; }
+            if m.file_type().is_symlink() {
+                return None;
+            }
+            if m.is_dir() {
+                n += count_files(&p, candidate)?;
+            } else if m.is_file() {
+                n += 1;
+            } else {
+                return None;
+            }
         }
         Some(n)
     }
@@ -222,13 +265,19 @@ impl Runtime {
                 return json!({"passed": null, "ran": false, "reason": format!("could not snapshot candidate: {e}")});
             }
         };
-        let listing = match crate::vcs::git(&root, &["ls-tree", "-r", candidate_tree.as_str()], None) {
-            Ok(listing) => listing,
-            Err(e) => return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
+        let listing =
+            match crate::vcs::git(&root, &["ls-tree", "-r", candidate_tree.as_str()], None) {
+                Ok(listing) => listing,
+                Err(e) => {
+                    return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
                 "reason":format!("could not validate candidate tree entries: {e}"),
-                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}}),
-        };
-        if listing.lines().any(|line| line.starts_with("160000 commit ")) {
+                "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
+                }
+            };
+        if listing
+            .lines()
+            .any(|line| line.starts_with("160000 commit "))
+        {
             return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
                 "reason":"candidate contains a Git submodule link that cannot be verified as materialized",
                 "isolation":{"mechanism":"none","enforced":false,"scope":"check not run"}});
@@ -279,13 +328,21 @@ impl Runtime {
                     "reason": "materialized worktree did not match the recorded candidate tree"})
             } else {
                 let scratch = parent.join("scratch");
-                let scratch_ready = std::fs::DirBuilder::new().mode(0o700).create(&scratch).is_ok();
-                let scratch_text = scratch.canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
-                let Some((sandbox, profile)) = scratch_text.as_deref()
+                let scratch_ready = std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&scratch)
+                    .is_ok();
+                let scratch_text = scratch
+                    .canonicalize()
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned());
+                let Some((sandbox, profile)) = scratch_text
+                    .as_deref()
                     .and_then(crate::security::secure::verification_sandbox)
                     .filter(|_| scratch_ready)
                 else {
-                    let _ = super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
+                    let _ =
+                        super::git_out(&root, &["worktree", "remove", "--force", &candidate_text]);
                     let _ = std::fs::remove_dir_all(&parent);
                     return json!({"passed":null,"ran":false,"candidate_tree":candidate_tree,
                         "reason":"write-fenced verification is unsupported on this host",
