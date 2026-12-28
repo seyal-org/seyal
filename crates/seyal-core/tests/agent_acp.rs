@@ -92,6 +92,24 @@ takeover=["/bin/sh","{}","{{session}}"]
     call(&rt, "agent.manifest_load", json!({"json":profile}));
     (rt, dir)
 }
+fn init_repo(dir: &Path) {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["commit", "--allow-empty", "-m", "baseline"]);
+}
 fn start(rt: &Arc<Runtime>, dir: &Path) -> Value {
     let reply = call(
         rt,
@@ -361,6 +379,12 @@ fn cancel_write_failure_marks_the_exact_turn_unconfirmed() {
 #[test]
 fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
     let (rt, dir) = fixture();
+    init_repo(&dir);
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.git_evidence","value":true}),
+    );
     let first = start(&rt, &dir);
     submit(&rt, "one");
     wait(&rt, "idle");
@@ -374,6 +398,12 @@ fn explicit_resume_requires_a_confirmed_stop_and_never_replays_an_old_prompt() {
     assert_eq!(second["resumed_from"], first["run_id"]);
     assert_ne!(first["run_id"], second["run_id"]);
     assert_eq!(second["parent_run_id"], first["run_id"]);
+    let resumed = call(&rt, "run.get", json!({"run_id":second["run_id"]}));
+    assert_eq!(resumed["git_final"], false);
+    assert_eq!(
+        call(&rt, "run.scan", json!({"run_id":second["run_id"]}))["git_final"],
+        false
+    );
     assert!(rt.call("run.resume", args).is_err());
     assert_eq!(count(&dir, "prompt"), 1);
     assert_eq!(count(&dir, "resume"), 1);
@@ -442,6 +472,12 @@ fn unresolved_git_journal_blocks_resume_after_restart() {
 #[test]
 fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     let (rt, dir) = fixture();
+    init_repo(&dir);
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.git_evidence","value":true}),
+    );
     let first = start(&rt, &dir);
     submit(&rt, "slow-fixture");
     wait(&rt, "working");
@@ -482,6 +518,11 @@ fn explicit_takeover_keeps_run_identity_and_attaches_only_after_stopping_acp() {
     assert_eq!(saved["session"], resumed["session"]);
     assert_eq!(saved["root_run_id"], first["root_run_id"]);
     assert_eq!(saved["parent_run_id"], first["parent_run_id"]);
+    assert_eq!(saved["git_final"], false);
+    assert_eq!(
+        call(&rt, "run.scan", json!({"run_id":first["run_id"]}))["git_final"],
+        false
+    );
     let timeline = call(&rt, "run.timeline", json!({"run_id":first["run_id"]}));
     let events = timeline["items"].as_array().unwrap();
     let position = |kind: &str| {
