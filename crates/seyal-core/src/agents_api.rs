@@ -291,6 +291,7 @@ impl Runtime {
             AgentReports {
                 occupant: ag.created,
                 session: ag.session.clone(),
+                run_id: ag.run.id.clone(),
                 kind: ag.kind.clone(),
                 generation: ag.submission_generation,
                 hint: ag.report.clone(),
@@ -378,6 +379,7 @@ impl Runtime {
         let AgentReports {
             occupant,
             session: sid,
+            run_id,
             kind,
             generation,
             hint: report,
@@ -399,7 +401,14 @@ impl Runtime {
         let (raw_observed, rule, screen_wait) = if input_echo {
             (State::Unknown, None, None)
         } else {
-            self.observe_agent_live_screen(&kind, &snap.screen)
+            self.observe_agent_live_screen_cached(
+                name,
+                &sid,
+                occupant,
+                &run_id,
+                &kind,
+                &snap.screen,
+            )
         };
         let settle_window = self.settle_window();
         let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);

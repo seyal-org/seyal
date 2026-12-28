@@ -850,6 +850,23 @@ fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
     None
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveMarker(std::sync::Arc<()>);
+
+impl ActiveMarker {
+    pub(crate) fn fresh() -> Self {
+        Self(std::sync::Arc::new(()))
+    }
+}
+
+impl PartialEq for ActiveMarker {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ActiveMarker {}
+
 #[derive(Clone)]
 pub struct Loaded {
     pub manifest: Manifest,
@@ -863,6 +880,7 @@ type Named = Box<dyn Fn(&str, &str) -> bool>;
 
 pub struct Store {
     pub active: Loaded,
+    pub(crate) active_marker: ActiveMarker,
     pub history: Vec<Loaded>,
     /// TOML profiles loaded through the action, kept across restarts (`profile_store.rs`).
     pub persisted: super::profile_store::Persisted,
@@ -891,6 +909,7 @@ impl Default for Store {
         let m = Manifest::builtin();
         let sha = sha_hex(&[&serde_json::to_string(&m).unwrap_or_default()]);
         Store {
+            active_marker: ActiveMarker::fresh(),
             active: Loaded {
                 manifest: m,
                 source: "builtin".into(),
@@ -1227,6 +1246,7 @@ impl Store {
             },
         );
         self.history.push(old);
+        self.active_marker = ActiveMarker::fresh();
         if self.history.len() > 8 {
             self.history.remove(0);
         }
@@ -1236,6 +1256,7 @@ impl Store {
     pub fn rollback(&mut self) -> Result<(), String> {
         let undone = self.active.sha256.clone();
         self.active = self.history.pop().ok_or("nothing to roll back to")?;
+        self.active_marker = ActiveMarker::fresh();
         self.persisted.forget(&undone);
         Ok(())
     }

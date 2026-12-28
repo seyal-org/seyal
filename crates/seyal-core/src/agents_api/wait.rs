@@ -26,6 +26,7 @@ struct WaitSignature {
     reports_pending: bool,
     settle_window: Duration,
     report_ttl: Duration,
+    manifest_marker: crate::agents::manifest::ActiveMarker,
 }
 type WaitSample = (WaitSignature, State, Source, Instant);
 
@@ -36,6 +37,7 @@ fn wait_signature(
     reports_pending: bool,
     settle_window: Duration,
     report_ttl: Duration,
+    manifest_marker: crate::agents::manifest::ActiveMarker,
 ) -> WaitSignature {
     WaitSignature {
         screen_generation,
@@ -54,6 +56,7 @@ fn wait_signature(
         reports_pending,
         settle_window,
         report_ttl,
+        manifest_marker,
     }
 }
 
@@ -73,7 +76,91 @@ enum ReportProbe {
 
 const REPORT_PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
+#[derive(Default)]
+struct ScreenDetectionSlot {
+    entry: Option<ScreenDetectionEntry>,
+}
+
+#[derive(Clone)]
+struct ScreenDetectionEntry {
+    occupant: Instant,
+    session: String,
+    run_id: String,
+    kind: String,
+    manifest_marker: crate::agents::manifest::ActiveMarker,
+    screen: std::sync::Weak<seyal_protocol::screen::Screen>,
+    state: State,
+    rule: Option<String>,
+    wait: Option<crate::agent::WaitKind>,
+}
+
+impl ScreenDetectionEntry {
+    fn matches(
+        &self,
+        occupant: Instant,
+        session: &str,
+        run_id: &str,
+        kind: &str,
+        manifest_marker: &crate::agents::manifest::ActiveMarker,
+        screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
+    ) -> bool {
+        self.occupant == occupant
+            && self.session == session
+            && self.run_id == run_id
+            && self.kind == kind
+            && &self.manifest_marker == manifest_marker
+            && self.screen.as_ptr() == std::sync::Arc::as_ptr(screen)
+    }
+}
+
 impl Runtime {
+    pub(super) fn observe_agent_live_screen_cached(
+        &self,
+        name: &str,
+        session: &str,
+        occupant: Instant,
+        run_id: &str,
+        kind: &str,
+        screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
+    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
+        let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
+        if let Some(cached) = self
+            .x_per_of(name, session, |per| {
+                per.slots.get_mut::<ScreenDetectionSlot>().entry.clone()
+            })
+            .flatten()
+            .filter(|entry| {
+                entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
+            })
+        {
+            return (cached.state, cached.rule, cached.wait);
+        }
+        let result = self.observe_agent_live_screen(kind, screen);
+        let entry = ScreenDetectionEntry {
+            occupant,
+            session: session.to_owned(),
+            run_id: run_id.to_owned(),
+            kind: kind.to_owned(),
+            manifest_marker: manifest_marker.clone(),
+            screen: std::sync::Arc::downgrade(screen),
+            state: result.0,
+            rule: result.1.clone(),
+            wait: result.2,
+        };
+        let agents = self.agents.locked();
+        if agents.get(name).is_some_and(|agent| {
+            agent.session == session
+                && agent.created == occupant
+                && agent.run.id == run_id
+                && agent.kind == kind
+        }) {
+            self.x_per_of(name, session, |per| {
+                per.slots.get_mut::<ScreenDetectionSlot>().entry = Some(entry);
+            });
+        }
+        (result.0, result.1, result.2)
+    }
+
     pub(super) fn agent_wait(self: &Arc<Self>, p: Value) -> CallResult {
         let a: Wait = params(p)?;
         let until = a
@@ -143,6 +230,7 @@ impl Runtime {
                 let exited = session_snapshot.exited;
                 let settle_window = self.settle_window();
                 let report_ttl = self.report_limits().ttl;
+                let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
                 let mut signature = self
                     .agents
                     .locked()
@@ -156,6 +244,7 @@ impl Runtime {
                             session_snapshot.reports_pending,
                             settle_window,
                             report_ttl,
+                            manifest_marker.clone(),
                         )
                     });
                 if signature
@@ -240,6 +329,8 @@ impl Runtime {
                     let current_snapshot = current_session.snapshot();
                     let current_settle = self.settle_window();
                     let current_ttl = self.report_limits().ttl;
+                    let manifest_marker =
+                        self.x_inner(|inner| inner.manifest.active_marker.clone());
                     signature = self
                         .agents
                         .locked()
@@ -253,6 +344,7 @@ impl Runtime {
                                 current_snapshot.reports_pending,
                                 current_settle,
                                 current_ttl,
+                                manifest_marker.clone(),
                             )
                         });
                 }
@@ -268,9 +360,9 @@ impl Runtime {
                                 })
                                 .map(|(_, state, source, _)| (*state, *source))
                         });
-                    if cached.is_some() && subscription.generation() != observed {
-                        continue;
-                    }
+                    let cached = (subscription.generation() == observed)
+                        .then_some(cached)
+                        .flatten();
                     if let Some(cached) = cached {
                         cached
                     } else {
@@ -281,6 +373,8 @@ impl Runtime {
                                 let after_snapshot = self.get(sid)?.snapshot();
                                 let after_settle_window = self.settle_window();
                                 let after_report_ttl = self.report_limits().ttl;
+                                let after_manifest_marker =
+                                    self.x_inner(|inner| inner.manifest.active_marker.clone());
                                 let after_view = self
                                     .agents
                                     .locked()
@@ -296,6 +390,7 @@ impl Runtime {
                                             after_snapshot.reports_pending,
                                             after_settle_window,
                                             after_report_ttl,
+                                            after_manifest_marker.clone(),
                                         )
                                     });
                                 if before_view == after_view
@@ -400,5 +495,125 @@ impl Runtime {
                 .unwrap_or(fallback);
             subscription.wait(observed, left.min(fallback).min(next_sample));
         }
+    }
+}
+
+#[cfg(test)]
+mod detection_cache_tests {
+    use super::ScreenDetectionEntry;
+    use crate::{agent::State, agents::manifest::ActiveMarker};
+    use seyal_protocol::screen::{Cell, Cursor, Screen, ScrollState};
+    use std::{sync::Arc, time::Instant};
+
+    fn entry(
+        screen: &Arc<Screen>,
+        occupant: Instant,
+        session: &str,
+        run_id: &str,
+        kind: &str,
+        marker: &ActiveMarker,
+    ) -> ScreenDetectionEntry {
+        ScreenDetectionEntry {
+            occupant,
+            session: session.into(),
+            run_id: run_id.into(),
+            kind: kind.into(),
+            manifest_marker: marker.clone(),
+            screen: Arc::downgrade(screen),
+            state: State::Idle,
+            rule: Some("prompt".into()),
+            wait: None,
+        }
+    }
+
+    #[test]
+    fn detection_cache_requires_exact_screen_occupant_kind_and_manifest_identity() {
+        let marker = ActiveMarker::fresh();
+        let occupant = Instant::now();
+        let screen = Arc::new(Screen {
+            cols: 1,
+            rows: vec![vec![Cell::default()]],
+            cursor: Some(Cursor { x: 0, y: 0 }),
+            ..Screen::default()
+        });
+        let cached = entry(&screen, occupant, "session", "run", "fixture", &marker);
+        assert!(cached.matches(occupant, "session", "run", "fixture", &marker, &screen));
+
+        let same_text_new_screen = Arc::new((*screen).clone());
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "run",
+            "fixture",
+            &marker,
+            &same_text_new_screen
+        ));
+        let mut changed_cursor = (*screen).clone();
+        changed_cursor.cursor = Some(Cursor { x: 0, y: 1 });
+        let changed_cursor = Arc::new(changed_cursor);
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "run",
+            "fixture",
+            &marker,
+            &changed_cursor
+        ));
+        let mut changed_scroll = (*screen).clone();
+        changed_scroll.scroll = ScrollState {
+            history: 1,
+            offset: 1,
+        };
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "run",
+            "fixture",
+            &marker,
+            &Arc::new(changed_scroll)
+        ));
+        let mut changed_style = (*screen).clone();
+        changed_style.rows[0][0].fg = seyal_protocol::screen::Rgb(1, 2, 3);
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "run",
+            "fixture",
+            &marker,
+            &Arc::new(changed_style)
+        ));
+        assert!(!cached.matches(
+            Instant::now(),
+            "session",
+            "run",
+            "fixture",
+            &marker,
+            &screen
+        ));
+        assert!(!cached.matches(
+            occupant,
+            "replacement-session",
+            "run",
+            "fixture",
+            &marker,
+            &screen
+        ));
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "replacement-run",
+            "fixture",
+            &marker,
+            &screen
+        ));
+        assert!(!cached.matches(occupant, "session", "run", "other-kind", &marker, &screen));
+        assert!(!cached.matches(
+            occupant,
+            "session",
+            "run",
+            "fixture",
+            &ActiveMarker::fresh(),
+            &screen
+        ));
     }
 }
