@@ -164,6 +164,41 @@ pub(super) fn bounded(text: &str) -> String {
 }
 
 impl Runtime {
+    fn is_outside_run_folders(&self, from: &str, requested: &str) -> bool {
+        let Ok(target) = std::path::Path::new(requested).canonicalize() else {
+            return true;
+        };
+        let run_id = self.agents.locked().get(from).map(|a| a.run.id.clone());
+        let mut roots = run_id.map(|id| self.run_folders(&id)).unwrap_or_default();
+        if roots.is_empty()
+            && let Ok(session) = self.x_session(from)
+            && let Ok(agent) = self.get(&session)
+            && let Some(cwd) = agent.snapshot().screen.cwd.clone()
+        {
+            roots.push(cwd);
+        }
+        if roots.is_empty() {
+            let source_session = crate::pane_spawn::origin_session().or_else(|| {
+                let focused = {
+                    let model = self.model.locked();
+                    model.workspaces.get(model.active_workspace)
+                        .and_then(|w| w.tabs.get(w.active_tab))
+                        .and_then(|tab| tab.focus.clone())
+                };
+                focused.and_then(|pane| self.pane_session(&pane))
+            });
+            if let Some(session) = source_session
+                && let Ok(agent) = self.get(&session)
+                && let Some(cwd) = agent.snapshot().screen.cwd.clone()
+            {
+                roots.push(cwd);
+            }
+        }
+        roots.into_iter().all(|root| {
+            std::path::Path::new(&root).canonicalize().is_ok_and(|root| !target.starts_with(root))
+        })
+    }
+
     pub(crate) fn task_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.guide" => self.agent_guide(p),
@@ -364,6 +399,42 @@ impl Runtime {
                     "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
             }
         }
+        let mut cross_confirmed = false;
+        let agent_requested = self.caller_agent().is_some();
+        let canonical_target = p["new"]["cwd"].as_str().and_then(|cwd| {
+            std::path::Path::new(cwd).canonicalize().ok().map(|path| path.display().to_string())
+        });
+        if let Some(target_cwd) = p["new"]["cwd"].as_str()
+            && self.is_outside_run_folders(&from, target_cwd)
+        {
+            let enabled = self.settings.locked().get("agents.cross_workspace")
+                .and_then(|value| value.as_bool()).unwrap_or(true);
+            if !enabled {
+                return Err(err("cross_workspace_disabled", "agents.cross_workspace is off; this hand-off did not start an agent or send content"));
+            }
+            if agent_requested {
+                let mut approval_params = p.clone();
+                if let Some(canonical) = &canonical_target {
+                    approval_params["new"]["cwd"] = json!(canonical);
+                }
+                match self.pane_spawn_approval_id("agent.task", &approval_params)? {
+                    crate::approvals::SpawnApproval::Spent(_) => cross_confirmed = true,
+                    crate::approvals::SpawnApproval::Pending(request) => {
+                        let kind = p["new"]["kind"].as_str().unwrap_or("profiled agent");
+                        let selected = p["context"]["files"].as_array().map_or_else(
+                            || usize::from(p["context"]["files"].as_str().is_some_and(|s| !s.is_empty())),
+                            |files| files.len(),
+                        ) + usize::from(p["context"]["notes"].as_str().is_some_and(|s| !s.is_empty()))
+                            + usize::from(!p["context"]["git"].is_null())
+                            + usize::from(p["context"]["recap"] == true);
+                        return Err(err("approval_required", format!(
+                            "cross-folder hand-off needs the person's confirmation (request {request}): folder {}, kind {kind}, task text and {selected} explicitly selected content item(s); retry the exact request after approval",
+                            canonical_target.as_deref().unwrap_or(target_cwd)
+                        )));
+                    }
+                }
+            }
+        }
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -402,7 +473,7 @@ impl Runtime {
             let packs_more = shape != Shape::Delegate && ctx["recap"] == true
                 || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
                 || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-            if packs_more && !crate::access::current().allows_action("context.pack") {
+            if packs_more && !cross_confirmed && !crate::access::current().allows_action("context.pack") {
                 return Err(err("denied", shape.no_pack_message()));
             }
             let git_dir = match &ctx["git"] {
@@ -471,6 +542,9 @@ impl Runtime {
                 }
                 (None, None, true) => {
                     let mut sp = p["new"].clone();
+                    if let Some(canonical) = &canonical_target {
+                        sp["cwd"] = json!(canonical);
+                    }
                     if let Some(o) = sp.as_object_mut() {
                         o.remove("driver");
                     }

@@ -3,6 +3,19 @@
 
 use serde::{Deserialize, Serialize};
 
+impl crate::runtime::Runtime {
+    /// Folders already observed for this exact run, for same-run hand-off scope checks.
+    pub(crate) fn run_folders(&self, run_id: &str) -> Vec<String> {
+        use crate::sync::LockExt;
+        let book = self.runs.locked();
+        let Some(row) = book.rows.get(run_id) else { return Vec::new() };
+        let mut paths = Vec::new();
+        if let Some(path) = row.home["path"].as_str() { paths.push(path.to_owned()); }
+        paths.extend(row.repos.iter().cloned());
+        paths
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Identity {

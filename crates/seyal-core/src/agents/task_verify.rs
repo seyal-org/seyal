@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use serde_json::{Value, json};
 
 use super::{now_ms, task::bounded};
-use crate::{runtime::{CallResult, Runtime}, sync::LockExt};
+use crate::runtime::{CallResult, Runtime};
 
 static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
