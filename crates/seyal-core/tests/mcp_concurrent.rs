@@ -182,7 +182,7 @@ fn registered_agent_placement_works_through_mcp_without_direct_pane_actions() {
     let argv = [
         "./review-agent",
         "-c",
-        "echo review-fixture-ready; read line",
+        "printf 'ready: %s\\n' \"$SEYAL_AGENT_NAME\"; read line",
     ];
     let manifest = json!({"version":1, "kinds":{"codex":{"command":argv}}});
     owner
@@ -251,20 +251,32 @@ fn registered_agent_placement_works_through_mcp_without_direct_pane_actions() {
                 placement != "tab",
                 "{agent}"
             );
-            let ready = owner
-                .call(
-                    "session.wait",
-                    json!({"session":agent["session"],
-                "contains":"review-fixture-ready", "timeout_ms":5000}),
-                )
-                .unwrap();
+            let layout = call("layout.get", json!({}));
+            assert!(!is_error(&layout), "{layout}");
+            let layout: Value = serde_json::from_str(&text(&layout)).unwrap();
+            let tab_id = agent["tab"]["id"].as_str().unwrap();
+            let tiles = layout["rects"][tab_id].as_array().expect("tab in layout");
+            assert!(
+                tiles.iter().any(|tile| tile["pane"] == agent["pane"]),
+                "{tiles:?}"
+            );
+
+            let name = agent["agent"].as_str().unwrap();
+            let marker = format!("ready: {name}");
+            let ready = call(
+                "session.wait",
+                json!({"session":agent["session"], "contains":marker, "timeout_ms":5000}),
+            );
+            assert!(!is_error(&ready), "{ready}");
+            let ready: Value = serde_json::from_str(&text(&ready)).unwrap();
             assert_eq!(ready["matched"], true, "{ready}");
-            owner
-                .call(
-                    "agent.close",
-                    json!({"agent":agent["agent"], "confirm":true}),
-                )
-                .unwrap();
+            let read = call("agent.read", json!({"agent": name}));
+            assert!(!is_error(&read), "{read}");
+            let read: Value = serde_json::from_str(&text(&read)).unwrap();
+            assert!(read["text"].as_str().unwrap().contains(&marker), "{read}");
+
+            let closed = call("agent.close", json!({"agent": name, "confirm":true}));
+            assert!(!is_error(&closed), "{closed}");
         }
 
         drop(input);
