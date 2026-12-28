@@ -385,9 +385,13 @@ fn validate_orchestration_values(
         "workspace",
         "role",
         "lifetime",
-        "prompt",
     ] {
         string(key, false)?;
+    }
+    if let Some(prompt) = object.get("prompt").filter(|v| !v.is_null())
+        && prompt.as_str().is_none()
+    {
+        return Err(InvalidOrchestrationInput("prompt must be a string".into()));
     }
     if let Some(argv) = object.get("argv").filter(|v| !v.is_null())
         && !argv
@@ -508,15 +512,21 @@ fn validate_orchestration_values(
                 "context.files must be a string or an array of strings".into(),
             ));
         }
-        for key in ["notes", "recap"] {
-            if context
-                .get(key)
-                .is_some_and(|v| !v.is_null() && v.as_str().is_none())
-            {
-                return Err(InvalidOrchestrationInput(format!(
-                    "context.{key} must be a string"
-                )));
-            }
+        if context
+            .get("notes")
+            .is_some_and(|v| !v.is_null() && v.as_str().is_none())
+        {
+            return Err(InvalidOrchestrationInput(
+                "context.notes must be a string".into(),
+            ));
+        }
+        if context
+            .get("recap")
+            .is_some_and(|v| !v.is_null() && !v.is_boolean())
+        {
+            return Err(InvalidOrchestrationInput(
+                "context.recap must be a boolean".into(),
+            ));
         }
         if let Some(git) = context.get("git").filter(|v| !v.is_null())
             && !(git.is_boolean() || git.is_string())
@@ -585,6 +595,14 @@ mod orchestration_validation_tests {
             ),
             (
                 "agent.task",
+                json!({"task":"x","to":"worker","context":{"recap":"yes"}}),
+            ),
+            (
+                "agent.delegate",
+                json!({"parent":"p","name":"n","kind":"fixture","prompt":7}),
+            ),
+            (
+                "agent.task",
                 json!({"task":"x","to":"worker","expected_target_identity":[1,-2]}),
             ),
             ("agent.await", json!({"tasks":["ok",{}]})),
@@ -603,6 +621,20 @@ mod orchestration_validation_tests {
             .is_ok()
         );
         assert!(validate_call("agent.await", &json!({"tasks":["x"],"timeout_ms":0})).is_ok());
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","to":"worker","context":{"recap":true,"notes":"ok"}})
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_call(
+                "agent.delegate",
+                &json!({"parent":"p","name":"n","kind":"fixture","prompt":"  "})
+            )
+            .is_ok()
+        );
         assert!(
             validate_call(
                 "agent.task",
