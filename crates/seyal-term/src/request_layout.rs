@@ -441,6 +441,7 @@ fn build(view: &View, refusal: bool) -> Laid {
             }
             Kind::AgentPrompt(prompt) => {
                 b.y += 2.0;
+                b.field("Agent", &prompt.agent, Tone::Primary);
                 b.wrapped(
                     if prompt.pane.is_some() {
                         "Open pane to review the current prompt. Grant permission there."
@@ -630,7 +631,7 @@ fn build(view: &View, refusal: bool) -> Laid {
                 buttons.push(("Not now".into(), Target::NotNow, false, true));
             }
             hint = if view.has_focus {
-                "Open pane navigates to the agent. Answer only in that pane. Esc sets this aside."
+                "Open pane changes focus. Esc sets this aside."
             } else {
                 "Keyboard focus is in the terminal. Click this card to take focus."
             }

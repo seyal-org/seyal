@@ -426,6 +426,12 @@ impl Runtime {
                 return Err(err("invalid_params", format!("{key} must be a string")));
             }
         }
+        if p["session"].is_string() != p["pane"].is_string() {
+            return Err(err(
+                "invalid_params",
+                "session and pane must be supplied together",
+            ));
+        }
         let panel = match p["panel"].as_str() {
             None => None,
             Some(v @ ("changes" | "files" | "activity")) => Some(v),
@@ -445,26 +451,44 @@ impl Runtime {
                 "the agent session changed; reopen the request",
             ));
         }
-        let Some(pane) = view["pane"].as_str() else {
-            if p["pane"].as_str().is_some() {
-                return Err(err("conflict", "the agent pane is no longer available"));
-            }
-            return Ok(
-                json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
-            );
-        };
-        if p["pane"].as_str().is_some_and(|expected| expected != pane) {
-            return Err(err(
-                "conflict",
-                "the agent pane changed; reopen the request",
-            ));
-        }
         // The agent was named by an authorized agent.focus; showing its pane is that action. A
         // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
         // one that is showing is only focused, which a repeat does not announce again.
-        let shown = self.model.locked().pane_is_shown(pane);
-        let method = if shown { "pane.focus" } else { "pane.reveal" };
-        crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
+        let pane = if let (Some(expected_session), Some(expected_pane)) =
+            (p["session"].as_str(), p["pane"].as_str())
+        {
+            let agents = self.agents.locked();
+            let current = agents
+                .get(name)
+                .ok_or_else(|| err("conflict", "the agent is no longer available"))?;
+            if current.session != expected_session || current.pane.as_deref() != Some(expected_pane)
+            {
+                return Err(err(
+                    "conflict",
+                    "the agent session or pane changed; reopen the request",
+                ));
+            }
+            drop(agents);
+            let shown = self.model.locked().pane_is_shown(expected_pane);
+            let method = if shown { "pane.focus" } else { "pane.reveal" };
+            crate::access::as_embedding(|| {
+                self.call(
+                    method,
+                    json!({"pane": expected_pane, "expected_session": expected_session}),
+                )
+            })?;
+            expected_pane
+        } else {
+            let Some(pane) = view["pane"].as_str() else {
+                return Ok(
+                    json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
+                );
+            };
+            let shown = self.model.locked().pane_is_shown(pane);
+            let method = if shown { "pane.focus" } else { "pane.reveal" };
+            crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
+            pane
+        };
         // The right panel follows the focused pane, so the view shown is the agent's own.
         if let Some(panel) = panel {
             crate::access::as_embedding(|| {
