@@ -5,7 +5,7 @@
 //! and a wake never pastes a sender-controlled body into a pane.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, os::unix::fs::MetadataExt, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
@@ -93,6 +93,42 @@ impl FanStartGuard {
         });
         self.active = false;
     }
+
+    fn publish_failed(
+        &mut self,
+        created_ms: u64,
+        prompt: String,
+        caller: crate::access::Caller,
+        max_parallel: usize,
+        mut attempts: Vec<Attempt>,
+        error: String,
+    ) {
+        for attempt in &mut attempts {
+            attempt.status = "failed".into();
+            attempt.error = Some(error.clone());
+        }
+        for attempt in &attempts {
+            if let Ok(path) = std::fs::canonicalize(&attempt.worktree) {
+                self.rt
+                    .leases()
+                    .locked()
+                    .insert(path.display().to_string(), attempt.agent.clone());
+            }
+        }
+        self.publish(Fan {
+            created_ms,
+            prompt,
+            caller,
+            max_parallel,
+            attempts,
+            selected: None,
+            advancing: false,
+            #[cfg(test)]
+            advance_gate: None,
+            #[cfg(test)]
+            prompt_gate: None,
+        });
+    }
 }
 
 pub(crate) struct Outgoing<'a> {
@@ -149,6 +185,14 @@ fn claim_fan_start(i: &mut TeamState, id: &str) -> bool {
     true
 }
 const WAKE_GAP: Duration = Duration::from_secs(5);
+
+fn physical_dir_identity(path: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_dir() {
+        return Err(std::io::Error::other("path is not a directory"));
+    }
+    Ok((metadata.dev(), metadata.ino()))
+}
 
 impl Runtime {
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
@@ -811,8 +855,11 @@ impl Runtime {
             id: id.into(),
             active: true,
         };
+        let created_ms = now_ms();
         let mut attempts = vec![];
         for (i, s) in specs.iter().enumerate() {
+            let active_profile = self.x_inner(|inner| inner.manifest.active.clone());
+            let command_path = self.setting_str("agents.command_path");
             let kind = s["kind"]
                 .as_str()
                 .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
@@ -830,14 +877,15 @@ impl Runtime {
                         format!("attempt {i}: give argv or preset options, not both"),
                     ));
                 }
-                let (a, o) = self.preset_argv(kind, s)?;
+                let (a, o) = self.preset_argv_from(&active_profile, kind, s)?;
                 options = o;
                 super::launch::Resolved {
                     argv: a,
                     origin: super::launch::Origin::Kind,
                 }
             } else {
-                self.launch_for(kind, explicit.as_deref(), None)
+                active_profile
+                    .resolve_launch(kind, explicit.as_deref(), None)
                     .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?
             };
             // Resolve now so a missing program or unknown kind fails before any worktree exists.
@@ -845,41 +893,126 @@ impl Runtime {
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
-                .then(|| self.x_inner(|inner| inner.manifest.active.sha256.clone()));
-            let command_path = self.setting_str("agents.command_path");
-            attempts.push((i, kind.to_string(), resolved, profile_sha, command_path, options));
+                .then(|| active_profile.sha256.clone());
+            attempts.push((
+                i,
+                kind.to_string(),
+                resolved,
+                profile_sha,
+                command_path,
+                options,
+            ));
         }
         let mut made = vec![];
         for (i, kind, launch, profile_sha, command_path, options) in attempts {
             let nm = format!("{id}-{i}");
             match vcs::worktree_create(&repo, &nm, base) {
                 Ok(w) => {
-                    let worktree = std::fs::canonicalize(&w.path).map_err(|e| {
-                        err("stale", format!("attempt {i}: created worktree changed: {e}"))
-                    })?;
+                    let worktree = match std::fs::canonicalize(&w.path) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            let message = format!(
+                                "attempt {i}: created worktree {} could not be verified: {error}",
+                                w.path.display()
+                            );
+                            made.push(Attempt {
+                                idx: i,
+                                agent: nm,
+                                kind,
+                                launch: Some(launch),
+                                launch_profile_sha256: profile_sha,
+                                command_path,
+                                worktree: w.path,
+                                worktree_identity: (0, 0),
+                                branch: w.branch,
+                                baseline: w.baseline,
+                                status: "failed".into(),
+                                session: None,
+                                ended: false,
+                                error: Some(message.clone()),
+                                verify: None,
+                                options,
+                            });
+                            start_guard.publish_failed(
+                                created_ms,
+                                prompt,
+                                admitted_caller,
+                                max_parallel,
+                                made,
+                                message.clone(),
+                            );
+                            return Err(err("stale", message));
+                        }
+                    };
+                    let worktree_identity = match physical_dir_identity(&worktree) {
+                        Ok(identity) => identity,
+                        Err(error) => {
+                            let message = format!(
+                                "attempt {i}: created worktree {} identity could not be verified: {error}",
+                                worktree.display()
+                            );
+                            made.push(Attempt {
+                                idx: i,
+                                agent: nm,
+                                kind,
+                                launch: Some(launch),
+                                launch_profile_sha256: profile_sha,
+                                command_path,
+                                worktree,
+                                worktree_identity: (0, 0),
+                                branch: w.branch,
+                                baseline: w.baseline,
+                                status: "failed".into(),
+                                session: None,
+                                ended: false,
+                                error: Some(message.clone()),
+                                verify: None,
+                                options,
+                            });
+                            start_guard.publish_failed(
+                                created_ms,
+                                prompt,
+                                admitted_caller,
+                                max_parallel,
+                                made,
+                                message.clone(),
+                            );
+                            return Err(err("stale", message));
+                        }
+                    };
                     made.push(Attempt {
-                    idx: i,
-                    agent: nm,
-                    kind,
-                    launch: Some(launch),
-                    launch_profile_sha256: profile_sha,
-                    command_path,
-                    worktree,
-                    branch: w.branch,
-                    baseline: w.baseline,
-                    status: "pending".into(),
-                    session: None,
-                    ended: false,
-                    error: None,
-                    verify: None,
-                    options,
-                })
-                },
+                        idx: i,
+                        agent: nm,
+                        kind,
+                        launch: Some(launch),
+                        launch_profile_sha256: profile_sha,
+                        command_path,
+                        worktree,
+                        worktree_identity,
+                        branch: w.branch,
+                        baseline: w.baseline,
+                        status: "pending".into(),
+                        session: None,
+                        ended: false,
+                        error: None,
+                        verify: None,
+                        options,
+                    })
+                }
                 Err(e) => {
-                    return Err(err(
-                        "git_failed",
-                        format!("attempt {i}: {e} (earlier worktrees kept: {})", made.len()),
-                    ));
+                    let message = format!(
+                        "attempt {i}: {e}; {} earlier worktree(s) are retained in fan {id}",
+                        made.len()
+                    );
+                    start_guard.publish_failed(
+                        created_ms,
+                        prompt,
+                        admitted_caller,
+                        max_parallel,
+                        made,
+                        message.clone(),
+                    );
+                    return Err(err("git_failed", message));
                 }
             }
         }
@@ -891,7 +1024,7 @@ impl Runtime {
             }
         }
         start_guard.publish(Fan {
-            created_ms: now_ms(),
+            created_ms,
             prompt,
             caller: admitted_caller,
             max_parallel,
@@ -1087,54 +1220,69 @@ impl Runtime {
         idx: usize,
         prompt: &str,
     ) -> Result<String, (String, Option<String>)> {
-        let (name, kind, launch, profile_sha, command_path, caller, wt) = self
+        let (name, kind, launch, profile_sha, command_path, caller, wt, expected_identity) = self
             .x_team(|i| {
-                i.fans
-                    .get(fan)
-                    .and_then(|f| {
-                        f.attempts
-                            .iter()
-                            .find(|a| a.idx == idx)
-                            .and_then(|a| a.launch.clone().map(|launch| {
-                        (
-                            a.agent.clone(),
-                            a.kind.clone(),
-                            launch,
-                            a.launch_profile_sha256.clone(),
-                            a.command_path.clone(),
-                            f.caller.clone(),
-                            a.worktree.clone(),
-                        )
-                            }))
+                i.fans.get(fan).and_then(|f| {
+                    f.attempts.iter().find(|a| a.idx == idx).and_then(|a| {
+                        a.launch.clone().map(|launch| {
+                            (
+                                a.agent.clone(),
+                                a.kind.clone(),
+                                launch,
+                                a.launch_profile_sha256.clone(),
+                                a.command_path.clone(),
+                                f.caller.clone(),
+                                a.worktree.clone(),
+                                a.worktree_identity,
+                            )
+                        })
                     })
+                })
             })
             .ok_or_else(|| ("no attempt".into(), None))?;
-        if caller
-            .grant()
-            .is_some_and(|grant| !self.grant_alive(grant))
-        {
+        if caller.grant().is_some_and(|grant| !self.grant_alive(grant)) {
             return Err(("the fan's original grant has ended".into(), None));
         }
         if let Some(expected) = &profile_sha
             && (self.x_inner(|inner| inner.manifest.active.sha256.clone()) != expected.as_str()
                 || self.setting_str("agents.command_path") != command_path)
         {
-            return Err(("the launch profile or command path changed after fan admission".into(), None));
+            return Err((
+                "the launch profile or command path changed after fan admission".into(),
+                None,
+            ));
         }
-        let authorized = crate::access::with_caller(Some(caller.clone()), || {
-            self.authorize_repo(&wt)
-        })
-        .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
+        let authorized =
+            crate::access::with_caller(Some(caller.clone()), || self.authorize_repo(&wt))
+                .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
         let current = std::fs::canonicalize(&wt)
             .map_err(|e| (format!("stale: fan worktree changed: {e}"), None))?;
-        if current != wt || std::fs::canonicalize(&authorized).ok().as_ref() != Some(&wt) {
-            return Err(("the fan worktree identity changed after admission".into(), None));
+        let current_identity = physical_dir_identity(&current).map_err(|e| {
+            (
+                format!("stale: fan worktree identity unavailable: {e}"),
+                None,
+            )
+        })?;
+        if current != wt
+            || current_identity != expected_identity
+            || std::fs::canonicalize(&authorized).ok().as_ref() != Some(&wt)
+        {
+            return Err((
+                "the fan worktree identity changed after admission".into(),
+                None,
+            ));
         }
         if launch.origin != super::launch::Origin::Explicit
-            && self.resolve_program(&launch.argv[0], launch.origin).ok().as_deref()
+            && self
+                .resolve_program(&launch.argv[0], launch.origin)
+                .ok()
+                .as_deref()
                 != Some(launch.argv[0].as_str())
         {
-            return Err(("the resolved launch program changed after admission".into(), None));
+            return Err((
+                "the resolved launch program changed after admission".into(),
+                None,
+            ));
         }
         // The PTY opens in this exact worktree. Keep the launch provenance and original caller
         // through the effect so neither a status poller nor argv reserialization can widen it.
@@ -1142,19 +1290,29 @@ impl Runtime {
         if launch.origin == super::launch::Origin::Explicit {
             start["argv"] = json!(launch.argv.clone());
         }
+        let explicit_argv = (launch.origin == super::launch::Origin::Explicit)
+            .then(|| launch.argv.clone());
         let started = crate::access::with_caller(Some(caller.clone()), || {
-            super::launch::with_resolved(launch, || self.call_implied("agent.start", start))
+            super::launch::with_resolved(
+                self,
+                Some(&name),
+                &kind,
+                explicit_argv.as_deref(),
+                profile_sha.clone(),
+                launch,
+                || self.call_implied("agent.start", start),
+            )
         })
-            .map_err(|e| {
-                let possibly_started = !matches!(
-                    e.code.as_str(),
-                    "conflict" | "invalid_params" | "not_installed" | "denied" | "auth_failed"
-                );
-                (
-                    format!("{}: {}", e.code, e.message),
-                    possibly_started.then(String::new),
-                )
-            })?;
+        .map_err(|e| {
+            let possibly_started = !matches!(
+                e.code.as_str(),
+                "conflict" | "invalid_params" | "not_installed" | "denied" | "auth_failed"
+            );
+            (
+                format!("{}: {}", e.code, e.message),
+                possibly_started.then(String::new),
+            )
+        })?;
         let Some(session) = started["session"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -1286,244 +1444,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct GateRelease(Arc<super::super::team::FanTestGate>);
-
-    impl Drop for GateRelease {
-        fn drop(&mut self) {
-            self.0.release();
-        }
-    }
-
-    fn fan(created_ms: u64, status: &str, agent: &str) -> Fan {
-        Fan {
-            created_ms,
-            prompt: String::new(),
-            caller: crate::access::Caller::embedded(),
-            max_parallel: 1,
-            attempts: vec![Attempt {
-                idx: 0,
-                agent: agent.into(),
-                kind: "k".into(),
-                launch: None,
-                launch_profile_sha256: None,
-                command_path: String::new(),
-                worktree: Default::default(),
-                branch: String::new(),
-                baseline: String::new(),
-                status: status.into(),
-                session: None,
-                ended: false,
-                error: None,
-                verify: None,
-                options: vec![],
-            }],
-            selected: None,
-            advancing: false,
-            #[cfg(test)]
-            advance_gate: None,
-            #[cfg(test)]
-            prompt_gate: None,
-        }
-    }
-
-    /// CNC-02: a full table forgets its oldest finished fans, and a running or pending one stays.
-    #[test]
-    fn a_full_fan_table_forgets_the_oldest_finished_fans_and_keeps_live_ones() {
-        let mut i = TeamState::default();
-        for n in 0..MAX_FANS as u64 {
-            i.fans.insert(format!("old{n}"), fan(n, "failed", ""));
-        }
-        i.fans.insert("pending".into(), fan(0, "pending", ""));
-        let mut running = fan(0, "started", "alive");
-        running.attempts[0].ended = true;
-        running.advancing = true;
-        i.fans.insert("running".into(), running);
-        let mut gone = fan(0, "started", "closed-agent");
-        gone.attempts[0].ended = true;
-        i.fans.insert("gone".into(), gone);
-        evict_finished_fans(&mut i);
-        assert!(i.fans.len() < MAX_FANS, "{}", i.fans.len());
-        assert!(i.fans.contains_key("pending") && i.fans.contains_key("running"));
-        assert!(
-            !i.fans.contains_key("gone"),
-            "a started attempt whose agent is gone is finished"
-        );
-        assert!(
-            !i.fans.contains_key("old0") && i.fans.contains_key(&format!("old{}", MAX_FANS - 1))
-        );
-    }
-
-    #[test]
-    fn fan_start_admission_counts_pending_ids_toward_global_capacity() {
-        let mut state = TeamState::default();
-        for idx in 0..MAX_FANS - 1 {
-            state.fan_starts.insert(format!("reserved-{idx}"));
-        }
-        assert!(claim_fan_start(&mut state, "last-slot"));
-        assert!(!claim_fan_start(&mut state, "different-id"));
-        assert_eq!(state.fan_starts.len(), MAX_FANS);
-
-        let mut mixed = TeamState::default();
-        for idx in 0..MAX_FANS - 1 {
-            mixed
-                .fans
-                .insert(format!("finished-{idx}"), fan(idx as u64, "failed", ""));
-        }
-        mixed.fan_starts.insert("in-flight-id".into());
-        assert!(claim_fan_start(&mut mixed, "another-id"));
-        assert!(mixed.fans.len() + mixed.fan_starts.len() < MAX_FANS);
-    }
-
-    #[test]
-    fn fan_start_publication_consumes_its_id_claim_atomically() {
-        let rt = Runtime::new();
-        rt.x_team(|i| assert!(claim_fan_start(i, "publish")));
-        let mut guard = FanStartGuard {
-            rt: rt.clone(),
-            id: "publish".into(),
-            active: true,
-        };
-        guard.publish(fan(1, "pending", "publish-0"));
-        assert!(rt.x_team(|i| !i.fan_starts.contains("publish") && i.fans.contains_key("publish")));
-        drop(guard);
-        assert!(rt.x_team(|i| i.fans.contains_key("publish")));
-    }
-
-    /// The agent is closed and its name taken between an acknowledgement's check and its mark.
-    #[test]
-    fn overlapping_fan_status_and_compare_only_advance_once() {
-        use std::{sync::Arc, time::Duration};
-
-        let rt = Runtime::new();
-        let gate = Arc::new(super::super::team::FanTestGate::new());
-        let _release = GateRelease(gate.clone());
-        rt.x_team(|i| {
-            let mut f = fan(1, "pending", "race-0");
-            f.prompt = "start".into();
-            f.attempts[0].launch = Some(super::super::launch::Resolved {
-                argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
-                origin: super::super::launch::Origin::Explicit,
-            });
-            f.attempts[0].worktree = std::env::temp_dir();
-            f.advance_gate = Some(gate.clone());
-            i.fans.insert("race".into(), f);
-        });
-        let first_rt = rt.clone();
-        let first = std::thread::spawn(move || first_rt.x_fan_status(&json!({"id": "race"}), false));
-        if !gate.wait_entered(Duration::from_secs(5)) {
-            gate.release();
-            let outcome = first.join();
-            panic!("fan status did not reach the race gate; result: {outcome:?}");
-        }
-        // Invoke the same internal comparison path without the public Teamwork action gate: this
-        // unit test is about the once-only claim race and must remain meaningful under policy-off.
-        let second = rt.x_fan_status(&json!({"id": "race"}), true).unwrap();
-        assert_eq!(second["attempts"][0]["status"], "pending");
-        gate.release();
-        let started = first.join().unwrap().unwrap();
-        assert_eq!(started["attempts"][0]["status"], "started");
-        assert_eq!(
-            rt.x_team(|i| i.fans["race"].attempts[0].status.clone()),
-            "started"
-        );
-        let _ = rt.call("agent.close", json!({"agent": "race-0", "confirm": true}));
-    }
-
-    #[test]
-    fn fan_prompt_cannot_target_a_replacement_with_the_same_name() {
-        use std::{sync::Arc, time::Duration};
-
-        let rt = Runtime::new();
-        let gate = Arc::new(super::super::team::FanTestGate::new());
-        let _release = GateRelease(gate.clone());
-        rt.x_team(|i| {
-            let mut f = fan(1, "pending", "alias-0");
-            f.prompt = "fan prompt".into();
-            f.attempts[0].launch = Some(super::super::launch::Resolved {
-                argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
-                origin: super::super::launch::Origin::Explicit,
-            });
-            f.attempts[0].worktree = std::env::temp_dir();
-            f.prompt_gate = Some(gate.clone());
-            i.fans.insert("alias".into(), f);
-        });
-        let worker_rt = rt.clone();
-        let worker = std::thread::spawn(move || {
-            worker_rt.x_fan_status(&json!({"id": "alias"}), false)
-        });
-        if !gate.wait_entered(Duration::from_secs(5)) {
-            gate.release();
-            let outcome = worker.join();
-            panic!("fan prompt did not reach the race gate; result: {outcome:?}");
-        }
-        let old_session = rt.x_session("alias-0").unwrap();
-        rt.call("agent.close", json!({"agent": "alias-0", "confirm": true}))
-            .unwrap();
-        rt.call(
-            "agent.start",
-            json!({"name":"alias-0", "kind":"fake", "argv":["sh","-c","sleep 30"]}),
-        )
-        .unwrap();
-        let replacement = rt.x_session("alias-0").unwrap();
-        assert_ne!(old_session, replacement);
-        gate.release();
-        let result = worker.join().unwrap().unwrap();
-        assert_eq!(result["attempts"][0]["status"], "started");
-        assert!(result["attempts"][0]["state"].is_null());
-        assert!(result["attempts"][0]["claimed_summary"].is_null());
-        assert!(
-            result["attempts"][0]["error"]
-                .as_str()
-                .unwrap()
-                .contains("agent_replaced")
-        );
-        assert_eq!(
-            rt.x_team(|i| i.fans["alias"].attempts[0]
-                .session
-                .as_deref()
-                .unwrap()
-                .to_owned()),
-            old_session
-        );
-        let _ = rt.call("agent.close", json!({"agent":"alias-0", "confirm":true}));
-    }
-
-    /// The agent is closed and its name taken between an acknowledgement's check and its mark.
-    #[test]
-    fn a_late_acknowledgement_leaves_a_successor_of_the_same_name_alone() {
-        let rt = Runtime::new();
-        let start = || {
-            let p = json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]});
-            rt.call("agent.start", p).unwrap();
-            rt.x_session("m").unwrap()
-        };
-        let send = || {
-            let sent = rt.call("agent.mail_send", json!({"to": "m", "body": "x"}));
-            sent.unwrap()["id"].as_u64().unwrap()
-        };
-        let old = start();
-        let first = send();
-        rt.call("agent.close", json!({"agent": "m", "confirm": true}))
-            .unwrap();
-        let new = start();
-        assert_ne!(old, new);
-        let second = send();
-        rt.x_per("m", &new, |per| {
-            per.team().wake_budget = 1;
-            per.team().wake = "idle".into();
-        });
-        let e = rt.mail_mark("m", &old, &[first, second]).unwrap_err();
-        assert_eq!(e.code, "agent_replaced");
-        // Waking for the old recipient's mail touches nothing of the new one either.
-        assert_eq!(rt.mail_wake("m", &old, first)["reason"], "agent_replaced");
-        let kept = rt.x_per_of("m", &new, |per| {
-            let team = per.team();
-            (team.wake_budget, team.wake.clone())
-        });
-        assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
-        assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
-    }
-}
+#[path = "workflow_tests.rs"]
+mod tests;

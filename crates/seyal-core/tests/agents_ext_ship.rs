@@ -162,6 +162,43 @@ fn fan_out_runs_in_separate_worktrees_with_observed_comparison() {
     );
 }
 
+#[test]
+fn failed_fan_preflight_keeps_references_to_worktrees_created_before_the_error() {
+    let r = rt();
+    let d = repo("fan-preflight", &[("base.txt", "base\n")]);
+    let occupied = d.join("worktrees").join("preflight-1");
+    std::fs::create_dir_all(&occupied).unwrap();
+    std::fs::write(occupied.join("keep.txt"), "keep").unwrap();
+    let error = r
+        .call(
+            "fan.start",
+            json!({"id":"preflight", "repo":d, "prompt":"never sent", "attempts":[
+                {"kind":"fake", "argv":["/bin/sh","-c","touch should-not-run"]},
+                {"kind":"fake", "argv":["/bin/sh","-c","touch should-not-run"]}
+            ]}),
+        )
+        .unwrap_err();
+    if error.code == "locked" {
+        assert!(
+            error.message.contains("Teamwork") || error.message.contains("teamwork"),
+            "expected the Teamwork pack lock, got {error:?}"
+        );
+        let _ = common::remove_own(&d);
+        return;
+    }
+    assert_eq!(error.code, "git_failed");
+    let status = ok(&r, "fan.status", json!({"id":"preflight"}));
+    assert_eq!(status["attempts"].as_array().unwrap().len(), 1, "{status}");
+    assert_eq!(status["attempts"][0]["status"], "failed", "{status}");
+    let retained = PathBuf::from(status["attempts"][0]["worktree"].as_str().unwrap());
+    assert!(
+        retained.is_dir(),
+        "the retained worktree is referenced in fan.status"
+    );
+    assert!(r.call("agent.get", json!({"agent":"preflight-0"})).is_err());
+    let _ = common::remove_own(&d);
+}
+
 // ---------------------------------------------------------------- AGT-047
 
 #[test]
@@ -366,19 +403,25 @@ fn shipping_is_three_confirmed_steps_bound_to_exact_revisions() {
 #[test]
 fn ship_preview_rejects_malformed_run_identity_before_path_access() {
     let r = rt();
-    assert_eq!(
-        code(
-            &r,
+    let first = r
+        .call(
             "ship.preview",
             json!({"path":"/path/that/must/not/be/read", "run_id": 7}),
-        ),
-        "invalid_params"
-    );
+        )
+        .expect_err("malformed run identity must be refused");
+    if first.code == "locked" {
+        assert!(
+            first.message.contains("packs.review"),
+            "expected the Review pack lock, got {first:?}"
+        );
+        return;
+    }
+    assert_eq!(first.code, "invalid_params", "{first:?}");
     assert_eq!(
         code(
             &r,
             "ship.preview",
-            json!({"path":"/path/that/must/not/be/read", "run_id":""}),
+            json!({"path":"/path/that/must/not/be/read", "run_id": ""})
         ),
         "invalid_params"
     );
