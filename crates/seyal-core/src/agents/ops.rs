@@ -496,12 +496,14 @@ impl Runtime {
             })?;
         }
         let by = p["client"].as_str().unwrap_or("client").to_string();
-        let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
-        if unread {
+        let marked_seen = self
+            .x_per_of(name, &sid, |per| std::mem::take(&mut per.unread))
+            .is_some();
+        if marked_seen {
             self.emit("agent.seen", json!({"agent": name, "by": by}));
         }
         Ok(
-            json!({"agent": name, "focused": true, "pane": pane, "marked_seen": true, "by": by,
+            json!({"agent": name, "focused": true, "pane": pane, "marked_seen": marked_seen, "by": by,
             "policy": "focus marks the agent seen (clears unread); it never settles it"}),
         )
     }
