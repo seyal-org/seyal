@@ -1444,7 +1444,7 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
 fn config_read(app: &mut App) {
     answer(app, IMPORT_DRY_RUN, json!({"candidates": []}));
     // The recent contexts too: either could hold the exact name.
-    if app.cx.quick.awaiting_contexts {
+    if app.cx.quick.awaiting_contexts.is_some() {
         answer(app, "kube.contexts", json!({"contexts": [], "recent": []}));
     }
 }

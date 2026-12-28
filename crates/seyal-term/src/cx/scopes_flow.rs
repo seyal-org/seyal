@@ -74,8 +74,7 @@ fn load(app: &mut App) {
     app.cx.quick.return_for = None;
     app.cx.quick.error = None;
     load_hosts(app);
-    app.cx.quick.awaiting_contexts = true;
-    launch(app, "kube.contexts", json!({}));
+    super::read_contexts(app);
     if app.cx.quick.data.hosts.is_empty() {
         super::read_config(app);
     }
@@ -485,8 +484,7 @@ fn push(app: &mut App, title: &str, level: Level, rest: String) {
         String::new()
     };
     if level == Level::Contexts && app.scopes.contexts_problem.take().is_some() {
-        app.cx.quick.awaiting_contexts = true;
-        launch(app, "kube.contexts", json!({}));
+        super::read_contexts(app);
     }
     app.scopes.pills.push(title, level, before);
     set_field(app, rest);

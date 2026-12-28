@@ -41,7 +41,8 @@ impl App {
         let connect = self.cx.connects.launched(&name, &params);
         let queued_name = name.clone();
         let queued_asked = asked.clone();
-        if !self.action_queue(&name).is_some_and(|queue| {
+        let queue = self.action_queue(&name, &params);
+        if !queue.is_some_and(|queue| {
             queue.submit(move |worker| {
                 let reply = run_action(&rt, worker, &name, params, change, connect);
                 let mut result =
@@ -60,8 +61,8 @@ impl App {
     }
 
     /// The queue a launched action waits in, its worker started on first use.
-    pub(super) fn action_queue(&mut self, name: &str) -> Option<&Dispatch> {
-        let (queue, label) = if Backend::read_queue_action(name) {
+    pub(super) fn action_queue(&mut self, name: &str, params: &Value) -> Option<&Dispatch> {
+        let (queue, label) = if Backend::read_queue_action(name, params) {
             (&mut self.read_dispatch, "window-reads")
         } else {
             (&mut self.action_dispatch, "window-actions")

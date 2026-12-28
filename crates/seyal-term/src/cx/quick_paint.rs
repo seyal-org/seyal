@@ -352,8 +352,9 @@ pub(in crate::app) fn draw_row(
 ) {
     let [x, y, w, _] = rect;
     let focus = app.cx.quick.focus.filter(|_| chosen);
-    // With the keyboard on a button the row is marked, not lit.
-    let lit = chosen && focus.is_none();
+    // With the keyboard on a control the row is marked, not lit.
+    let on_link = app.overlay == super::Overlay::QuickConnect && app.cx.quick.link.is_some();
+    let lit = chosen && focus.is_none() && !on_link;
     let line = matches!(row.tile, Tile::Line(_));
     let row_rect = [x, y, w, if line { rect[3] } else { ROW }];
     if lit {
@@ -381,7 +382,7 @@ pub(in crate::app) fn draw_row(
     let mine: Vec<_> = buttons.iter().filter(|(t, ..)| *t == row.target).collect();
     if !row.buttons_below && !mine.is_empty() {
         right = mine.iter().map(|(.., r)| r[0]).fold(right, f32::min) - 10.0;
-    } else if chosen {
+    } else if chosen && !on_link {
         let word = match (row.action, row.return_mark) {
             (Some(action), _) => Some(format!("{action} \u{23ce}")),
             (None, true) => Some("\u{23ce}".to_owned()),
@@ -817,20 +818,20 @@ pub(in super::super) fn draw(app: &App, scene: &mut UiScene, width: f32, height:
         }
     }
     // The ring of the control the keyboard is on.
-    if let Some(on) = super::link_focused(app, &list) {
-        let shown = layout
-            .hits
-            .iter()
-            .find(|(_, hit)| std::mem::discriminant(hit) == std::mem::discriminant(&on));
-        if let Some(([x, y, w, h], _)) = shown {
-            scene.shape(UiShape {
-                rect: [x - 2.0, y - 2.0, w + 4.0, h + 4.0],
-                border: tokens::accent_ink(colors.accent, colors.dark),
-                border_width: Some(2.0),
-                radii: [8.0; 4],
-                ..UiShape::default()
-            });
-        }
+    if let Some([x, y, w, h]) = app
+        .cx
+        .quick
+        .link
+        .as_ref()
+        .and_then(|hit| layout.control_rect(hit))
+    {
+        scene.shape(UiShape {
+            rect: [x - 2.0, y - 2.0, w + 4.0, h + 4.0],
+            border: tokens::accent_ink(colors.accent, colors.dark),
+            border_width: Some(2.0),
+            radii: [8.0; 4],
+            ..UiShape::default()
+        });
     }
     if let Some(foot) = layout.foot {
         line(scene, x, foot, w, colors);

@@ -210,7 +210,7 @@ fn the_palette_waits_for_the_contexts_once_the_config_has_answered() {
     app.settle_palette();
     // A new list reads the contexts again.
     app.cx.quick.data.contexts_read = false;
-    app.cx.quick.awaiting_contexts = false;
+    app.cx.quick.awaiting_contexts = None;
     app.cx.quick.data.config_read = true;
     app.push_palette_query("prod");
     app.refilter();
@@ -267,7 +267,7 @@ fn a_match_that_an_unread_source_may_beat_waits_in_the_card_pill_and_palette() {
         };
         assert!(acts(&app).is_empty(), "{surface}: {:?}", acts(&app));
         answer(&mut app, IMPORT_DRY_RUN, config("web"));
-        if app.cx.quick.awaiting_contexts {
+        if app.cx.quick.awaiting_contexts.is_some() {
             answer(
                 &mut app,
                 "kube.contexts",

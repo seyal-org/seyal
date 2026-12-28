@@ -18,7 +18,8 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let list = items(app);
     let chosen = selected(app, &list).map(|(line, _)| line);
     let focus = app.cx.quick.focus;
-    let link = super::link_focused(app, &list);
+    let layout = layout(app, &list);
+    let on_link = app.cx.quick.link.is_some();
     let typed = &app.cx.quick.field;
     let field = if let Some(words) = super::flow::spoken(app) {
         format!("{words} {typed}").trim_end().to_owned()
@@ -44,29 +45,29 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             Item::Reading => say(id, rows::READING.into()),
             Item::Note => {
                 say(id, rows::NOTE.into());
-                say(SAVE_ID, rows::SAVE_THESE.into());
+                if layout.control_rect(&Hit::SaveThese).is_some() {
+                    say(SAVE_ID, rows::SAVE_THESE.into());
+                }
             }
             Item::Empty => {
                 say(
                     id,
                     format!("{HEADING}. {EXAMPLE_BEFORE}{EXAMPLE}{EXAMPLE_AFTER} {COME_BACK}"),
                 );
-                say(CHOOSE_ID, CHOOSE.into());
+                if layout.control_rect(&Hit::ChooseConfig).is_some() {
+                    say(CHOOSE_ID, CHOOSE.into());
+                }
             }
             Item::Rule => {}
             Item::Row(row) => {
                 let here = chosen == Some(i);
-                out.push((
-                    id,
-                    row.spoken.clone(),
-                    here && focus.is_none() && link.is_none(),
-                ));
+                out.push((id, row.spoken.clone(), here && focus.is_none() && !on_link));
                 if !row.buttons_below || expanded(row, here, app.cx.quick.held.as_ref()) {
                     for (k, button) in row.buttons.iter().enumerate() {
                         out.push((
                             id + 1 + k as u64,
                             format!("{}: {}", button.label(), row.title),
-                            here && focus == row.buttons.get(k).copied() && link.is_none(),
+                            here && focus == row.buttons.get(k).copied() && !on_link,
                         ));
                     }
                 }
@@ -75,13 +76,13 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     }
     // The empty card's one `New Host…` is its button.
     // A pill's level has no links under it.
-    if !app.scopes.pilled() {
+    if layout.control_rect(&Hit::NewHost).is_some() {
         out.push((NEW_ID, NEW_HOST.into(), false));
     }
-    if !list.contains(&Item::Empty) && !app.scopes.pilled() {
+    if layout.control_rect(&Hit::Manage).is_some() {
         out.push((MANAGE_ID, MANAGE.into(), false));
     }
-    let control = link.as_ref().and_then(|hit| match hit {
+    let control = app.cx.quick.link.as_ref().and_then(|hit| match hit {
         Hit::NewHost => Some(NEW_ID),
         Hit::Manage => Some(MANAGE_ID),
         Hit::ChooseConfig => Some(CHOOSE_ID),
@@ -128,18 +129,27 @@ pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId)
         CHOOSE_ID => Some(Hit::ChooseConfig),
         _ => None,
     };
-    let at = fixed.or_else(|| {
-        let slot = node.0.checked_sub(LINES_ID)?;
-        let list = items(app);
-        let Item::Row(row) = list.get((slot / STRIDE) as usize)? else {
-            return None;
-        };
-        Some(match (slot % STRIDE).checked_sub(1) {
-            None => Hit::Row(row.target.clone()),
-            Some(k) => Hit::Button(row.target.clone(), *row.buttons.get(k as usize)?),
-        })
-    });
-    if let Some(at) = at {
-        super::act::hit(app, at);
+    if let Some(fixed) = fixed {
+        if layout(app, &items(app)).control_rect(&fixed).is_some() {
+            super::act::hit(app, fixed);
+        }
+        return;
     }
+    let Some(slot) = node.0.checked_sub(LINES_ID) else {
+        return;
+    };
+    let list = items(app);
+    let Some(Item::Row(row)) = list.get((slot / STRIDE) as usize) else {
+        return;
+    };
+    let hit = match (slot % STRIDE).checked_sub(1) {
+        None => Hit::Row(row.target.clone()),
+        Some(k) => {
+            let Some(button) = row.buttons.get(k as usize) else {
+                return;
+            };
+            Hit::Button(row.target.clone(), *button)
+        }
+    };
+    super::act::hit(app, hit);
 }

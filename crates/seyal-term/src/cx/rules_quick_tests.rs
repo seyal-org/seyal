@@ -85,6 +85,137 @@ fn return_on_a_button_that_is_gone_does_nothing() {
     assert!(acts(&app).is_empty(), "{:?}", acts(&app));
 }
 
+fn config_with_one_alias() -> serde_json::Value {
+    json!({"candidates": [{"alias": "bastion", "status": "new",
+        "written": {"hostname": "bastion.example"}}]})
+}
+
+fn focused_labels(app: &App) -> Vec<String> {
+    app.cx_accessible()
+        .rows
+        .into_iter()
+        .filter(|row| row.2)
+        .map(|row| row.1)
+        .collect()
+}
+
+#[test]
+fn new_host_keeps_keyboard_focus_when_ssh_config_adds_save_these_hosts() {
+    for activation in [NamedKey::Space, NamedKey::Enter] {
+        let mut app = opened_with(Stub::default());
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        named(&mut app, NamedKey::Tab);
+        assert_eq!(focused_labels(&app), ["New Host\u{2026}"]);
+
+        config_moved(&mut app);
+        answer(&mut app, IMPORT_DRY_RUN, config_with_one_alias());
+        app.cx.quick.moved.age();
+
+        assert_eq!(focused_labels(&app), ["New Host\u{2026}"]);
+        named(&mut app, activation);
+        assert_eq!(
+            acts(&app),
+            [(
+                "connections.show".into(),
+                json!({"view": "manage", "new_host": true})
+            )]
+        );
+    }
+}
+
+#[test]
+fn removing_a_focused_quick_connect_control_cannot_activate_its_replacement() {
+    let mut app = opened_with(Stub::default());
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    named(&mut app, NamedKey::Tab);
+    named(&mut app, NamedKey::Tab);
+    assert_eq!(focused_labels(&app), ["Choose an SSH Config File\u{2026}"]);
+
+    config_moved(&mut app);
+    answer(&mut app, IMPORT_DRY_RUN, config_with_one_alias());
+    app.cx.quick.moved.age();
+
+    assert!(focused_labels(&app).is_empty());
+    named(&mut app, NamedKey::Space);
+    assert!(acts(&app).is_empty());
+    named(&mut app, NamedKey::Tab);
+    assert!(!focused_labels(&app).is_empty());
+}
+
+#[test]
+fn tab_reveals_save_these_hosts_and_wheeling_it_out_disables_activation() {
+    use winit::event::MouseScrollDelta;
+
+    let mut app = opened_with(Stub::default());
+    app.viewport_size = (900, 360);
+    let aliases: Vec<_> = (0..20)
+        .map(|n| json!({"alias": format!("sample-{n}"), "status": "new"}))
+        .collect();
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": aliases}));
+    let shows_save = |app: &App| {
+        draw::layout(app, &items(app))
+            .hits
+            .iter()
+            .any(|(_, hit)| *hit == Hit::SaveThese)
+    };
+    assert!(!shows_save(&app), "the note starts below the visible list");
+    named(&mut app, NamedKey::Tab);
+    assert!(shows_save(&app), "the focused control must be visible");
+    assert_eq!(focused_labels(&app), ["Save These Hosts\u{2026}"]);
+
+    app.cx_wheel(MouseScrollDelta::LineDelta(0.0, 1000.0));
+    assert!(!shows_save(&app));
+    assert!(focused_labels(&app).is_empty());
+    named(&mut app, NamedKey::Space);
+    assert!(acts(&app).is_empty(), "Space cannot press a hidden control");
+}
+
+#[test]
+fn late_context_reply_cannot_release_return_on_a_reopened_card() {
+    let destination = "ops@hello.example";
+    let mut app = opened_with(Stub::default().with("host.read_address", address(destination)));
+    app.cx_close();
+    show_quick(&mut app);
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    type_in(&mut app, destination);
+    named(&mut app, NamedKey::Enter);
+    let deadline = app.cx.quick.context_deadline().expect("Return waits");
+    let [first, current] = app
+        .cx
+        .quick
+        .stub
+        .as_ref()
+        .expect("stub")
+        .context_requests
+        .as_slice()
+    else {
+        panic!("expected two context reads");
+    };
+    let (first, current) = (first.clone(), current.clone());
+    let mut stale = json!({"contexts": [
+        {"name": destination, "namespace": "old"}
+    ]});
+    crate::app::cx::requests::attach(&mut stale, &first);
+    app.cx_answered("kube.contexts", &stale);
+
+    assert_eq!(app.cx.quick.context_deadline(), Some(deadline));
+    assert!(acts(&app).is_empty());
+    assert!(
+        !launched(&app)
+            .iter()
+            .any(|(name, _)| name == "kube.open_pane")
+    );
+
+    let mut fresh = json!({"contexts": [], "recent": []});
+    crate::app::cx::requests::attach(&mut fresh, &current);
+    app.cx_answered("kube.contexts", &fresh);
+    assert!(app.cx.quick.context_deadline().is_none());
+    let calls = acts(&app);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "remote.open_typed");
+    assert_eq!(calls[0].1["text"], destination);
+}
+
 #[test]
 fn a_context_is_opened_once_until_answered() {
     let mut app = opened_with(Stub::default());

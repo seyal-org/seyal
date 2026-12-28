@@ -112,6 +112,19 @@ fn every_slow_action_of_the_connections_surfaces_has_its_own_connection() {
     }
 }
 
+#[test]
+fn only_the_names_only_ssh_config_read_bypasses_the_slow_action_queue() {
+    let read_queue = |params: Value| Backend::read_queue_action("host.import_ssh_config", &params);
+    assert!(!Backend::read_queue_action("kube.contexts", &json!({})));
+    assert!(!read_queue(json!({})), "effective dry runs stay ordered");
+    assert!(!read_queue(json!({"confirm": true})), "saves stay ordered");
+    assert!(!read_queue(json!({"names_only": true, "confirm": true})));
+    assert!(read_queue(json!({"names_only": true})));
+    assert!(read_queue(
+        json!({"names_only": true, "after": "bastion", "stamp": "same"})
+    ));
+}
+
 /// What the pages, a pane's card and a pane's reopen ask the worker for.
 const OFF_THE_WINDOWS_CONNECTION: [&str; 7] = [
     "host.list",
@@ -127,7 +140,7 @@ const OFF_THE_WINDOWS_CONNECTION: [&str; 7] = [
 fn submit(app: &mut App, name: &'static str, params: Value) -> mpsc::Receiver<CallResult> {
     let rt = app.rt.clone();
     let (done, reply) = mpsc::channel();
-    let queue = app.action_queue(name).expect("a worker");
+    let queue = app.action_queue(name, &params).expect("a worker");
     assert!(queue.submit(move |worker| {
         let _ = done.send(run_action(&rt, worker, name, params, None, None));
     }));
@@ -202,7 +215,9 @@ fn window_calls_are_not_refused_while_page_reads_and_a_reopen_are_out() {
 #[test]
 fn a_slow_action_does_not_delay_a_page_read_or_a_reopen() {
     let (mut app, pane) = ended_pane();
-    let queue = app.action_queue("host.connect").expect("a worker");
+    let queue = app
+        .action_queue("host.connect", &json!({}))
+        .expect("a worker");
     assert!(queue.submit(|_| std::thread::sleep(Duration::from_secs(2))));
     let from = Instant::now();
     let read = submit(&mut app, "host.list", json!({}));

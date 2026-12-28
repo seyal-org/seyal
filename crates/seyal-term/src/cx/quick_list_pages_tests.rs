@@ -37,7 +37,7 @@ fn asked(app: &App) -> Vec<Value> {
 }
 
 fn contexts_read(app: &mut App) {
-    if app.cx.quick.awaiting_contexts {
+    if app.cx.quick.awaiting_contexts.is_some() {
         answer(app, "kube.contexts", json!({"contexts": [], "recent": []}));
     }
 }

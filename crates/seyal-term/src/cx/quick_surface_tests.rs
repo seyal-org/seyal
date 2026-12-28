@@ -51,7 +51,7 @@ fn answer_all(app: &mut App, config: Value) {
     if app.cx.quick.data.reading_config {
         answer(app, IMPORT_DRY_RUN, config);
     }
-    if app.cx.quick.awaiting_contexts {
+    if app.cx.quick.awaiting_contexts.is_some() {
         answer(app, "kube.contexts", json!({"contexts": [], "recent": []}));
     }
     app.settle_palette();

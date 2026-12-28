@@ -220,8 +220,12 @@ fn frame(app: &App, list: &[Item]) -> Frame {
     let card = card(width, height);
     let chosen = selected(app, list).map(|(_, row)| &row.target);
     // With the keyboard on one of the card's controls, its key is the only one.
-    let keys = if super::link_focused(app, list).is_some() {
-        vec![("\u{23ce}".to_owned(), "go")]
+    let keys = if app.cx.quick.link.is_some() {
+        if super::link_available(app, list) {
+            vec![("\u{23ce}".to_owned(), "go")]
+        } else {
+            Vec::new()
+        }
     } else {
         flow::hints(app, chosen).unwrap_or_else(|| hint_words(kit::MAC, chosen))
     };
@@ -275,10 +279,14 @@ fn heights(app: &App, list: &[Item]) -> (Vec<f32>, Option<usize>) {
     (heights, chosen)
 }
 
-/// Scrolls as little as needed for the selected row to show.
+/// Scrolls as little as needed for the keyboard's row or inline control to show.
 pub(super) fn reveal(app: &mut App, list: &[Item]) {
     let avail = frame(app, list).avail;
     let (heights, chosen) = heights(app, list);
+    let chosen = match app.cx.quick.link.as_ref() {
+        Some(Hit::SaveThese) => list.iter().position(|item| *item == Item::Note),
+        _ => chosen,
+    };
     let Some(chosen) = chosen else {
         return;
     };
@@ -396,6 +404,12 @@ pub(super) fn layout(app: &App, list: &[Item]) -> Layout {
 }
 
 impl Layout {
+    pub(super) fn control_rect(&self, hit: &Hit) -> Option<UiRect> {
+        self.hits
+            .iter()
+            .find_map(|(rect, candidate)| (candidate == hit).then_some(*rect))
+    }
+
     /// The targets of the rows that show.
     pub(super) fn hit_rows(&self) -> impl Iterator<Item = &Target> {
         self.hits.iter().filter_map(|(_, hit)| match hit {

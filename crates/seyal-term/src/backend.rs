@@ -322,8 +322,12 @@ impl Backend {
     }
 
     /// The reads of the window's surfaces and a pane's reopen wait in a queue of their own, so
-    /// that none waits behind a slow action.
-    pub(crate) fn read_queue_action(method: &str) -> bool {
+    /// that none waits behind a slow action. A names-only config page reads local files, while an
+    /// effective or confirmed import stays ordered with other actions.
+    pub(crate) fn read_queue_action(method: &str, params: &Value) -> bool {
+        if method == "host.import_ssh_config" {
+            return params["names_only"] == true && params["confirm"] != true;
+        }
         matches!(
             method,
             "host.list"

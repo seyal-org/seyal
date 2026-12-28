@@ -116,7 +116,7 @@ fn a_context_named_like_an_address_is_never_reached_by_ssh_on_return_alone() {
     app.push_palette_query(ADMIN);
     app.refilter();
     app.settle_palette();
-    if app.cx.quick.awaiting_contexts {
+    if app.cx.quick.awaiting_contexts.is_some() {
         answer(&mut app, "kube.contexts", admin_context());
         app.settle_palette();
     }

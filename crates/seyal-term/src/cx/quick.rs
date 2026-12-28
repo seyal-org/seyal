@@ -139,6 +139,7 @@ const WHEEL_LINE: f32 = 40.0;
 
 /// A dry run that only lists what the person's OpenSSH config holds.
 const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
+pub(super) const CONTEXTS_OWNER: &str = "quick-contexts";
 /// How often a read starts again over a config that changed under it.
 const CONFIG_RESTARTS: u8 = 3;
 /// The most aliases asked of Core in one page.
@@ -172,7 +173,7 @@ pub(in crate::app) struct State {
     retrying: bool,
     /// The service was busy when the address was to be read: it is asked again then.
     read_due: Option<Instant>,
-    awaiting_contexts: bool,
+    awaiting_contexts: Option<u64>,
     /// Dry runs of the config not yet answered, and when the last one was asked.
     config_asked: Option<u64>,
     config_at: Option<Instant>,
@@ -190,7 +191,7 @@ pub(in crate::app) struct State {
     /// Whether the lit row or button changed by itself (`rules`).
     pub(in crate::app) moved: crate::app::rules::Moved,
     /// The keyboard is on one of the card's own controls ([`links`]), not on a row.
-    link: Option<usize>,
+    link: Option<Hit>,
     /// The first line of the list that shows.
     first: usize,
     wheel: f32,
@@ -244,6 +245,9 @@ fn launch(app: &mut App, name: &str, params: Value) {
 fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.quick.stub.as_mut() {
+        if name == "kube.contexts" {
+            stub.context_requests.push(asked);
+        }
         stub.launched.push((name.to_owned(), params));
         return;
     }
@@ -330,10 +334,23 @@ pub(super) fn seek(app: &mut App, decision: &Decision, contexts: bool) {
     if !data.config_read && !data.reading_config {
         read_config(app);
     }
-    if contexts && !app.cx.quick.data.contexts_read && !app.cx.quick.awaiting_contexts {
-        app.cx.quick.awaiting_contexts = true;
-        launch(app, "kube.contexts", json!({}));
+    if contexts && !app.cx.quick.data.contexts_read && app.cx.quick.awaiting_contexts.is_none() {
+        read_contexts(app);
     }
+}
+
+/// A fresh context list belongs to this Quick Connect card or palette.
+fn read_contexts(app: &mut App) {
+    let n = super::requests::next();
+    let state = &mut app.cx.quick;
+    state.awaiting_contexts = Some(n);
+    state.data.contexts_read = false;
+    state.data.contexts_late = None;
+    state.data.kube.clear();
+    state.data.context_names.clear();
+    state.data.barred_contexts.clear();
+    let asked = super::requests::tag(CONTEXTS_OWNER, n);
+    launch_asked(app, "kube.contexts", json!({}), asked);
 }
 
 /// Core's reading of the field, once it has read this text.
@@ -454,17 +471,13 @@ pub(super) fn opened(app: &mut App) {
     // What was read before stands until it is read again.
     app.cx.quick.data.hosts = before.data.hosts;
     app.cx.quick.data.typed = before.data.typed;
-    app.cx.quick.data.kube = before.data.kube;
     app.cx.quick.data.contexts = before.data.contexts;
     app.cx.quick.data.config = before.data.config;
     app.cx.quick.data.config_path = before.data.config_path;
     app.cx.quick.data.reading_config = before.data.reading_config;
     app.cx.quick.data.config_read = before.data.config_read;
-    app.cx.quick.data.contexts_read = before.data.contexts_read;
     app.cx.quick.data.barred_config = before.data.barred_config;
     app.cx.quick.data.barred_typed = before.data.barred_typed;
-    app.cx.quick.data.barred_contexts = before.data.barred_contexts;
-    app.cx.quick.data.context_names = before.data.context_names;
     app.cx.quick.data.config_cut = before.data.config_cut;
     app.scopes_reset();
     app.scopes.loaded = true;
@@ -481,8 +494,7 @@ pub(super) fn opened(app: &mut App) {
     if let Ok(reply) = call(app, "connections.environments", json!({})) {
         app.cx.quick.data.contexts = rows::context_labels(&reply);
     }
-    app.cx.quick.awaiting_contexts = true;
-    launch(app, "kube.contexts", json!({}));
+    read_contexts(app);
     if app.cx.quick.data.hosts.is_empty() && app.cx.quick.data.unread.is_none() {
         // Nothing read earlier stands in while the file is read again.
         app.cx.quick.data.config.clear();
@@ -670,12 +682,18 @@ fn keep_default(app: &mut App) {
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
 /// nowhere else: a missing kubectl or an address that does not read is no error to report.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    if name == "kube.contexts"
+        && !app
+            .cx
+            .quick
+            .awaiting_contexts
+            .is_some_and(|n| super::requests::answers(value, CONTEXTS_OWNER, n))
+    {
+        return false;
+    }
     // A list that was slow to arrive may put another row under Return: that one waits.
     let before = matches!(name, "kube.contexts" | IMPORT_DRY_RUN).then(|| lit(app));
     if name == "kube.contexts" {
-        app.cx.quick.contexts_due = None;
-    }
-    if name == "kube.contexts" && app.cx.quick.awaiting_contexts {
         keep_default(app);
     }
     let state = &mut app.cx.quick;
@@ -697,8 +715,9 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             let up = waiting && app.overlay == Overlay::QuickConnect && app.cx_open();
             act::opened_kube(app, name, value, up);
         }
-        "kube.contexts" if state.awaiting_contexts => {
-            state.awaiting_contexts = false;
+        "kube.contexts" => {
+            state.awaiting_contexts = None;
+            state.contexts_due = None;
             state.data.contexts_read = true;
             if value.get("error").is_none() {
                 state.data.kube = rows::recent_contexts(value);
@@ -754,7 +773,11 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     if matches!(name, "kube.contexts" | IMPORT_DRY_RUN) {
         // The Return that waited for this answer acts on the list as it is now.
-        flow::refresh(app);
+        if name == "kube.contexts" {
+            app.scopes_answered(name, value);
+        } else {
+            flow::refresh(app);
+        }
         if let Some(before) = before {
             let after = lit(app);
             app.cx.quick.moved.by_itself(before, after);
@@ -1029,9 +1052,13 @@ fn links(app: &App, list: &[Item]) -> Vec<Hit> {
     save.into_iter().chain(below).collect()
 }
 
-/// The control with the keyboard, for drawing its ring and telling a screen reader.
-fn link_focused(app: &App, list: &[Item]) -> Option<Hit> {
-    links(app, list).get(app.cx.quick.link?).cloned()
+/// Whether the control holding focus is still part of this card.
+fn link_available(app: &App, list: &[Item]) -> bool {
+    app.cx
+        .quick
+        .link
+        .as_ref()
+        .is_some_and(|link| links(app, list).contains(link))
 }
 
 /// `Tab` goes round the selected row, its buttons and then the card's own controls;
@@ -1040,7 +1067,7 @@ fn link_focused(app: &App, list: &[Item]) -> Option<Hit> {
 fn tab_key(app: &mut App, back: bool) {
     let items = items(app);
     let row = selected(app, &items).map(|(_, row)| row);
-    let links = links(app, &items).len();
+    let links = links(app, &items);
     let buttons = row.map_or(0, |row| row.buttons.len());
     let on_row = app.cx.quick.link.is_none() && app.cx.quick.focus.is_none();
     if let Some(row) = row
@@ -1054,12 +1081,15 @@ fn tab_key(app: &mut App, back: bool) {
     }
     // The stops before the controls: the row and its buttons.
     let first_link = row.map_or(0, |_| 1 + buttons);
-    let total = first_link + links;
+    let total = first_link + links.len();
     if total == 0 {
         return;
     }
-    let at = match (app.cx.quick.link, app.cx.quick.focus) {
-        (Some(link), _) => Some(first_link + link),
+    let at = match (app.cx.quick.link.as_ref(), app.cx.quick.focus) {
+        (Some(link), _) => links
+            .iter()
+            .position(|candidate| candidate == link)
+            .map(|at| first_link + at),
         (None, Some(button)) => row
             .and_then(|row| row.buttons.iter().position(|b| *b == button))
             .map(|at| 1 + at),
@@ -1070,14 +1100,17 @@ fn tab_key(app: &mut App, back: bool) {
         None if back => total - 1,
         None => 0,
     };
-    app.cx.quick.link = next.checked_sub(first_link);
+    app.cx.quick.link = next
+        .checked_sub(first_link)
+        .and_then(|at| links.get(at))
+        .cloned();
     app.cx.quick.focus = next
         .checked_sub(1)
         .and_then(|at| row.and_then(|row| row.buttons.get(at).copied()));
     if let Some(row) = row {
         app.cx.quick.picked = Some(row.target.clone());
-        draw::reveal(app, &items);
     }
+    draw::reveal(app, &items);
 }
 
 fn enter(app: &mut App) {
@@ -1167,8 +1200,20 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
     if app.cx.quick.link.is_some()
         && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
     {
-        if let Some(control) = link_focused(app, &items(app)) {
+        let list = items(app);
+        let layout = draw::layout(app, &list);
+        if let Some(control) = app
+            .cx
+            .quick
+            .link
+            .clone()
+            .filter(|hit| layout.control_rect(hit).is_some())
+        {
             hit(app, control);
+        } else {
+            // A vanished or scrolled-away control consumes the press without passing it to a row.
+            app.cx.quick.link = None;
+            app.force_dirty = true;
         }
         return true;
     }

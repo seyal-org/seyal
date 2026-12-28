@@ -24,6 +24,7 @@ pub(super) struct Stub {
     pub sent: Vec<(String, Value)>,
     /// Slow reads asked of the window's worker; their replies are injected by a test.
     pub launched: Vec<(String, Value)>,
+    pub context_requests: Vec<Value>,
 }
 
 impl Stub {

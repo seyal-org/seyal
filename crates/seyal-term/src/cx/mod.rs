@@ -845,6 +845,11 @@ impl App {
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
         self.cx.once.end(requests::asked(value));
+        if name == "kube.contexts" && requests::asked(value)["owner"] == quick::CONTEXTS_OWNER {
+            // A closed or reopened card's list cannot answer a different surface's read.
+            quick::answered(self, name, value);
+            return true;
+        }
         // A connect the person cancelled is not a failure: nothing is shown for it. What went
         // with its launch says which one it was.
         if name == "host.connect" && value["error"]["code"] == "cancelled" {
@@ -860,7 +865,9 @@ impl App {
             return true;
         }
         let listed = quick::answered(self, name, value);
-        self.scopes_answered(name, value);
+        if name != "kube.contexts" {
+            self.scopes_answered(name, value);
+        }
         listed
             || cards::answered(self, name, value)
             || panel::answered(self, name, value)

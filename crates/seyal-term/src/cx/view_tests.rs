@@ -668,6 +668,40 @@ fn a_medium_window_reserves_the_full_page_menu_height_before_the_page() {
 }
 
 #[test]
+fn ssh_config_page_titles_and_controls_start_below_the_medium_page_menu() {
+    for (width, height) in [(900, 360), (1100, 650)] {
+        let mut app = app_at(width, stub(), manage());
+        app.viewport_size = (width, height);
+        for import in [true, false] {
+            let (title, close) = if import {
+                cards::import::open_import(&mut app);
+                ("Save hosts from your SSH config", cards::Ctl::Cancel)
+            } else {
+                cards::import::open_export(&mut app, Vec::new());
+                ("Export as SSH Config", cards::Ctl::Done)
+            };
+            let frame = super::frame(&app);
+            assert_eq!(frame.mode, Width::Medium);
+            let [_, top, _, menu_height] = rail::head(&app, &frame).page_menu.expect("page menu");
+            let bottom = top + menu_height;
+            let mut scene = crate::app::gpu::UiScene::default();
+            super::draw(&app, &mut scene, width as f32, height as f32);
+            let texts = scene.texts();
+            let heading = texts.iter().find(|text| text.text == title).expect(title);
+            assert!(
+                heading.rect[1] >= bottom,
+                "{title} starts at {} inside a menu button ending at {bottom}",
+                heading.rect[1]
+            );
+            let clip = heading.clip.expect("a clipped page");
+            assert!(clip[1] >= bottom && clip[3] > 0.0, "{title}: {clip:?}");
+            let close = cards::rect_of(&app, close).expect("closing control");
+            assert!(close[1] >= bottom && close[1] + close[3] <= height as f32);
+        }
+    }
+}
+
+#[test]
 fn narrow_width_shows_one_thing_at_a_time_and_esc_goes_back() {
     let mut app = app_at(700, stub(), manage());
     let frame = super::frame(&app);

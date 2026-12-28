@@ -1,8 +1,8 @@
 //! What the view does for New Host, the cards and the SSH config pages.
 
 use super::{
-    App, Cursor, Page, UiRect, call, cards, frame, head_height, hosts, kube_page, list, menus,
-    pages, panel, read_hosts, read_typed, text,
+    App, Cursor, Page, UiRect, call, cards, frame, hosts, kube_page, list, menus, pages, panel,
+    read_hosts, read_typed, text,
 };
 use serde_json::json;
 
@@ -49,11 +49,7 @@ pub(in super::super) fn select_host(app: &mut App, id: &str) {
 
 /// The area under the header, right of the rail: the import and export pages.
 pub(in super::super) fn body_area(app: &App) -> UiRect {
-    let frame = frame(app);
-    let [x, y, w, h] = frame.view;
-    let head = head_height(frame.mode);
-    let left = frame.rail.map_or(x, |r| r[0] + r[2]);
-    [left, y + head, (x + w - left).max(0.0), (h - head).max(0.0)]
+    frame(app).page
 }
 
 pub(in super::super) fn hop_of(app: &App, host: &hosts::Host) -> String {
