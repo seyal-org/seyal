@@ -15,6 +15,7 @@ use seyal_protocol::ErrorBody;
 use winit::event::MouseScrollDelta;
 
 use super::quick::Read;
+use super::reuse;
 use super::{
     App, Overlay, UiRect, UiScene, Width, cards, contains, hosts, kube_page, pages, panel, panels,
     view_rect, width_of,
@@ -733,9 +734,8 @@ pub(super) enum How {
     SplitRight,
 }
 
-/// Asks Core for something that opens a pane: the view closes when it did, and stays with
-/// Core's message when it did not.
-fn open(app: &mut App, name: &str, mut params: Value, how: How) {
+/// Where the pane `how` asks for is to be.
+fn placed(app: &App, mut params: Value, how: How) -> Value {
     params["pane"] = json!(app.focused);
     if how == How::SplitRight {
         params["placement"] = json!("split");
@@ -743,12 +743,50 @@ fn open(app: &mut App, name: &str, mut params: Value, how: How) {
     } else {
         params["placement"] = json!("new_tab");
     }
+    params
+}
+
+/// `name` opened a pane: the view closes and the window shows it.
+fn pane_opened(app: &mut App, name: &str, value: &Value) {
+    app.result = None;
+    app.cx_close();
+    app.after_action(name, value);
+    app.refresh_layout();
+}
+
+/// Leaves the view for a pane that is there.
+fn go_to(app: &mut App, pane: &str) {
+    app.cx_close();
+    #[cfg(test)]
+    if let Some(stub) = app.cx.view.stub.as_mut() {
+        stub.sent
+            .push(("pane.focus".to_owned(), json!({"pane": pane})));
+        return;
+    }
+    app.action("pane.focus", json!({"pane": pane}));
+}
+
+/// Asks Core for something that opens a pane: the view closes when it did, and stays with
+/// Core's message when it did not.
+fn open(app: &mut App, name: &str, params: Value, how: How) {
+    let params = placed(app, params, how);
     match call(app, name, params) {
-        Ok(value) => {
-            app.result = None;
-            app.cx_close();
-            app.after_action(name, &value);
-            app.refresh_layout();
+        Ok(value) => pane_opened(app, name, &value),
+        Err(e) => refused(app, &e),
+    }
+}
+
+/// A remembered host, or the pane that already runs it.
+fn open_typed(app: &mut App, params: Value, how: How) {
+    let params = placed(app, params, how);
+    let name = "remote.open_typed";
+    let asked = reuse::open_typed(params, how == How::Return, |p| call(app, name, p));
+    match asked {
+        Ok(reuse::Opened::New(value)) => pane_opened(app, name, &value),
+        Ok(reuse::Opened::Existing(panes)) => {
+            if let Some(pane) = recent_pane(app, &panes) {
+                go_to(app, &pane);
+            }
         }
         Err(e) => refused(app, &e),
     }
@@ -767,16 +805,7 @@ fn connect(app: &mut App, target: &Cursor, how: How) {
                 .map(|h| h.panes.into_iter().map(|p| p.pane).collect())
                 .unwrap_or_default();
             match recent_pane(app, &panes).filter(|_| how == How::Return) {
-                Some(pane) => {
-                    app.cx_close();
-                    #[cfg(test)]
-                    if let Some(stub) = app.cx.view.stub.as_mut() {
-                        stub.sent
-                            .push(("pane.focus".to_owned(), json!({"pane": pane})));
-                        return;
-                    }
-                    app.action("pane.focus", json!({"pane": pane}));
-                }
+                Some(pane) => go_to(app, &pane),
                 None => open(app, "remote.open_session", json!({"host_id": id}), how),
             }
         }
@@ -791,7 +820,7 @@ fn connect(app: &mut App, target: &Cursor, how: How) {
             match filled.map(|t| t.display.clone()) {
                 // Its line cannot be run again as it was: the person decides.
                 Some(text) => app.cx_ask(json!({"view": "quick", "text": text})),
-                None => open(app, "remote.open_typed", json!({"typed_id": id}), how),
+                None => open_typed(app, json!({"typed_id": id}), how),
             }
         }
         Cursor::Header(key) => toggle(app, key, None),

@@ -1353,3 +1353,9 @@ fn the_wheel_leaves_the_lit_row_of_a_page_menu_in_sight() {
     wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -60.0));
     assert!(at(&app) > before, "{} {before}", at(&app));
 }
+
+#[path = "view_reuse_tests.rs"]
+mod reuse;
+
+#[path = "view_pages_tests.rs"]
+mod pages_listed;

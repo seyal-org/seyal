@@ -40,6 +40,7 @@ pub(super) mod quick;
 pub(super) mod recovery;
 #[path = "requests.rs"]
 pub(in crate::app) mod requests;
+mod reuse;
 #[path = "scopes.rs"]
 pub(super) mod scopes;
 #[path = "script.rs"]

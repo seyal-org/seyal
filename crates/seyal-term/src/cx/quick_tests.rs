@@ -798,3 +798,9 @@ fn a_kubernetes_answer_during_the_closing_fade_is_said_in_the_window() {
 /// Every scrolling list of the window, scrolled to its end: Return acts on a row that shows.
 #[path = "wheel_tests.rs"]
 mod wheel;
+
+#[path = "reuse_tests.rs"]
+mod reuse;
+
+#[path = "gaps_tests.rs"]
+mod gaps;
