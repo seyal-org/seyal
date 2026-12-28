@@ -9,7 +9,7 @@ fn agent_mail_summary_contains_only_counts_and_wake_reason() {
             Mail {
                 id: 1,
                 thread: "m1".into(),
-                from: "claude".into(),
+                from: "fixture_sender".into(),
                 verified: true,
                 kind: "message".into(),
                 subject: "one".into(),
@@ -25,7 +25,7 @@ fn agent_mail_summary_contains_only_counts_and_wake_reason() {
             Mail {
                 id: 2,
                 thread: "m2".into(),
-                from: "claude".into(),
+                from: "fixture_sender".into(),
                 verified: true,
                 kind: "message".into(),
                 subject: "two".into(),
