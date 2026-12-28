@@ -13,8 +13,14 @@ use serde_json::{Value, json};
 
 use super::takeover_support::{safe_provider_session, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
+#[path = "managed_permit.rs"]
+mod managed_permit;
 #[path = "managed_reply.rs"]
 mod managed_reply;
+#[path = "managed_revoke.rs"]
+mod managed_revoke;
+#[path = "managed_status.rs"]
+mod managed_status;
 #[path = "managed_takeover.rs"]
 mod managed_takeover;
 use crate::{
@@ -23,65 +29,13 @@ use crate::{
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
+pub(crate) use managed_permit::PaneTaskGrant;
+pub(crate) use managed_permit::pane_token_matches;
 use managed_reply::append_reply_chunk;
+pub(crate) use managed_status::Status;
 
 const EVENT_LIMIT: usize = 128;
 const REPLY_LIMIT: usize = 64 * 1024;
-
-/// Private one-task authority carried from the exact pane token admission into an ACP child.
-/// It is never serialized and is revalidated against the token table and parent occupancy.
-#[derive(Clone)]
-pub(crate) struct PaneTaskGrant {
-    pub(crate) token_id: String,
-    pub(crate) pane: String,
-    pub(crate) session: String,
-    pub(crate) parent: String,
-    pub(crate) parent_run: String,
-    pub(crate) kind: String,
-    pub(crate) cwd: String,
-    pub(crate) child_name: Option<String>,
-    pub(crate) task_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Idle,
-    Working,
-    Blocked,
-    Settled,
-    CancelRequested,
-    TakingOver,
-    Cancelled,
-    Refused,
-    AdapterError,
-}
-impl Status {
-    fn terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Settled | Self::Cancelled | Self::Refused | Self::AdapterError
-        )
-    }
-    fn submission_settled(self) -> bool {
-        matches!(self, Self::Settled | Self::Cancelled | Self::Refused)
-    }
-    fn can_prompt(self) -> bool {
-        matches!(
-            self,
-            Self::Idle | Self::Settled | Self::Cancelled | Self::Refused
-        )
-    }
-    fn projected(self) -> &'static str {
-        match self {
-            Self::Working | Self::CancelRequested | Self::TakingOver => "working",
-            Self::Idle => "idle",
-            Self::Blocked => "blocked",
-            Self::Settled => "idle",
-            Self::Cancelled => "idle",
-            Self::Refused | Self::AdapterError => "failed",
-        }
-    }
-}
 
 pub(crate) struct Managed {
     pub(crate) name: String,
@@ -357,55 +311,15 @@ impl Runtime {
         self.record_headless_child(&session);
         self.x_per(&a.name, &session, |per| per.token = token);
         self.emit("agent.started",json!({"agent":a.name,"session":session,"run_id":run.id,"driver":"acp","pane":null,"protocol_version":1,"capabilities":{"resume":caps.resume,"load":caps.load_session,"close":caps.close}}));
-        self.note_owned("agent", &a.name, Some(session.clone()));
+        if let Some(permit) = pane_task.as_ref() {
+            self.note_owned_for(&permit.token_id, "agent", &a.name, Some(session.clone()));
+        } else {
+            self.note_owned("agent", &a.name, Some(session.clone()));
+        }
         self.bind_acp_home(&run.id, &cwd);
         Ok(
             json!({"agent":a.name,"kind":a.kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"pane":null,"state":"idle"}),
         )
-    }
-
-    fn pane_task_grant_active(&self, permit: &PaneTaskGrant, a: &StartAcp, cwd: &Path) -> bool {
-        if permit.task_id.as_deref().is_none_or(str::is_empty)
-            || permit.parent != a.parent.as_deref().unwrap_or("")
-            || permit.kind != a.kind
-            || permit.cwd != cwd.to_string_lossy()
-            || permit
-                .child_name
-                .as_deref()
-                .is_some_and(|name| name != a.name)
-            || !self.grant_alive(&permit.token_id)
-        {
-            return false;
-        }
-        let agents = self.agents.locked();
-        let Some(parent) = agents.get(&permit.parent) else {
-            return false;
-        };
-        if parent.session != permit.session
-            || parent.run.id != permit.parent_run
-            || parent.pane.as_deref() != Some(permit.pane.as_str())
-        {
-            return false;
-        }
-        let tokens = self.tokens();
-        let Some(token) = tokens.items.iter().find(|item| item.id == permit.token_id) else {
-            return false;
-        };
-        let exact_one = |actual: Option<&[String]>, expected: &str| {
-            actual.is_some_and(|items| items.len() == 1 && items[0] == expected)
-        };
-        token.kind == "agent"
-            && token.subject == format!("{}{}", crate::pane_env::SUBJECT, permit.session)
-            && token.origin == Some(crate::security::token::Origin::Pane(permit.session.clone()))
-            && exact_one(token.sessions.as_deref(), &permit.session)
-            && exact_one(token.panes.as_deref(), &permit.pane)
-            && token.scopes.len() == 3
-            && ["read", "input", crate::access::SPAWN_SCOPE]
-                .iter()
-                .all(|scope| token.scopes.iter().any(|actual| actual == scope))
-            && token.actions.is_none()
-            && token.profile.is_none()
-            && token.authenticatable(crate::security::token::now())
     }
 
     pub(crate) fn is_acp(&self, name: &str) -> bool {

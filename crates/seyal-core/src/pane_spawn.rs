@@ -501,7 +501,6 @@ impl Runtime {
             || caller.trust != crate::access::Trust::Managed
             || caller.approved_for.is_some()
             || caller.remote_grant.is_some()
-            || caller.actions.is_some()
             || caller.hosts.is_some()
             || caller.kube_contexts.is_some()
             || caller.families.is_some()
@@ -538,21 +537,12 @@ impl Runtime {
         }
         let tokens = self.tokens();
         let grant = tokens.items.iter().find(|grant| grant.id == token_id)?;
-        let expected_scopes = ["read", "input", SPAWN_SCOPE];
-        let exact_scopes = grant.scopes.len() == expected_scopes.len()
-            && expected_scopes
-                .iter()
-                .all(|scope| grant.scopes.iter().any(|actual| actual == scope));
-        if grant.kind != "agent"
-            || grant.subject != format!("{}{}", crate::pane_env::SUBJECT, origin.session)
-            || grant.origin != Some(crate::security::token::Origin::Pane(origin.session.clone()))
-            || !exact_one(grant.sessions.as_deref(), &origin.session)
-            || !exact_one(grant.panes.as_deref(), &origin.pane)
-            || !exact_scopes
-            || grant.actions.is_some()
-            || grant.profile.is_some()
-            || !grant.authenticatable(crate::security::token::now())
-        {
+        if !crate::agents::acp::managed::pane_token_matches(
+            grant,
+            token_id,
+            &origin.session,
+            &origin.pane,
+        ) {
             return None;
         }
         Some(crate::agents::acp::managed::PaneTaskGrant {
@@ -623,26 +613,14 @@ impl Runtime {
             return false;
         }
         let tokens = self.tokens();
-        let Some(grant) = tokens
-            .items
-            .iter()
-            .find(|grant| grant.id == permit.token_id)
-        else {
-            return false;
-        };
-        let expected_scopes = ["read", "input", SPAWN_SCOPE];
-        grant.kind == "agent"
-            && grant.subject == format!("{}{}", crate::pane_env::SUBJECT, permit.session)
-            && grant.origin == Some(crate::security::token::Origin::Pane(permit.session.clone()))
-            && exact_one(grant.sessions.as_deref(), &permit.session)
-            && exact_one(grant.panes.as_deref(), &permit.pane)
-            && grant.scopes.len() == expected_scopes.len()
-            && expected_scopes
-                .iter()
-                .all(|scope| grant.scopes.iter().any(|actual| actual == scope))
-            && grant.actions.is_none()
-            && grant.profile.is_none()
-            && grant.authenticatable(crate::security::token::now())
+        tokens.items.iter().any(|grant| {
+            crate::agents::acp::managed::pane_token_matches(
+                grant,
+                &permit.token_id,
+                &permit.session,
+                &permit.pane,
+            )
+        })
     }
 
     pub(crate) fn invoke_pane_spawn(

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::runtime::{CallResult, Runtime, err, params};
 
 /// Prefix of the subject of every pane token.
-pub(crate) const SUBJECT: &str = "pane-session:";
+pub(crate) const SUBJECT: &str = crate::security::token::PANE_SUBJECT_PREFIX;
 /// Variable that turns shell integration off for one spawn (`0`), e.g. in `pane.split {env}`.
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;

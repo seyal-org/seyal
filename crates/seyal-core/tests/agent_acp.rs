@@ -272,7 +272,30 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
     std::thread::spawn(move || server::serve_with(server_rt, &server_socket, &[]).unwrap());
     common::wait_ready(&socket);
     let mut pane = Client::connect(&socket).unwrap();
-    pane.call("core.auth", json!({"token":token})).unwrap();
+    let auth = pane.call("core.auth", json!({"token":token})).unwrap();
+    pane.call("core.restrict", json!({"profile":"mcp"}))
+        .unwrap();
+
+    let spoof = pane.call(
+        "agent.task",
+        json!({
+            "from":"pane_parent",
+            "new":{"name":"spoofed_child","kind":"fixture","cwd":dir,"driver":"acp","from":"other"},
+            "task":"inspect fixture",
+            "request_id":"pane-acp-spoof"
+        }),
+    );
+    let spoof_error = spoof.unwrap_err().to_string();
+    assert!(
+        spoof_error.starts_with("denied"),
+        "the public `new.from` field must stay unsupported: {spoof_error}"
+    );
+    assert_eq!(
+        rt.call("agent.get", json!({"agent":"spoofed_child"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
 
     let task = pane
         .call(
@@ -299,8 +322,99 @@ fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
     assert_eq!(awaited["done"][0]["status"], "done", "{awaited}");
     assert_eq!(awaited["done"][0]["result"]["source"], "acp", "{awaited}");
     assert_eq!(count(&dir, "prompt"), 1);
-    close_named(&rt, "pane_acp_child");
+    let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
+    assert!(
+        revoked["stopped"].to_string().contains("pane_acp_child"),
+        "{revoked}"
+    );
+    assert_eq!(
+        rt.call("agent.get", json!({"agent":"pane_acp_child"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
     close_named(&rt, "pane_parent");
+    rt.shutdown(Duration::from_secs(2));
+}
+
+#[test]
+fn revoking_pane_authority_with_an_acp_permission_pending_stops_the_child() {
+    let (rt, dir) = fixture();
+    let parent = call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"permission_parent",
+            "kind":"fixture",
+            "cwd":dir,
+            "argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 60"],
+            "placement":"tab",
+            "focus":false
+        }),
+    );
+    let session = parent["session"].as_str().expect("pane session");
+    let end = Instant::now() + Duration::from_secs(10);
+    let token = loop {
+        let view = call(&rt, "session.read", json!({"session":session}));
+        if let Some(token) = view["text"]
+            .as_str()
+            .and_then(|text| text.split("TOK=").nth(1))
+            .and_then(|text| text.split_whitespace().next())
+            .filter(|token| token.starts_with("syt_"))
+        {
+            break token.to_owned();
+        }
+        assert!(Instant::now() < end, "pane token did not appear: {view}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let socket = dir.join("permission-pane-task.sock");
+    let (server_rt, server_socket) = (rt.clone(), socket.clone());
+    std::thread::spawn(move || server::serve_with(server_rt, &server_socket, &[]).unwrap());
+    common::wait_ready(&socket);
+    let mut pane = Client::connect(&socket).unwrap();
+    let auth = pane.call("core.auth", json!({"token":token})).unwrap();
+    let task = pane
+        .call(
+            "agent.task",
+            json!({
+                "from":"permission_parent",
+                "new":{"name":"permission_child","kind":"fixture","cwd":dir,"driver":"acp"},
+                "task":"permission-fixture",
+                "request_id":"pane-acp-permission"
+            }),
+        )
+        .unwrap_or_else(|error| panic!("pane agent.task failed: {error}"));
+    let mut request = Value::Null;
+    deadline("pane ACP permission", || {
+        request = call(&rt, "request.list", json!({}))
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| {
+                item["agent"] == "permission_child" && item["review"]["kind"] == "acp_permission"
+            })
+            .cloned()
+            .unwrap_or_default();
+        !request.is_null()
+    });
+    let revoked = call(&rt, "token.revoke", json!({"token_id":auth["token_id"]}));
+    assert!(
+        revoked["stopped"].to_string().contains("permission_child"),
+        "{revoked}"
+    );
+    deadline("revoked ACP child and withdrawn request", || {
+        let gone = rt
+            .call("agent.get", json!({"agent":"permission_child"}))
+            .is_err();
+        let pending = call(&rt, "request.list", json!({"status":"pending"}))
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["id"] == request["id"]);
+        gone && !pending
+    });
+    assert_eq!(task["driver"], "acp", "{task}");
+    close_named(&rt, "permission_parent");
     rt.shutdown(Duration::from_secs(2));
 }
 

@@ -327,6 +327,27 @@ impl Runtime {
         }
     }
 
+    /// Records work for a private capability whose exact stored token was carried through an
+    /// internal typed path. The ID comes from that permit, never from request JSON.
+    pub(crate) fn note_owned_for(
+        self: &Arc<Self>,
+        token: &str,
+        kind: &'static str,
+        id: &str,
+        session: Option<String>,
+    ) {
+        self.st
+            .tokens
+            .locked()
+            .owned
+            .entry(token.to_owned())
+            .or_default()
+            .push((kind, id.to_owned(), session));
+        if !self.grant_alive(token) {
+            self.stop_work_of(&[token.to_owned()]);
+        }
+    }
+
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
@@ -399,7 +420,16 @@ impl Runtime {
                             .call("host.disconnect", json!({"host_id": e.1}))
                             .is_ok()
                 }
-                _ => self.work_alive(&e) && self.call("agent.close", json!({"agent": e.1})).is_ok(),
+                _ => {
+                    if !self.work_alive(&e) {
+                        false
+                    } else if e.0 == "agent" {
+                        e.2.as_deref()
+                            .is_some_and(|session| self.close_owned_agent(&e.1, session).is_ok())
+                    } else {
+                        self.call("agent.close", json!({"agent": e.1})).is_ok()
+                    }
+                }
             });
             if stopped {
                 match e.0 {
