@@ -199,6 +199,55 @@ impl Runtime {
         task: Option<String>,
         secs: u64,
     ) {
+        self.deliver_when_ready_inner(agent, session, text, task, secs, None);
+    }
+
+    pub(crate) fn deliver_initial_prompt_when_ready(
+        self: &Arc<Self>,
+        agent: &str,
+        session: &str,
+        run_id: &str,
+        text: &str,
+        secs: u64,
+    ) {
+        self.set_initial_prompt_receipt(agent, session, run_id, "waiting", "awaiting_readiness");
+        self.deliver_when_ready_inner(agent, session, text, None, secs, Some(run_id.to_string()));
+    }
+
+    fn set_initial_prompt_receipt(
+        &self,
+        agent: &str,
+        session: &str,
+        run_id: &str,
+        status: &str,
+        reason: &str,
+    ) {
+        let matches_run = self
+            .agents
+            .locked()
+            .get(agent)
+            .is_some_and(|current| current.session == session && current.run.id == run_id);
+        if !matches_run {
+            return;
+        }
+        self.x_per(agent, session, |per| {
+            per.initial_prompt = Some(super::InitialPromptReceipt {
+                run_id: run_id.to_string(),
+                status: status.to_string(),
+                reason: reason.to_string(),
+            });
+        });
+    }
+
+    fn deliver_when_ready_inner(
+        self: &Arc<Self>,
+        agent: &str,
+        session: &str,
+        text: &str,
+        task: Option<String>,
+        secs: u64,
+        initial_prompt_run: Option<String>,
+    ) {
         let weak = Arc::downgrade(self);
         let bare_delivery = task.is_none().then(|| {
             self.x_team(|state| state.bare_deliveries += 1);
@@ -210,6 +259,11 @@ impl Runtime {
         self.life.spawn("seyal-handover", move |life| {
             let _bare_delivery = bare_delivery;
             let end = std::time::Instant::now() + Duration::from_secs(secs);
+            let initial_update = |rt: &Arc<Runtime>, status: &str, reason: &str| {
+                if let Some(run_id) = &initial_prompt_run {
+                    rt.set_initial_prompt_receipt(&agent, &session, run_id, status, reason);
+                }
+            };
             // A task that is cancelled, past its deadline or otherwise ended is never delivered:
             // the status is read and claimed under one lock, right before the text is written.
             let mark = |rt: &Arc<Runtime>, status: &str, delivery: &str| {
@@ -345,6 +399,7 @@ impl Runtime {
             loop {
                 let Some(rt) = weak.upgrade() else { return };
                 let Ok(admission) = life.admit() else {
+                    initial_update(&rt, "uncertain", "delivery_worker_stopped");
                     drop(rt);
                     if !life.sleep(Duration::from_millis(250)) {
                         return;
@@ -368,6 +423,7 @@ impl Runtime {
                     if task.is_some() {
                         mark(&rt, "undelivered", "agent_gone");
                     }
+                    initial_update(&rt, "undelivered", "agent_gone");
                     return;
                 }
                 if !scope_matches(&rt) {
@@ -376,6 +432,7 @@ impl Runtime {
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
                     mark(&rt, "undelivered", "refused");
+                    initial_update(&rt, "undelivered", "refused");
                     return;
                 }
                 let draft = rt.draft_present(&agent, &session, true).unwrap_or(false);
@@ -389,6 +446,7 @@ impl Runtime {
                     if !waiting && since.elapsed() >= limit {
                         waiting = true;
                         mark(&rt, "queued", "waiting_for_person");
+                        initial_update(&rt, "waiting", "person_draft");
                         rt.emit(
                             "agent.waiting_for_person",
                             json!({"task": task, "agent": agent, "reason": "person_draft"}),
@@ -399,6 +457,7 @@ impl Runtime {
                     if waiting {
                         waiting = false;
                         mark(&rt, "queued", "queued");
+                        initial_update(&rt, "waiting", "awaiting_readiness");
                     }
                 }
                 let mut evidence = None;
@@ -414,6 +473,7 @@ impl Runtime {
                     Err(ref e) if super::transient_state_error(e) => false,
                     Err(_) => {
                         mark(&rt, "undelivered", "agent_gone");
+                        initial_update(&rt, "undelivered", "agent_gone");
                         return;
                     }
                 };
@@ -563,6 +623,7 @@ impl Runtime {
                                 }
                             }
                             mark(&rt, "running", "delivered");
+                            initial_update(&rt, "delivered", "prompt_written");
                             rt.emit(
                                 "agent.handover_delivered",
                                 json!({"task": task, "agent": agent}),
@@ -578,12 +639,19 @@ impl Runtime {
                                 ) =>
                         {
                             unclaim(&rt);
+                            let reason = match e.code.as_str() {
+                                "human_active" | "person_draft" => "person_active",
+                                "blocked" => "blocked",
+                                _ => "awaiting_readiness",
+                            };
+                            initial_update(&rt, "waiting", reason);
                             if waiting {
                                 mark(&rt, "queued", "waiting_for_person");
                             }
                         }
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
+                            initial_update(&rt, "undelivered", "agent_gone");
                             return;
                         }
                         Err(e) => {
@@ -600,6 +668,7 @@ impl Runtime {
                                 });
                                 rt.persist_task(t);
                             }
+                            initial_update(&rt, "uncertain", &e.code);
                             rt.emit(
                                 "agent.handover_uncertain",
                                 json!({"task": task, "agent": agent, "code": e.code}),
@@ -622,6 +691,7 @@ impl Runtime {
                         });
                     }
                     mark(&rt, "undelivered", why);
+                    initial_update(&rt, "undelivered", why);
                     rt.emit(
                         "agent.handover_undelivered",
                         json!({"task": task, "agent": agent, "reason": why}),

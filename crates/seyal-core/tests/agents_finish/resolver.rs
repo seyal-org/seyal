@@ -2,6 +2,34 @@
 use super::*;
 
 #[test]
+fn initial_prompt_receipt_tracks_the_exact_run_through_delivery() {
+    let rt = rt();
+    let started = ok(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"initial-prompt",
+            "kind":"standin",
+            "argv":["sh","-c","printf '> '; exec cat"],
+            "prompt":"first task"
+        }),
+    );
+    assert_eq!(started["prompt"], "queued");
+    assert_eq!(started["initial_prompt"]["status"], "waiting");
+    assert_eq!(started["initial_prompt"]["reason"], "awaiting_readiness");
+    let run_id = started["run_id"].as_str().unwrap().to_string();
+    until("initial prompt delivery receipt", 30, || {
+        let view = ok(&rt, "agent.get", json!({"agent":"initial-prompt"}));
+        (view["run_id"] == run_id
+            && view["initial_prompt"]["status"] == "delivered"
+            && view["initial_prompt"]["reason"] == "prompt_written")
+            .then_some(())
+    });
+    wait_text(&rt, "initial-prompt", "first task");
+    ok(&rt, "agent.close", json!({"agent":"initial-prompt"}));
+}
+
+#[test]
 fn configured_tool_directory_is_shared_by_launch_preset_fan_and_native_resume() {
     use std::os::unix::fs::PermissionsExt;
     let rt = rt();
