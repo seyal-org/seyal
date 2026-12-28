@@ -19,12 +19,21 @@ pub(super) struct ReaderControl {
     /// A running reader owns this duplicate, which the handoff can retain while it is parked.
     pub(super) poll_fd: std::sync::Weak<std::os::fd::OwnedFd>,
     pub(super) active: std::sync::atomic::AtomicBool,
+    pub(super) stopped: std::sync::atomic::AtomicBool,
     pub(super) paused_ack: Mutex<bool>,
     pub(super) cv: Condvar,
     pub(super) wake: Mutex<UnixStream>,
 }
 
 impl ReaderControl {
+    pub(super) fn stop(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.active
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.wake.locked().write_all(&[1]);
+        self.cv.notify_all();
+    }
     pub(super) fn set_active(&self, active: bool) {
         self.active
             .store(active, std::sync::atomic::Ordering::SeqCst);
@@ -85,6 +94,9 @@ pub(super) fn spawn_pty_reader(
             use rustix::event::{PollFd, PollFlags, poll};
             let mut buf = vec![0u8; READ_CHUNK];
             loop {
+                if control.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 if !control.active.load(std::sync::atomic::Ordering::SeqCst) {
                     let mut wake_fd = [PollFd::new(&wake_read, PollFlags::IN)];
                     if poll(&mut wake_fd, None).is_err() {
@@ -104,6 +116,9 @@ pub(super) fn spawn_pty_reader(
                 ];
                 if poll(&mut fds, None).is_err() {
                     break;
+                }
+                if control.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
                 }
                 let pty_events = fds[0].revents();
                 let wake_events = fds[1].revents();
