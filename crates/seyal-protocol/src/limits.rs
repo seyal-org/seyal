@@ -192,6 +192,7 @@ impl FrameClass {
 /// reply, still bounded.
 const METADATA_METHODS: &[&str] = &[
     "run.get",
+    "run.reply",
     "run.timeline",
     "run.scan",
     "run.changes",
@@ -211,6 +212,7 @@ const METADATA_METHODS: &[&str] = &[
     "notify.log",
     "task.board",
     "agent.rollup",
+    "agent.reply",
     "session.find",
     "pane.multi_search",
     "skill.get",

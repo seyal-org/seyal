@@ -148,6 +148,7 @@ impl Runtime {
                 let row = self.run_record(&args.run_id)?;
                 Ok(self.redact_value(&row.view(quiet)))
             }
+            "run.reply" => self.run_reply(p),
             "run.changes" => self.run_changes(p),
             "run.scan" => self.scan_action(p, quiet),
             "run.timeline" => {

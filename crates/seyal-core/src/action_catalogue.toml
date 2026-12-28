@@ -1021,6 +1021,18 @@ description = "Wait for the tasks you gave to finish."
 group = "Advanced tools"
 visibility = "automation"
 
+["agent.reply"]
+title = "Read a Reply"
+description = "Read one exact task result you gave."
+group = "Advanced tools"
+visibility = "automation"
+
+["run.reply"]
+title = "Read a Run Reply"
+description = "Read one settled run reply by exact identity."
+group = "Advanced tools"
+visibility = "automation"
+
 ["agent.task_cancel"]
 title = "Cancel a Task"
 description = "Stop a task and what its agent started."

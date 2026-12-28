@@ -61,6 +61,7 @@ mod task_limits;
 mod task_model;
 mod task_ready;
 mod task_receipt;
+mod task_reply;
 mod task_scope;
 mod task_shape;
 mod task_store;
@@ -79,6 +80,7 @@ pub(crate) const NAMES: &[&str] = &[
     "run.list",
     "run.get",
     "run.timeline",
+    "run.reply",
     "run.changes",
     "run.scan",
     "run.export",
@@ -100,6 +102,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.handover.preview",
     "agent.handovers",
     "agent.await",
+    "agent.reply",
     "agent.result",
     "agent.guide",
     "agent.task",

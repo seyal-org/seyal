@@ -79,6 +79,7 @@ pub(crate) struct Managed {
     pub(crate) status: Status,
     stop_reason: Option<String>,
     reply: String,
+    reply_truncated: bool,
     reply_message_id: Option<String>,
     seen_reply_message_ids: HashSet<String>,
     events: VecDeque<Value>,
@@ -277,6 +278,7 @@ impl Runtime {
             status: Status::Idle,
             stop_reason: None,
             reply: String::new(),
+            reply_truncated: false,
             reply_message_id: None,
             seen_reply_message_ids: HashSet::new(),
             events: VecDeque::new(),
@@ -431,6 +433,7 @@ impl Runtime {
             m.generation = generation;
             m.status = Status::Working;
             m.reply.clear();
+            m.reply_truncated = false;
             m.reply_message_id = None;
             m.seen_reply_message_ids.clear();
             m.stop_reason = None;
@@ -662,8 +665,7 @@ impl Runtime {
                 let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
                 let safe = if kind == "agent_message_chunk" {
                     let chunk = update["content"]["text"].as_str().unwrap_or("");
-                    let (clean, _) = crate::agents::manifest::redact(chunk);
-                    Some(crate::agents::sanitize(&clean, REPLY_LIMIT, true))
+                    Some(managed_reply::safe_chunk(chunk))
                 } else {
                     None
                 };
@@ -688,11 +690,12 @@ impl Runtime {
                             && m.session == binding.session
                     })
                     .ok_or(PermissionError::RunEnded)?;
-                if let Some(text) = safe {
+                if let Some((text, overflow)) = safe {
                     if append_reply_chunk(
                         &mut m.reply,
                         &mut m.reply_message_id,
                         &mut m.seen_reply_message_ids,
+                        &mut m.reply_truncated,
                         update["messageId"].as_str(),
                         &text,
                     )
@@ -701,6 +704,9 @@ impl Runtime {
                         return Err(PermissionError::RunEnded);
                     }
                     let (redacted, _) = crate::agents::manifest::redact(&m.reply);
+                    if overflow || redacted.len() > REPLY_LIMIT {
+                        m.reply_truncated = true;
+                    }
                     m.reply = crate::agents::sanitize(&redacted, REPLY_LIMIT, true);
                 }
                 if m.events.len() == EVENT_LIMIT {
@@ -1328,6 +1334,7 @@ impl Runtime {
             status: Status::Idle,
             stop_reason: None,
             reply: String::new(),
+            reply_truncated: false,
             reply_message_id: None,
             seen_reply_message_ids: HashSet::new(),
             events: VecDeque::new(),

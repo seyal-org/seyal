@@ -65,6 +65,7 @@ impl Runtime {
             "agent.guide" => self.agent_guide(p),
             "agent.task" => self.start_task(p, Shape::Task),
             "agent.await" => self.x_await(p),
+            "agent.reply" => self.x_agent_reply(p),
             "agent.task_cancel" => self.x_task_cancel(p),
             _ => return None,
         })

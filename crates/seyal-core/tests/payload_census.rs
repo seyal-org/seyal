@@ -297,6 +297,11 @@ fn every_argumentless_read_action_reply_fits_its_class() {
 /// are not covered: they are bounded only by the reply class of their name, `control`, and a typed
 /// `too_large` when they pass it.)
 const CONTENT_ACTIONS: &[(&str, &str)] = &[
+    ("agent.reply", "bounded task or run reply text"),
+    (
+        "run.reply",
+        "bounded live reply or one retained reply excerpt",
+    ),
     (
         "agent.handover.preview",
         "scrubbed qualified reply is clipped to 4096 UTF-8 bytes; destination and hand-off fields are bounded by the control frame",
