@@ -18,23 +18,39 @@ fn conflicting_or_unapproved_worktree_roots_are_rejected_before_creation() {
     spec["cwd"] = json!(here);
     spec["worktree"] = json!({"repo":other,"name":"denied-worktree"});
     let task = |spec: &Value| {
-        rt.call(
-            "agent.task",
-            json!({
-                "from":"scope-owner","new":spec,"task":"sensitive selection"
-            }),
-        )
-        .unwrap_err()
-        .code
+        let error = rt
+            .call(
+                "agent.task",
+                json!({
+                    "from":"scope-owner","new":spec,"task":"sensitive selection"
+                }),
+            )
+            .unwrap_err();
+        common::not_locked(&format!("{}: {}", error.code, error.message));
+        error
     };
-    assert_eq!(task(&spec), "invalid_params");
+    let first = task(&spec);
+    assert_eq!(
+        (first.code.as_str(), first.message.as_str()),
+        (
+            "invalid_params",
+            "worktree:false conflicts with new.worktree"
+        )
+    );
     spec["cwd"] = Value::Null;
     ok(
         &rt,
         "settings.set",
         json!({"key":"agents.cross_workspace","value":false,"confirm":true}),
     );
-    assert_eq!(task(&spec), "cross_workspace_disabled");
+    let denied = task(&spec);
+    assert_eq!(
+        (denied.code.as_str(), denied.message.as_str()),
+        (
+            "cross_workspace_disabled",
+            "agents.cross_workspace is off; this hand-off did not start an agent or send content"
+        )
+    );
     assert!(
         rt.call("agent.get", json!({"agent":"never-created"}))
             .is_err()

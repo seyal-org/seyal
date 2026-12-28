@@ -299,10 +299,14 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     // The foreground process is named like a known kind, so the pane gets a detected agent record.
+    let dir = common::root().join(format!("claude-launcher-{}", common::unique_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let launcher = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
     let pane = ok(
         &rt,
         "pane.new",
-        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; exec -a claude sleep 600"]}),
+        json!({"argv":[launcher,"-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
     );
     let mut c = pane_caller(&rt, &sock, &pane);
     let detected = until("the pane's agent is recorded", || {

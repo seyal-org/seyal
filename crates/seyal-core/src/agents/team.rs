@@ -148,9 +148,51 @@ pub(crate) struct Fan {
     /// Serializes advancement without holding the Teamwork lock across agent launch.
     pub advancing: bool,
     #[cfg(test)]
-    pub advance_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
+    pub advance_gate: Option<std::sync::Arc<FanTestGate>>,
     #[cfg(test)]
-    pub prompt_gate: Option<std::sync::Arc<(std::sync::Barrier, std::sync::Barrier)>>,
+    pub prompt_gate: Option<std::sync::Arc<FanTestGate>>,
+}
+
+/// A bounded test-only rendezvous. Unlike a barrier, a failed assertion or a test timeout cannot
+/// leave the worker parked forever; the test's drop guard releases it on every path.
+#[cfg(test)]
+pub(crate) struct FanTestGate {
+    state: std::sync::Mutex<(bool, bool)>, // (entered, released)
+    changed: std::sync::Condvar,
+}
+
+#[cfg(test)]
+impl FanTestGate {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new((false, false)),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    pub(crate) fn pause(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 = true;
+        self.changed.notify_all();
+        while !state.1 {
+            state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub(crate) fn wait_entered(&self, timeout: std::time::Duration) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, timeout, |state| !state.0)
+            .unwrap_or_else(|e| e.into_inner());
+        state.0
+    }
+
+    pub(crate) fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.1 = true;
+        self.changed.notify_all();
+    }
 }
 
 /// The pack's tables, behind its one lock.
