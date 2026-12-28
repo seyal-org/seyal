@@ -852,7 +852,7 @@ impl Runtime {
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
                 let mut places_cache = places::PlacesRequestCache::new();
-                return Ok(json!(
+                let mut result = json!(
                     names
                         .iter()
                         .filter_map(|n| self.x_view(n).ok())
@@ -879,7 +879,19 @@ impl Runtime {
                             v
                         })
                         .collect::<Vec<_>>()
-                ));
+                );
+                if !places_cache.still_current()
+                    && let Some(rows) = result.as_array_mut()
+                {
+                    for row in rows {
+                        if let Some(object) = row.as_object_mut() {
+                            object.insert("home".into(), Value::Null);
+                            object.insert("repos".into(), json!([]));
+                            object.insert("repos_more".into(), json!(0));
+                        }
+                    }
+                }
+                return Ok(result);
             }
             "agent.wait" => {
                 self.poll_reports();
