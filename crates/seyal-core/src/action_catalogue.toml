@@ -605,7 +605,8 @@ row = [{ kind = "agent", rank = 1, title = "Go to Agent", description = "Show th
 
 ["agent.handover"]
 title = "Hand Off Work…"
-description = "Give an agent a reviewed task brief in another folder."
+description = "Choose an existing recipient for a same-folder hand-off. Use New Agent Task for a person-reviewed cross-folder hand-off."
+keywords = ["hand over", "hand off"]
 group = "Agents"
 visibility = "advanced"
 form = "ask"
