@@ -52,7 +52,7 @@ rendering, PTYs, the terminal engine or other platform code: it then runs the ma
 requires it. Adding any label restarts the pull request's CI.
 
 The release workflow refuses to build unless `hygiene`, `ci-gate` and `test (macos-26)` succeeded on the released
-commit (`REQUIRED_CHECKS` in `release.yml`). If the last scheduled run did not cover that commit, start `ci macos` by
+commit (`REQUIRED_CHECKS` in `.github/actions/release-preflight/action.yml`). The read-only Ubuntu preflight rejects ineligible commits before the macOS build job is allocated; the build job repeats the same checks after any signing-environment wait. If the last scheduled run did not cover that commit, start `ci macos` by
 hand on `main` first.
 
 **Core-only run.** `scripts/test-core-only.sh` runs the `seyal-core` library and integration tests

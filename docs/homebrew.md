@@ -58,3 +58,10 @@ Each release ZIP contains only `Seyal.app`, with no source checkout or repositor
 The release workflow builds the Apple Silicon app. Linux build and test coverage is tracked in the [platform matrix](platforms.md).
 
 New releases produced by the protected release workflow are Developer ID signed and notarized before publication. Earlier betas may be ad-hoc signed and unnotarized; consult each release’s notes. Stable publication remains subject to the provenance, SBOM, and verification gates in issue #26.
+
+For releases produced with the enhanced verification pipeline, beta and stable releases also
+include `RELEASE-VERIFICATION.json`: the exact release commit and ZIP digest, build-tool
+versions, Apple's notarization submission ID, and results of the signature, ticket and
+Gatekeeper checks on the re-extracted ZIP. Earlier releases do not have this receipt.
+It is an audit record, not a cryptographic build attestation; issue #26 also tracks signed
+provenance and independent installation qualification.
