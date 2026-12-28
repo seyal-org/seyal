@@ -126,6 +126,9 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "digest": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .map(|c| c.prompt_field.as_str()),
+        "digest_envelope": profile.correlation.as_ref()
+            .filter(|c| c.submit_event == event)
+            .and_then(|c| c.prompt_envelope.as_deref()),
     })
 }
 
@@ -149,6 +152,9 @@ pub struct Needs {
     /// Optional profile-declared field that must be SHA-256 digested before forwarding.
     #[serde(default)]
     pub digest: Option<String>,
+    /// Optional strict wrapper parser for the digest field.
+    #[serde(default)]
+    pub digest_envelope: Option<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -389,8 +395,14 @@ pub fn send_hook_report(
             let digest_field = needs.digest.as_deref();
             if let Some(field) = digest_field {
                 if let Some(Value::String(prompt)) = fields.get(field) {
-                    let digest = crate::work::sha256_hex(prompt.as_bytes());
-                    fields.insert(field.to_owned(), Value::String(digest));
+                    if let Some(prompt) = digest_prompt(prompt, needs.digest_envelope.as_deref()) {
+                        let digest = crate::work::sha256_hex(prompt.as_bytes());
+                        fields.insert(field.to_owned(), Value::String(digest));
+                    } else {
+                        // Keep the lifecycle event but refuse the join. The raw prompt never
+                        // crosses the hook boundary when its declared envelope is ambiguous.
+                        fields.remove(field);
+                    }
                 } else {
                     fields.remove(field);
                 }
@@ -407,6 +419,31 @@ pub fn send_hook_report(
             Err(e) => return Err(SendFailure::Call(e)),
             Ok(v) => return Ok(v),
         }
+    }
+}
+
+/// Extract exact task bytes from one declared provider wrapper. A bare single-line prompt is
+/// preserved for the provider's unwrapped short-input form; multi-line wrappers must match once.
+fn digest_prompt<'a>(prompt: &'a str, envelope: Option<&str>) -> Option<&'a str> {
+    match envelope {
+        None => Some(prompt),
+        Some("pasted_content_v1") => {
+            if !prompt.contains('\n') && !prompt.contains('\r') {
+                return Some(prompt);
+            }
+            let rest = prompt.strip_prefix("\n\n<pasted_content id=\"")?;
+            let (id, rest) = rest.split_once("\">\n")?;
+            if id.len() != 4 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let closing = format!("\n</pasted_content id=\"{id}\">\n");
+            let body = rest.strip_suffix(&closing)?;
+            if body.contains("<pasted_content id=\"") || body.contains("</pasted_content id=\"") {
+                return None;
+            }
+            Some(body)
+        }
+        Some(_) => None,
     }
 }
 

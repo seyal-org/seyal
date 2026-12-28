@@ -171,6 +171,9 @@ pub struct HookCorrelation {
     pub submit_key_field: String,
     pub prompt_field: String,
     pub reply_field: String,
+    /// Known provider-added prompt wrapper to remove before digesting; unknown shapes fail closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_envelope: Option<String>,
 }
 
 /// How an agent kind reports through its own hooks: where its settings file is (path components
@@ -246,6 +249,14 @@ pub struct TranscriptText {
     pub field: String,
 }
 
+/// Optional exact turn identity carried on transcript lines. A reply can be inferred only when
+/// the line's provider session and turn key equal an independently accepted HookJoin identity.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptReplyProfile {
+    pub session_path: Vec<String>,
+    pub turn_path: Vec<String>,
+}
+
 /// How `thread.transcript` reads one provider's transcript file. `roots` are the only directories
 /// a reported transcript path may lie under (`~` is the home directory). Nothing is read for a
 /// kind that has no profile.
@@ -254,6 +265,8 @@ pub struct TranscriptProfile {
     pub roots: Vec<String>,
     pub select: TranscriptSelect,
     pub text: TranscriptText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<TranscriptReplyProfile>,
 }
 
 /// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
@@ -719,6 +732,9 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
                 .iter()
                 .any(|f| !field(f))
             || unique_fields.len() != 4
+            || c.prompt_envelope
+                .as_deref()
+                .is_some_and(|envelope| envelope != "pasted_content_v1")
             || !h.rules.iter().any(|r| r.event == c.submit_event && matches!(r.out, HookOut::Working))
             || !h.rules.iter().any(|r| r.event == c.stop_event
                 && matches!(&r.out, HookOut::Idle { reply: Some(field), .. } if field == &c.reply_field))
@@ -803,6 +819,12 @@ fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
         || !plain(&t.text.field, false)
     {
         return Some(format!("{k}: bad transcript.text"));
+    }
+    if t.reply
+        .as_ref()
+        .is_some_and(|reply| !keys(&reply.session_path) || !keys(&reply.turn_path))
+    {
+        return Some(format!("{k}: bad transcript.reply identity paths"));
     }
     None
 }

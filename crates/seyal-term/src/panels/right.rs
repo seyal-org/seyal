@@ -453,7 +453,7 @@ impl PanelsState {
             };
             row
         }));
-        rows.extend(self.activity.runs.iter().map(|run| {
+        rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
             ActRow {
                 key: None,
                 run_id: Some(run.run_id.clone()),
@@ -468,12 +468,12 @@ impl PanelsState {
                     if run.needs_attention {
                         "Needs attention"
                     } else {
-                        run.state.as_str()
+                        run.state.label()
                     }
                     .to_owned(),
                     if run.needs_attention {
                         ChipTone::Need
-                    } else if run.state == "failed" {
+                    } else if run.state == super::activity::RunState::Failed {
                         ChipTone::Bad
                     } else {
                         ChipTone::Work
@@ -490,6 +490,9 @@ impl PanelsState {
                         .map(|id| format!("root {}", id.chars().take(12).collect::<String>())),
                     Some(run.source.clone()),
                     run.pinned.then(|| "Pinned".into()),
+                    (index == 0)
+                        .then(|| self.activity.runs_notice.clone())
+                        .flatten(),
                 ]
                 .into_iter()
                 .flatten()
@@ -498,6 +501,20 @@ impl PanelsState {
                 place: None,
             }
         }));
+        if self.activity.runs.is_empty()
+            && let Some(notice) = &self.activity.runs_notice
+        {
+            rows.push(ActRow {
+                key: None,
+                run_id: None,
+                name: "Run history unavailable".into(),
+                tile: Some("command".into()),
+                chip: None,
+                age: None,
+                sub: notice.clone(),
+                place: None,
+            });
+        }
         rows
     }
 
@@ -505,7 +522,8 @@ impl PanelsState {
         act_items(
             self.act_agents.len(),
             self.activity.background.len(),
-            self.activity.runs.len(),
+            self.activity.runs.len()
+                + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some()),
         )
     }
 }
@@ -1364,12 +1382,19 @@ fn draw_activity(
     let rows = state.act_rows();
     let items = state.act_items();
     if rows.is_empty() {
+        let (title, detail) = state.activity.runs_notice.as_deref().map_or(
+            (
+                "No agent activity",
+                "Agents and background work show up here.",
+            ),
+            |notice| ("Run history unavailable", notice),
+        );
         kit::empty_state(
             scene,
             layout.list,
-            TileKind::Process(Some("claude")),
-            "No agent activity",
-            "Agents and background work show up here.",
+            TileKind::Notice,
+            title,
+            detail,
             None,
             colors,
         );

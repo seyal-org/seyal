@@ -4,9 +4,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "run.list",
-        description: "List live and recent runs with status, activity and lineage",
+        description: "List live and recent runs with status, activity and lineage; cursor/as_of keep filtered pages stable while new runs arrive",
         scope: "read",
-        params: "{root_run_id?, disposition?, offset?, limit?}",
+        params: "{root_run_id?, disposition?, offset?, limit?, cursor?, as_of?}",
     },
     ActionSpec {
         name: "run.get",
@@ -28,7 +28,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "run.timeline",
-        description: "Read a bounded page of source-labelled events for a run",
+        description: "Read a byte-bounded page of source-labelled events with first-retained sequence and explicit gap metadata",
         scope: "read",
         params: "{run_id, after?, limit?}",
     },

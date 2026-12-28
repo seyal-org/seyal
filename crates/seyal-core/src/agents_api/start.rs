@@ -132,6 +132,14 @@ impl Runtime {
             Some(caller) => {
                 Some(self.register_pane_agent_locked(&mut agents, &caller.pane, &caller.session))
             }
+            None if let Some(identity) = &launching_identity => {
+                identity.parent.as_ref().and_then(|parent_run| {
+                    agents
+                        .values()
+                        .find(|agent| agent.run.id == *parent_run)
+                        .map(|agent| agent.name.clone())
+                })
+            }
             None => a.parent.clone(),
         };
         let run = launching_identity.unwrap_or_else(|| {

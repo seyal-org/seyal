@@ -50,7 +50,6 @@ pub const UNTARGETED: &[&str] = &[
     "agent.close",
     "agent.delegate",
     "agent.close_impact",
-    "agent.guide",
     "agent.task",
     "agent.await",
     "agent.task_cancel",

@@ -76,6 +76,7 @@ session_field = "session_id"
 submit_key_field = "prompt_id"
 prompt_field = "prompt"
 reply_field = "last_assistant_message"
+prompt_envelope = "pasted_content_v1"
 
 [[integration.hooks.events]]
 event = "UserPromptSubmit"

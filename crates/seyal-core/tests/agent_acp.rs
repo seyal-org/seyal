@@ -663,6 +663,10 @@ fn nested_takeover_preserves_parent_and_root_lineage() {
     assert_eq!(resumed["driver"], "pty");
     assert_eq!(saved["parent_run_id"], parent["run_id"]);
     assert_eq!(saved["root_run_id"], parent["root_run_id"]);
+    let child = call(&rt, "agent.get", json!({"agent":"nested"}));
+    assert_eq!(child["parent"], "structured", "{child}");
+    assert_eq!(child["parent_run_id"], parent["run_id"], "{child}");
+    assert_eq!(child["run_id"], resumed["run_id"]);
     close_named(&rt, "nested");
     close(&rt);
 }

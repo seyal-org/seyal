@@ -28,6 +28,7 @@ Work directly on ordinary coding requests. Use your own native helpers for small
 
 - `agent.list` and `session.list` show you and your descendants only. `layout.get` lists the panes that are yours (any tab) and the placement rectangles of your own tab.
 - `agent.get {"agent":"worker"}` shows state, source (`reported` or `observed`) and, when blocked, `blocked_prompt`.
+- A live lead can read the generic guide with `agent.guide {}`. For launch discovery, use `agent.guide {"workers":true}`: it returns enabled kinds, PTY-installed status, and static PTY/ACP availability. Negotiation and qualification are separate; discovery does not launch anything. Kind-specific placement and MCP previews are owner-only.
 
 ## Tasks and results
 

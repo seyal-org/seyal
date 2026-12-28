@@ -381,6 +381,7 @@ fn bounded_timeline_pages_acknowledge_eviction_and_unchanged_reads_are_quiet() {
     let p1 = call(&rt, "run.timeline", json!({"run_id":id,"limit":3}));
     assert_eq!(p1["gap"], true);
     assert_eq!(p1["more"], true);
+    assert_eq!(p1["items"][0]["seq"], p1["first_retained_seq"]);
     let next = call(
         &rt,
         "run.timeline",
@@ -400,6 +401,38 @@ fn bounded_timeline_pages_acknowledge_eviction_and_unchanged_reads_are_quiet() {
         r["revision"]
     );
     close(&rt, "paged");
+}
+
+#[test]
+fn run_list_cursor_holds_its_original_filtered_snapshot() {
+    let rt = Runtime::new();
+    let a = start(&rt, "cursor-a", None);
+    let b = start(&rt, "cursor-b", None);
+    let first = call(&rt, "run.list", json!({"limit":1}));
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["more"], true);
+    let as_of = first["as_of"].clone();
+    let cursor = first["cursor"].clone();
+
+    let late = start(&rt, "cursor-late", None);
+    let next = call(
+        &rt,
+        "run.list",
+        json!({"limit":1,"cursor":cursor,"as_of":as_of}),
+    );
+    assert_eq!(next["items"].as_array().unwrap().len(), 1);
+    assert_ne!(next["items"][0]["run_id"], late["run_id"]);
+    assert_eq!(next["more"], false);
+
+    let offset = call(&rt, "run.list", json!({"offset":1,"limit":1}));
+    assert_eq!(
+        offset["offset"], 1,
+        "legacy offset paging remains available"
+    );
+    for name in ["cursor-a", "cursor-b", "cursor-late"] {
+        close(&rt, name);
+    }
+    assert_ne!(a["run_id"], b["run_id"]);
 }
 
 #[test]

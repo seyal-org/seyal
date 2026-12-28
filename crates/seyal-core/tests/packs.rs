@@ -285,7 +285,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "privacy.delete",
         "attachments], confirm:'delete'}",
-        "attachments|runs], confirm:'delete', run_digest?, agent_tasks?}",
+        "attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
     ),
     (
         "agent.report",
@@ -318,6 +318,12 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "notice.claim",
         "{notice}",
         "{notice, expected_boot?:string}",
+    ),
+    // Jump can match pane objectives without sampling the terminal buffer.
+    (
+        "session.search",
+        "{query, limit?}",
+        "{query, limit?, metadata_only?}",
     ),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (

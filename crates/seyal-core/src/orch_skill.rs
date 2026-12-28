@@ -15,6 +15,7 @@ use crate::{
     agents::manifest::Instructions,
     private::{write_durable, write_durable_mode},
     runtime::{CallResult, Runtime, err},
+    sync::LockExt,
 };
 
 const GUIDE: &str = include_str!("orch_guide.md");
@@ -262,6 +263,31 @@ impl Runtime {
     /// `agent.guide`: the orchestration guide, and for a `kind` exactly where and how it would be
     /// placed and registered. Reads and previews only; `skill.install` applies it.
     pub(crate) fn agent_guide(self: &Arc<Self>, p: &Value) -> CallResult {
+        if p.get("workers").is_some() && !p["workers"].is_boolean() {
+            return Err(err("invalid_params", "workers must be a boolean"));
+        }
+        if p["workers"] == true {
+            if p.get("kind").is_some() {
+                return Err(err(
+                    "invalid_params",
+                    "workers cannot be combined with kind",
+                ));
+            }
+            return self.guide_workers();
+        }
+        let owner = crate::access::acts_for_person(&crate::access::current());
+        if p.get("kind").is_some() && !owner {
+            return Err(err(
+                "denied",
+                "kind placement and MCP previews are owner-only",
+            ));
+        }
+        if !owner && self.caller_agent().is_none() {
+            return Err(err(
+                "denied",
+                "the generic orchestration guide is available to the person or a live lead",
+            ));
+        }
         let mut out = json!({"version": env!("CARGO_PKG_VERSION"), "text": guide(),
             "cli": "seyalctl in the pane's PATH; $SEYAL_CLI names it too"});
         let Some(kind) = p["kind"].as_str() else {
@@ -280,6 +306,94 @@ impl Runtime {
             "skill.install {{\"kind\":\"{kind}\",\"mcp\":true}} shows the exact text and command; add \"confirm\":true to write and register"
         ));
         Ok(out)
+    }
+
+    fn guide_workers(&self) -> CallResult {
+        let caller = crate::access::current();
+        let owner = crate::access::acts_for_person(&caller)
+            && crate::access::ambient()
+                .is_none_or(|ambient| crate::access::acts_for_person(&ambient));
+        if !owner {
+            let Some(agent) = self.caller_agent() else {
+                return Err(err(
+                    "denied",
+                    "worker discovery needs a person or live agent pane",
+                ));
+            };
+            let live = self
+                .agents
+                .locked()
+                .get(&agent.name)
+                .is_some_and(|occupant| {
+                    occupant.session == agent.session
+                        && occupant.pane.as_deref() == Some(&agent.pane)
+                });
+            if !live {
+                return Err(err(
+                    "denied",
+                    "worker discovery needs the current live agent pane",
+                ));
+            }
+            self.check_agent_session(&agent.name, &agent.session, None)?;
+            if self.pack_state("teamwork") != crate::packs::PackState::On {
+                return Err(err("denied", "worker discovery needs Teamwork enabled"));
+            }
+            // A pane caller has no target-bearing task to authorize here. Use the same pure
+            // spawn policy as `agent.task`; this checks the real pane credential without
+            // creating a task or spending an approval.
+            if !caller.allows_action("agent.task")
+                || !caller.has(crate::access::SPAWN_SCOPE)
+                || !matches!(
+                    self.spawn_gate(&caller, "agent.task", &json!({"new":{"kind":"generic"}})),
+                    Some(Ok(()))
+                )
+            {
+                return Err(err(
+                    "denied",
+                    "worker discovery needs managed task and spawn capability",
+                ));
+            }
+        }
+        let setting = self.setting_str("agents.command_path");
+        let mut kinds = self.x_inner(|inner| {
+            inner
+                .manifest
+                .active
+                .manifest
+                .kinds
+                .iter()
+                .filter(|(_, kind)| !kind.command.is_empty())
+                .map(|(id, kind)| (id.clone(), kind.clone()))
+                .collect::<Vec<_>>()
+        });
+        kinds.sort_by(|a, b| a.0.cmp(&b.0));
+        kinds.truncate(64);
+        let workers = kinds
+            .into_iter()
+            .map(|(id, kind)| {
+                let installed =
+                    crate::agent_path::find_cached_for_inventory(&kind.command[0], &setting)
+                        .is_some();
+                let acp_declared = kind
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.acp.is_some());
+                let acp_command = kind
+                    .profile
+                    .as_ref()
+                    .and_then(|profile| profile.acp.as_ref())
+                    .and_then(|profile| profile.command.first());
+                let acp_installed = launch_available(acp_command.map(String::as_str), &setting);
+                json!({"kind":id,"enabled":true,"installed":installed,
+                    "available":{"pty":installed,"acp":acp_declared && acp_installed},
+                    "configured":{"pty":true,"acp":acp_declared},
+                    "negotiated":{"pty":null,"acp":null},"qualified":false})
+            })
+            .collect::<Vec<_>>();
+        Ok(
+            json!({"version":env!("CARGO_PKG_VERSION"),"workers":workers,
+            "qualification":"installed reflects PTY launch availability; available is a static per-driver check; runtime negotiation and live qualification are separate"}),
+        )
     }
 
     /// `skill.install` with a `kind`: places the guide where that kind's manifest entry says and,
@@ -334,6 +448,43 @@ impl Runtime {
             out["mcp"] = json!({"outcome": format!("{o:?}"), "command": cmd});
         }
         Ok(out)
+    }
+}
+
+fn launch_available(command: Option<&str>, path: &str) -> bool {
+    command.is_some_and(|command| {
+        crate::agent_path::find_cached_for_inventory(command, path).is_some()
+    })
+}
+
+#[cfg(test)]
+mod worker_availability_tests {
+    use super::*;
+
+    #[test]
+    fn pty_and_acp_availability_resolve_their_own_executables() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::unique_dir("worker-availability");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write_exec = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write_exec("pty-fixture");
+        assert!(launch_available(Some("pty-fixture"), dir.to_str().unwrap()));
+        assert!(!launch_available(
+            Some("acp-fixture"),
+            dir.to_str().unwrap()
+        ));
+        std::fs::remove_file(dir.join("pty-fixture")).unwrap();
+        write_exec("acp-fixture");
+        assert!(!launch_available(
+            Some("pty-fixture"),
+            dir.to_str().unwrap()
+        ));
+        assert!(launch_available(Some("acp-fixture"), dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
