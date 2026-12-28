@@ -447,6 +447,37 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
 }
 
 #[test]
+fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.agents = json!([
+        {"agent":"worker","state":"working","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }}
+    ]);
+    assert_eq!(app.attention_count(), 1);
+    app.panels.bell = vec![json!({"agent":"worker","state":"working","pane":"p1"})];
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"working","pane":"p1","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }},
+        {"agent":"idle-recipient","state":"idle","pane":"p2","mail":{
+            "unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"
+        }}
+    ]));
+    assert_eq!(app.panels.bell[0]["mail"]["unread_count"], 2);
+    let idle = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["agent"] == "idle-recipient")
+        .expect("idle recipients with unread mail get a visible row");
+    assert_eq!(idle["type"], "mail");
+    assert_eq!(idle["pane"], "p2");
+    assert_eq!(idle["mail"]["last_unwoken_reason"], "off");
+}
+
+#[test]
 fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     let (mut app, _) = app_with_real_tabs(1);
     for name in ["broken", "waiting"] {

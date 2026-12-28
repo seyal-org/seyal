@@ -743,6 +743,28 @@ fn activity_lists_the_agents_of_the_old_column_grouped_by_state() {
 }
 
 #[test]
+fn activity_projects_mail_for_the_exact_agent_without_loading_message_bodies() {
+    let rows = act_agents(&json!([
+        {"agent":"worker","state":"working","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }},
+        {"agent":"idle-recipient","state":"idle","mail":{
+            "unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"
+        }}
+    ]));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "worker");
+    assert!(rows[0].sub.contains("2 unread"));
+    assert!(rows[0].sub.contains("hook_event_only"));
+    assert_eq!(rows[1].name, "idle-recipient");
+    assert_eq!(
+        rows[1].chip.as_ref().map(|(label, _)| label.as_str()),
+        Some("Mail")
+    );
+    assert!(rows[1].sub.contains("off"));
+}
+
+#[test]
 fn activity_draws_agent_and_background_rows_under_captions() {
     let rect = [700.0, 52.0, 308.0, 560.0];
     let mut state = PanelsState::new();

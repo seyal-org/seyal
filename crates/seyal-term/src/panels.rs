@@ -620,6 +620,9 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 #[path = "panels/run.rs"]
 mod run;
 pub(super) use run::{RunApproval, RunEvidence, RunTask, RunView};
+#[path = "panels/mail.rs"]
+mod mail;
+pub(super) use mail::mail_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
