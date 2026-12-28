@@ -425,5 +425,5 @@ pub(super) fn keys_answered(app: &mut App, value: &Value) {
 /// A person asked which hosts use each key: the whole list, which runs `ssh -G` per saved host.
 pub(super) fn ask_usage(app: &mut App) {
     app.cx.pages.0.borrow_mut().keys_asking = true;
-    launch(app, "sshkey.list", json!({}));
+    launch_asked(app, "sshkey.list", json!({}), Value::Null);
 }
