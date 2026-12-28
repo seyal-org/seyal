@@ -89,7 +89,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.await",
-        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. A blocked task returns at once. Refuses an await that would close a wait cycle",
+        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. Returns early when a task is blocked, needs attention, orphaned, or has an inferred reply, with other unfinished rows still pending. Refuses an await that would close a wait cycle",
         scope: "read",
         params: "{tasks:[task], mode?, timeout_ms?, from?}",
     },
