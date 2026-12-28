@@ -1126,6 +1126,7 @@ impl Runtime {
                 let begun = Instant::now();
                 let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
                 let mut first = true;
+                let mut sampled: std::collections::HashMap<String, ((u64, u64, State, Instant), State, Source)> = std::collections::HashMap::new();
                 loop {
                     // Taken before the states are read, so a change while they are computed
                     // wakes the next wait at once instead of after the tick.
@@ -1150,19 +1151,30 @@ impl Runtime {
                             states.push(json!({"agent":name,"state":st,"source":"acp","run_id":v["run_id"]}));
                             continue;
                         }
-                        let sample = self
-                            .poll_report(name, Some(sid))
-                            .and_then(|()| self.agent_state(name, Some(sid)));
-                        let (st, src, matched) = match sample {
-                            Ok(view) => {
-                                let (st, src) = view.lifecycle;
-                                (st, src, until.contains(&st))
+                        let screen_gen = self.get(sid)?.snapshot().generation;
+                        let signature = self.agents.locked().get(name)
+                            .filter(|agent| agent.session == *sid)
+                            .map(|agent| (screen_gen, agent.report_generation, agent.last_state, agent.state_since));
+                        let cached = signature.and_then(|sig| sampled.get(name).filter(|(old, _, _)| *old == sig).map(|(_, state, source)| (*state, *source)));
+                        let (st, src) = if let Some(cached) = cached {
+                            cached
+                        } else {
+                            let sample = self.poll_report(name, Some(sid))
+                                .and_then(|()| self.agent_state(name, Some(sid)));
+                            let (st, src) = match sample {
+                                Ok(view) => view.lifecycle,
+                                Err(ref e) if crate::agents::transient_state_error(e) => (State::Unknown, Source::Observed),
+                                Err(e) => return Err(e),
+                            };
+                            let after_gen = self.get(sid).map(|s| s.snapshot().generation).unwrap_or(screen_gen);
+                            if let Some(sig) = self.agents.locked().get(name).filter(|agent| agent.session == *sid)
+                                .map(|agent| (after_gen, agent.report_generation, agent.last_state, agent.state_since))
+                            {
+                                sampled.insert(name.clone(), (sig, st, src));
                             }
-                            Err(ref e) if crate::agents::transient_state_error(e) => {
-                                (State::Unknown, Source::Observed, false)
-                            }
-                            Err(e) => return Err(e),
+                            (st, src)
                         };
+                        let matched = until.contains(&st);
                         any_matched |= matched;
                         all_matched &= matched;
                         states.push(json!({"agent": name, "state": st, "source": src}));
