@@ -5,12 +5,88 @@ use serde_json::{Value, json};
 use crate::runtime::{Runtime, err};
 use crate::sync::LockExt;
 
+pub(super) fn expected_target_identity(
+    p: &Value,
+) -> Result<Option<(u64, u64)>, crate::proto::ErrorBody> {
+    let value = &p["expected_target_identity"];
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(identity) = value.as_array().filter(|identity| identity.len() == 2) else {
+        return Err(err(
+            "invalid_params",
+            "expected_target_identity must be [device, inode]",
+        ));
+    };
+    Ok(Some((
+        identity[0]
+            .as_u64()
+            .ok_or_else(|| err("invalid_params", "invalid target device identity"))?,
+        identity[1]
+            .as_u64()
+            .ok_or_else(|| err("invalid_params", "invalid target inode identity"))?,
+    )))
+}
+
 pub(super) fn physical_identity(path: &str) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let path = std::path::Path::new(path);
     let meta = std::fs::symlink_metadata(path).ok()?;
     (meta.is_dir() && path.is_absolute() && std::fs::canonicalize(path).ok()?.as_path() == path)
         .then_some((meta.dev(), meta.ino()))
+}
+
+/// A generated worktree has a different directory identity from its approved source. Verify the
+/// generated directory is its own checkout and shares Git's common directory with that source.
+pub(super) fn worktree_belongs_to(source: &str, worktree: &str) -> bool {
+    let source = std::path::Path::new(source);
+    let worktree = std::path::Path::new(worktree);
+    let Ok(source_root) = crate::vcs::root_of(source) else {
+        return false;
+    };
+    let Ok(worktree_root) = crate::vcs::root_of(worktree) else {
+        return false;
+    };
+    if worktree.canonicalize().ok().as_deref() != Some(worktree_root.as_path()) {
+        return false;
+    }
+    let common = |root: &std::path::Path| {
+        let value = crate::vcs::git(root, &["rev-parse", "--git-common-dir"], None).ok()?;
+        let path = std::path::PathBuf::from(value);
+        let path = if path.is_absolute() { path } else { root.join(path) };
+        path.canonicalize().ok()
+    };
+    let Some(source_common) = common(&source_root) else {
+        return false;
+    };
+    Some(source_common) == common(&worktree_root)
+}
+
+pub(super) fn launch_directory_matches(
+    scope: &TaskScope,
+    expected: Option<(u64, u64)>,
+    created: bool,
+    cwd: Option<&str>,
+    identity: Option<(u64, u64)>,
+) -> bool {
+    let selected_matches = expected.is_none_or(|expected| {
+        if scope.separate_worktree && created {
+            scope.target_path.as_deref().is_some_and(|source| {
+                physical_identity(source) == Some(expected)
+                    && scope.repo.as_deref().is_some_and(|repo| {
+                        cwd.is_some_and(|worktree| worktree_belongs_to(repo, worktree))
+                    })
+            })
+        } else {
+            identity == Some(expected)
+        }
+    });
+    let worktree_matches = !scope.separate_worktree
+        || !created
+        || scope.repo.as_deref().is_some_and(|repo| {
+            cwd.is_some_and(|worktree| worktree_belongs_to(repo, worktree))
+        });
+    selected_matches && worktree_matches
 }
 
 pub(super) fn target_cwd(rt: &Runtime, name: &str, session: &str) -> Option<String> {

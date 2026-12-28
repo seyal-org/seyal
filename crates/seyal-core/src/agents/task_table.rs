@@ -9,6 +9,11 @@ pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
     let Some(ext) = t.ext.as_ref() else {
         return true;
     };
+    // An in-process launcher owns cleanup until its exact child is either absent or stopped.
+    // This fence takes precedence over a cancellation receipt that already says not_sent.
+    if ext.launch_claimed && !ext.access_read {
+        return true;
+    }
     if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
         return false;
     }

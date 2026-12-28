@@ -1042,24 +1042,13 @@ impl Runtime {
         let _control = control
             .as_ref()
             .map(|c| c.lock().unwrap_or_else(|p| p.into_inner()));
-        let live_driver = {
-            let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(m) = registry.by_run.get_mut(run_id) {
-                if m.session != session
-                    || m.provider_session != provider_session
-                    || m.generation != saved_generation
-                {
-                    return Err(err("agent_replaced", "ACP source binding changed"));
-                }
-                if !m.status.can_prompt() {
-                    return Err(err("busy", "takeover requires a settled turn"));
-                }
-                m.status = Status::TakingOver;
-                Some((m.driver.clone(), m.provider_session.clone()))
-            } else {
-                None
-            }
-        };
+        let live_driver = managed_takeover::claim_live_source(
+            self,
+            run_id,
+            &session,
+            &provider_session,
+            saved_generation,
+        )?;
         if live.is_some() != live_driver.is_some() {
             return Err(err("conflict", "ACP source occupancy changed"));
         }
@@ -1069,7 +1058,7 @@ impl Runtime {
                 self, &name, &session, &kind, &cwd, argv, &identity,
             );
         }
-        let (driver, provider) =
+        let (driver, provider, connection_id) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
         // A rejected, timed out or unsupported close is not a stop proof. Still kill and confirm
         // the whole process group, then use that stronger proof to decide whether takeover may run.
@@ -1078,12 +1067,21 @@ impl Runtime {
             self.mark_error(run_id, saved_generation);
             return Err(driver_error(stopped));
         }
+        let retired = managed_takeover::retire_stopped_source(
+            self,
+            &name,
+            &session,
+            run_id,
+            &connection_id,
+            saved_generation,
+        );
+        if !retired {
+            return Err(err(
+                "agent_replaced",
+                "ACP takeover was revoked or its exact source changed while stopping; use cold recovery",
+            ));
+        }
         self.confirm_stopped(run_id);
-        self.acp
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .by_run
-            .remove(run_id);
         // Remove only the temporary ACP occupancy. `agent_session_ended` would finalize run/git
         // evidence before the same run is attached to its PTY continuation.
         self.agents.locked().remove(&name);
