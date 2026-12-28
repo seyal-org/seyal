@@ -9,8 +9,8 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use super::super::scopes::{self, HostNow, Kind, Level};
 use super::rows::{Data, FROM_CONFIG, Item, Only, Row, Target, Tile};
 use super::{
-    App, How, Overlay, call, connect, current_hosts, focus_pane, hosts, items, launch, now,
-    read_address, recent_pane, rows, show,
+    App, How, Overlay, call, connect, current_hosts, focus_pane, hosts, items, now, read_address,
+    recent_pane, rows, show,
 };
 use crate::app::connections::Link;
 use crate::app::connections_forwards::add_form;
