@@ -2,7 +2,7 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. The full-turn read contract below is being qualified separately. These additions are absent from release 2026.12.16.
+**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. An exact reply read exposes its provenance and availability. These additions are absent from release 2026.12.16.
 
 Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
 
@@ -68,10 +68,7 @@ cancel capability, else the interrupt key; outcome `requested` vs `confirmed` (A
 
 `agent.reply {task}` belongs to Teamwork. It uses the same task-giver boundary as `agent.await`. The local owner can also call `run.reply {run_id, turn?}` with Teamwork off. `turn` is the numeric submission generation. Both paths can return up to 64 KiB of a live structured reply after a qualified end. Receipt text and the optional 500-character retained run excerpt have separate limits. Every response identifies its source, provenance, availability and untrusted text.
 
-**Fix loop.** A wrong or failed result is followed up on the same child with `thread` (same run,
-same context, same pane). If that child was closed meanwhile, `agent.task {thread}` answers
-`orphaned` with `resumable: true` when its profile can resume the provider session; `new: {resume:
-<run>}` starts the agent again with its earlier conversation (STATE-005 path, profile-driven).
+**Follow-up.** Continue a live assignment with `agent.task {thread: …}`. A failed check requires an explicit follow-up. Inspect an orphaned assignment before starting new work. Resuming a qualified provider conversation and submitting a new task are separate decisions.
 
 ## Result sources (labelled in every result)
 1. `acp` identifies the negotiated protocol turn’s reply.
@@ -180,16 +177,12 @@ line naming the task and `agent.await`, never the result body, only when it is i
 types; for an ACP orchestrator, a turn is not started (it is told on its next await). Opt out per run.
 
 ## Persistence
-Tasks live in the run store (`$STATE/runs/tasks.jsonl`, projections rebuilt on start), globally
-unique ids. On restart: queued deliveries resume if the child run is live; ACP children are
-resumable (`run.resume`), otherwise `orphaned`. Aliases `agent.delegate`, `agent.handover`,
-`agent.handovers`, `agent.delegation` keep their fields.
 
-## MCP (curated profile)
-Add `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply`, `seyal_agent_task_cancel`,
-`seyal_run_now`, `seyal_run_tree`; keep `seyal_agent_handover` as alias. Descriptions lead with the flow:
-task (new or to) → await → follow-up with `thread` → close. Verified as in mcp-surface.md with real
-Claude, Codex and Bob orchestrators when installed and signed in.
+The service rebuilds bounded history from `$STATE/runs/tasks.jsonl`. At cold start it preserves terminal outcomes and marks unfinished tasks `orphaned`. An uncertain write stays uncertain. No queued prompt is replayed. A matching keyed retry returns the original task ID even after the task body is compacted. A qualified `run.resume` creates a linked run and sends no prompt. `agent.delegate`, `agent.handover`, `agent.handovers` and `agent.delegation` keep their fields.
+
+## MCP discovery
+
+The curated profile includes `seyal_agent_guide`, `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply` and `seyal_agent_task_cancel` where the connection and pack settings allow them. The full profile also lists the legacy `seyal_agent_handover` schema. Direct calls to the alias keep their existing checks. A lead can discover eligible workers, assign a task, wait for it, inspect its exact reply and submit an explicit follow-up with `thread`. See the [recorded trials](agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) for qualified combinations.
 
 ## The reference workflow (acceptance scenario)
 A person asks an orchestrator (Claude, Codex or Bob, in a Seyal pane): "in separate panes, use Codex
