@@ -724,7 +724,7 @@ fn an_unwoken_mail_row_names_its_recipient_reason_and_only_opens_the_agent() {
     assert_eq!(entries[0].title, "exact-recipient");
     assert_eq!(entries[0].group, Group::NeedsYou);
     assert!(entries[0].detail.contains("2 unread"));
-    assert!(entries[0].detail.contains("hook_event_only"));
+    assert!(entries[0].detail.contains("Hook only"));
     assert_eq!(entries[0].acts, [Act::Show]);
     assert_eq!(rows[0]["agent"], "exact-recipient");
     assert!(rows[0].get("body").is_none());
@@ -736,7 +736,7 @@ fn an_unwoken_mail_row_names_its_recipient_reason_and_only_opens_the_agent() {
         &Default::default(),
     );
     assert_eq!(active[0].group, Group::NeedsYou);
-    assert!(active[0].detail.contains("off"));
+    assert!(active[0].detail.contains("Wake disabled"));
 }
 
 #[test]

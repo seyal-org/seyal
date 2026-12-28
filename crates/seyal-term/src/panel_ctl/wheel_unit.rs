@@ -33,7 +33,7 @@ impl App {
         if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            let layout = right_layout(rect, self.panels.content_mode(), self.panels.list_len());
             return if contains(layout.body, point) {
                 DIFF_LINE
             } else if layout.mode == RightMode::Activity {

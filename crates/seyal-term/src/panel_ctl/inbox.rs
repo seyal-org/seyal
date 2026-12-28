@@ -1,5 +1,21 @@
 //! Notifications, approval actions and keyboard navigation for the inbox.
 
+fn bell_row_identity(row: &Value) -> Option<String> {
+    let kind = row["type"].as_str().unwrap_or("agent");
+    let id = match kind {
+        "request" => row["request_id"].as_str()?.to_owned(),
+        "notice" => row["notice_id"].as_u64()?.to_string(),
+        "alert" => row["alert_id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| row["alert_id"].as_u64().map(|id| id.to_string()))?,
+        "background" => row["bg"].as_u64()?.to_string(),
+        "mail" | "agent" => row["agent"].as_str()?.to_owned(),
+        _ => return None,
+    };
+    Some(format!("{kind}:{id}"))
+}
+
 use super::*;
 
 impl App {
@@ -83,6 +99,11 @@ impl App {
         let Some(items) = agents.as_array() else {
             return;
         };
+        let selected = self
+            .inbox_entries()
+            .get(self.selected)
+            .and_then(|entry| self.panels.bell.get(entry.source))
+            .and_then(bell_row_identity);
         for row in &mut self.panels.bell {
             if row["type"].is_string() {
                 continue;
@@ -114,6 +135,19 @@ impl App {
                 "state":if mail.unwoken > 0 { "blocked" } else { "working" }
             }));
         }
+        let entries = self.inbox_entries();
+        let restored = selected.and_then(|identity| {
+            entries.iter().position(|entry| {
+                self.panels
+                    .bell
+                    .get(entry.source)
+                    .and_then(bell_row_identity)
+                    .as_deref()
+                    == Some(identity.as_str())
+            })
+        });
+        self.selected = restored.unwrap_or(entries.len());
+        self.inbox_first = self.inbox_first.min(entries.len().saturating_sub(1));
         self.force_dirty = true;
     }
 
@@ -292,11 +326,19 @@ impl App {
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {
-                self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                self.selected = if self.selected >= count {
+                    0
+                } else {
+                    (self.selected + 1).min(count.saturating_sub(1))
+                };
                 self.inbox_act = 0;
             }
             WinitKey::Named(NamedKey::ArrowUp) => {
-                self.selected = self.selected.saturating_sub(1);
+                self.selected = if self.selected >= count {
+                    count.saturating_sub(1)
+                } else {
+                    self.selected.saturating_sub(1)
+                };
                 self.inbox_act = 0;
             }
             WinitKey::Named(NamedKey::ArrowRight | NamedKey::Tab) => {

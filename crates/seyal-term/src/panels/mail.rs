@@ -15,7 +15,7 @@ pub(in crate::app) fn mail_summary(mail: &Value) -> Option<MailSummary> {
     let unwoken = mail["unwoken_count"].as_u64().unwrap_or(0).min(unread);
     let reason = mail["last_unwoken_reason"]
         .as_str()
-        .map(|reason| super::plain(reason, 48))
+        .map(human_reason)
         .filter(|reason| !reason.is_empty());
     let mut detail = format!("Mail · {unread} unread");
     if unwoken > 0 {
@@ -29,6 +29,24 @@ pub(in crate::app) fn mail_summary(mail: &Value) -> Option<MailSummary> {
         unwoken,
         detail: super::plain(&detail, 140),
     })
+}
+
+fn human_reason(reason: &str) -> String {
+    match reason {
+        "off" => "Wake disabled".into(),
+        "hook_event_only" => "Hook only".into(),
+        "no_state" => "State unavailable".into(),
+        "agent_replaced" => "Agent was replaced".into(),
+        "taken_over" => "Taken over".into(),
+        "budget_exhausted" => "Wake limit reached".into(),
+        "rate_limited" => "Wake rate-limited".into(),
+        "blocked" => "Agent is blocked".into(),
+        "busy" => "Agent is working".into(),
+        "not_idle" => "Agent is not idle".into(),
+        "human_active" => "Person is active".into(),
+        "person_draft" => "Unsaved pane input".into(),
+        _ => "Wake did not run".into(),
+    }
 }
 
 #[cfg(test)]
@@ -50,7 +68,7 @@ mod tests {
         assert_eq!(summary.unwoken, 3);
         assert!(summary.detail.contains("3 unread"));
         assert!(summary.detail.contains("not woken"));
-        assert!(summary.detail.contains("hook_event_only"));
+        assert!(summary.detail.contains("Hook only"));
         assert!(summary.detail.len() <= 140);
     }
 }

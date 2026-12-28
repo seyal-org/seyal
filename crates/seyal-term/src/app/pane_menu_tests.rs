@@ -444,7 +444,7 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         .to_owned();
     app.panels.activity.runs = panels::parse_runs(&list);
     app.open_run_changes(&run_id);
-    assert_eq!(app.panels.mode, panels::RightMode::Changes);
+    assert_eq!(app.panels.mode, panels::RightMode::Activity);
     assert!(
         app.panels
             .run_evidence

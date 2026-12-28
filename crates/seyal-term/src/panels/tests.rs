@@ -474,15 +474,15 @@ fn right_panel_regions_do_not_overlap_and_hit_test() {
             assert_eq!(l.body[3], 0.0);
         }
         assert_eq!(
-            right_hit(&l, [l.tabs[1].0[0] + 2.0, l.tabs[1].0[1] + 2.0]),
+            right_hit(&l, [l.tabs[1].0[0] + 2.0, l.tabs[1].0[1] + 2.0], false),
             Some(RightHit::Tab(RightMode::Files))
         );
         assert_eq!(
-            right_hit(&l, [l.close[0] + 2.0, l.close[1] + 2.0]),
+            right_hit(&l, [l.close[0] + 2.0, l.close[1] + 2.0], false),
             Some(RightHit::Close)
         );
         assert_eq!(
-            right_hit(&l, [l.list[0] + 2.0, l.list[1] + LIST_ROW * 1.5]),
+            right_hit(&l, [l.list[0] + 2.0, l.list[1] + LIST_ROW * 1.5], false),
             Some(if mode == RightMode::Activity {
                 RightHit::Activity
             } else {
@@ -490,6 +490,45 @@ fn right_panel_regions_do_not_overlap_and_hit_test() {
             })
         );
     }
+}
+
+#[test]
+fn run_detail_uses_full_activity_geometry_and_keeps_git_changes_drilldown() {
+    let rect = [700.0, 52.0, 320.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Changes;
+    state.run_evidence = Some(RunEvidence {
+        view: RunView::Reply,
+        reply_text: Some("A retained reply".into()),
+        reply_generation: Some(1),
+        reply_availability: "complete".into(),
+        ..Default::default()
+    });
+    assert_eq!(state.segment_mode(), RightMode::Activity);
+    assert_eq!(state.content_mode(), RightMode::Activity);
+    let layout = right_layout(rect, state.content_mode(), state.list_len());
+    let old_changes = right_layout(rect, RightMode::Changes, state.list_len());
+    assert!(layout.list[3] > old_changes.list[3]);
+    assert_eq!(
+        right_hit(
+            &layout,
+            [layout.list[0] + 2.0, layout.list[1] + LIST_ROW * 1.5],
+            true
+        ),
+        Some(RightHit::Row(1))
+    );
+
+    let run = state.run_evidence.as_mut().unwrap();
+    run.view = RunView::Changes;
+    run.git_loaded = true;
+    state.changes.files = vec![ChangedFile {
+        path: "src/file.rs".into(),
+        status: 'M',
+    }];
+    assert_eq!(state.segment_mode(), RightMode::Activity);
+    assert_eq!(state.content_mode(), RightMode::Changes);
+    let drilldown = right_layout(rect, state.content_mode(), state.list_len());
+    assert!(drilldown.body[3] > 100.0);
 }
 
 fn texts_of(scene: &UiScene) -> Vec<String> {
@@ -755,13 +794,13 @@ fn activity_projects_mail_for_the_exact_agent_without_loading_message_bodies() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].name, "worker");
     assert!(rows[0].sub.contains("2 unread"));
-    assert!(rows[0].sub.contains("hook_event_only"));
+    assert!(rows[0].sub.contains("Hook only"));
     assert_eq!(rows[1].name, "idle-recipient");
     assert_eq!(
         rows[1].chip.as_ref().map(|(label, _)| label.as_str()),
         Some("Mail")
     );
-    assert!(rows[1].sub.contains("off"));
+    assert!(rows[1].sub.contains("Wake disabled"));
 }
 
 #[test]
