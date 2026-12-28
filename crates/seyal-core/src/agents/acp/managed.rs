@@ -610,58 +610,66 @@ impl Runtime {
                         }
                     }
                     Err(Error::PromptFailed) => {
-                        if runtime.finish_cancelled_acp_prompt(
+                        match runtime.publish_prompt_error(
                             &worker_name,
                             &event_binding,
-                            &worker_driver,
-                            event_task_id.as_deref(),
-                            true,
+                            "prompt_error",
                         ) {
-                            return;
-                        }
-                        if runtime.settle_prompt_failed(&event_binding) {
-                            let stopped = worker_driver.stop_and_confirm().is_ok();
-                            if stopped {
-                                runtime.confirm_stopped(&run_id);
-                                if let Some(task_id) = event_task_id.as_deref() {
-                                    runtime.release_task_writer_after_provider_stop(
-                                        task_id,
-                                        &event_binding.session,
-                                        &event_binding.run_id,
-                                        generation,
-                                    );
+                            managed_events::ErrorCompletion::Published => {
+                                if worker_driver.stop_and_confirm().is_ok() {
+                                    runtime.confirm_stopped(&run_id);
+                                    if let Some(task_id) = event_task_id.as_deref() {
+                                        runtime.release_task_writer_after_provider_stop(
+                                            task_id,
+                                            &event_binding.session,
+                                            &event_binding.run_id,
+                                            generation,
+                                        );
+                                    }
                                 }
                             }
+                            managed_events::ErrorCompletion::CancelRequested => {
+                                runtime.finish_cancelled_acp_prompt(
+                                    &worker_name,
+                                    &event_binding,
+                                    &worker_driver,
+                                    event_task_id.as_deref(),
+                                    true,
+                                );
+                            }
+                            managed_events::ErrorCompletion::Ignore => {}
                         }
                     }
                     Err(_) => {
-                        if runtime.finish_cancelled_acp_prompt(
-                            &worker_name,
-                            &event_binding,
-                            &worker_driver,
-                            event_task_id.as_deref(),
-                            true,
-                        ) {
-                            return;
-                        }
-                        let first = runtime.publish_prompt_error(
+                        match runtime.publish_prompt_error(
                             &worker_name,
                             &event_binding,
                             "adapter_error",
-                        );
-                        if first {
-                            let stopped = worker_driver.stop_and_confirm().is_ok();
-                            if stopped {
-                                runtime.confirm_stopped(&run_id);
-                                if let Some(task_id) = event_task_id.as_deref() {
-                                    runtime.release_task_writer_after_provider_stop(
-                                        task_id,
-                                        &event_binding.session,
-                                        &event_binding.run_id,
-                                        generation,
-                                    );
+                        ) {
+                            managed_events::ErrorCompletion::Published => {
+                                let stopped = worker_driver.stop_and_confirm().is_ok();
+                                if stopped {
+                                    runtime.confirm_stopped(&run_id);
+                                    if let Some(task_id) = event_task_id.as_deref() {
+                                        runtime.release_task_writer_after_provider_stop(
+                                            task_id,
+                                            &event_binding.session,
+                                            &event_binding.run_id,
+                                            generation,
+                                        );
+                                    }
                                 }
                             }
+                            managed_events::ErrorCompletion::CancelRequested => {
+                                runtime.finish_cancelled_acp_prompt(
+                                    &worker_name,
+                                    &event_binding,
+                                    &worker_driver,
+                                    event_task_id.as_deref(),
+                                    true,
+                                );
+                            }
+                            managed_events::ErrorCompletion::Ignore => {}
                         }
                     }
                 }
@@ -669,21 +677,32 @@ impl Runtime {
         let _worker = match worker {
             Ok(worker) => worker,
             Err(e) => {
-                let first = self.mark_error(&run.id, generation);
-                if first {
-                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
-                }
+                let claim = self.publish_prompt_error_locked(&name, &binding, "adapter_error");
                 drop(_control);
-                if first && driver.stop_and_confirm().is_ok() {
-                    self.confirm_stopped(&run.id);
-                    if let Some(task_id) = task_id.as_deref() {
-                        self.release_task_writer_after_provider_stop(
-                            task_id,
-                            &binding.session,
-                            &binding.run_id,
-                            generation,
+                match claim {
+                    managed_events::ErrorCompletion::Published => {
+                        if driver.stop_and_confirm().is_ok() {
+                            self.confirm_stopped(&run.id);
+                            if let Some(task_id) = task_id.as_deref() {
+                                self.release_task_writer_after_provider_stop(
+                                    task_id,
+                                    &binding.session,
+                                    &binding.run_id,
+                                    generation,
+                                );
+                            }
+                        }
+                    }
+                    managed_events::ErrorCompletion::CancelRequested => {
+                        self.finish_cancelled_acp_prompt(
+                            &name,
+                            &binding,
+                            &driver,
+                            task_id.as_deref(),
+                            true,
                         );
                     }
+                    managed_events::ErrorCompletion::Ignore => {}
                 }
                 return Err(err(
                     "adapter_error",
@@ -694,12 +713,11 @@ impl Runtime {
         match admitted_rx.recv_timeout(std::time::Duration::from_secs(30)) {
             Ok(true) => drop(_control),
             Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                let first = self.mark_error(&run.id, generation);
-                if first {
-                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
-                }
+                let claim = self.publish_prompt_error_locked(&name, &binding, "adapter_error");
                 drop(_control);
-                if first && driver.stop_and_confirm().is_ok() {
+                if claim == managed_events::ErrorCompletion::Published
+                    && driver.stop_and_confirm().is_ok()
+                {
                     self.confirm_stopped(&run.id);
                     if let Some(task_id) = task_id.as_deref() {
                         self.release_task_writer_after_provider_stop(
@@ -709,16 +727,23 @@ impl Runtime {
                             generation,
                         );
                     }
+                } else if claim == managed_events::ErrorCompletion::CancelRequested {
+                    self.finish_cancelled_acp_prompt(
+                        &name,
+                        &binding,
+                        &driver,
+                        task_id.as_deref(),
+                        true,
+                    );
                 }
                 return Err(err("adapter_error", "ACP prompt could not be dispatched"));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                let first = self.mark_error(&run.id, generation);
-                if first {
-                    self.publish_prompt_error_locked(&name, &binding, "adapter_error");
-                }
+                let claim = self.publish_prompt_error_locked(&name, &binding, "adapter_error");
                 drop(_control);
-                if first && driver.stop_and_confirm().is_ok() {
+                if claim == managed_events::ErrorCompletion::Published
+                    && driver.stop_and_confirm().is_ok()
+                {
                     self.confirm_stopped(&run.id);
                     if let Some(task_id) = task_id.as_deref() {
                         self.release_task_writer_after_provider_stop(
@@ -728,6 +753,14 @@ impl Runtime {
                             generation,
                         );
                     }
+                } else if claim == managed_events::ErrorCompletion::CancelRequested {
+                    self.finish_cancelled_acp_prompt(
+                        &name,
+                        &binding,
+                        &driver,
+                        task_id.as_deref(),
+                        true,
+                    );
                 }
                 return Err(err("adapter_timeout", "ACP prompt dispatch timed out"));
             }
