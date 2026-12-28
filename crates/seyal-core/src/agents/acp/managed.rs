@@ -968,7 +968,7 @@ impl Runtime {
         }
         if live_driver.is_none() {
             self.claim_takeover(run_id, &provider_session)?;
-            return self.start_takeover_pty(&name, run_id, &session, &kind, &cwd, argv, &identity);
+            return self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity);
         }
         let (driver, provider) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
@@ -990,19 +990,19 @@ impl Runtime {
         self.agents.locked().remove(&name);
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
-        self.start_takeover_pty(&name, run_id, &session, &kind, &cwd, argv, &identity)
+        self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity)
     }
 
     fn start_takeover_pty(
         self: &Arc<Self>,
         name: &str,
-        run_id: &str,
         previous_session: &str,
         kind: &str,
         cwd: &str,
         argv: Vec<String>,
         identity: &Identity,
     ) -> CallResult {
+        let run_id = identity.id.as_str();
         let started = self.ext_start_made_with_run(
             json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
             Some(identity),
@@ -1054,9 +1054,7 @@ impl Runtime {
                 durable,
             ));
         }
-        if let Err(settle_error) = self.finish_failed_acp_takeover(run_id) {
-            return Err(settle_error);
-        }
+        self.finish_failed_acp_takeover(run_id)?;
         Err(error)
     }
 
