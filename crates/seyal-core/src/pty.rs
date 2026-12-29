@@ -58,9 +58,6 @@ pub fn spawn(
     cwd: Option<&Path>,
     env: &[(&str, &OsStr)],
 ) -> Result<Spawned> {
-    if argv.is_empty() {
-        validate_login_shell_interpreter(&login_shell_with(env))?;
-    }
     let pair = open_pty(cols, rows)?;
     let mut command = match argv.split_first() {
         None => CommandBuilder::new_default_prog(),
@@ -114,6 +111,10 @@ pub fn spawn(
         command.env("LANG", utf8);
     }
     crate::childenv::clean_pty(&mut command);
+    #[cfg(unix)]
+    if argv.is_empty() {
+        validate_login_shell_interpreter(&command.get_shell())?;
+    }
     let child = pair.slave.spawn_command(command)?;
     // Keeping the slave open would stop the reader ever seeing end of file.
     drop(pair.slave);
