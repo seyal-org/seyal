@@ -423,18 +423,7 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                     })
                 });
-                let mail_changed = events.as_array().is_some_and(|items| {
-                    items.iter().any(|event| {
-                        matches!(
-                            event["kind"].as_str(),
-                            Some("agent.mail" | "agent.mail_ack")
-                        )
-                    })
-                });
                 self.apply_events(events);
-                if mail_changed {
-                    self.refresh_agent_status();
-                }
                 if requests_changed {
                     self.reload_pending(false);
                 }
@@ -1061,23 +1050,6 @@ impl App {
 /// state travel in the event's `data` payload.
 fn agent_announcement(event: &serde_json::Value) -> String {
     let data = &event["data"];
-    match event["kind"].as_str() {
-        Some("agent.mail") => {
-            let who = data["to"].as_str().filter(|n| !n.is_empty());
-            return who.map_or_else(
-                || "New agent mail arrived.".to_owned(),
-                |who| format!("New agent mail for {who}."),
-            );
-        }
-        Some("agent.mail_ack") => {
-            let who = data["agent"].as_str().filter(|n| !n.is_empty());
-            return who.map_or_else(
-                || "Agent mail was acknowledged.".to_owned(),
-                |who| format!("Mail acknowledged for {who}."),
-            );
-        }
-        _ => {}
-    }
     let who = data["agent"].as_str().filter(|n| !n.is_empty());
     match (who, data["state"].as_str()) {
         (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
@@ -1146,15 +1118,6 @@ mod announcement_tests {
         assert_eq!(
             agent_announcement(&json!({"kind":"agent.state"})),
             "An agent changed state."
-        );
-        let mail = json!({"kind":"agent.mail","data":{"to":"review","body":"secret"}});
-        assert_eq!(agent_announcement(&mail), "New agent mail for review.");
-        assert!(!agent_announcement(&mail).contains("secret"));
-        assert_eq!(
-            agent_announcement(
-                &json!({"kind":"agent.mail_ack","data":{"agent":"review","unread":0}})
-            ),
-            "Mail acknowledged for review."
         );
     }
 }
