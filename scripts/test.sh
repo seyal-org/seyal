@@ -40,7 +40,9 @@ summary() {
 trap summary EXIT
 # Reference-machine timing budgets that only mean something with the cores to themselves run alone,
 # after the rest (not in `hosted`, like the Core benchmark).
-solo="-p seyal-term --bin seyal-term -- --ignored --exact app::settings_sheet::tests::layout_tests::opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets"
+solo="-p seyal-term --bin seyal-term -- --ignored --exact --test-threads=1
+app::settings_sheet::tests::layout_tests::opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets
+app::palette_flow_tests::the_palette_stays_responsive_with_many_panes_and_many_rows"
 case "${1:-full}" in
 fast)
     # shellcheck disable=SC2086
@@ -66,7 +68,7 @@ full)
     ;;
 hosted)
     # Timing budgets calibrated on reference machines are sensitive to shared runner load.
-    echo "Hosted suite omits the reference-machine performance budget test."
+    echo "Hosted suite omits the reference-machine performance budget tests."
     # shellcheck disable=SC2086
     cargo test $common --workspace -- --skip the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets
     ;;

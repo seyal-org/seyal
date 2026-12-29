@@ -1099,6 +1099,7 @@ fn spread(mut ms: Vec<f64>) -> (f64, f64) {
 /// multiples of the reference run, so a loaded host passes and an order-of-magnitude regression
 /// fails. Figures and hardware are recorded in `docs/perf-core.md`.
 #[test]
+#[ignore = "reference-machine timing budget; run alone via scripts/test.sh fast or full"]
 fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
     // 40 panes: the jump list holds every tab, and each typed letter asks Core again.
     let (mut app, _) = app_with_real_tabs(40);
