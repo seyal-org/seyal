@@ -93,14 +93,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let s = sessions(rt);
             let under_daemon = rt.sx.shutdown.locked().is_some();
             Ok(json!({
-                "live_handoff": {"supported": under_daemon, "action": "handoff.live",
-                    "reason": if under_daemon { "terminal masters pass to a successor over SCM_RIGHTS; pids continue. Not carried: scrollback, mouse/paste modes, exit codes of adopted children, running jobs (refused)" } else { "not running under seyald; there is no daemon to hand off" }},
+                "live_handoff": {"supported": under_daemon && !seyal_protocol::release_policy::manual_service_restart_for_this_build(), "action": "handoff.live",
+                    "reason": if seyal_protocol::release_policy::manual_service_restart_for_this_build() { "Stable macOS releases require an explicit cold service restart. Live handoff is unavailable." } else if under_daemon { "terminal masters pass to a successor over SCM_RIGHTS; pids continue. Not carried: scrollback, mouse/paste modes, exit codes of adopted children, running jobs (refused)" } else { "not running under seyald; there is no daemon to hand off" }},
                 "cold_restart": {"supported": true, "ends_processes": s.iter().filter(|x| x["exited"] == false).map(|x| json!({"session": x["session"], "pid": x["pid"]})).collect::<Vec<_>>(),
                     "running_jobs": running, "restores": "layout and fresh shells; no process continues"},
-                "warnings": [format!("an upgrade by cold restart ends {} running session process(es) and {running} job(s)", s.iter().filter(|x| x["exited"] == false).count())],
+                "warnings": [if seyal_protocol::release_policy::manual_service_restart_for_this_build() { "Stable macOS upgrades require an explicit service stop. Running shell processes and jobs end, then the saved layout opens with fresh shells.".to_owned() } else { format!("an upgrade by cold restart ends {} running session process(es) and {running} job(s)", s.iter().filter(|x| x["exited"] == false).count()) }],
                 "snapshot_schema": format!("seyal.handoff/{SCHEMA_VERSION}")}))
         }
         "handoff.live" => {
+            if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+                return Err(err(
+                    "unsupported",
+                    "Stable macOS releases require an explicit cold service restart. Live handoff is unavailable.",
+                ));
+            }
             let exe = p["exe"].as_str().map(std::path::PathBuf::from);
             crate::persistence::live::start(rt, exe)
         }

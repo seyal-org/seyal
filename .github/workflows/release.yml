@@ -114,6 +114,7 @@ jobs:
         if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          RELEASE_CHANNEL: ${{inputs.channel}}
         run: |
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
