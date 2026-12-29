@@ -399,7 +399,6 @@ impl GpuPainter {
             db.set_monospace_family(family);
         }
         let ui_family = ui_gpu::system_ui_family(&db);
-        db.load_font_data(include_bytes!("../assets/process-marks/process-marks.ttf").to_vec());
         let mut font_system = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
         // The approval layout reserves room per character from this (see approval.rs). Measured
         // with the family the UI draws with, the sans-serif alias when no face was found.

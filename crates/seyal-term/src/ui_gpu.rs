@@ -8,8 +8,6 @@ use cosmic_text::{
 use super::ui_optical::OpticalSizes;
 use super::{AtlasError, AtlasGlyph, CellFit, GlyphAtlas, IDENTITY_TRANSFORM, srgb_to_linear};
 
-pub(super) const PROCESS_MARK_FAMILY: &str = "Seyal Process Marks";
-
 pub(crate) type UiColor = [u8; 4];
 /// Logical pixel coordinates in x, y, width, height order.
 pub(crate) type UiRect = [f32; 4];
@@ -132,7 +130,7 @@ pub(crate) struct UiText {
     /// Draw in the terminal's font (code, diffs) instead of the interface face.
     pub mono: bool,
     /// A bundled process logomark, independent of the configured UI face.
-    pub process_mark: bool,
+    pub process_mark: Option<char>,
     pub caret: bool,
     pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
@@ -879,6 +877,36 @@ impl Raster<'_> {
         }
 
         let color = linear_color(text.color);
+        if let Some(mark) = text.process_mark {
+            return match self
+                .atlas
+                .process_mark(self.queue, mark, size.round().max(1.0) as u32)
+            {
+                Ok(glyph) => {
+                    let (width, height) = (glyph.width as f32, glyph.height as f32);
+                    let rect = [
+                        (clip[0] + (clip[2] - width) * 0.5).round(),
+                        (clip[1] + (clip[3] - height) * 0.5).round(),
+                        width,
+                        height,
+                    ];
+                    let clip = match text.clip {
+                        Some(extra) => intersect(clip, extra.map(|v| v * scale)),
+                        None => Some(clip),
+                    };
+                    out.extend(clip.and_then(|clip| Instance::glyph(rect, glyph, clip, color)));
+                    true
+                }
+                Err(AtlasError::Full) if self.retry_atlas => false,
+                Err(error) => {
+                    if !self.reported_error {
+                        eprintln!("pixel UI process mark atlas: {error}");
+                        self.reported_error = true;
+                    }
+                    true
+                }
+            };
+        }
         let caret_width = scale.min(clip[2]);
         let caret_gap = 2.0 * scale;
         let reserve = if text.caret {
@@ -894,15 +922,13 @@ impl Raster<'_> {
         let (line, caret_at) = text_for_shaping(&text.text, text.caret_index);
         let line = line.as_ref();
         // A variable face is drawn at the optical size of this text (its logical point size).
-        let (optical_family, optical_size) =
-            if self.family.is_some() && !text.mono && !text.process_mark {
-                self.optical.resolve(self.fonts, text.size)
-            } else {
-                (None, 0)
-            };
+        let (optical_family, optical_size) = if self.family.is_some() && !text.mono {
+            self.optical.resolve(self.fonts, text.size)
+        } else {
+            (None, 0)
+        };
         let attrs = Attrs::new()
             .family(match (&optical_family, self.family) {
-                _ if text.process_mark => Family::Name(PROCESS_MARK_FAMILY),
                 _ if text.mono => self.mono_family.map_or(Family::Monospace, Family::Name),
                 (Some(name), _) => Family::Name(name),
                 (None, Some(name)) => Family::Name(name),
@@ -918,7 +944,6 @@ impl Raster<'_> {
             weight: ui_weight(text).0,
             optical_size,
             mono: text.mono,
-            process_mark: text.process_mark,
             ellipsize_middle: text.ellipsize_middle,
             ellipsize_start: text.ellipsize_start,
         };
@@ -1054,7 +1079,6 @@ struct ShapeKey {
     /// The optical size of a variable face (0: none), which scale and point size both feed.
     optical_size: u32,
     mono: bool,
-    process_mark: bool,
     ellipsize_middle: bool,
     ellipsize_start: bool,
 }

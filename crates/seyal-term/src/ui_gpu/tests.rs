@@ -69,7 +69,6 @@ mod shape_cache {
             },
             optical_size: 0,
             mono: false,
-            process_mark: false,
             ellipsize_middle: middle,
             ellipsize_start: false,
         }

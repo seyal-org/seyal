@@ -397,11 +397,10 @@ pub(crate) fn draw(
     if let Some(mark) = mark {
         scene.text(UiText {
             rect: [cx - extent, cy - extent * 0.75, extent * 2.0, extent * 1.5],
-            text: mark.to_string(),
             color,
             size: extent,
             align_center: true,
-            process_mark: true,
+            process_mark: Some(mark),
             ..UiText::default()
         });
         return;
