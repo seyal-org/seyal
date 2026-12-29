@@ -588,8 +588,8 @@ struct App {
     last_row_click: Option<(Instant, String)>,
     /// The pane drag started from the pane's content (modifier drag), not its header.
     content_drag: bool,
-    /// A link under the press that opens when the press turns out to be a click.
-    pending_link: Option<String>,
+    /// A link under the press handled when the press turns out to be a click.
+    pending_link: Option<links::Click>,
     find: Option<FindState>,
     hover_link: Option<HoverLink>,
     link_probe: Option<(String, u16, u16)>,

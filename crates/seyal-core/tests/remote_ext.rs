@@ -1322,6 +1322,37 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
     assert!(row(&local)["host"].is_null());
 }
 
+#[test]
+fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_directory() {
+    let (r, _d) = rt_in("route-links");
+    let local_file = fake_dir().join("route-link.txt");
+    std::fs::write(&local_file, "synthetic").unwrap();
+    let s = ok(
+        &r,
+        "remote.session",
+        json!({"host": "me@route-links.example"}),
+    )["session"]
+        .clone();
+    ok(
+        &r,
+        "session.wait",
+        json!({"session":s,"contains":"[Web]","timeout_ms":10000}),
+    );
+    let at = |y| ok(&r, "session.link_at", json!({"session":s,"x":2,"y":y}));
+    let relative = at(0);
+    assert_eq!(relative["valid"], false, "{relative}");
+    assert_eq!(relative["scheme"], "file", "{relative}");
+    assert!(relative["url"].is_null(), "{relative}");
+    assert_eq!(
+        relative["reason"],
+        "relative links need a pane with a known local working directory"
+    );
+    let explicit = at(1);
+    assert_eq!(explicit["valid"], true, "{explicit}");
+    assert_eq!(explicit["url"], format!("file://{}", local_file.display()));
+    assert_eq!(at(2)["url"], "https://example.test");
+}
+
 #[path = "remote_ext/saved_host_panes.rs"]
 mod saved_host_panes;
 
