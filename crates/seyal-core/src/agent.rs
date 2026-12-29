@@ -296,23 +296,34 @@ pub struct Limits {
 }
 
 impl Report {
+    pub(crate) fn fresh_until(&self, lim: Limits) -> Option<Instant> {
+        if self.set_aside {
+            return None;
+        }
+        let extended = self.state == State::Failed
+            || (self.state == State::Blocked
+                && self
+                    .wait
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input)));
+        Some(
+            self.at
+                + if extended {
+                    lim.wait_max.max(lim.ttl)
+                } else {
+                    lim.ttl
+                },
+        )
+    }
+
     /// Whether this report still decides the state at `now`. A report expires after `lim.ttl`
     /// so an agent that crashed cannot show "working" for ever. A pending approval or question
     /// lasts longer, up to `lim.wait_max`: the agent may take minutes to answer it, but nothing
     /// tells us when it was answered or abandoned (an interrupt, a quit and an answered dialog
     /// each leave it unchanged unless a hook reports them), so the stickiness is always bounded.
     pub fn is_fresh(&self, now: Instant, lim: Limits) -> bool {
-        if self.set_aside {
-            return false;
-        }
-        let age = now.saturating_duration_since(self.at);
-        age <= lim.ttl
-            || (age <= lim.wait_max
-                && (self.state == State::Failed
-                    || (self.state == State::Blocked
-                        && self.wait.as_ref().is_some_and(|w| {
-                            matches!(w.kind, WaitKind::Approval | WaitKind::Input)
-                        }))))
+        self.fresh_until(lim)
+            .is_some_and(|deadline| now <= deadline)
     }
 }
 

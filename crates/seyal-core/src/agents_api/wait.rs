@@ -25,7 +25,9 @@ struct WaitSignature {
     exited: bool,
     reports_pending: bool,
     settle_window: Duration,
-    report_ttl: Duration,
+    report_limits: crate::agent::Limits,
+    report_deadline: Option<Instant>,
+    submission_report_deadline: Option<Instant>,
     manifest_marker: crate::agents::manifest::ActiveMarker,
 }
 type WaitSample = (WaitSignature, State, Source, Instant);
@@ -36,7 +38,7 @@ fn wait_signature(
     exited: bool,
     reports_pending: bool,
     settle_window: Duration,
-    report_ttl: Duration,
+    report_limits: crate::agent::Limits,
     manifest_marker: crate::agents::manifest::ActiveMarker,
 ) -> WaitSignature {
     WaitSignature {
@@ -55,8 +57,132 @@ fn wait_signature(
         exited,
         reports_pending,
         settle_window,
-        report_ttl,
+        report_limits,
+        report_deadline: agent
+            .report
+            .as_ref()
+            .and_then(|report| report.fresh_until(report_limits)),
+        submission_report_deadline: agent
+            .submission_report
+            .as_ref()
+            .and_then(|report| report.fresh_until(report_limits)),
         manifest_marker,
+    }
+}
+
+#[cfg(test)]
+mod wait_signature_tests {
+    use super::*;
+    use crate::agent::{Confidence, Limits, Report, Source, State, Wait, WaitKind};
+
+    fn signature(
+        report_limits: Limits,
+        now: Instant,
+        manifest_marker: crate::agents::manifest::ActiveMarker,
+    ) -> WaitSignature {
+        WaitSignature {
+            screen_generation: 1,
+            run_id: "run".into(),
+            occupant: now,
+            submission_generation: 2,
+            report_generation: 3,
+            submission_seq: 4,
+            state: State::Blocked,
+            state_since: now,
+            report: None,
+            submission_report: None,
+            approval_guard: None,
+            discovered_pgid: None,
+            exited: false,
+            reports_pending: false,
+            settle_window: Duration::from_millis(400),
+            report_limits,
+            report_deadline: None,
+            submission_report_deadline: None,
+            manifest_marker,
+        }
+    }
+
+    #[test]
+    fn changed_wait_max_invalidates_cached_approval_and_moves_its_expiry() {
+        let now = Instant::now();
+        let report = Report {
+            state: State::Blocked,
+            message: None,
+            seq: 1,
+            id: 1,
+            at: now - Duration::from_secs(61),
+            wait: Some(Wait {
+                kind: WaitKind::Approval,
+                source: Source::Reported,
+                confidence: Confidence::High,
+                detail: None,
+                background: None,
+            }),
+            screen_gen: 1,
+            set_aside: false,
+            reply: None,
+            via: "test",
+        };
+        let longer = Limits {
+            ttl: Duration::from_secs(30),
+            wait_max: Duration::from_secs(120),
+        };
+        let shorter = Limits {
+            wait_max: Duration::from_secs(60),
+            ..longer
+        };
+        let ttl_wins = Limits {
+            ttl: Duration::from_secs(90),
+            wait_max: Duration::from_secs(60),
+        };
+        assert!(report.is_fresh(now, longer));
+        assert!(!report.is_fresh(now, shorter));
+        assert!(report.is_fresh(now, ttl_wins));
+        assert!(report.fresh_until(longer).unwrap() > now);
+        assert!(report.fresh_until(shorter).unwrap() <= now);
+        assert!(report.fresh_until(ttl_wins).unwrap() > now);
+        let mut set_aside = report.clone();
+        set_aside.set_aside = true;
+        assert!(set_aside.fresh_until(longer).is_none());
+        let mut ordinary = report.clone();
+        ordinary.state = State::Working;
+        ordinary.wait = None;
+        assert_eq!(ordinary.fresh_until(longer), Some(ordinary.at + longer.ttl));
+
+        let occupant = Instant::now();
+        let marker = crate::agents::manifest::ActiveMarker::fresh();
+        let cached = signature(longer, occupant, marker.clone());
+        let current = signature(shorter, occupant, marker);
+        assert!(cached != current);
+        let sample = (
+            cached.clone(),
+            State::Blocked,
+            Source::Reported,
+            now + Duration::from_secs(5),
+        );
+        assert!(
+            reusable_wait_sample(
+                Some(&sample),
+                &current,
+                cached.screen_generation,
+                current.screen_generation,
+                now,
+            )
+            .is_none(),
+            "changed report freshness must not reuse stale state"
+        );
+        assert!(
+            reusable_wait_sample(
+                Some(&sample),
+                &cached,
+                cached.screen_generation,
+                cached.screen_generation,
+                now + Duration::from_secs(5),
+            )
+            .is_none(),
+            "expired cached state must not be reused"
+        );
     }
 }
 
@@ -84,6 +210,23 @@ fn reusable_cached_state(
     (observed_generation == current_generation)
         .then_some(cached)
         .flatten()
+}
+
+fn reusable_wait_sample(
+    sample: Option<&WaitSample>,
+    current: &WaitSignature,
+    observed_generation: u64,
+    current_generation: u64,
+    now: Instant,
+) -> Option<(State, Source)> {
+    let cached = if current.discovered_pgid.is_none() && !current.reports_pending {
+        sample
+            .filter(|(old, _, _, valid_until)| old == current && now < *valid_until)
+            .map(|(_, state, source, _)| (*state, *source))
+    } else {
+        None
+    };
+    reusable_cached_state(cached, observed_generation, current_generation)
 }
 
 #[derive(Default)]
@@ -273,33 +416,6 @@ impl Runtime {
                 }
                 let session_obj = self.get(sid)?;
                 let session_snapshot = session_obj.snapshot();
-                let screen_gen = session_snapshot.generation;
-                let exited = session_snapshot.exited;
-                let settle_window = self.settle_window();
-                let report_ttl = self.report_limits().ttl;
-                let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
-                let mut signature = self
-                    .agents
-                    .locked()
-                    .get(name)
-                    .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
-                    .map(|agent| {
-                        wait_signature(
-                            agent,
-                            screen_gen,
-                            exited,
-                            session_snapshot.reports_pending,
-                            settle_window,
-                            report_ttl,
-                            manifest_marker.clone(),
-                        )
-                    });
-                if signature
-                    .as_ref()
-                    .is_some_and(|sig| sig.discovered_pgid.is_some())
-                {
-                    fallback = fallback.min(Duration::from_millis(200));
-                }
                 let has_report_file = self
                     .x_per_of(name, sid, |per| {
                         per.report_path.is_some() && !per.report_file_disabled
@@ -372,42 +488,47 @@ impl Runtime {
                         return Err(error);
                     }
                     fallback = fallback.min(REPORT_PROBE_INTERVAL);
-                    let current_session = self.get(sid)?;
-                    let current_snapshot = current_session.snapshot();
-                    let current_settle = self.settle_window();
-                    let current_ttl = self.report_limits().ttl;
-                    let manifest_marker =
-                        self.x_inner(|inner| inner.manifest.active_marker.clone());
-                    signature = self
-                        .agents
-                        .locked()
-                        .get(name)
-                        .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
-                        .map(|agent| {
-                            wait_signature(
-                                agent,
-                                current_snapshot.generation,
-                                current_snapshot.exited,
-                                current_snapshot.reports_pending,
-                                current_settle,
-                                current_ttl,
-                                manifest_marker.clone(),
-                            )
-                        });
+                }
+                let current_snapshot = self.get(sid)?.snapshot();
+                let settle_window = self.settle_window();
+                let report_limits = self.report_limits();
+                let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
+                let signature = self
+                    .agents
+                    .locked()
+                    .get(name)
+                    .filter(|agent| agent.session == *sid && agent.run.id == target.run_id)
+                    .map(|agent| {
+                        wait_signature(
+                            agent,
+                            current_snapshot.generation,
+                            current_snapshot.exited,
+                            current_snapshot.reports_pending,
+                            settle_window,
+                            report_limits,
+                            manifest_marker,
+                        )
+                    });
+                if signature.is_none() {
+                    return Err(err("stale", "agent changed while waiting"));
+                }
+                if signature
+                    .as_ref()
+                    .is_some_and(|sig| sig.discovered_pgid.is_some())
+                {
+                    fallback = fallback.min(Duration::from_millis(200));
                 }
                 let (st, src) = {
                     let current = signature.as_ref();
-                    let cached = current
-                        .filter(|sig| sig.discovered_pgid.is_none() && !sig.reports_pending)
-                        .and_then(|sig| {
-                            sampled
-                                .get(name)
-                                .filter(|(old, _, _, valid_until)| {
-                                    old == sig && Instant::now() < *valid_until
-                                })
-                                .map(|(_, state, source, _)| (*state, *source))
-                        });
-                    let cached = reusable_cached_state(cached, observed, subscription.generation());
+                    let cached = current.and_then(|sig| {
+                        reusable_wait_sample(
+                            sampled.get(name),
+                            sig,
+                            observed,
+                            subscription.generation(),
+                            Instant::now(),
+                        )
+                    });
                     if let Some(cached) = cached {
                         cached
                     } else {
@@ -417,7 +538,7 @@ impl Runtime {
                                 let (st, src) = view.lifecycle;
                                 let after_snapshot = self.get(sid)?.snapshot();
                                 let after_settle_window = self.settle_window();
-                                let after_report_ttl = self.report_limits().ttl;
+                                let after_report_limits = self.report_limits();
                                 let after_manifest_marker =
                                     self.x_inner(|inner| inner.manifest.active_marker.clone());
                                 let after_view = self
@@ -434,7 +555,7 @@ impl Runtime {
                                             after_snapshot.exited,
                                             after_snapshot.reports_pending,
                                             after_settle_window,
-                                            after_report_ttl,
+                                            after_report_limits,
                                             after_manifest_marker.clone(),
                                         )
                                     });
@@ -455,19 +576,12 @@ impl Runtime {
                                     {
                                         deadline = deadline.min(report_deadline);
                                     }
-                                    if let Some((at, _, _)) = view
-                                        .evidence
-                                        .correlated
-                                        .filter(|(at, _, _)| *at + report_ttl > Instant::now())
+                                    for report_deadline in
+                                        [sig.report_deadline, sig.submission_report_deadline]
+                                            .into_iter()
+                                            .flatten()
                                     {
-                                        deadline = deadline.min(at + report_ttl);
-                                    }
-                                    if let Some((at, _, _)) = view
-                                        .evidence
-                                        .hint
-                                        .filter(|(at, _, _)| *at + report_ttl > Instant::now())
-                                    {
-                                        deadline = deadline.min(at + report_ttl);
+                                        deadline = deadline.min(report_deadline);
                                     }
                                     let session = self.get(sid)?;
                                     if let Some(quiet) = session.quiet_for()
