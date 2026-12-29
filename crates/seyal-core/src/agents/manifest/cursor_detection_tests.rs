@@ -2,6 +2,12 @@ use super::*;
 use seyal_protocol::screen::{Cell, Cursor, Rgb, Screen, ScrollState};
 
 fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
+    let cols = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(36);
     let rows = lines
         .iter()
         .map(|line| {
@@ -13,12 +19,12 @@ fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
                 })
                 .collect();
             let mut cells = cells;
-            cells.resize(36, Cell::default());
+            cells.resize(cols, Cell::default());
             cells
         })
         .collect();
     Screen {
-        cols: 36,
+        cols: cols as u16,
         rows,
         cursor: cursor.map(|(x, y)| Cursor { x, y }),
         scroll: ScrollState {
@@ -195,4 +201,89 @@ fn active_manifest_marker_is_fresh_for_equal_overlay_and_rollback() {
     store.rollback().expect("the overlay can be rolled back");
     assert_ne!(overlay, store.active_marker);
     assert_ne!(initial, store.active_marker);
+}
+
+#[test]
+fn gemini_requires_the_styled_cursor_and_footer_to_read_the_placeholder_as_ready() {
+    let loaded = loaded();
+    let mut ready = screen(
+        &[
+            "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄",
+            " >   Type your message or @path/to/file",
+            "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+            " workspace (/directory)   sandbox   /model",
+            " ~/project      no sandbox      Gemini",
+        ],
+        None,
+        0,
+    );
+    let text = Rgb(54, 65, 83);
+    let background = Rgb(217, 217, 217);
+    let subdued = Rgb(95, 95, 95);
+    ready.rows[1][0].fg = text;
+    ready.rows[1][0].bg = background;
+    ready.rows[1][3].fg = background;
+    ready.rows[1][3].bg = text;
+    for cell in &mut ready.rows[1][4..] {
+        cell.fg = subdued;
+        cell.bg = background;
+    }
+    ready.rows[3][1].fg = subdued;
+
+    assert_eq!(loaded.detect_live("gemini", &ready).state, "idle");
+    assert_eq!(loaded.draft("gemini", &ready), Draft::Absent);
+    assert_eq!(loaded.detect_live("generic", &ready).state, "unknown");
+
+    let mut typed_same_text = ready.clone();
+    typed_same_text.rows[1][5].fg = text;
+    assert_eq!(
+        loaded.detect_live("gemini", &typed_same_text).state,
+        "unknown"
+    );
+    assert_eq!(loaded.draft("gemini", &typed_same_text), Draft::Present);
+
+    let mut without_cursor = ready.clone();
+    without_cursor.rows[1][3].bg = background;
+    assert_eq!(
+        loaded.detect_live("gemini", &without_cursor).state,
+        "unknown"
+    );
+    assert_eq!(loaded.draft("gemini", &without_cursor), Draft::Present);
+
+    let mut wrong_footer = ready.clone();
+    wrong_footer.rows[3][1].text = "x".into();
+    assert_eq!(loaded.detect_live("gemini", &wrong_footer).state, "unknown");
+
+    ready.scroll.offset = 1;
+    assert_eq!(loaded.detect_live("gemini", &ready).state, "unknown");
+}
+
+#[test]
+fn copilot_reads_each_recorded_composer_only_with_the_cursor_on_its_empty_row() {
+    let loaded = loaded();
+    for (mark, border) in [("❯", "──────────────"), ("┃", "╹▀▀▀▀▀▀▀▀▀▀▀▀▀")]
+    {
+        let lines = [
+            mark,
+            border,
+            "· Interactive · Manual Approval · / commands · ? help",
+        ];
+        assert_eq!(
+            loaded
+                .detect_live("copilot", &screen(&lines, Some((2, 0)), 0))
+                .state,
+            "idle"
+        );
+        assert_eq!(
+            loaded
+                .detect_live("copilot", &screen(&lines, None, 0))
+                .state,
+            "unknown"
+        );
+        let draft = format!("{mark} Person's draft");
+        let lines = [draft.as_str(), border, lines[2]];
+        let draft = screen(&lines, Some((3, 0)), 0);
+        assert_eq!(loaded.detect_live("copilot", &draft).state, "unknown");
+        assert_eq!(loaded.draft("copilot", &draft), Draft::Present);
+    }
 }
