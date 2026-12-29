@@ -1,6 +1,7 @@
 //! The engine thread's loop: one owner of the terminal engine per session.
 
 use super::*;
+use crate::engine::api::{MouseAction, MouseButton};
 
 fn recover_local_shell_modes(
     engine: &mut VtEngine,
@@ -153,8 +154,16 @@ pub(super) fn run(
                     dirty = true;
                 }
                 Msg::Mouse(e) => {
-                    if let Ok(b) = engine.encode_mouse(&e) {
-                        let _ = writer.write_all(&b);
+                    if let Ok(b) = engine.encode_mouse(&e)
+                        && writer.write_all(&b).is_ok()
+                        && !b.is_empty()
+                        && e.action == MouseAction::Press
+                        && e.button == Some(MouseButton::Left)
+                        && !e.mods.shift
+                    {
+                        // A new press now belongs to the program. Drop the previous local selection.
+                        let _ = engine.select(Select::Clear);
+                        dirty = true;
                     }
                 }
                 Msg::Wheel(n) => {

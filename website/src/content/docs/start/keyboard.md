@@ -35,7 +35,7 @@ Use the palette for actions such as resizing or choosing a layout. See [moving a
 
 Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a terminal program captures the mouse, hold **Shift** while selecting. **Cmd+F** searches scrollback. Use **Enter** or **Shift+Enter** to move between matches and **Esc** to close search.
 
-On the development branch, click once in the text area to clear a drag selection, including when you click where the drag began. If the terminal program captures the mouse, hold **Shift** for that click. (**Not in release 2026.12.16**.)
+On the development branch, click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. (**Not in release 2026.12.16**.)
 
 ## Use the command palette
 

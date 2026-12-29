@@ -1494,3 +1494,6 @@ fn the_pane_header_handle_is_its_leading_tile_and_nothing_else() {
 
 #[path = "mouse_copy_tests.rs"]
 mod copy_on_release;
+
+#[path = "mouse_tests/selection_ownership.rs"]
+mod selection_ownership;
