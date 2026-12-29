@@ -211,6 +211,8 @@ fn handover_detail(handover: &Value) -> &'static str {
         } else {
             "turn ended · no report"
         }
+    } else if status == "running" && handover["needs_attention"]["kind"] == "input_pending" {
+        "prompt still in the agent's input"
     } else {
         status_text(status, handover["delivery"].as_str().unwrap_or(""))
     }
@@ -363,6 +365,18 @@ mod tests {
         assert_eq!(cards[0].detail, "turn ended · reply inferred");
         assert_eq!(cards[1].detail, "turn ended · no report");
         assert_eq!(cards[2].detail, "delivered · working");
+    }
+
+    #[test]
+    fn a_delivered_prompt_left_in_the_input_is_not_shown_as_working() {
+        let handovers = json!([{
+            "from": "lead", "to": "worker", "status": "running", "delivery": "delivered",
+            "needs_attention": {"kind": "input_pending"}
+        }]);
+        assert_eq!(
+            cards(&handovers)[0].detail,
+            "prompt still in the agent's input"
+        );
     }
 
     #[test]

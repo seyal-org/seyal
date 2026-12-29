@@ -81,7 +81,7 @@ enum Msg {
     Key(KeyPress),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
-    PasteAndSubmit(String),
+    PasteAndSubmit(String, std::time::Duration),
     Raw(Vec<u8>),
     Mouse(MouseEvent),
     Wheel(WheelEvent),
@@ -135,7 +135,7 @@ impl Msg {
             self,
             Self::Key(_)
                 | Self::Paste(_)
-                | Self::PasteAndSubmit(_)
+                | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
                 | Self::Mouse(_)
                 | Self::Wheel(_)
@@ -148,7 +148,7 @@ impl Msg {
         matches!(
             self,
             Self::Key(_)
-                | Self::PasteAndSubmit(_)
+                | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
                 | Self::Scroll(_)
                 | Self::Resize(..)
@@ -988,8 +988,12 @@ impl Session {
         expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
-            .map(|_| ())
+        self.try_submit(
+            Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
+            expected_screen,
+            protect_draft,
+        )
+        .map(|_| ())
     }
 
     pub(crate) fn try_submit_prompt_with_epoch(
@@ -997,8 +1001,13 @@ impl Session {
         text: String,
         expected_screen: u64,
         protect_draft: bool,
+        delay: std::time::Duration,
     ) -> Result<u64, crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
+        self.try_submit(
+            Msg::PasteAndSubmit(text, delay),
+            expected_screen,
+            protect_draft,
+        )
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.

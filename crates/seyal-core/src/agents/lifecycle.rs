@@ -321,7 +321,27 @@ impl Runtime {
                 "cwd must be an existing absolute directory",
             ));
         }
+        // From here on the name used for placement, reporting and publication must agree.
+        let alias = p
+            .as_object_mut()
+            .and_then(|object| object.remove("agent_name"));
+        if p["name"].is_null()
+            && let Some(alias) = alias
+        {
+            p["name"] = alias;
+        }
         let from_caller = self.caller_agent();
+        let caller_name = from_caller.as_ref().map(|caller| caller.name.as_str());
+        // A plain pane's occupant may only be registered when its first child is published.
+        // Its name is already reserved for the parent of that launch.
+        if let Some(name) = caller_name
+            && p["name"].as_str() == Some(name)
+        {
+            return Err(err(
+                "conflict",
+                format!("agent {name} is the calling pane's agent"),
+            ));
+        }
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
             .as_ref()
@@ -357,9 +377,6 @@ impl Runtime {
             let base = prog.rsplit('/').next().unwrap_or("agent").to_lowercase();
             p["kind"] = json!(base);
         }
-        if p["name"].is_null() && !p["agent_name"].is_null() {
-            p["name"] = p["agent_name"].clone();
-        }
         if p["name"].as_str().is_none_or(str::is_empty) {
             // Named after the worktree it asks for, when it names one, else after its kind.
             let wanted = match &p["worktree"] {
@@ -388,7 +405,7 @@ impl Runtime {
             } else {
                 "agent".to_string()
             };
-            let taken = |n: &str| self.agents.locked().contains_key(n);
+            let taken = |n: &str| caller_name == Some(n) || self.agents.locked().contains_key(n);
             let mut name = stem.clone();
             let mut i = 2;
             while taken(&name) {

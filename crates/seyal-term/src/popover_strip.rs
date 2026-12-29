@@ -145,7 +145,12 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
     let Some(t) = &app.undo_toast else { return };
     let now = Instant::now();
     let (enter, dy) = t.slide(now, app.motion_allowed());
-    let layout = ToastLayout::new(geometry.workspace, t.toast.can_undo, &t.toast.body);
+    let layout = ToastLayout::new(
+        geometry.workspace,
+        t.toast.can_undo,
+        &t.toast.body,
+        app.reopen_chord().as_deref(),
+    );
     let a = t.opacity(now, app.motion_allowed()) * enter;
     let start = scene.len();
     let r = layout.rect;
@@ -190,7 +195,7 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
             "Undo",
             ButtonKind::Primary,
             ButtonState::default(),
-            Some(&layout.undo_chord),
+            layout.undo_chord.as_deref(),
             colors.chrome,
         );
     }

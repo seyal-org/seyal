@@ -15,7 +15,7 @@ On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 
-Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
+Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
 
 ![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -52,6 +52,8 @@ An action approval covers the specific action and parameters presented to you.
 A pop-up appears only when you must act or something you asked for did not happen. A failure is titled with the action (for example **Couldn't paste**), and the same failure again is one pop-up with a count (**×5**), not five. It has no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
 Some results need no pop-up and get none. Opening a link or revealing a folder is its own confirmation, and so is the broadcast badge on each pane. Closing a pane with only an idle shell in it says nothing. Closing a pane that runs a program raises one pop-up that names it, for example “build closed · npm test keeps running for 10 s, then ends”, with **Undo**. **Edit › Reopen Closed Pane** also stays in the menu.
+
+On the development branch, the close prompt and **Undo** pop-up show the current **Reopen Closed Pane** shortcut when one is available. (**Not in release 2026.12.16**)
 
 A short result you cannot otherwise see (**Copied**, the font size, “No agent is waiting for you”) shows as a brief hint for two seconds plus 60 milliseconds per character, at least five seconds with Reduce Motion on. It is never counted on the bell.
 

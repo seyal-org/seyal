@@ -31,7 +31,7 @@ impl Loaded {
     }
 
     /// Detect from one bounded live viewport window. Blocked and working keep priority even
-    /// without a usable cursor; idle needs a visible, exact composer anchor.
+    /// without a usable cursor; idle needs an exact composer anchor.
     pub(crate) fn detect_live(&self, kind: &str, screen: &Screen) -> Detection {
         let unknown = || Detection {
             state: "unknown",
@@ -80,7 +80,29 @@ impl Loaded {
         if screen.scroll.offset != 0 {
             return unknown();
         }
+        let profile = self.manifest.input_for(kind);
+        if detected.state == "idle"
+            && super::input::rendered_placeholder(screen, &profile).is_some()
+        {
+            return detected;
+        }
         let Some(cursor) = screen.cursor else {
+            if let Some(rule) = &detected.rule
+                && rule.state == "idle"
+                && rule.last_line.is_empty()
+                && !rule.contains.is_empty()
+                && let Some((row, _)) = super::painted_suggestion::find(screen, &profile)
+                && let Some(line) = row.checked_sub(start).and_then(|i| physical.get(i))
+            {
+                let line = line.to_lowercase();
+                if rule
+                    .contains
+                    .iter()
+                    .any(|s| line.contains(&s.to_lowercase()))
+                {
+                    return detected;
+                }
+            }
             return unknown();
         };
         let y = cursor.y as usize;
@@ -142,7 +164,6 @@ impl Loaded {
         // A manifest-declared contains-only composer can keep its footer below the input row,
         // but the visible cursor input must be empty or a configured placeholder and a rule
         // fragment must touch the physical composer row.
-        let profile = self.manifest.input_for(kind);
         let composer_empty =
             cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent);
         let composer_rule = detected.rule.as_ref().is_some_and(|rule| {

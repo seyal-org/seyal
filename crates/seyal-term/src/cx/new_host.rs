@@ -160,6 +160,7 @@ pub(in crate::app) struct State {
     /// What saving will leave behind that the address does not say.
     note: Option<&'static str>,
     caret: usize,
+    selected: Option<Ctl>,
     scroll: f32,
 }
 
@@ -167,6 +168,10 @@ impl State {
     /// Whether the form is up, wherever the view is.
     pub(in super::super) fn is_shown(&self) -> bool {
         self.open
+    }
+
+    pub(in crate::app::cx) fn clear_selection(&mut self) {
+        self.selected = None;
     }
 }
 
@@ -200,6 +205,7 @@ pub(super) fn opened(app: &mut App) {
     // Said again by whoever opens the form with something to leave behind.
     add.note = None;
     add.caret = add.draft.address.chars().count();
+    add.clear_selection();
     app.cx.sheets.focus = Some(Ctl::Address);
     view::set_focus(app, Column::Panel);
     read(app);
@@ -212,6 +218,7 @@ pub(super) fn hide(app: &mut App) {
     if !std::mem::take(&mut app.cx.sheets.add.open) {
         return;
     }
+    app.cx.sheets.add.clear_selection();
     app.cx.sheets.focus = None;
     app.cx.sheets.picker = None;
     if let Some(request) = app.cx.request.as_mut() {
@@ -601,11 +608,16 @@ pub(super) fn text(app: &mut App, line: &str) {
         return;
     };
     let add = &app.cx.sheets.add;
-    let mut chars: Vec<char> = value(add, ctl).chars().collect();
+    let current = if add.selected == Some(ctl) {
+        String::new()
+    } else {
+        value(add, ctl)
+    };
+    let mut chars: Vec<char> = current.chars().collect();
     let caret = add.caret.min(chars.len());
     // All of an insert or none of it: a cut line must never be saved.
     let fits = if ctl == Ctl::Address {
-        value(add, ctl).len() + line.len() <= super::super::HOLD_MAX
+        current.len() + line.len() <= super::super::HOLD_MAX
     } else {
         chars.len() + line.chars().count() <= FIELD_MAX
     };
@@ -615,6 +627,7 @@ pub(super) fn text(app: &mut App, line: &str) {
         return;
     }
     let added: Vec<char> = line.chars().collect();
+    app.cx.sheets.add.clear_selection();
     app.cx.sheets.add.caret = caret + added.len();
     chars.splice(caret..caret, added);
     let whole: String = chars.into_iter().collect();
@@ -637,7 +650,15 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
     let focus = app.cx.sheets.focus;
     let field = typed_field(&app.cx.sheets.add, focus);
     let WinitKey::Named(named) = key else {
-        if !chorded && let Some(typed) = typed {
+        let primary = if cfg!(target_os = "macos") {
+            app.modifiers.super_key()
+        } else {
+            app.modifiers.control_key()
+        };
+        if primary && matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("a")) {
+            let add = &mut app.cx.sheets.add;
+            add.selected = field.filter(|ctl| !value(add, *ctl).is_empty());
+        } else if !chorded && let Some(typed) = typed {
             app.cx_text(typed);
         }
         return;
@@ -684,6 +705,12 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
             let Some(ctl) = field else {
                 return;
             };
+            if app.cx.sheets.add.selected == Some(ctl) {
+                app.cx.sheets.add.clear_selection();
+                app.cx.sheets.add.caret = 0;
+                put(app, ctl, String::new());
+                return;
+            }
             let add = &app.cx.sheets.add;
             let mut chars: Vec<char> = value(add, ctl).chars().collect();
             let mut caret = add.caret.min(chars.len());
@@ -708,17 +735,25 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
         }
         NamedKey::ArrowLeft | NamedKey::ArrowRight => {
             if let Some(ctl) = field {
-                let length = value(&app.cx.sheets.add, ctl).chars().count();
-                let caret = app.cx.sheets.add.caret.min(length);
-                app.cx.sheets.add.caret = if *named == NamedKey::ArrowRight {
-                    (caret + 1).min(length)
-                } else {
-                    caret.saturating_sub(1)
+                let add = &mut app.cx.sheets.add;
+                let length = value(add, ctl).chars().count();
+                let caret = add.caret.min(length);
+                let selected = add.selected == Some(ctl);
+                add.clear_selection();
+                add.caret = match (*named == NamedKey::ArrowRight, selected) {
+                    (true, true) => length,
+                    (false, true) => 0,
+                    (true, false) => (caret + 1).min(length),
+                    (false, false) => caret.saturating_sub(1),
                 };
             }
         }
-        NamedKey::Home => app.cx.sheets.add.caret = 0,
+        NamedKey::Home => {
+            app.cx.sheets.add.clear_selection();
+            app.cx.sheets.add.caret = 0;
+        }
         NamedKey::End => {
+            app.cx.sheets.add.clear_selection();
             if let Some(ctl) = field {
                 app.cx.sheets.add.caret = value(&app.cx.sheets.add, ctl).chars().count();
             }
@@ -839,8 +874,20 @@ fn entry(app: &App, pen: &mut Pen<'_>, ctl: Ctl, rect: UiRect, placeholder: &str
             return;
         }
     }
-    let caret = add.caret.min(value.chars().count());
-    let text = if here && !app.preedit.is_empty() {
+    let selected = here && add.selected == Some(ctl) && !value.is_empty();
+    let composing = here && !app.preedit.is_empty();
+    let caret = if selected {
+        0
+    } else {
+        add.caret.min(value.chars().count())
+    };
+    if selected && !composing {
+        let fill = tokens::accent_tint(tokens::popover_fill(pen.colors.dark), pen.colors.accent);
+        pen.fill(line, 3.0, fill);
+    }
+    let text = if selected && composing {
+        app.preedit.clone()
+    } else if composing {
         let mut chars: Vec<char> = value.chars().collect();
         chars.splice(caret..caret, app.preedit.chars());
         chars.into_iter().collect()
@@ -855,7 +902,7 @@ fn entry(app: &App, pen: &mut Pen<'_>, ctl: Ctl, rect: UiRect, placeholder: &str
             color,
             size,
             mono,
-            caret: here,
+            caret: here && (!selected || composing),
             caret_index: here.then_some(caret + app.preedit.chars().count()),
             ellipsize_start: here,
             clip: Some(line),
