@@ -736,6 +736,12 @@ struct Site {
 
 const SITES: &[Site] = &[
     Site {
+        file: "session/tests/ssh_recovery.rs",
+        spawns: &[],
+        complete: Some(&[]),
+        why: "loopback-only SSH recovery tests spawn fixture processes; no production action reaches them",
+    },
+    Site {
         file: "runtime/sessions_tests.rs",
         spawns: &["pane.new", "session.create"],
         complete: Some(&[

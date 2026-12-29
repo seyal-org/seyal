@@ -285,6 +285,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     ("pane.focus", "{pane}", "{pane, expected_session?:string}"),
     ("pane.reveal", "{pane}", "{pane, expected_session?:string}"),
     (
+        "session.running",
+        "{pane?}",
+        "{pane?, include_ignored?:boolean}",
+    ),
+    (
         "checkpoint.create",
         "agent?, force?",
         "agent?, run_id?, force?",

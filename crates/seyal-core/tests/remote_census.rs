@@ -173,8 +173,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "connections_activity.rs",
         "host.install_key",
-        1,
-        "names a recorded action to word it on the Activity page (calls nothing)",
+        2,
+        "matches the install action while wording its result in Activity (calls nothing)",
     ),
     (
         "connections_activity.rs",
