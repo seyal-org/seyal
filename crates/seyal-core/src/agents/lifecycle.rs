@@ -322,6 +322,17 @@ impl Runtime {
             ));
         }
         let from_caller = self.caller_agent();
+        let caller_name = from_caller.as_ref().map(|caller| caller.name.as_str());
+        // A plain pane's occupant may only be registered when its first child is published.
+        // Its name is already reserved for the parent of that launch.
+        if let Some(name) = caller_name
+            && p["agent_name"].as_str().or_else(|| p["name"].as_str()) == Some(name)
+        {
+            return Err(err(
+                "conflict",
+                format!("agent {name} is the calling pane's agent"),
+            ));
+        }
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
             .as_ref()
@@ -388,7 +399,7 @@ impl Runtime {
             } else {
                 "agent".to_string()
             };
-            let taken = |n: &str| self.agents.locked().contains_key(n);
+            let taken = |n: &str| caller_name == Some(n) || self.agents.locked().contains_key(n);
             let mut name = stem.clone();
             let mut i = 2;
             while taken(&name) {

@@ -81,6 +81,58 @@ fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
     c.call("core.auth", json!({"token": token})).unwrap();
     (pane, c)
 }
+fn refuse_the_caller_pane_name(handover: bool) {
+    let rt = Runtime::new();
+    let socket = tmp_sock(rt.clone());
+    let (pane, mut orchestrator) = orchestrator(&rt, &socket);
+    let pane_name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let child = json!({"name": pane_name, "kind": "standin", "placement": "split",
+        "argv": ["/bin/sh", "-c", "sleep 600"], "focus": false});
+    let (action, params) = if handover {
+        (
+            "agent.handover",
+            json!({"new": child, "task": "Inspect this", "access": "read"}),
+        )
+    } else {
+        ("agent.start", child)
+    };
+
+    let sessions = || {
+        ok(&rt, "session.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| session["session"].clone())
+            .collect::<Vec<_>>()
+    };
+    let before = sessions();
+    let refusal = orchestrator.call(action, params).expect_err(action);
+    assert_eq!(refusal.kind().unwrap().as_str(), "conflict", "{refusal}");
+    assert_eq!(sessions(), before);
+    if !handover {
+        let automatic = orchestrator
+            .call(
+                "agent.start",
+                json!({"kind": pane_name, "argv": ["/bin/sh", "-c", "sleep 600"],
+                    "placement": "split", "focus": false}),
+            )
+            .unwrap();
+        assert_eq!(automatic["agent"], format!("{pane_name}-2"));
+        assert_eq!(automatic["parent"], pane_name);
+    }
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn direct_start_cannot_take_the_name_of_the_caller_pane() {
+    refuse_the_caller_pane_name(false);
+}
+
+#[test]
+fn handover_cannot_take_the_name_of_the_caller_pane() {
+    refuse_the_caller_pane_name(true);
+}
+
 fn start_child(c: &mut Client, name: &str, kind: &str, script: &str) {
     c.call(
         "agent.start",
