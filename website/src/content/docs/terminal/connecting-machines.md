@@ -121,7 +121,7 @@ A host saved from your SSH config says which file it follows. **Open the File** 
 
 ### Save a host
 
-In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. (**Not in release 2026.12.16**)
+In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. To replace a field, focus it, press **⌘A** (Ctrl+A on Linux), then type or paste the new value. (**Not in release 2026.12.16**)
 
 **Save** stores the host and contacts nothing. **Save and Connect** (Return) also opens a tab. **Esc** hides the form and keeps the draft. **Cancel** discards it. A save that cannot be done opens the field that is in the way and says why. A saved host is shown and chosen: under **All Hosts** when the page you were on does not list it. (**Not in release 2026.12.16**)
 
@@ -339,7 +339,7 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so. (**Not in release 2026.12.16**)
 
-The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. (**Not in release 2026.12.16**)
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. An identity path through a symlink counts toward the same key. (**Not in release 2026.12.16**)
 
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** opens a pane running the key-install command, as below. The Activity record says **Started key installation**: it records that the pane was launched, not the command's eventual exit, so inspect the pane for the result. It never labels this launch **Installed** or **Done** without an authoritative command outcome. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 

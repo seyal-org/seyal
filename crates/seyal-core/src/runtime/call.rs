@@ -623,7 +623,9 @@ impl Runtime {
             m if crate::runtime::scripting::handles(m) => self.script_call(m, p),
             m if crate::runtime::families::handles(m) => self.more_call(m, p),
             m if m.starts_with("plugin.") => self.plugin_call(m, p),
-            m if m.starts_with("settings.") || m == "font.resolve" => self.settings_call(m, p),
+            m if m.starts_with("settings.") || m == "font.resolve" => {
+                self.settings_call(m, p, None)
+            }
             m if crate::work_api::handles(m) => self.work_call(m, p),
             m if crate::agents::handles(m) => self.ext_call(m, p),
             m if m.starts_with("agent.") => self.agent_call(m, p),

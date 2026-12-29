@@ -2,6 +2,16 @@
 
 use super::*;
 
+fn choose_sidebar_action(app: &mut App, action: panels::SidebarMenuAction) {
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    let choice = menu
+        .actions
+        .iter()
+        .position(|item| *item == action)
+        .unwrap();
+    app.finish_workspace_menu(Some(choice));
+}
+
 #[test]
 fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
     use panels::SidebarMenuAction::*;
@@ -57,13 +67,20 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
     // Core keys the success, but the pane shows nothing for it: nothing to clear.
     assert_eq!(
         open(&mut app, &worked),
-        [RenamePane, SetObjective, ViewObjective, ClearObjective]
+        [
+            RenamePane,
+            MovePaneToTab,
+            SetObjective,
+            ViewObjective,
+            ClearObjective
+        ]
     );
     // "Failed (exit 2)" is in the header: it can be cleared.
     assert_eq!(
         open(&mut app, &failed),
         [
             RenamePane,
+            MovePaneToTab,
             SetObjective,
             ViewObjective,
             ClearObjective,
@@ -118,6 +135,7 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
         open(&mut app),
         [
             RenamePane,
+            MovePaneToTab,
             SetObjective,
             ViewObjective,
             ClearObjective,
@@ -126,12 +144,13 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             SnoozeStatus
         ]
     );
-    app.finish_workspace_menu(Some(5));
+    choose_sidebar_action(&mut app, ClearStatus);
     assert!(core(&app).is_object(), "cleared in Core");
     assert_eq!(
         open(&mut app),
         [
             RenamePane,
+            MovePaneToTab,
             SetObjective,
             ViewObjective,
             ClearObjective,
@@ -139,12 +158,13 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             RestoreStatus
         ]
     );
-    app.finish_workspace_menu(Some(5));
+    choose_sidebar_action(&mut app, RestoreStatus);
     assert!(core(&app).is_null(), "shown again");
     assert_eq!(
         open(&mut app),
         [
             RenamePane,
+            MovePaneToTab,
             SetObjective,
             ViewObjective,
             ClearObjective,
@@ -153,7 +173,7 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             SnoozeStatus
         ]
     );
-    app.finish_workspace_menu(Some(6));
+    choose_sidebar_action(&mut app, SnoozeStatus);
     assert!(core(&app)["until_ms"].as_u64().is_some(), "snoozed");
 }
 
@@ -173,7 +193,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
         .clone();
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
     assert!(app.panels.workspace_menu.is_some());
-    app.finish_workspace_menu(Some(1));
+    choose_sidebar_action(&mut app, panels::SidebarMenuAction::SetObjective);
     assert_eq!(app.pending_action.as_deref(), Some("pane.objective.set"));
     assert_eq!(app.param_values.get("pane"), Some(&json!(pane)));
     app.workspace_rename_text("Review deployment notes");
@@ -183,7 +203,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
         "Review deployment notes"
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
-    app.finish_workspace_menu(Some(1));
+    choose_sidebar_action(&mut app, panels::SidebarMenuAction::SetObjective);
     assert_eq!(
         app.query, "Review deployment notes",
         "editing a manual objective is prefilled"
@@ -195,7 +215,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
         "Review deployment notes and owner"
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
-    app.finish_workspace_menu(Some(2));
+    choose_sidebar_action(&mut app, panels::SidebarMenuAction::ViewObjective);
     assert!(
         app.notices
             .latest()
@@ -203,7 +223,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
                 && notice.text.contains("Review deployment notes"))
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
-    app.finish_workspace_menu(Some(3));
+    choose_sidebar_action(&mut app, panels::SidebarMenuAction::ClearObjective);
     assert!(app.call("pane.objective.get", json!({"pane":pane}))["objective"].is_null());
 }
 
@@ -623,4 +643,92 @@ fn selected_run_prune_shows_the_core_preview_and_waits_for_confirmation() {
             .is_none(),
         "preview must not prune"
     );
+}
+
+#[test]
+fn the_sidebar_pane_menu_moves_the_clicked_pane_to_a_chosen_tab() {
+    use panels::SidebarMenuAction::MovePaneToTab;
+    let (mut app, tabs) = super::ui_tests::app_with_real_tabs(3);
+    app.viewport_size = (1200, 720);
+    app.animations = false;
+    super::ui_tests::split_tabs(&mut app, &tabs);
+    app.action("tab.activate", json!({"tab":tabs[0]}));
+    app.action(
+        "workspace.collapse",
+        json!({"workspace":app.workspace,"tab":tabs[1],"collapsed":false}),
+    );
+    let source = super::ui_tests::pane_of_tab(&app, &tabs[1]).unwrap();
+    let contains_pane = |app: &App, id: &str| {
+        let tab = active_workspace_tabs(&app.last_layout)
+            .iter()
+            .find(|tab| tab["id"] == id)
+            .unwrap();
+        let mut panes = Vec::new();
+        tabstrip::collect(&tab["root"], &mut panes);
+        panes.contains(&source)
+    };
+    let open_move = |app: &mut App| {
+        let left = app.geometry().left_panel.unwrap();
+        let sidebar = app.panels.sidebar_view(left);
+        let (row, _) = sidebar.rows.iter().find(|(_, index)| {
+            matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == source)
+        }).unwrap();
+        app.pointer = (f64::from(row[0] + 4.0), f64::from(row[1] + 4.0));
+        app.open_workspace_row_menu();
+        let menu = app.panels.workspace_menu.as_ref().unwrap();
+        let choice = menu
+            .actions
+            .iter()
+            .position(|action| *action == MovePaneToTab)
+            .unwrap();
+        let [_, _, w, h] = app.geometry().viewport;
+        let item = panels::workspace_menu_layout(menu.anchor, w, h, menu).items[choice];
+        app.pointer = (f64::from(item[0] + 4.0), f64::from(item[1] + 4.0));
+        app.left_press();
+        app.settle_palette();
+        assert!(app.pick.is_some());
+    };
+    let choose = |app: &mut App, tab: &str| {
+        let row = app
+            .filtered
+            .iter()
+            .position(|row| row["name"] == tab)
+            .unwrap();
+        app.run_palette_entry(row);
+        app.refresh_layout();
+    };
+
+    open_move(&mut app);
+    assert_eq!(
+        app.tab, tabs[0],
+        "the menu leaves the window's active tab alone"
+    );
+    assert!(
+        contains_pane(&app, &tabs[1]),
+        "opening the picker does not move the pane"
+    );
+    let destinations: Vec<_> = app
+        .filtered
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(destinations, [tabs[0].as_str(), tabs[2].as_str()]);
+    app.pick_key(&WinitKey::Named(NamedKey::Escape), false);
+    assert!(app.overlay == Overlay::None);
+    assert!(contains_pane(&app, &tabs[1]));
+
+    open_move(&mut app);
+    app.rt
+        .call("tab.close", json!({"tab":tabs[2],"confirm":true}))
+        .unwrap();
+    choose(&mut app, &tabs[2]);
+    assert!(
+        contains_pane(&app, &tabs[1]),
+        "a vanished destination leaves the pane in place"
+    );
+
+    open_move(&mut app);
+    choose(&mut app, &tabs[0]);
+    assert!(contains_pane(&app, &tabs[0]));
+    assert!(!contains_pane(&app, &tabs[1]));
 }

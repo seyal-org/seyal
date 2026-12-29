@@ -11,6 +11,7 @@ pub(super) fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> 
         colors,
         &super::super::super::appearance::Appearance::default(),
         None,
+        &mut super::super::agents::AgentIconMotion::default(),
     );
     scene
 }
@@ -1015,6 +1016,7 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
         colors,
         &appearance,
         Some(&mut glide),
+        &mut super::super::agents::AgentIconMotion::default(),
     );
     assert_eq!(asked.len(), 1, "one lens for the whole list");
     assert_eq!(
