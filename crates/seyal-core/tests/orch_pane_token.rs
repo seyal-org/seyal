@@ -351,6 +351,66 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
 }
 
 #[test]
+fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let own = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"mailowner","kind":"standin","argv":standin(),"placement":"tab"}),
+    );
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"mailother","kind":"standin","argv":standin(),"placement":"tab"}),
+    );
+    let mail = ok(
+        &rt,
+        "agent.mail_send",
+        json!({"to":"mailowner","body":"secret"}),
+    );
+    let mut owner = pane_caller(&rt, &sock, &own);
+    let read = call(
+        &mut owner,
+        "agent.mail_read",
+        json!({"agent":"mailowner","unread_only":true}),
+    );
+    assert_eq!(read["messages"][0]["body"], "secret");
+    call(
+        &mut owner,
+        "agent.mail_ack",
+        json!({"agent":"mailowner","ids":[mail["id"]]}),
+    );
+    for params in [
+        json!({"agent":"mailother","unread_only":true}),
+        json!({"agent":"mailother","ids":[mail["id"]]}),
+    ] {
+        let method = if params["ids"].is_array() {
+            "agent.mail_ack"
+        } else {
+            "agent.mail_read"
+        };
+        let error = owner.call(method, params).unwrap_err().to_string();
+        assert!(error.starts_with("denied"), "{method}: {error}");
+    }
+    let listing = ok(&rt, "agent.inbox", json!({}));
+    let mail_meta = &listing["mail"];
+    assert!(
+        !mail_meta.to_string().contains("secret"),
+        "metadata must not contain body: {mail_meta}"
+    );
+    let mut invalid = Client::connect(&sock).unwrap();
+    let error = invalid
+        .call("core.auth", json!({"token":"syt_invalid"}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("auth_failed") || error.contains("bad_token"),
+        "invalid pane token: {error}"
+    );
+}
+
+#[test]
 fn activity_places_detected_agents_under_their_pane_creator() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());

@@ -604,59 +604,66 @@ fn valid_nonce(nonce: &str) -> bool {
 mod tests {
     use super::*;
 
-    const N: &str = "0123456789abcdef0123456789abcdef";
+    fn fresh_nonce() -> String {
+        crate::private::random_hex(16).expect("test nonce randomness")
+    }
 
     #[test]
     fn parses_split_frame_and_normalizes_crlf() {
-        let frame = format!("[[seyal-reply:v1:{N}:5]]\r\nhello\r\n[[/seyal-reply:v1:{N}]]\r\n");
+        let nonce = fresh_nonce();
+        let frame =
+            format!("[[seyal-reply:v1:{nonce}:5]]\r\nhello\r\n[[/seyal-reply:v1:{nonce}]]\r\n");
         let bytes = frame.as_bytes();
         let mut parser = Parser::new();
-        assert!(parser.push(N, &bytes[..17]).unwrap().is_none());
+        assert!(parser.push(&nonce, &bytes[..17]).unwrap().is_none());
         assert_eq!(
-            parser.push(N, &bytes[17..]).unwrap().as_deref(),
+            parser.push(&nonce, &bytes[17..]).unwrap().as_deref(),
             Some("hello")
         );
     }
 
     #[test]
     fn rejects_mismatch_controls_and_declared_overflow() {
+        let nonce = fresh_nonce();
+        let mut wrong_nonce = nonce.clone();
+        wrong_nonce.replace_range(0..1, if nonce.starts_with('0') { "1" } else { "0" });
         let mut parser = Parser::new();
-        let mismatch = format!(
-            "[[seyal-reply:v1:{N}:1]]\nx\n[[/seyal-reply:v1:ffffffffffffffffffffffffffffffff]]\n"
-        );
+        let mismatch =
+            format!("[[seyal-reply:v1:{nonce}:1]]\nx\n[[/seyal-reply:v1:{wrong_nonce}]]\n");
         assert_eq!(
-            parser.push(N, mismatch.as_bytes()),
+            parser.push(&nonce, mismatch.as_bytes()),
             Err(FrameError::Malformed)
         );
         let mut parser = Parser::new();
-        let control = format!("[[seyal-reply:v1:{N}:1]]\n\x01\n[[/seyal-reply:v1:{N}]]\n");
+        let control = format!("[[seyal-reply:v1:{nonce}:1]]\n\x01\n[[/seyal-reply:v1:{nonce}]]\n");
         assert_eq!(
-            parser.push(N, control.as_bytes()),
+            parser.push(&nonce, control.as_bytes()),
             Err(FrameError::InvalidText)
         );
         let mut parser = Parser::new();
-        let overflow = format!("[[seyal-reply:v1:{N}:8193]]\n");
+        let overflow = format!("[[seyal-reply:v1:{nonce}:8193]]\n");
         assert_eq!(
-            parser.push(N, overflow.as_bytes()),
+            parser.push(&nonce, overflow.as_bytes()),
             Err(FrameError::Malformed)
         );
     }
 
     #[test]
     fn rejects_duplicate_or_trailing_frames_and_unbounded_chunks() {
-        let one = format!("[[seyal-reply:v1:{N}:1]]\nx\n[[/seyal-reply:v1:{N}]]\n");
+        let nonce = fresh_nonce();
+        let one = format!("[[seyal-reply:v1:{nonce}:1]]\nx\n[[/seyal-reply:v1:{nonce}]]\n");
         let duplicate = format!("{one}{one}");
         assert_eq!(
-            Parser::new().push(N, duplicate.as_bytes()),
+            Parser::new().push(&nonce, duplicate.as_bytes()),
             Err(FrameError::Malformed)
         );
         let trailing = format!("{one}other");
         assert_eq!(
-            Parser::new().push(N, trailing.as_bytes()),
+            Parser::new().push(&nonce, trailing.as_bytes()),
             Err(FrameError::Malformed)
         );
         assert_eq!(
-            Parser::new().push(N, &vec![b'x'; MAX_BUFFER + 1]),
+            Parser::new().push(&nonce, &vec![b'x'; MAX_BUFFER + 1]),
             Err(FrameError::TooLarge)
         );
     }
@@ -701,6 +708,7 @@ mod tests {
     #[test]
     fn expiry_scrubs_pending_payload_without_a_followup_input() {
         let rt = crate::runtime::Runtime::new();
+        let nonce = fresh_nonce();
         let epoch = Arc::new(std::sync::atomic::AtomicU64::new(4));
         let pending = Arc::new(Mutex::new(Pending {
             task_id: "task-1".into(),
@@ -714,7 +722,7 @@ mod tests {
                 pid: 1,
                 start: (1, 1),
             },
-            nonce: N.into(),
+            nonce,
             deadline: Instant::now() - std::time::Duration::from_secs(1),
             screen_epoch: epoch,
             initial_epoch: 4,

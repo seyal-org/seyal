@@ -102,6 +102,8 @@ seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
 seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 ```
 
+(**Not in release 2026.12.16**.) An agent can run these same read and acknowledge actions from its own pane with that pane's token. A pane token can read or acknowledge only the mailbox belonging to the agent on that exact pane; it cannot name another agent. The Seyal bell also lists unread mail by agent and message count. Its notice contains metadata only; open the agent's pane to read the untrusted message body. Mail wake responses and `agent.mail` events report whether policy and agent state allowed a wake, without including the message text.
+
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
 
 The default `hook` policy sends an event and leaves the terminal alone. Open **Activity** or the bell to find mail that didn’t wake the recipient. **Show** takes you to the agent. Viewing the alert leaves the message unread. `agent.get` and `agent.list` expose `mail.unread_count`, `mail.unwoken_count` and `mail.last_unwoken_reason` when mailbox information is available. For example, `hook_event_only` means an event was sent without typing into the terminal. An optional idle wake contains a fixed notice. Seyal never pastes another agent’s message body into the prompt. Treat the contents as untrusted.
