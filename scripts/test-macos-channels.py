@@ -147,6 +147,29 @@ def main():
                 if origin != destination:
                     command = f"{shlex.quote(str(other))} --ctl config.path"
                     verify_refusal(bin_path, env, command)
+        beta, _ = services["seyal-beta"]
+        production_state = root / "production-custom"
+        production_state.mkdir(mode=0o700)
+        owner = production_state / ".seyal-channel"
+        owner.write_text("seyal")
+        owner.chmod(0o600)
+        sentinel = b"production log\n" * 80000
+        log = production_state / "service-foreign.log"
+        log.write_bytes(sentinel)
+        state_override = dict(env, SEYAL_STATE_DIR=str(production_state))
+        result = call(beta, state_override, "session", "start", "foreign", check=False)
+        assert result.returncode != 0 and "another channel" in result.stderr, result
+        assert log.read_bytes() == sentinel
+        assert not (production_state / "sessions").exists()
+
+        production_config = root / ".config/seyal/config.toml"
+        production_config.parent.mkdir(parents=True, exist_ok=True)
+        production_config.write_text("version = 1\n")
+        config_override = dict(env, SEYAL_CONFIG=str(production_config))
+        result = call(beta, config_override, "--service", "--session", "foreign-config", check=False)
+        assert result.returncode != 0 and "belongs to seyal" in result.stderr, result
+        assert production_config.read_text() == "version = 1\n"
+
         prod, _ = services["seyal"]
         beta, _ = services["seyal-beta"]
         verify_refusal(prod, env, f"{shlex.quote(str(beta))} --stop-all")
