@@ -169,6 +169,8 @@ seyal --ctl host.rename_group '{"from":"Production","to":"Prod Web"}'
 
 `host.list` filters ignore case. Every filter you give must match. `text` looks in the label, host, user, group and tags. Group names that differ only in case are one group. `"group": null` removes the group. Opening a pane from a saved host records the time for **Recent**. Organizing a host is local data in `hosts.json`: it connects to nothing and never drops a live connection. (**Not in release 2026.12.16**)
 
+If you downgrade to a build that cannot read a newer saved-host format, the host list can be empty. Seyal leaves the newer store in place so you can see the saved hosts again when you return to a compatible build. (**Not in release 2026.12.16**)
+
 ### Open a saved profile from the CLI
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`. (**Not in release 2026.12.16**)
