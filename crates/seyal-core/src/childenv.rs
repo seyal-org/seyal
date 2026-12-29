@@ -581,48 +581,47 @@ mod bound_tests {
 
     #[test]
     fn eof_completes_before_reader_thread_returns() {
-        use std::sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc,
-        };
+        use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
         struct PausedAfterEof {
-            started: Arc<AtomicBool>,
-            release: Arc<AtomicBool>,
+            dropped: SyncSender<()>,
+            release: Receiver<()>,
         }
         impl Read for PausedAfterEof {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                self.started.store(true, Ordering::Release);
                 Ok(0)
             }
         }
         impl Drop for PausedAfterEof {
             fn drop(&mut self) {
-                while !self.release.load(Ordering::Acquire) {
-                    std::thread::yield_now();
-                }
+                let _ = self.dropped.send(());
+                let _ = self.release.recv();
             }
         }
 
-        let started = Arc::new(AtomicBool::new(false));
-        let release = Arc::new(AtomicBool::new(false));
+        struct ReleaseOnDrop(SyncSender<()>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+
+        let (dropped_tx, dropped_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let release = ReleaseOnDrop(release_tx);
         let capture = Capture::spawn(
             Some(PausedAfterEof {
-                started: started.clone(),
-                release: release.clone(),
+                dropped: dropped_tx,
+                release: release_rx,
             }),
             8,
         );
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !started.load(Ordering::Acquire) && Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        assert!(started.load(Ordering::Acquire));
+        assert!(dropped_rx.recv_timeout(Duration::from_secs(1)).is_ok());
         assert!(!capture.is_finished());
         let (bytes, complete) = capture.finish_complete(Duration::ZERO, 8);
         assert!(bytes.is_empty());
         assert!(complete);
-        release.store(true, Ordering::Release);
+        drop(release);
     }
 
     #[test]
