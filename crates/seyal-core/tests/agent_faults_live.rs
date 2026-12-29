@@ -340,14 +340,20 @@ fn a_delayed_failed_handoff_pauses_other_clients_then_reopens_admission() {
     while Instant::now() < end && !snapshot_complete.exists() && !handoff.is_finished() {
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(snapshot_complete.exists(), "handoff never reached its captured snapshot");
+    assert!(
+        snapshot_complete.exists(),
+        "handoff never reached its captured snapshot"
+    );
     let mut during = Client::connect(&sock).unwrap();
     let error = during
         .call("session.create", json!({"argv": ["/bin/cat"]}))
         .unwrap_err();
     assert!(error.to_string().contains("busy"), "{error}");
 
-    assert!(handoff.join().unwrap().is_err(), "successor should roll back");
+    assert!(
+        handoff.join().unwrap().is_err(),
+        "successor should roll back"
+    );
     let mut after = Client::connect(&sock).unwrap();
     assert_eq!(after.call("session.list", json!({})).unwrap(), json!([]));
     assert!(
