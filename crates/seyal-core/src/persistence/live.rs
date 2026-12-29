@@ -464,8 +464,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if got != want {
             return Err("successor did not adopt every session".into());
         }
-        // Older compatible /4 successors only send the adopted set.
-        let verification = r.get("verification").filter(|v| v.is_object()).cloned();
+        let verification = r.get("verification");
+        check_verification(verification, want.is_empty())?;
+        let verification = verification.cloned();
         write_msg(&mut conn, &json!({"go": true})).map_err(|e| e.to_string())?;
         let r = read_msg(&mut conn).map_err(|e| format!("successor never started serving: {e}"))?;
         if r["serving"] == true {
@@ -516,6 +517,19 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         reply["verification"] = verification;
     }
     Ok(reply)
+}
+
+/// Older compatible /4 peers omit verification; newer peers must pass it before takeover.
+fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result<(), &'static str> {
+    let expected = if no_sessions {
+        "no_sessions"
+    } else {
+        "continuous"
+    };
+    if verification.is_some_and(|report| report["verdict"] != expected) {
+        return Err("successor did not verify the offered sessions");
+    }
+    Ok(())
 }
 
 /// Only the history-owning /4 envelope is accepted. Earlier /3 shapes cannot represent
@@ -639,6 +653,13 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
         .map_err(|e| fail(&mut conn, e.message))?;
         adopted.push(id.to_string());
     }
+    let verification = if adopted.is_empty() {
+        json!({"verdict": "no_sessions", "sessions": []})
+    } else {
+        super::handoff::verify(rt, &msg, false)
+    };
+    check_verification(Some(&verification), adopted.is_empty())
+        .map_err(|why| fail(&mut conn, why.to_owned()))?;
     let pane_grants: crate::security::token::PaneGrantHandoff = serde_json::from_value(
         msg.get("pane_grants")
             .cloned()
@@ -658,11 +679,6 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
         .map_err(|e| fail(&mut conn, e.message))?;
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
-    let verification = if adopted.is_empty() {
-        json!({"verdict": "no_sessions", "sessions": []})
-    } else {
-        super::handoff::verify(rt, &msg, false)
-    };
     write_msg(
         &mut conn,
         &json!({"adopted": adopted, "verification": verification}),
@@ -780,6 +796,29 @@ impl Runtime {
 #[cfg(test)]
 mod endpoint_tests {
     use super::*;
+
+    #[test]
+    fn a_reported_verification_mismatch_cannot_advance_to_takeover() {
+        let rt = Runtime::new();
+        let created = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
+            .unwrap();
+        let id = created["session"].as_str().unwrap();
+        let session = rt.session(id).unwrap();
+        let (pid, _) = session.pids();
+        let offer = |generation| json!({"sessions": [{"session": id, "pid": pid, "generation": generation}]});
+        let before = session.generation();
+        let matched = super::super::handoff::verify(&rt, &offer(before), false);
+        assert!(check_verification(Some(&matched), false).is_ok());
+        let ahead = super::super::handoff::verify(&rt, &offer(before + 100), false);
+        assert_eq!(ahead["sessions"][0]["attached_to_same_pid"], true);
+        assert_eq!(ahead["sessions"][0]["output_continues"], false);
+        assert!(check_verification(Some(&ahead), false).is_err());
+        assert!(check_verification(None, false).is_ok(), "an older /4 peer");
+        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), true).is_ok());
+        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), false).is_err());
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
 
     #[test]
     fn only_v4_with_exact_history_clearance_is_accepted() {
