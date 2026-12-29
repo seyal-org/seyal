@@ -238,8 +238,8 @@ pack = "core"
 [[entry]]
 id = "Seyal's own processes"
 kind = "program"
-where = ["crates/seyal-core/src/daemon.rs", "crates/seyal-core/src/persistence/live.rs", "crates/seyal-term/src/app/launch.rs", "crates/seyal-term/src/service.rs"]
-finds = ["spawn:exe", "spawn:helper"]
+where = ["crates/seyal-core/src/daemon.rs", "crates/seyal-core/src/persistence/live.rs", "crates/seyal-core/src/service_managed.rs", "crates/seyal-term/src/app/launch.rs", "crates/seyal-term/src/service.rs"]
+finds = ["spawn:exe", "spawn:executable", "spawn:helper"]
 purpose = "Start or restart the service, or hand live sessions to a new copy. The macOS app bundle uses its local helper executable"
 trigger = "user action"
 default = "off"

@@ -34,6 +34,7 @@ use crate::{
 
 #[path = "live_socket.rs"]
 mod socket_rollback;
+use crate::service::managed;
 use socket_rollback::SocketRollback;
 
 const SCHEMA: &str = "seyal.handoff.live/4";
@@ -454,6 +455,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             format!("successor does not support {SCHEMA}"),
         ));
     }
+    let supervised = managed::enabled();
+    if supervised && hello["managed_service"] != true {
+        return Err(abort(
+            &mut child,
+            "successor does not support managed service handoff".into(),
+        ));
+    }
     if !grant_work.is_empty() && hello["grant_work"] != true {
         return Err(abort(
             &mut child,
@@ -503,6 +511,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let r = read_msg(&mut conn).map_err(|e| format!("successor never started serving: {e}"))?;
         if r["serving"] != true {
             return Err("successor failed to take over the socket".into());
+        }
+        if supervised && !managed::in_service_group(child.id()) {
+            return Err("successor detached from the managed service".into());
         }
         write_msg(&mut conn, &json!({"release": true}))
             .map_err(|e| format!("could not release PTY ownership to the successor: {e}"))?;
@@ -605,7 +616,10 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         let _ = write_msg(conn, &json!({"error": why}));
         anyhow::Error::msg(why.to_owned())
     };
-    write_msg(&mut conn, &json!({"hello": SCHEMA, "grant_work": true}))?;
+    write_msg(
+        &mut conn,
+        &json!({"hello": SCHEMA, "grant_work": true, "managed_service": managed::enabled()}),
+    )?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
     if n != 4 {

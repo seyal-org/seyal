@@ -116,10 +116,15 @@ fn is_pane_route_var(name: &OsStr) -> bool {
         .is_some_and(|n| n.eq_ignore_ascii_case(crate::pane_route::ENV))
 }
 
-fn inherited_socket_vars() -> Vec<std::ffi::OsString> {
+fn is_managed_service_var(name: &OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::service::managed::ENV))
+}
+
+fn inherited_socket_and_manager_vars() -> Vec<std::ffi::OsString> {
     std::env::vars_os()
         .map(|(k, _)| k)
-        .filter(|k| is_socket_var(k))
+        .filter(|k| is_socket_var(k) || is_managed_service_var(k))
         .collect()
 }
 
@@ -147,7 +152,7 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 /// setting env. For jobs, plugin hooks and actions, gate and git runs: none holds any authority
 /// over the daemon by way of its environment.
 pub fn clean(c: &mut Command) -> &mut Command {
-    for k in inherited_socket_vars().into_iter().chain(
+    for k in inherited_socket_and_manager_vars().into_iter().chain(
         std::env::vars_os()
             .map(|(k, _)| k)
             .filter(|k| is_credential_var(k) || is_pane_route_var(k)),
@@ -157,7 +162,12 @@ pub fn clean(c: &mut Command) -> &mut Command {
     for k in c
         .get_envs()
         .map(|(k, _)| k.to_owned())
-        .filter(|k| is_socket_var(k) || is_credential_var(k) || is_pane_route_var(k))
+        .filter(|k| {
+            is_socket_var(k)
+                || is_credential_var(k)
+                || is_pane_route_var(k)
+                || is_managed_service_var(k)
+        })
         .collect::<Vec<_>>()
     {
         c.env_remove(k);
@@ -167,11 +177,11 @@ pub fn clean(c: &mut Command) -> &mut Command {
 
 /// The same for a PTY command.
 pub fn clean_pty(c: &mut CommandBuilder) {
-    let mut names = inherited_socket_vars();
+    let mut names = inherited_socket_and_manager_vars();
     names.extend(
         c.iter_full_env_as_str()
             .map(|(k, _)| std::ffi::OsString::from(k))
-            .filter(|k| is_socket_var(k)),
+            .filter(|k| is_socket_var(k) || is_managed_service_var(k)),
     );
     for k in names {
         c.env_remove(k);

@@ -43,10 +43,18 @@ pub fn run(
                 if let Some(rt) = weak.upgrade() {
                     rt.release_state_lock();
                 }
-                let _ = crate::childenv::command(exe)
+                let replacement = crate::childenv::command(exe)
                     .args(&args)
                     .stdin(std::process::Stdio::null())
                     .spawn();
+                if crate::service::managed::enabled()
+                    && let Err(error) = replacement.and_then(|mut child| {
+                        crate::service::managed::wait_for_restart(&mut child, &sock)
+                    })
+                {
+                    eprintln!("managed service restart failed: {error}");
+                    std::process::exit(1);
+                }
             }
             std::process::exit(0);
         });
