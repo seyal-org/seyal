@@ -227,11 +227,12 @@ fn checked_registration_manifest(projection: &serde_json::Value) -> anyhow::Resu
     {
         anyhow::bail!("active agent registration manifest is unavailable or invalid");
     }
-    let manifest: Manifest = serde_json::from_value(projection.clone())
-        .map_err(|error| anyhow::anyhow!("active agent registration manifest is invalid: {error}"))?;
-    manifest
-        .validate()
-        .map_err(|error| anyhow::anyhow!("active agent registration manifest is invalid: {error}"))?;
+    let manifest: Manifest = serde_json::from_value(projection.clone()).map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
+    manifest.validate().map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
     Ok(manifest)
 }
 
