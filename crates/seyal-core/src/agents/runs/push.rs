@@ -192,10 +192,10 @@ impl Runtime {
                         }
                         anchor.rewritten.push(old.to_owned());
                     }
-                    pinned = Some(format!(
-                        "refs/seyal/runs/{id}/{}",
+                    pinned = Some(crate::vcs::private_ref(format_args!(
+                        "runs/{id}/{}",
                         leaf(index, &format!("rewritten/{old}"))
-                    ));
+                    )));
                 }
                 events.push(json!({"worktree":index,"remote":self.scrub_text(item.remote),"branch":self.scrub_text(item.branch),
                     "old":old,"new":item.new,"at_ms":item.at_ms,"rewritten":rewrite,"pinned_ref":pinned,

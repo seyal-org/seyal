@@ -91,14 +91,12 @@ fn pane_folders(rt: &Arc<Runtime>) -> (Vec<PathBuf>, Option<PathBuf>) {
 
 /// The worktrees of `root` that `worktree.remove` accepts, as `worktree.list` reports them.
 fn linked(root: &Path) -> Vec<Value> {
-    // Asked once for the repository, not once per worktree.
-    let bare = vcs::worktree::is_bare(root);
     vcs::worktree::list(root, &[])
         .ok()
         .and_then(|v| v["worktrees"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter(|w| w["is_base"] != true && vcs::worktree::removable(root, bare, w))
+        .filter(|w| w["provenance"].is_object())
         .take(MAX_WORKTREES)
         .collect()
 }

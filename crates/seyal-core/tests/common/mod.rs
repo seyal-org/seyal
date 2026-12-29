@@ -488,3 +488,20 @@ pub fn report_ok(
 ) -> serde_json::Value {
     report_as(rt, params).unwrap_or_else(|e| panic!("agent.report: {} {}", e.code, e.message))
 }
+
+/// A private Git ref written by the build channel under test.
+pub fn channel_ref(name: impl std::fmt::Display) -> String {
+    format!("refs/{}/{name}", seyal_client::channel::DIR)
+}
+
+/// The default checkout location, including the channel directory for local builds.
+pub fn channel_worktree(repo: &Path, name: &str) -> PathBuf {
+    let worktrees = repo.join("worktrees");
+    if seyal_client::channel::RELEASE {
+        worktrees.join(name)
+    } else {
+        worktrees
+            .join(format!(".{}", seyal_client::channel::DIR))
+            .join(name)
+    }
+}

@@ -129,7 +129,7 @@ fn a_repository_with_a_created_worktree_stays_listed_without_any_pane() {
     assert_eq!(paths(&rows), vec![a.to_str().unwrap().to_owned()]);
     assert_eq!(rows[0]["sources"], json!(["worktree"]));
     // Created from inside its own linked worktree it is still the one main root.
-    let wt = a.join("worktrees/wt");
+    let wt = common::channel_worktree(&a, "wt");
     rt.call("worktree.create", json!({"repo": wt, "name": "wt2"}))
         .unwrap();
     assert_eq!(listed(&rt, json!({})).len(), 1);
@@ -317,7 +317,7 @@ fn a_bare_repository_entry_lists_creates_and_removes() {
         .call("worktree.create", json!({"repo": entry, "name": "feat"}))
         .unwrap();
     let path = PathBuf::from(made["path"].as_str().unwrap());
-    assert_eq!(path, bare.parent().unwrap().join("feat"));
+    assert_eq!(path, bare_worktree(&bare, "feat"));
     assert!(path.is_dir());
     rt.call("worktree.remove", json!({"repo": entry, "name": "feat"}))
         .unwrap();
@@ -341,7 +341,7 @@ fn a_hand_made_sibling_of_a_bare_repository_is_never_removed_by_name() {
     assert!(e.message.contains("recorded by Seyal"), "{}", e.message);
     assert!(mine.is_dir(), "the folder is untouched");
     // The default folder beside the bare repository is never reused.
-    std::fs::create_dir_all(bare.parent().unwrap().join("taken")).unwrap();
+    std::fs::create_dir_all(bare_worktree(&bare, "taken")).unwrap();
     let e = rt
         .call("worktree.create", json!({"repo": bare, "name": "taken"}))
         .unwrap_err();
@@ -381,4 +381,91 @@ fn the_picker_offers_only_worktrees_remove_accepts() {
     assert!(e.message.contains("no worktree"), "{}", e.message);
     rt.call("worktree.remove", json!({"repo": a, "name": "mine"}))
         .unwrap();
+}
+
+#[test]
+fn another_channels_same_named_worktree_is_visible_without_our_provenance() {
+    let root = repo("channel-worktrees");
+    let rt = Runtime::new();
+    let other = if seyal_client::channel::RELEASE {
+        root.join("worktrees/.seyal-dev/same")
+    } else {
+        root.join("worktrees/same")
+    };
+    let foreign_branch = if seyal_client::channel::RELEASE {
+        "seyal-dev/same"
+    } else {
+        "seyal/same"
+    };
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            foreign_branch,
+            other.to_str().unwrap(),
+        ],
+    );
+
+    let made = rt
+        .call("worktree.create", json!({"repo": root, "name": "same"}))
+        .unwrap();
+    let own = common::channel_worktree(&root, "same");
+    assert_eq!(made["path"], json!(own));
+    let all = rt.call("worktree.list", json!({"repo": root})).unwrap();
+    let entries = all["worktrees"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["path"] == json!(other) && e["provenance"].is_null())
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["path"] == json!(own) && e["provenance"].is_object())
+    );
+    let rows = listed(&rt, json!({"worktrees": true}));
+    let removable = rows[0]["worktrees"].as_array().unwrap();
+    assert_eq!(removable.len(), 1);
+    assert_eq!(removable[0]["path"], json!(own));
+    rt.call("worktree.remove", json!({"repo": root, "name": "same"}))
+        .unwrap();
+    assert!(other.is_dir());
+    assert!(!own.exists());
+}
+
+#[test]
+fn another_channels_checkpoint_refs_are_not_part_of_the_current_channel() {
+    let root = repo("channel-checkpoints");
+    let rt = Runtime::new();
+    let foreign = if seyal_client::channel::RELEASE {
+        "seyal-dev"
+    } else {
+        "seyal"
+    };
+    git(
+        &root,
+        &["update-ref", &format!("refs/{foreign}/cp/foreign"), "HEAD"],
+    );
+    let local = rt
+        .call("checkpoint.create", json!({"path": root, "label": "mine"}))
+        .unwrap();
+    let listed = rt.call("checkpoint.list", json!({"path": root})).unwrap();
+    assert_eq!(listed, json!([local["id"]]));
+    let refused = rt.call("checkpoint.diff", json!({"path": root, "a": "foreign"}));
+    assert!(refused.is_err());
+}
+
+fn bare_worktree(repo: &Path, name: &str) -> PathBuf {
+    let parent = repo.parent().unwrap();
+    if seyal_client::channel::RELEASE {
+        parent.join(name)
+    } else {
+        parent
+            .join(format!(".{}-worktrees", seyal_client::channel::DIR))
+            .join(repo.file_name().unwrap())
+            .join(name)
+    }
 }

@@ -113,7 +113,7 @@ pub fn install(base: &Path) -> std::io::Result<PathBuf> {
 
 /// The base directory for the scripts when the runtime has no state directory.
 pub fn fallback_base() -> PathBuf {
-    std::env::temp_dir().join(format!("seyal-shell-{}", uid()))
+    std::env::temp_dir().join(format!("{}-shell-{}", seyal_client::channel::DIR, uid()))
 }
 
 /// Answers of the bash version probe, by path: a bash does not change under a running daemon.
