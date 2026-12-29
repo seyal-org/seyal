@@ -60,6 +60,60 @@ fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
     assert_eq!(content_offset(&app), before);
 }
 
+#[test]
+fn a_settings_control_at_the_scroll_edge_neither_hovers_nor_draws_a_sliver() {
+    let mut app = open();
+    app.scale = 2.0;
+    app.viewport_size = (2600, 1640);
+    app.setup_layout();
+    goto(&mut app, "Interface");
+
+    let target = Target::Toggle("ui.shortcut_hints".into());
+    let built = app.settings_built().unwrap();
+    let [x, y, width, height] = built
+        .hits
+        .iter()
+        .find(|hit| hit.target == target)
+        .unwrap()
+        .rect;
+    let top = built.rows_area[1];
+    let scrolled = |app: &mut App, visible: f32| {
+        let offset = y + height - top - visible;
+        let (item, px) = super::super::draw::position_of(&built.heights, offset);
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        sheet.scroll = item;
+        sheet.scroll_px = px;
+    };
+    let scene_at = |app: &App, pointer| {
+        let mut env = app.settings_env();
+        env.pointer = pointer;
+        let mut scene = UiScene::default();
+        let built = super::super::draw::build(sheet(app), &env, Some(&mut scene));
+        assert!(!built.hits.iter().any(|hit| hit.target == target));
+        scene
+    };
+
+    scrolled(&mut app, 8.0);
+    let hovered = scene_at(&app, Some([x + width * 0.5, top + 3.0]));
+    let resting = scene_at(&app, None);
+    assert!(
+        hovered == resting,
+        "a partially visible control should not hover"
+    );
+
+    scrolled(&mut app, 0.75);
+    let thin = scene_at(&app, None);
+    assert!(
+        !thin.shapes().iter().any(|shape| {
+            shape.rect[0] >= x
+                && shape.rect[0] < x + width
+                && shape.rect[1] == top
+                && shape.rect[3] <= 1.0
+        }),
+        "the remaining two pixels of the clipped control should not be drawn"
+    );
+}
+
 /// Every control of every page can be reached with Tab and with Shift+Tab, at a large and a small
 /// window, with and without the setting names, and with the arrow keys moving between. A control
 /// counts as reached only when it has focus and is wholly in view at that moment, and focus
@@ -1147,6 +1201,7 @@ fn a_deliberate_terminal_palette_wins_and_the_themes_page_offers_the_way_back() 
     set(&app, "term.theme", json!("porcelain"));
     app.settings_changed(None);
     assert_eq!(pane_background(&app), [255, 255, 255], "the pin wins");
+    reveal(&mut app, &Target::Config(model::ConfigAction::UseThemeColours));
     let shown = texts(&app);
     assert!(shown.iter().any(|t| t == note), "{shown:?}");
     assert!(
