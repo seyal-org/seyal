@@ -403,14 +403,18 @@ impl Runtime {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
             return dir.into();
         }
-        let base = std::env::var_os("XDG_STATE_HOME")
+        Self::default_state_parent().join(seyal_client::channel::STATE_DIR)
+    }
+
+    pub(crate) fn home_state_parent() -> Option<std::path::PathBuf> {
+        std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
+    }
+
+    pub(crate) fn default_state_parent() -> std::path::PathBuf {
+        std::env::var_os("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| std::path::PathBuf::from(home).join(".local/state"))
-            })
-            .unwrap_or_else(std::env::temp_dir);
-        base.join(seyal_client::channel::STATE_DIR)
+            .or_else(Self::home_state_parent)
+            .unwrap_or_else(std::env::temp_dir)
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no

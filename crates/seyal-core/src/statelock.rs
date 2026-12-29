@@ -72,6 +72,18 @@ fn check_channel(path: &Path, channel: &str) -> Result<bool, ErrorBody> {
     }
 }
 
+fn managed_owner(dir: &Path, parent: &Path) -> Option<&'static str> {
+    let parent = fs::canonicalize(parent).ok()?;
+    let dir = fs::canonicalize(dir).ok()?;
+    let name = dir.strip_prefix(parent).ok()?.iter().next()?.to_str()?;
+    match name.strip_suffix("-next")? {
+        "seyal" => Some("seyal"),
+        "seyal-beta" => Some("seyal-beta"),
+        "seyal-dev" => Some("seyal-dev"),
+        _ => None,
+    }
+}
+
 fn acquire_for_channel(
     dir: &Path,
     allow_unprotected: bool,
@@ -79,6 +91,18 @@ fn acquire_for_channel(
 ) -> Result<Claim, ErrorBody> {
     // Private like every directory Seyal creates (0700).
     let _ = crate::private::create_dir(dir);
+    // Legacy defaults predate the marker. Reserve their paths even after the old process
+    // exits, and check the canonical location so an override cannot reach one via a symlink.
+    if [
+        Some(crate::runtime::Runtime::default_state_parent()),
+        crate::runtime::Runtime::home_state_parent(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|parent| managed_owner(dir, &parent).is_some_and(|owner| owner != channel))
+    {
+        return Err(channel_error(dir, "this is another channel's managed state directory"));
+    }
     let channel_path = dir.join(CHANNEL_FILE);
     // Even an unprotected or read-only start cannot use another channel's marked state.
     check_channel(&channel_path, channel)?;
@@ -194,7 +218,7 @@ mod tests {
             Claim::Held(_)
         ));
         assert_eq!(
-            fs::read(&dir.join(CHANNEL_FILE)).unwrap(),
+            fs::read(dir.join(CHANNEL_FILE)).unwrap(),
             b"seyal"
         );
         let refused = acquire_for_channel(&dir, true, "seyal-beta").unwrap_err();
@@ -203,6 +227,17 @@ mod tests {
             acquire_for_channel(&dir, false, "seyal").unwrap(),
             Claim::Held(_)
         ));
+    }
+
+    #[test]
+    fn a_managed_legacy_directory_keeps_its_owner_through_aliases() {
+        let root = crate::test_support::unique_dir("managed-state-channel");
+        let state = root.join("seyal-next").join("sessions").join("test");
+        fs::create_dir_all(&state).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&state, &alias).unwrap();
+        assert_eq!(managed_owner(&alias, &root), Some("seyal"));
+        assert_eq!(managed_owner(&root, &root), None);
     }
 
     #[test]
