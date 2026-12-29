@@ -52,7 +52,7 @@ window side; both have tests).
   use the same [confirmation rules](term-keys.md) as keyboard closes.
   Closing the last pane in a tab removes the tab when the workspace has another tab. On the development branch,
   `confirm.pane` controls confirmation for a pane listed as running. A pane running only background commands
-  matched by `activity.ignore` can close without asking. A pending request from an agent in the pane or a close
+  matched by `activity.ignore` still triggers confirmation. A pending request from an agent in the pane or a close
   that would also close the workspace still prompts. When confirmation is needed, Seyal asks inside the pane
   if it is visible and its details are available. (**Not in release 2026.12.16**)
   The development window passes

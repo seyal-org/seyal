@@ -34,6 +34,26 @@ fn issue_verify_revoke_and_no_escalation() {
 }
 
 #[test]
+fn frozen_fileless_token_store_refuses_writes() {
+    let mut tokens = Tokens::default();
+    tokens.commit().unwrap(); // A healthy in-memory store remains writable.
+
+    tokens.freeze("poisoned lock: test invariant");
+    let error = tokens.write_current().unwrap_err();
+    assert_eq!(error.0.0, "store_frozen");
+    assert!(!error.1, "a fileless store cannot have landed a write");
+
+    assert_eq!(
+        tokens
+            .issue("phone", "device", "pixel", vec!["read".into()], None, 60)
+            .unwrap_err()
+            .0,
+        "store_frozen"
+    );
+    assert!(tokens.items.is_empty(), "the refused grant is rolled back");
+}
+
+#[test]
 fn pane_retirement_preserves_user_grants_with_the_same_subject() {
     let file = tmp_state();
     let rt = crate::runtime::Runtime::with_state(Some(file.clone()));

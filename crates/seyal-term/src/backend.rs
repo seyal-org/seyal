@@ -49,6 +49,8 @@ pub(crate) struct Remote {
 /// The majors this window speaks. The service picks the highest it shares; with none in common
 /// the window refuses the connection and says which side to upgrade.
 fn window_hello() -> seyal_protocol::Hello {
+    // This is optional because an older service can still safely host the window. New
+    // confirmation queries are attempted only at the point of use and fail closed there.
     seyal_protocol::Hello::new(1, seyal_protocol::version::VERSION)
 }
 
@@ -769,8 +771,8 @@ mod lost_reply_tests {
         write_frame(conn, &Response::success(q.id, json!({"negotiated": 1}))).unwrap();
     }
 
-    /// A stand-in service speaking majors `min..=max`: it answers `core.hello` as the real one
-    /// does, and counts every other request.
+    /// A stand-in service speaking majors `min..=max`, with the strict session.running contract
+    /// from an older build.
     fn stand_in(min: u32, max: u32, other: Arc<AtomicU64>) -> (PathBuf, PathBuf) {
         let dir =
             crate::test_support::root().join(format!("hello-{min}-{max}-{}", std::process::id()));
@@ -797,6 +799,13 @@ mod lost_reply_tests {
                                         .map_err(ErrorBody::from)
                                 })
                                 .map(|v| json!({"negotiated": v}))
+                        } else if q.method == "session.running"
+                            && q.params["include_ignored"] == true
+                        {
+                            Err(ErrorBody::new(
+                                "invalid_params",
+                                "unknown parameter include_ignored",
+                            ))
                         } else {
                             other.fetch_add(1, Ordering::SeqCst);
                             Ok(json!({"ok": true}))
@@ -843,6 +852,25 @@ mod lost_reply_tests {
         let (dir, path) = stand_in(1, this + 3, other.clone());
         let remote = Remote::connect(path.clone(), || {}, || {});
         assert_eq!(remote.call("core.info", json!({})).unwrap()["ok"], true);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn an_older_service_keeps_working_but_rejects_the_optional_confirmation_query() {
+        let other = Arc::new(AtomicU64::new(0));
+        let (dir, path) = stand_in(1, seyal_protocol::version::VERSION, other.clone());
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        assert_eq!(remote.call("core.info", json!({})).unwrap()["ok"], true);
+        let e = remote
+            .call("session.running", json!({"include_ignored":true}))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{e}");
+        assert_eq!(
+            other.load(Ordering::SeqCst),
+            1,
+            "ordinary requests still work"
+        );
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

@@ -261,6 +261,58 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
+/// Session creation is refused after the live snapshot and rollback reopens admission.
+#[test]
+fn a_failed_handoff_blocks_session_creation_and_reopens_admission() {
+    let dir = tmp("handoff-admission");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let snapshot_complete = dir.join(format!("handoff-{}.sock", daemon.id()));
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, r#"mkdir "$3.$$""#, &log);
+    let handoff_sock = sock.clone();
+    let handoff = thread::spawn(move || {
+        let mut c = Client::connect(&handoff_sock).unwrap();
+        c.call("handoff.live", json!({"exe": wrapper}))
+    });
+
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !snapshot_complete.exists() && !handoff.is_finished() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !snapshot_complete.exists() {
+        let result = handoff.join().unwrap();
+        panic!(
+            "handoff ended before snapshot listener appeared at {}: {result:?}; state entries: {:?}",
+            snapshot_complete.display(),
+            std::fs::read_dir(&dir).map(|entries| entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .collect::<Vec<_>>())
+        );
+    }
+    let mut during = Client::connect(&sock).unwrap();
+    let error = during
+        .call("session.create", json!({"argv": ["/bin/cat"]}))
+        .unwrap_err();
+    assert!(error.to_string().contains("busy"), "{error}");
+
+    assert!(
+        handoff.join().unwrap().is_err(),
+        "successor should roll back"
+    );
+    let mut after = Client::connect(&sock).unwrap();
+    assert_eq!(after.call("session.list", json!({})).unwrap(), json!([]));
+    assert!(
+        after
+            .call("session.create", json!({"argv": ["/bin/cat"]}))
+            .is_ok(),
+        "session creation should reopen after rollback"
+    );
+    stop(&sock);
+    daemon.extra.clear();
+}
+
 /// F-B: multi-line prompts are unsafe after a live update.
 ///
 /// Claim: terminal modes (bracketed paste) are not carried over a handoff (persistence/live.rs:6),

@@ -40,7 +40,6 @@ impl Tokens {
     /// (the directory sync after the rename failed: the file holds this table, not confirmed
     /// durable).
     pub(super) fn write_current(&mut self) -> Result<(), ((String, String), bool)> {
-        let Some(f) = &self.file else { return Ok(()) };
         if self.store.frozen.is_some() {
             self.store.note_dropped();
             return Err((
@@ -51,6 +50,7 @@ impl Tokens {
                 false,
             ));
         }
+        let Some(f) = &self.file else { return Ok(()) };
         let v = serde_json::to_value(super::token::StoredTokens {
             next: self.next,
             items: self.items.clone(),

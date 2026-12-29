@@ -476,6 +476,62 @@ fn work_left_running_behind_the_prompt_counts_and_an_exited_pane_is_not_an_idle_
 }
 
 #[test]
+fn activity_ignore_filters_session_running_by_default_but_confirmations_can_include_it() {
+    let rt = Runtime::new();
+    let (pane, session) = new_tab(&rt, json!(["/bin/sh", "-i"]));
+    wait_until("the shell never became idle", || {
+        rt.call("session.running", json!({"pane": pane})).unwrap()["idle_shells"] == 1
+    });
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    )
+    .unwrap();
+    rt.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    )
+    .unwrap();
+    wait_until("the ignored background process did not start", || {
+        rt.call(
+            "session.running",
+            json!({"pane":pane,"include_ignored":true}),
+        )
+        .unwrap()["items"]
+            .as_array()
+            .is_some_and(|items| items.len() == 1)
+    });
+
+    let visible = rt.call("session.running", json!({"pane":pane})).unwrap();
+    assert!(visible["items"].as_array().is_some_and(Vec::is_empty));
+    let activity = rt.call("activity.state", json!({})).unwrap();
+    assert!(
+        activity["background"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["name"] != "sleep")),
+        "activity must keep filtering the ignored process: {activity}"
+    );
+    let for_confirmation = rt
+        .call(
+            "session.running",
+            json!({"pane":pane,"include_ignored":true}),
+        )
+        .unwrap();
+    assert_eq!(for_confirmation["items"][0]["name"], "sleep");
+    let schema = rt
+        .call("api.schema", json!({"action":"session.running"}))
+        .unwrap();
+    let field = schema["methods"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "include_ignored")
+        .expect("confirmation query is in the typed action schema");
+    assert_eq!(field["type"], "boolean");
+    assert_eq!(field["required"], false);
+}
+
+#[test]
 fn stopping_the_service_denies_every_waiting_request() {
     let rt = Runtime::new();
     rt.set_shutdown_hook(|| {});
