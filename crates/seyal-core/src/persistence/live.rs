@@ -974,23 +974,37 @@ mod endpoint_tests {
     #[test]
     fn sidebar_agent_rows_use_the_sessions_known_host_or_unknown() {
         let rt = Runtime::new();
-        let agent = rt.call(
-            "agent.start",
-            json!({"name": "worker", "kind": "standin", "placement": "tab",
+        let agent = rt
+            .call(
+                "agent.start",
+                json!({"name": "worker", "kind": "standin", "placement": "tab",
                 "argv": ["/bin/sh", "-c", "sleep 30"]}),
-        ).unwrap();
-        let session = agent["session"].as_str().unwrap();
-        rt.call("settings.set", json!({"key": "ui.sidebar_row", "value": "{host}"}))
+            )
             .unwrap();
+        let session = agent["session"].as_str().unwrap();
+        rt.call(
+            "settings.set",
+            json!({"key": "ui.sidebar_row", "value": "{host}"}),
+        )
+        .unwrap();
         let agent_host = || {
             let sidebar = rt.call("sidebar.rows", json!({})).unwrap();
-            sidebar["rows"].as_array().unwrap().iter()
+            sidebar["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
                 .find(|row| row["kind"] == "agent" && row["id"] == "worker")
-                .unwrap()["text"].clone()
+                .unwrap()["text"]
+                .clone()
         };
 
         assert_eq!(agent_host(), "local");
-        rt.st.meta.locked().get_mut(session).unwrap().endpoint_unknown = true;
+        rt.st
+            .meta
+            .locked()
+            .get_mut(session)
+            .unwrap()
+            .endpoint_unknown = true;
         assert_eq!(agent_host(), "unknown");
 
         {
