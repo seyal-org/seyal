@@ -48,7 +48,7 @@ Open or attach to a named desktop service with `seyal --session work`. List runn
 seyal --ctl --session work session.list
 ```
 
-For `seyalctl`, set `SEYAL_SOCKET` to the socket path when selecting a specific service. A CLI process launched inside a Seyal pane can inherit a token that restricts its calls to that pane and its session.
+Outside Seyal, set `SEYAL_SOCKET` to select a specific service. Inside a pane, `seyalctl` uses the pane’s inherited service route and scoped token. This also works for named sessions and custom socket directories. If the pane’s service cannot be reached, the command stops. This routing is not in release 2026.12.16.
 
 ## Use Seyal from an agent pane
 

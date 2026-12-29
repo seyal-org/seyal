@@ -444,7 +444,7 @@ impl Narrowing {
 /// Connecting is serialized across connections, so two requests arriving together while nothing
 /// is listening start Seyal once.
 fn adapter_call(
-    socket: std::path::PathBuf,
+    socket: crate::client::ToolEndpoint,
     app: Option<std::path::PathBuf>,
     cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
     narrowed: std::sync::Arc<std::sync::Mutex<Narrowing>>,
@@ -467,14 +467,14 @@ fn adapter_call(
             if client.is_none() {
                 let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
                 // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
-                if std::env::var_os("SEYAL_SOCKET").is_none()
+                if socket.can_start_default()
                     && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
                 {
                     return Err(e);
                 }
                 // `core.hello` is the first request on every connection; a service that does not
                 // agree is refused with a typed message naming which side to upgrade.
-                let conn = crate::client::connect_negotiated(&socket).map_err(|e| {
+                let conn = socket.connect_negotiated().map_err(|e| {
                     crate::client::incompatible_message("seyal-mcp", &e).unwrap_or_else(|| {
                         format!("cannot reach seyald at {}: {e}", socket.display())
                     })
@@ -648,10 +648,8 @@ fn adapter_call(
 /// Requests run concurrently, each on its own daemon connection (see
 /// [`mcp::serve_concurrent`]), so one long wait does not delay the calls behind it.
 pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    use crate::{mcp, server};
-    let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
-        .map(Into::into)
-        .unwrap_or_else(|| server::discover().socket);
+    use crate::{client::ToolEndpoint, mcp};
+    let socket = ToolEndpoint::discover();
     let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Narrowing::default()));
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
     Ok(mcp::serve_concurrent(

@@ -73,6 +73,7 @@ runtime_modules! {
     mod consent;
     pub mod device_policy;
     mod pane_env;
+    mod pane_route;
     mod pane_peer;
     mod pane_new;
     mod agent_path;

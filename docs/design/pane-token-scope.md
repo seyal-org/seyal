@@ -60,3 +60,14 @@ A pane token is an orchestrator for the panes and agents it started, found by sp
 
 Core tests: `tests/orch_pane_token.rs`.
 - `pane.new` and `session.create` from a pane token must say what to run (a non-empty `argv`; for `pane.new` a non-empty `text` also counts; `dir`, `tab` and `title` only place or name the pane). An empty request is refused instead of opening a login shell. `pane.split` is exempt: it names its pane and direction. The person, the app and the CLI keep the old default. `pane.new` now reports `placed`, `runs` and `focused`.
+
+
+## Local service routing
+
+A service binds its socket and atomically publishes an owner-only descriptor in its own
+state directory. A pane inherits the descriptor location through `SEYAL_PANE_ROUTE`. Tools
+check the socket identity and peer process against the descriptor before presenting any
+credential. A route adds no permissions and a bad route never tries the default service or
+starts another one. Live handoff updates the same descriptor to the successor's socket.
+The raw socket path stays out of pane environments and remote panes do not receive the route
+hint. A client started from an older pane without the route uses its usual discovery rules.
