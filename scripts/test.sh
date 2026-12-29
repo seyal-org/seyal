@@ -15,19 +15,24 @@ common="--release --locked --no-fail-fast"
 # Tests that return early for a missing tool (docker, vim, ...) append here (scripts/test-runner.sh);
 # the count is printed at the end so a skip is never mistaken for a pass.
 mkdir -p target
-SEYAL_SKIP_LOG="$PWD/target/skipped-tests.$$.log" # one file per run: concurrent runs do not mix
+SEYAL_SKIP_LOG=$(mktemp "$PWD/target/skipped-tests.XXXXXX")
 export SEYAL_SKIP_LOG
-# older runs' logs would pile up in target/
-for old in "$PWD"/target/skipped-tests.*.log; do [ -e "$old" ] && [ "$old" != "$SEYAL_SKIP_LOG" ] && rm -f "$old"; done
-: > "$SEYAL_SKIP_LOG"
 summary() {
-    n=$(wc -l < "$SEYAL_SKIP_LOG" | tr -d ' ')
-    if [ "$n" -gt 0 ]; then
-        echo "SEYAL-TEST-SKIPPED-TOTAL: $n test(s) skipped for a missing tool or service (they passed without checking; details in $SEYAL_SKIP_LOG):"
-        sed 's/^/    /' "$SEYAL_SKIP_LOG"
+    rc=$?
+    if skips=$(cat "$SEYAL_SKIP_LOG"); then
+        if [ -n "$skips" ]; then
+            n=$(printf '%s\n' "$skips" | wc -l | tr -d ' ')
+            echo "SEYAL-TEST-SKIPPED-TOTAL: $n test(s) skipped for a missing tool or service (they passed without checking):"
+            printf '%s\n' "$skips" | sed 's/^/    /'
+        else
+            echo "SEYAL-TEST-SKIPPED-TOTAL: 0"
+        fi
     else
-        echo "SEYAL-TEST-SKIPPED-TOTAL: 0"
+        echo "scripts/test.sh: cannot read skip log $SEYAL_SKIP_LOG" >&2
+        if [ "$rc" -eq 0 ]; then rc=1; fi
     fi
+    rm -f "$SEYAL_SKIP_LOG"
+    exit "$rc"
 }
 trap summary EXIT
 # Reference-machine timing budgets that only mean something with the cores to themselves run alone,
