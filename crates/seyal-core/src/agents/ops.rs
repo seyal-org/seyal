@@ -258,10 +258,13 @@ impl Runtime {
         self: &Arc<Self>,
         name: &str,
     ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
-        let (v, sid) = self.x_state(name)?;
+        let (mut v, sid) = self.x_state(name)?;
         let kind = v["kind"].as_str().unwrap_or("").to_string();
-        let text = v["text"].as_str().unwrap_or("").to_string();
-        let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
+        // Live detection ignores the blank rows below a short prompt. Use the same tail for
+        // its rule, fingerprint and routed digest.
+        let text = v["text"].as_str().unwrap_or("").trim_end();
+        let det = self.x_inner(|i| i.manifest.active.detect(&kind, text));
+        v["text"] = json!(text);
         Ok((v, sid, det))
     }
 

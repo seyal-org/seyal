@@ -55,6 +55,10 @@ seyal --ctl agent.handovers
 
 Seyal records the handover and delivers it when the receiver is ready and a person is not typing there. It can also start a receiver using the `new` parameter. Keep context focused on the task. The context can include notes, selected files, Git evidence, and an optional recap.
 
+**Not in release 2026.12.16.** The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
+
+**Not in release 2026.12.16.** Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+
 The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
@@ -71,7 +75,7 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
-**Unreleased.** For screen-based readiness, keep the cursor visible on the live input line. A prompt in older output or a prompt with unsent text cannot authorize automatic input. A profile may recognize its own empty composer above a footer. Seyal can still show a question or work in progress while the cursor is hidden.
+**Unreleased.** For screen-based readiness, keep the cursor visible on the live input line. A profile can recognize a cursor drawn by the app itself when its composer styles and footer match. A prompt in older output or a prompt with unsent text cannot authorize automatic input. A profile may recognize its own empty composer above a footer. Seyal can still show a question or work in progress while the cursor is hidden.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
