@@ -1,6 +1,21 @@
-# Proposed decisions (not approved)
+# Retired proposal decisions and current status
 
-Status: proposed. These fifteen decisions came from the retired product requirements document, which remains in git history (`git log -- terminal_prd_and_adrs.md`). Their IDs (ADR-01 to ADR-15) are kept so existing references still resolve; they are separate from the numbered, accepted records in this directory (`0001`-`0008`). A decision moves to a numbered record here once it is accepted. The "Gate" column names journeys (J01-J21) and requirement IDs; the journeys are in the retired document, and requirement IDs are the titles of GitHub issues.
+Status: historical proposals, not current approval state. These fifteen decisions came from the retired product requirements document, which remains in git history (`git log -- terminal_prd_and_adrs.md`). Their IDs (ADR-01 to ADR-15) are kept so existing references still resolve; they are separate from the numbered records in this directory (`0001`-`0008`). The "Gate" column names retired journeys (J01-J21) and requirement IDs. Use the reconciliation below and current GitHub issues for present status.
+
+## Reconciliation with accepted records
+
+The table below is retained as historical proposal text. Its rows are not current implementation status or acceptance criteria. Numbered records supersede portions of these proposals. Scope not explicitly covered remains open and requires current issue and evidence.
+
+| Retired proposal | Current record and evidence | Remaining scope |
+|---|---|---|
+| ADR-01 and ADR-13 | [ADR-0001](0001-renderer.md) records the renderer choice; [approved workspace design](../design/approved-workspace-ui.md) records the desktop contract. | Hardware qualification is tracked in [performance.md](../performance.md). |
+| ADR-02, ADR-03 and ADR-05 | [ADR-0002](0002-agent-native-api.md), [ADR-0004](0004-live-handoff.md) and [ADR-0007](0007-agent-runs-and-orchestration.md) record the action protocol, restore/handoff boundaries and run/task authority. | Remaining requirement acceptance and platform qualification stay with their issues. |
+| ADR-04 and ADR-10 | [ADR-0002](0002-agent-native-api.md) and [ADR-0003](0003-scripting-surface.md) record the shared registry and extension surface. | Block plugins remain deferred under ADR-0003. |
+| ADR-06 | [ADR-0006](0006-agent-profiles.md) and [ADR-0008](0008-acp-driver.md) record profile capabilities and PTY/ACP paths. | Per-provider live qualification remains open where those records say so. |
+| ADR-07 and ADR-14 | [ADR-0007](0007-agent-runs-and-orchestration.md) records run identity, Git evidence, tasks, scoped communication and recovery. | Full requirement completion and unqualified behavior remain tracked in linked issues and the completion plan. |
+| ADR-09 | [ADR-0007](0007-agent-runs-and-orchestration.md) distinguishes managed runs, tasks and terminal sessions. | Arbitrary shell process-tree discovery is not promised. |
+| ADR-11 | [ADR-0002](0002-agent-native-api.md), [security.md](../security.md) and [network-and-data.md](../network-and-data.md) record local service trust, grants and data boundaries. | Privacy, retention and remote-access requirements remain subject to their own acceptance evidence. |
+| ADR-08, ADR-12 and ADR-15 | No accepted numbered record fully supersedes these proposals. | Keep proposed and open. |
 
 
 | ID | Decision | Alternatives and consequences | Gate |

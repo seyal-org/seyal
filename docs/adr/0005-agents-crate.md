@@ -1,4 +1,4 @@
-# ADR-0005: Agent domain logic lives in one pure library crate, `seyal-agents`
+# ADR-0005: Agent domain ownership and package boundaries
 
 Status: accepted, amended 2026-12-26 (reversible). Covers AGT-052..079. The current delivery and dependency decision is in the final section; the earlier physical crate proposal below is historical/conditional, not an implementation prerequisite.
 
@@ -22,6 +22,9 @@ The planned work (profiles, run ledger, orchestration) roughly doubles this surf
 4. **One pure domain crate, Core does the effects.** Chosen.
 
 ## Decision
+The original pure-library extraction proposal below is historical. The accepted amendment at the
+end of this record governs current ownership and package placement.
+
 `crates/seyal-core/crates/seyal-agents` (library, `publish = false`, Apache-2.0), a path dependency of
 seyal-core and a member of the root dev workspace. It moves with seyal-core when that becomes its
 own repository. seyal-term never depends on it (Term uses the versioned client interface).

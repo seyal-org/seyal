@@ -21,11 +21,19 @@ The Copilot and Gemini screen excerpts in `crates/seyal-core/tests/fixtures/scre
 
 Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orchestratable. No kind above is claimed beyond what its live column shows; `integration.inventory` reports `qualified: false` for all of them, lists every manifest-defined kind that names a `command`, and gives each row a `source`: `builtin` while the kind launches what the shipped manifest says, `manifest` for a user-defined kind or a user override of a built-in command. A kind's launch command comes from the active manifest, so a user-defined agent starts with `agent.start {kind}` and no argv, and a manifest override of a built-in command is honoured by start, fan-out and the inventory.
 
-## Not yet run (blocked, not passed)
+## Fixture and environment baseline
+
+The table above is the earlier per-kind conformance fixture inventory. It is not the newer
+orchestration integration evidence. [PR #741](https://github.com/seyal-org/seyal/pull/741) records
+focused local and native stand-in orchestration checks, plus limited live-provider trials. The
+[completion evidence](design/agent-orchestration-completion.md#candidate-evidence-2026-12-28)
+describes their exact scope and remaining gaps.
+
+## Coverage still open (blocked or unqualified)
 
 - Real CLI sessions for every kind above: no authorised account or install in the development container.
 - SSH (real sshd, several hosts, jump hosts, forwarding, reconnect, remote TUIs) and Kubernetes workflows: no sshd, Docker daemon or cluster in the container. `tests/live_ssh.rs` still needs Docker.
-- Native-application runs of local, SSH and mixed-agent sessions, and orchestration rows (delegation, concurrency, dependencies, review, intervention, recovery): need the above plus a display.
+- Full native-application matrix for local, SSH and mixed-agent sessions, plus complete orchestration coverage for delegation, concurrency, dependencies, review, intervention and recovery: the focused checks in #741 do not cover every row and platform. Some require authorized providers, a display or external service fixtures.
 
 ## What is data, what is code
 
@@ -42,7 +50,7 @@ Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orc
 
 Covered by `tests/agent_orchestration.rs` (concurrent tasks and result correlation, forged result refused, blocked / dead / hostile workers, input validation, worst-case reply size) and the pane-token case in `tests/agent_lifecycle.rs`. All on stand-ins, so none of it is live-agent evidence.
 
-Still designed, not built (`docs/design/agent-orchestration.md`, `docs/tasks/agents-orch.md`): `agent.task` (one call to start or reuse a worker, with `after` dependencies, `thread` follow-ups, `verify` and `deadline_secs`), subtree cancel, budgets beyond the existing depth and fan-out ceilings, and the ACP driver.
+Implemented on the development branch by #741: `agent.task` start/reuse, dependencies and follow-ups, task result/verification, subtree cancellation, orchestration budgets and the ACP driver are integrated with the existing run/task model. Earlier rows and fixtures above remain fixture evidence, not live-provider qualification. The merge included focused live and native stand-in checks, while full live-provider matrix, live Bob Shell, full scale/performance qualification, and some cross-platform/UI scenarios remain open as recorded in #741 and the completion plan.
 
 ## Session recordings and known faults (#7, #88)
 

@@ -808,6 +808,8 @@ enum ReportOpen {
 /// Opens an agent's report file without following a link or blocking on a FIFO, and only if it is
 /// this user's regular file with one link.
 fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen> {
+    #[cfg(test)]
+    wait_admission_tests::record_report_probe(path);
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -823,4 +825,64 @@ fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen>
         return Err(ReportOpen::Refused);
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod wait_admission_tests {
+    use super::*;
+    use std::{
+        cell::RefCell,
+        path::{Path, PathBuf},
+    };
+
+    thread_local! {
+        static REPORT_FILE_PROBES: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record_report_probe(path: &Path) {
+        REPORT_FILE_PROBES.with_borrow_mut(|probes| {
+            if let Some(probes) = probes {
+                probes.push(path.to_owned());
+            }
+        });
+    }
+
+    #[test]
+    fn an_agent_wait_only_opens_reports_for_its_named_target() {
+        let runtime = Runtime::new();
+        for name in ["target", "unrelated-one", "unrelated-two"] {
+            runtime
+                .call(
+                    "agent.start",
+                    json!({"name":name,"kind":"generic",
+                "argv":["/bin/sh","-c","echo 'esc to interrupt'; exec sleep 30"]}),
+                )
+                .unwrap();
+        }
+        let expected = runtime.x_inner(|inner| inner.per["target"].report_path.clone().unwrap());
+        for name in ["target", "unrelated-one", "unrelated-two"] {
+            let until = Instant::now() + Duration::from_secs(3);
+            while !runtime
+                .call("agent.get", json!({"agent":name}))
+                .is_ok_and(|view| view["lifecycle_state"] == "working")
+            {
+                assert!(Instant::now() < until, "{name} did not become working");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        REPORT_FILE_PROBES.with_borrow_mut(|probes| *probes = Some(Vec::new()));
+        let outcome = runtime
+            .call(
+                "agent.wait",
+                json!({"agents":["target"], "until":["working"], "timeout_ms":1000}),
+            )
+            .unwrap();
+        let probes = REPORT_FILE_PROBES.with_borrow_mut(|probes| probes.take().unwrap());
+        let _ = runtime.shutdown(Duration::from_secs(5));
+        assert_eq!(outcome["satisfied"], true, "{outcome}");
+        assert!(
+            !probes.is_empty() && probes.iter().all(|path| path == &expected),
+            "one wait must read only its target's report file, got {probes:?}"
+        );
+    }
 }
