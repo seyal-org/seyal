@@ -234,6 +234,7 @@ pub(super) fn focused(app: &App) -> Option<Ctl> {
 }
 
 pub(super) fn focus(app: &mut App, ctl: Ctl) {
+    app.cx.sheets.add.clear_selection();
     app.cx.sheets.focus = Some(ctl);
     app.cx.sheets.low_scroll = None;
     new_host::reveal(app);
@@ -456,6 +457,7 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) -> bool {
     if let Some(ctl) = ctl {
         if on == Surface::Form {
             view::set_focus(app, Column::Panel);
+            app.cx.sheets.add.clear_selection();
         }
         app.cx.sheets.focus = Some(ctl);
         match ctl {
@@ -720,6 +722,7 @@ pub(super) fn keys(app: &App) -> Vec<(u64, String)> {
 pub(super) fn accessible_click(app: &mut App, offset: u64) {
     if let Some((Some(ctl), _)) = lines(app).into_iter().nth(offset as usize) {
         if !matches!(ctl, Ctl::Choice(_)) {
+            app.cx.sheets.add.clear_selection();
             app.cx.sheets.focus = Some(ctl);
         }
         match (surface(app), ctl) {

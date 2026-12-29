@@ -22,6 +22,7 @@ redact.rs platform
 store_schema.rs platform
 store_writer.rs platform
 socket.rs platform
+pane_route.rs platform
 client.rs platform
 screen_client.rs platform
 lru.rs platform
@@ -122,6 +123,7 @@ plugins.rs plugins
 plugins plugins
 # events: log, subscriptions, schedules, alerts, notifications
 events events
+access_notice.rs events
 # remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
 remote remote
 browser.rs remote
