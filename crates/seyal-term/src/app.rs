@@ -626,6 +626,8 @@ struct App {
     agents_pending: bool,
     agents_dirty: bool,
     agent_status: HashMap<String, (String, String, String)>,
+    /// Number of agents with unread mail, kept current from the existing agent list refresh.
+    unread_mail_agents: usize,
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
     appearance: Appearance,

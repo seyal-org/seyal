@@ -169,6 +169,12 @@ impl App {
         self.panels.live_wait.clear();
         self.handovers = handovers;
         self.panels.act_agents = panels::act_agents(&agents);
+        self.unread_mail_agents = agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent["mail_unread"].as_u64().unwrap_or(0) > 0)
+            .count();
         self.agents = agents;
         for agent in self.agents.as_array().into_iter().flatten() {
             if let Some(pane) = agent["pane"].as_str() {

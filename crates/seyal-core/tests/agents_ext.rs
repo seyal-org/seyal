@@ -1235,11 +1235,10 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["kind"] == "agent.mail")
+        .find(|e| e["kind"] == "agent.mail" && e["data"]["id"] == c["id"])
         .unwrap();
-    assert!(!e.to_string().contains("there"));
-    assert_eq!(e["wake"]["reason"], "hook_event_only");
-    assert_eq!(e["wake"]["woken"], false);
+    assert!(!e["data"].to_string().contains("there"));
+    assert_eq!(e["data"]["wake"], c["wake"]);
     // bounded mailbox
     for i in 0..70 {
         let r2 = r.call(

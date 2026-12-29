@@ -349,6 +349,12 @@ impl Runtime {
                 )
             })?;
         let newly = self.mail_mark(name, &sid, &ids)?;
+        let unread = self.x_team(|i| {
+            i.mail
+                .get(name)
+                .map_or(0, |q| q.iter().filter(|m| !m.seen).count())
+        });
+        self.emit("agent.mail_ack", json!({"agent": name, "unread": unread}));
         Ok(json!({"agent": name, "marked": newly}))
     }
 

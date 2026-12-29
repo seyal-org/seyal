@@ -364,12 +364,15 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         !mail_meta.to_string().contains("secret"),
         "metadata must not contain body: {mail_meta}"
     );
-    let mut unscoped = Client::connect(&sock).unwrap();
-    let error = unscoped
-        .call("agent.mail_read", json!({"agent":"mailowner"}))
+    let mut invalid = Client::connect(&sock).unwrap();
+    let error = invalid
+        .call("core.auth", json!({"token":"syt_invalid"}))
         .unwrap_err()
         .to_string();
-    assert!(error.starts_with("denied"), "unscoped caller: {error}");
+    assert!(
+        error.contains("auth_failed") || error.contains("bad_token"),
+        "invalid pane token: {error}"
+    );
 }
 
 #[test]

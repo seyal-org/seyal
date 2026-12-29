@@ -117,11 +117,15 @@ impl App {
     /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the
     /// ones working, then the ones that finished or failed.
     pub(in crate::app) fn bell_items(&self) -> Vec<Value> {
-        let mut items: Vec<Value> = self
+        let all: Vec<Value> = self
             .call("agent.list", json!({}))
             .as_array()
             .into_iter()
             .flatten()
+            .cloned()
+            .collect();
+        let mut items: Vec<Value> = all
+            .iter()
             .filter(|a| {
                 matches!(
                     a["state"].as_str(),
@@ -135,11 +139,11 @@ impl App {
             Some("working") => 1,
             _ => 2,
         });
-        if let Ok(inbox) = self.call("agent.inbox", json!({})) {
-            items.extend(inbox["mail"].as_array().into_iter().flatten().map(|mail| {
-                json!({"type":"mail", "agent":mail["agent"], "pane":mail["pane"], "headline":mail["unread"], "age_secs":0})
-            }));
-        }
+        let mail = all.iter().filter(|agent| agent["mail_unread"].as_u64().unwrap_or(0) > 0)
+            .map(|agent| json!({"type":"mail", "agent":agent["agent"], "pane":agent["pane"],
+                "headline":format!("{} unread message(s) for agent {}", agent["mail_unread"].as_u64().unwrap_or(0), agent["agent"].as_str().unwrap_or("agent")), "age_secs":0}))
+            .collect::<Vec<_>>();
+        items.extend(mail);
         items
     }
 }
