@@ -432,6 +432,14 @@ impl Runtime {
                 ))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // A new wait checks its report files even when another waiter polled recently.
+        // The supervisor continues to consume reports for other agents.
+        let mut refreshed = std::collections::HashSet::new();
+        for (name, sid, target) in &targets {
+            if refreshed.insert(target) && !self.is_acp(name) {
+                let _ = self.poll_report(name, Some(sid));
+            }
+        }
         let subscription = self
             .agent_wait
             .subscribe(targets.iter().map(|(_, _, target)| target.clone()));
@@ -971,6 +979,42 @@ mod file_wait_tests {
             Some(first_probe),
             "a missing file rearmed the waiter"
         );
+    }
+
+    #[test]
+    fn a_new_wait_reads_a_report_appended_after_another_waiters_sample() {
+        let rt = Runtime::new();
+        // Keep the independent supervisor from racing the new wait to the report.
+        rt.adoption_pending
+            .store(true, std::sync::atomic::Ordering::Release);
+        let name = "fresh-file";
+        let sid = start_report_worker(&rt, name);
+        let (path, token) = rt
+            .x_per_of(name, &sid, |per| {
+                let slot = per.slots.get_mut::<WaitReportPollSlot>();
+                slot.next_probe = Some(Instant::now() + Duration::from_secs(5));
+                slot.last_probe_ok = Some(true);
+                (per.report_path.clone().unwrap(), per.token.clone())
+            })
+            .unwrap();
+        std::fs::write(
+            path,
+            format!(
+                "{}\n",
+                json!({"token":token,"seq":1,"state":"blocked","wait":{"kind":"approval"}})
+            ),
+        )
+        .unwrap();
+
+        let view = rt
+            .call(
+                "agent.wait",
+                json!({"agents":[name],"until":["working","blocked"],"timeout_ms":1000}),
+            )
+            .unwrap();
+        let _ = rt.shutdown(Duration::from_secs(5));
+        assert_eq!(view["agents"][0]["state"], "blocked", "{view}");
+        assert_eq!(view["agents"][0]["source"], "reported", "{view}");
     }
 
     #[test]

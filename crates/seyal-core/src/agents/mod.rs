@@ -846,10 +846,7 @@ impl Runtime {
                 }
                 return Ok(result);
             }
-            "agent.wait" => {
-                self.poll_reports();
-                return self.agent_call(m, p);
-            }
+            "agent.wait" => return self.agent_call(m, p),
             // It may wait for the screen to settle first: the caller's grant is checked again when
             // the text is handed over.
             "agent.prompt" => {
