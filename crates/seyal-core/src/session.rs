@@ -72,6 +72,8 @@ pub(crate) struct Shown {
 
 enum Msg {
     Output(Vec<u8>, std::time::Instant, bool),
+    /// Login-shell ownership was established after the PTY engine started.
+    LoginShell,
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -314,7 +316,7 @@ pub struct Session {
     input_gauge: Arc<crate::pty_input::InputGauge>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
-    login_shell: bool,
+    login_shell: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the processes the exited child left in its terminal session have been read for
     /// peer classification (`LEFTOVERS_SETTLED`), or how many reads of the process table failed.
     /// Per session, so a later child reusing this one's pid is never taken for it.
@@ -502,6 +504,9 @@ impl Session {
         wake: impl Fn() + Send + 'static,
         defer_io: bool,
     ) -> Result<Session> {
+        let shell_pid = spawned.child.process_id();
+        let login_shell = Arc::new(std::sync::atomic::AtomicBool::new(login_shell));
+        let engine_login_shell = login_shell.clone();
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
         // First in the queue, ahead of anything the program prints.
         if let Some(t) = theme {
@@ -595,7 +600,7 @@ impl Session {
                                             &engine_pty,
                                             &engine_input_control,
                                         ),
-                                        (cols.max(1), rows.max(1)),
+                                        (cols.max(1), rows.max(1), engine_login_shell, shell_pid),
                                     );
                                 }));
                             if let Err(payload) = ran {
@@ -899,13 +904,15 @@ impl Session {
 
     /// Whether the child is the login shell (false for a pane started with its own command).
     pub(crate) fn is_login_shell(&self) -> bool {
-        self.login_shell
+        self.login_shell.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Records whether the child is the login shell: decided from the request's argv, before the
     /// shell integration rewrites an empty argv into a command line (bash gets `--rcfile`).
     pub(crate) fn set_login_shell(&mut self, yes: bool) {
-        self.login_shell = yes;
+        self.login_shell
+            .store(yes, std::sync::atomic::Ordering::Release);
+        let _ = self.tx.try_send(Msg::LoginShell);
     }
 
     /// Whether the login shell this session started is at its prompt with no foreground job, as
@@ -913,7 +920,7 @@ impl Session {
     /// is not a shell) and when the phase is unknown, so it is only ever evidence that a program
     /// run from the shell has ended.
     pub(crate) fn shell_at_prompt(&self) -> bool {
-        if !self.login_shell {
+        if !self.is_login_shell() {
             return false;
         }
         let (phase, exit) = self.process_evidence();

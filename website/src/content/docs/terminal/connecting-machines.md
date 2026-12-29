@@ -5,7 +5,7 @@ description: Use SSH from a pane or work with a configured SSH host.
 
 ## Open an SSH shell
 
-Use your usual SSH command in a pane. Closing the Seyal window leaves the local shell running as long as its service stays up. If the SSH connection itself ends, reconnect and use whatever persistence your remote shell provides.
+Use your usual SSH command in a pane. Closing the Seyal window leaves the local shell running as long as its service stays up. If the SSH connection itself ends, reconnect and use whatever persistence your remote shell provides. When the integrated local shell returns to its prompt after SSH disconnects, arrow-key history and terminal scrolling resume. (**Not in release 2026.12.16**)
 
 ## See your connections
 

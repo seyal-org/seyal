@@ -2,6 +2,25 @@
 
 use super::*;
 
+fn recover_local_shell_modes(
+    engine: &mut VtEngine,
+    login_shell: &std::sync::atomic::AtomicBool,
+    shell_pid: Option<u32>,
+    pty: &Mutex<Pty>,
+) -> bool {
+    if login_shell.load(std::sync::atomic::Ordering::Acquire)
+        && engine.shell_modes_may_need_recovery()
+        && shell_pid.is_some_and(|pid| {
+            i32::try_from(pid)
+                .ok()
+                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+        })
+    {
+        return engine.recover_shell_modes();
+    }
+    false
+}
+
 pub(super) fn run(
     engine: &mut VtEngine,
     rx: &Receiver<Msg>,
@@ -14,7 +33,12 @@ pub(super) fn run(
         &Mutex<Pty>,
         &crate::pty_input::InputControl,
     ),
-    (cols, rows): (u16, u16),
+    (cols, rows, login_shell, shell_pid): (
+        u16,
+        u16,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        Option<u32>,
+    ),
 ) {
     let mut done = false;
     let mut carried = false;
@@ -26,6 +50,7 @@ pub(super) fn run(
     let mut published_view = (cols, usize::from(rows), 0);
     let mut processed_screen_updates = 0;
     let mut carried_status = std::collections::VecDeque::new();
+    let mut login_shell_seen = login_shell.load(std::sync::atomic::Ordering::Acquire);
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -63,16 +88,26 @@ pub(super) fn run(
                 Msg::Output(bytes, received_at, owned) => {
                     output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
+                    let prompt_starts = engine.prompt_starts();
                     if owned {
                         engine.feed_history(&bytes);
                     } else {
                         engine.feed(&bytes);
+                    }
+                    if engine.prompt_starts() != prompt_starts {
+                        recover_local_shell_modes(engine, &login_shell, shell_pid, pty);
                     }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
                         let _ = writer.write_all(&reply);
                     }
                     dirty = true;
+                }
+                Msg::LoginShell => {
+                    if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
+                        viewport_changed = true;
+                        dirty = true;
+                    }
                 }
                 Msg::Eof => {
                     shared.0.locked().eof = true;
@@ -252,6 +287,15 @@ pub(super) fn run(
                 msg = rx.try_recv().ok();
             }
         }
+        let login_shell_now = login_shell.load(std::sync::atomic::Ordering::Acquire);
+        if login_shell_now
+            && !login_shell_seen
+            && recover_local_shell_modes(engine, &login_shell, shell_pid, pty)
+        {
+            viewport_changed = true;
+            dirty = true;
+        }
+        login_shell_seen = login_shell_now;
         let _ = writer.flush();
         for body in engine.take_status() {
             if carried_status.len() >= 64 {

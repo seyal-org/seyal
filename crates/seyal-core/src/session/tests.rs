@@ -16,6 +16,22 @@ fn text(s: &Screen) -> String {
         .join("\n")
 }
 
+fn cursor_line(s: &Screen) -> String {
+    let Some(cursor) = s.cursor else {
+        return String::new();
+    };
+    s.rows
+        .get(usize::from(cursor.y))
+        .map(|row| {
+            row.iter()
+                .map(|c| if c.text.is_empty() { " " } else { &c.text })
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
 fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     let cleaner = IsolatedRejectedCleaner::new();
@@ -1039,3 +1055,6 @@ fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
         assert!(at("already here") < at("printed"), "{shown}");
     }
 }
+
+#[path = "tests/ssh_recovery.rs"]
+mod ssh_recovery;
