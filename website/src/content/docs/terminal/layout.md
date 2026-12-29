@@ -71,6 +71,8 @@ Use `ui.pane_gap` to set the distance between split panes. See [configuration](/
 
 Drag from the program tile or a clear part of the header onto another pane’s edge to split there, or onto its center to swap. In the release, drop the header onto a tab in the tab strip to move it there. Drag a tab in the strip to reorder it. These moves preserve the shell.
 
+Right-click a pane in the sidebar and choose **Move Pane to Tab…**. Choose a destination from the other tabs. The pane keeps its shell and scrollback. (**Not in release 2026.12.16**)
+
 On the development branch, if your tabs are in the sidebar, choose **Tabs: In the Title Bar** in the palette and make sure the destination tab is visible. Then drag from the pane’s program tile or clear header area onto the body of that tab. To reorder tabs, drag their capsules in the title bar. (**Not in release 2026.12.16** applies to the tab placement command and capsules.)
 
 ## Pop a pane out (Not in release 2026.12.16)

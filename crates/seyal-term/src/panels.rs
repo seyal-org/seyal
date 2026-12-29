@@ -814,6 +814,7 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    MovePaneToTab,
     SetObjective,
     ViewObjective,
     ClearObjective,
@@ -869,6 +870,7 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::MovePaneToTab => "Move Pane to Tab…",
             Self::SetObjective => "Set Objective…",
             Self::ViewObjective => "View Objective",
             Self::ClearObjective => "Clear Objective",
@@ -894,6 +896,7 @@ impl SidebarMenuAction {
             Self::CloseWorkspace => 2,
             Self::RenameTab
             | Self::RenamePane
+            | Self::MovePaneToTab
             | Self::SetObjective
             | Self::ViewObjective
             | Self::HandoffAgent
