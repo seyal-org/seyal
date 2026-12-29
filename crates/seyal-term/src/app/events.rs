@@ -117,8 +117,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // Only the production identity registers automatically. Beta and dev support explicit setup.
-        if seyal_client::channel::RELEASE {
+        // Published beta keeps automatic registration under its own name. Local beta and dev
+        // can use explicit setup without changing provider registrations on startup.
+        if seyal_client::channel::RELEASE
+            || (seyal_client::channel::BETA && option_env!("SEYAL_RELEASE").is_some())
+        {
             let proxy = proxy.clone();
             // Core owns both automatic-registration gates and the active manifest preflight.
             // Keep the window responsive while registration checks run off-thread.

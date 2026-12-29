@@ -82,9 +82,18 @@ def run_in_shell(bin_path, env, command, expected):
     while time.monotonic() < deadline:
         text = ctl(bin_path, env, "session.read", {"session": session})["text"]
         if expected in text:
-            return
+            return text
         time.sleep(0.05)
     raise RuntimeError(f"{bin_path}: missing {expected!r} in shell output: {text}")
+
+
+def verify_refusal(bin_path, env, command):
+    nonce = uuid.uuid4().hex[:12]
+    # The nonce is unique to this invocation and split from the exit code in the echo.
+    text = run_in_shell(bin_path, env, f"{command}; printf '\\n%s:%s\\n' '{nonce}' $?", f"{nonce}:")
+    result_line = next(line for line in text.splitlines() if line.startswith(nonce + ":"))
+    assert int(result_line.split(":", 1)[1]) != 0, text
+    assert "different Seyal channel" in text, text
 
 
 def verify_shell(bin_path, env, directory):
@@ -120,7 +129,11 @@ def main():
             for destination, (other, _) in services.items():
                 if origin != destination:
                     command = f"{shlex.quote(str(other))} --ctl config.path"
-                    run_in_shell(bin_path, env, command, f"/.config/{destination}/config.toml")
+                    verify_refusal(bin_path, env, command)
+        prod, _ = services["seyal"]
+        beta, _ = services["seyal-beta"]
+        verify_refusal(prod, env, f"{shlex.quote(str(beta))} --stop-all")
+        ctl(beta, env, "core.info")
 
         beta, proc = services["seyal-beta"]
         assert "1 service(s) stopped" in call(beta, env, "--stop-all").stdout

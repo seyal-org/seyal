@@ -61,6 +61,14 @@ pub(crate) fn run() {
         }
         return;
     }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--stop-all" | "session")
+    ) && let Some(message) = seyal_client::channel::foreign_pane_refusal()
+    {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
     if args.first().is_some_and(|arg| arg == "--stop-all") {
         let stopped = service::stop_all();
         println!("{stopped} service(s) stopped");

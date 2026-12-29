@@ -315,7 +315,7 @@ fn seyal_mcp_negotiates_once_per_connection_against_a_matching_service() {
 }
 
 #[test]
-fn cli_never_routes_through_a_foreign_pane_or_sends_its_token() {
+fn cli_refuses_a_marked_foreign_pane_before_connecting() {
     let other = if seyal_client::channel::RELEASE {
         "seyal-beta"
     } else {
@@ -331,15 +331,9 @@ fn cli_never_routes_through_a_foreign_pane_or_sends_its_token() {
         .args(["--json", "session.list"])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(s.hellos.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        s.others.load(Ordering::SeqCst),
-        1,
-        "only session.list is sent, without a core.auth request"
-    );
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stdout);
+    assert!(message.contains("different Seyal channel"), "{message}");
+    assert_eq!(s.hellos.load(Ordering::SeqCst), 0);
+    assert_eq!(s.others.load(Ordering::SeqCst), 0);
 }

@@ -37,6 +37,9 @@ const CHANNEL: Channel = match option_env!("SEYAL_CHANNEL") {
 /// True for production and legacy alpha builds.
 pub const RELEASE: bool = matches!(CHANNEL, Channel::Release);
 
+/// True for beta builds.
+pub const BETA: bool = matches!(CHANNEL, Channel::Beta);
+
 const fn pick(release: &'static str, beta: &'static str, dev: &'static str) -> &'static str {
     match CHANNEL {
         Channel::Release => release,
@@ -73,6 +76,13 @@ pub fn in_foreign_pane() -> bool {
     foreign(
         std::env::var_os(PANE_CHANNEL_VAR).as_deref(),
         std::env::var_os("SEYAL_SESSION").is_some(),
+    )
+}
+
+/// A marked foreign pane cannot use this channel's service without losing its pane scope.
+pub fn foreign_pane_refusal() -> Option<&'static str> {
+    (std::env::var_os(PANE_CHANNEL_VAR).is_some() && in_foreign_pane()).then_some(
+        "This command targets a different Seyal channel. Run it from that channel's pane or from outside Seyal.",
     )
 }
 

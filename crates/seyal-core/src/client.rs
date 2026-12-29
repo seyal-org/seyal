@@ -28,6 +28,7 @@ fn negotiate(mut client: Client) -> Result<Client, ClientError> {
 /// to the default socket when its own service cannot be reached.
 #[derive(Clone)]
 pub(crate) struct ToolEndpoint {
+    refusal: Option<&'static str>,
     explicit: Option<PathBuf>,
     pane: Option<PathBuf>,
 }
@@ -35,6 +36,7 @@ pub(crate) struct ToolEndpoint {
 impl ToolEndpoint {
     pub(crate) fn discover() -> Self {
         Self {
+            refusal: seyal_client::channel::foreign_pane_refusal(),
             explicit: std::env::var_os("SEYAL_SOCKET").map(PathBuf::from),
             pane: (!seyal_client::channel::in_foreign_pane())
                 .then(|| {
@@ -45,7 +47,7 @@ impl ToolEndpoint {
     }
 
     pub(crate) fn can_start_default(&self) -> bool {
-        self.explicit.is_none() && self.pane.is_none()
+        self.refusal.is_none() && self.explicit.is_none() && self.pane.is_none()
     }
 
     pub(crate) fn display(&self) -> String {
@@ -62,6 +64,12 @@ impl ToolEndpoint {
     }
 
     pub(crate) fn connect(&self) -> Result<Client, ClientError> {
+        if let Some(message) = self.refusal {
+            return Err(ClientError::Connect(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                message,
+            )));
+        }
         if let Some(descriptor) = &self.pane {
             let route = crate::pane_route::Route::read(descriptor).map_err(ClientError::Connect)?;
             if let Some(explicit) = &self.explicit

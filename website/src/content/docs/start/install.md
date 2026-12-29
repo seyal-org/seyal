@@ -64,7 +64,8 @@ the old service and its paths. To reuse preferences, copy `~/.config/seyal/confi
 to `~/.config/seyal-beta/config.toml` if the Beta config does not already exist.
 If an earlier beta was installed with Homebrew, upgrade that beta cask before installing
 stable so the old cask no longer manages the shared app path. Use a separate path per
-channel for any custom socket, state directory or configuration override.
+channel for any custom socket, state directory or configuration override. To control a
+channel’s service, use its CLI from outside Seyal or from a pane in that same channel.
 
 ## Confirm it works
 
