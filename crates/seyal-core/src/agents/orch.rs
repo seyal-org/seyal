@@ -541,10 +541,16 @@ impl Runtime {
         .into_iter()
         .map(|k| (k, vec![]))
         .collect();
+        let mut authorized = BTreeMap::new();
         for n in &names {
             let Ok((v, sid)) = self.x_state(n) else {
                 continue;
             };
+            let Some(run_id) = v["run_id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let pane = v["pane"].as_str().map(str::to_owned);
+            authorized.insert(n.clone(), (sid.clone(), run_id.to_owned(), pane));
             let state = v["state"].as_str().unwrap_or("unknown");
             let (unread, settled, snooze, alias) = self.x_per(n, &sid, |per| {
                 (
@@ -573,20 +579,25 @@ impl Runtime {
                 list.push(item);
             }
         }
-        let mail = self
-            .packs
-            .inbox_items(self)
-            .into_iter()
-            .filter_map(|e| {
-                let (view, session) = self.x_state(&e.id).ok()?;
-                let run_id = view["run_id"].as_str()?;
-                if view["agent"] != e.id || view["session"] != session || run_id.is_empty() {
-                    return None;
-                }
-                Some(json!({"key": e.key, "agent": e.id, "pane": view["pane"],
-                    "unread": e.title, "at_ms": e.at_ms}))
-            })
-            .collect::<Vec<_>>();
+        let mail = {
+            let agents = self.agents.locked();
+            self.packs
+                .inbox_items(self)
+                .into_iter()
+                .filter_map(|e| {
+                    let (session, run_id, pane) = authorized.get(&e.id)?;
+                    let current = agents.get(&e.id)?;
+                    if current.session != *session
+                        || current.run.id != *run_id
+                        || current.pane != *pane
+                    {
+                        return None;
+                    }
+                    Some(json!({"key": e.key, "agent": e.id, "pane": pane,
+                        "unread": e.title, "at_ms": e.at_ms}))
+                })
+                .collect::<Vec<_>>()
+        };
         Ok(json!({"groups": g, "mail": mail,
             "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted; mail entries contain metadata only"}))
     }
