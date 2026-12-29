@@ -581,7 +581,7 @@ mod bound_tests {
 
     #[test]
     fn eof_completes_before_reader_thread_returns() {
-        use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+        use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
         struct PausedAfterEof {
             dropped: SyncSender<()>,
