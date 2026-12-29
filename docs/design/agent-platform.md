@@ -63,7 +63,7 @@ Projections over the event log, live and after the fact: run tree (root → chil
 per-run *now* (state + source, current activity e.g. `edit src/auth.rs`, elapsed, turns, tool
 calls, files touched, usage/cost when reported, plan progress), **stall** (working with no event
 and no screen change for `agents.stall_after_secs`), adapter health, and one inbox of everything
-blocked across all agents. Specified in [agent-runs](agent-runs.md#monitoring).
+blocked across all agents. Specified in [agent-runs](agent-runs.md#monitoring-agt-068).
 
 ## Logs and audit
 Timeline per run (bounded, redacted, source-labelled) incl. tool calls, approvals with who/what
