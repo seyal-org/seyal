@@ -1,6 +1,6 @@
-# Proposed decisions (not approved)
+# Retired proposal decisions and current status
 
-Status: proposed. These fifteen decisions came from the retired product requirements document, which remains in git history (`git log -- terminal_prd_and_adrs.md`). Their IDs (ADR-01 to ADR-15) are kept so existing references still resolve; they are separate from the numbered, accepted records in this directory (`0001`-`0008`). A decision moves to a numbered record here once it is accepted. The "Gate" column names journeys (J01-J21) and requirement IDs; the journeys are in the retired document, and requirement IDs are the titles of GitHub issues.
+Status: historical proposals, not current approval state. These fifteen decisions came from the retired product requirements document, which remains in git history (`git log -- terminal_prd_and_adrs.md`). Their IDs (ADR-01 to ADR-15) are kept so existing references still resolve; they are separate from the numbered records in this directory (`0001`-`0008`). The "Gate" column names retired journeys (J01-J21) and requirement IDs. Use the reconciliation below and current GitHub issues for present status.
 
 ## Reconciliation with accepted records
 

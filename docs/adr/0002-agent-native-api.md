@@ -1,6 +1,6 @@
 # ADR-0002: One action registry, many clients (agents, terminal, mobile)
 
-Status: accepted. Local agent routing clarified by #746 (2026-12-29).
+Status: accepted. Local agent routing clarified by [PR #746](https://github.com/seyal-org/seyal/pull/746) (2026-12-29).
 
 ## Decision
 - Every product capability (panes, sessions, input, output waits, popovers, settings, agents,
@@ -12,9 +12,12 @@ Status: accepted. Local agent routing clarified by #746 (2026-12-29).
 - For actions issued inside an agent pane, use the verified pane CLI route over the local Unix
   socket first. It resolves to the owning Seyal service, including named and resumed sessions.
   Verify the socket and peer before passing the pane credential.
-- Use configured MCP access to that same owning service only when the local CLI/socket route is
-  unavailable before dispatch. A permission denial or action refusal never triggers a second route.
-  If delivery may have occurred but the result is unknown, inspect action state before retrying.
+- The person or caller chooses the client. Use the pane CLI first when shell execution and the
+  local socket route work. Use MCP only when the shell/CLI is genuinely unavailable, or CLI returns
+  `error.mcp_fallback: true` before dispatch, and an already configured MCP connection is known to
+  target the same workspace and owning service. Never switch routes after host permission refusal,
+  connection credential refusal, or a denied/rejected action. If dispatch may have occurred but its
+  result is unknown, inspect current state through an authorized route before retrying.
 - Term is one client; mobile is a future client; agents are clients. All use the same versioned protocol.
 - Protocol is transport-agnostic: request/response + event stream with sequence numbers, resumable
   after disconnect (snapshot + replay from seq), bounded queues with backpressure.
@@ -28,8 +31,7 @@ Status: accepted. Local agent routing clarified by #746 (2026-12-29).
 - Human-facing prompts (approvals, pickers) are core-owned requests that any client can answer.
 
 ## Deferred
-Mobile app, remote network transport and pairing UX (M08/M09). Only the seams above are built now.
-Named-service pane routing and local-first MCP fallback are implemented and verified by #746.
-MCP remains an explicitly configured route; this decision does not authorize fallback after
-denial or uncertain dispatch. See [agent lifecycle actions](../agent-lifecycle-actions.md),
+Mobile app, remote network transport and pairing UX (M08/M09). Named-service pane routing and
+local-first MCP fallback are implemented and verified by [PR #746](https://github.com/seyal-org/seyal/pull/746).
+See [agent lifecycle actions](../agent-lifecycle-actions.md), [service and trust boundaries](../service.md),
 [service and trust boundaries](../service.md), and [ADR-0007](0007-agent-runs-and-orchestration.md).

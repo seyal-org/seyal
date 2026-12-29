@@ -33,11 +33,15 @@ CLI, and by Claude Code and Codex through published adapters. Its stable v1 sche
 - **Auth, license, trust are the person's:** `auth_required`, license forms and untrusted
   workspaces surface as requests to a person; Seyal never passes `--accept-license`, `--trust` or
   `--auto-approve` unless a person selected that weakening preset with confirmation.
-- **Persistence:** the agent's session id is stored on the run; after a cold restart a run can be
-  resumed with `session/resume` only if `sessionCapabilities.resume` is advertised, or `session/load` with `loadSession` and deduplicated replay. Never silently start a new conversation. The current live-handoff implementation declines transfer when a live structured adapter is present (ADR-0004). ACP pipe transfer is not a claimed handoff capability.
+- **Persistence:** the agent's session id is stored on the run. Current `run.resume` requires the
+  adapter to advertise `session/resume`. Although ACP defines optional `session/load`, Seyal refuses
+  it until a retained, deduplicated provider replay log exists. Never silently start a new
+  conversation. The current live-handoff implementation declines transfer when a live structured
+  adapter is present (ADR-0004). ACP pipe transfer is not a claimed handoff capability.
 - **Takeover:** `run.takeover` closes the ACP session when advertised, otherwise ends and confirms termination of its owning process; then opens the profile's `takeover` argv
-  (e.g. `bob --resume {session}`) in a pane, so one writer drives the agent at a time. Qualified per
-  kind by a fixture test.
+  (e.g. `bob --resume {session}`) in a pane, so one writer drives the agent at a time. Focused
+  takeover checks passed for the qualified provider paths recorded in [PR #741](https://github.com/seyal-org/seyal/pull/741).
+  Qualification remains per kind; this is not blanket provider support.
 - **Types:** a hand-written subset with serde, validated in tests against the vendored official
   JSON schema and its examples; no async runtime or SDK dependency.
 
