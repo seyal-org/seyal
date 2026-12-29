@@ -141,12 +141,7 @@ impl App {
             row["mail"] = matched.map_or(Value::Null, |agent| agent["mail"].clone());
         }
         self.panels.bell.retain(|row| row["type"] != "mail");
-        for agent in items.iter().filter(|agent| {
-            !matches!(
-                agent["state"].as_str(),
-                Some("blocked" | "working" | "done" | "failed")
-            )
-        }) {
+        for agent in items {
             let Some(mail) = crate::app::panels::mail_summary(&agent["mail"]) else {
                 continue;
             };
@@ -160,6 +155,16 @@ impl App {
             ) else {
                 continue;
             };
+            let has_exact_lifecycle_row = self.panels.bell.iter().any(|row| {
+                !row["type"].is_string()
+                    && row["agent"] == name
+                    && row["pane"] == pane
+                    && row["session"] == session
+                    && row["run_id"] == run_id
+            });
+            if has_exact_lifecycle_row {
+                continue;
+            }
             self.panels.bell.push(json!({
                 "type":"mail", "agent":name, "pane":pane, "session":session, "run_id":run_id,
                 "kind":agent["kind"], "workspace":agent["workspace"],
