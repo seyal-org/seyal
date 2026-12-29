@@ -431,9 +431,13 @@ fn a_programs_osc52_write_reaches_clipboard_latest_only_when_allowed_and_never_i
         40,
         4,
     );
-    probe::until("the marker write", || {
-        ok(&on, "clipboard.latest", json!({}))["text"] == "marker"
+    // The clipboard stores the text before it publishes the event.
+    probe::until("the marker write event", || {
+        events(&on, "clipboard.written")
+            .iter()
+            .any(|e| e["data"]["bytes"] == 6)
     });
+    assert_eq!(ok(&on, "clipboard.latest", json!({}))["text"], "marker");
     let written: Vec<u64> = events(&on, "clipboard.written")
         .iter()
         .map(|e| e["data"]["bytes"].as_u64().unwrap())
