@@ -53,6 +53,8 @@ A pop-up appears only when you must act or something you asked for did not happe
 
 Some results need no pop-up and get none. Opening a link or revealing a folder is its own confirmation, and so is the broadcast badge on each pane. Closing a pane with only an idle shell in it says nothing. Closing a pane that runs a program raises one pop-up that names it, for example “build closed · npm test keeps running for 10 s, then ends”, with **Undo**. **Edit › Reopen Closed Pane** also stays in the menu.
 
+On the development branch, the close prompt and **Undo** pop-up show the current **Reopen Closed Pane** shortcut when one is available. (**Not in release 2026.12.16**)
+
 A short result you cannot otherwise see (**Copied**, the font size, “No agent is waiting for you”) shows as a brief hint for two seconds plus 60 milliseconds per character, at least five seconds with Reduce Motion on. It is never counted on the bell.
 
 Internal timing problems that you cannot act on, such as a full input queue, are not shown. They are kept in `app.diagnostics` under `client_notes`. If typing was really lost, one hint says “Some keystrokes were not delivered” with the reason (for example, that the session ended).
