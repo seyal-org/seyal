@@ -3,6 +3,46 @@ use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;
 
+impl App {
+    pub(super) fn render_snapshot(
+        &self,
+        painter: &mut GpuPainter,
+        clock: f32,
+    ) -> Result<FrameTexture, String> {
+        let screen = self
+            .screen
+            .as_ref()
+            .ok_or("UI composition produced no screen")?;
+        painter.set_underlay(&self.underlay, self.scale);
+        painter.set_ui(&self.chrome, self.scale);
+        painter.set_images(&self.images);
+        painter.upload_rows_positioned_animated(
+            screen,
+            &(0..screen.rows.len()).collect::<Vec<_>>(),
+            &self.cell_offsets,
+            &self.cell_transforms,
+        );
+        let now = Instant::now();
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
+        painter.render_snapshot_animated(
+            self.viewport_size,
+            screen,
+            FrameAnimation {
+                cursor_transform: self.cursor_transform,
+                pane_progress: self.pane_progress(now),
+                popover_progress,
+                popover_opening,
+                swap_fade: self.fading_in(),
+                popover_origin: self.popover_origin,
+                popover_raw,
+                popover_drop: self.popover_drop(),
+                clock,
+            },
+        )
+    }
+}
+
 /// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
 /// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
 pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
