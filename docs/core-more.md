@@ -20,7 +20,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 - Resume: only allowlisted executables, flags and unexpired records; no OSC 7577 parser (reports
   arrive as the `resume.report` action); live agent resume was not run against real providers.
 - Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches.
-- `handoff.plan.live_handoff.supported` reports build/service capability, not whether this session can transfer. `handoff.snapshot` records evidence metadata and `handoff.verify` observes process and screen continuity; neither proves that a transfer occurred. Eligible Unix `/4` transfer runs through `handoff.live`; pre-takeover refusal leaves the incumbent serving, while a missing final release after socket takeover is an error (ADR-0004). No Lua (ADR-0003); block plugins deferred.
+- `handoff.plan.live_handoff.supported` reports build/service capability, not whether this session can transfer. `handoff.snapshot` records evidence metadata and `handoff.verify` observes process and screen continuity; neither proves that a transfer occurred. Eligible Unix `/4` transfer runs through `handoff.live`; pre-takeover refusal leaves the incumbent serving, while failure to receive final PTY release after socket takeover reports an error and keeps successor terminal I/O paused (ADR-0004). No Lua (ADR-0003); block plugins deferred.
 - Attribution lists candidates, never writers. Gates are not merge authority.
 - Dispatch launches through `agent.start`; real providers and hosts other than local are untested.
 - Isolation: macOS `sandbox-exec` (writes + network) verified here; Linux `unshare` path not run.

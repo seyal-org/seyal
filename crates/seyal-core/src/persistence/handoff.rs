@@ -24,7 +24,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "handoff.live",
-        description: "Attempt an eligible Unix /4 live transfer to a successor seyald (this build, or exe:/absolute/path). Refused for blockers. A pre-takeover refusal keeps the incumbent serving; after takeover, failure to receive final PTY release is an error",
+        description: "Attempt an eligible Unix /4 live transfer to a successor seyald (this build, or exe:/absolute/path). Refused for blockers. Pre-takeover refusal keeps incumbent serving; after takeover, failure to receive final PTY release reports an error and successor keeps terminal I/O paused",
         scope: "admin",
         params: "{exe?}",
     },
@@ -36,7 +36,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "handoff.verify",
-        description: "Compare a snapshot (inline or stored) with running state for process identity, attachment, screen continuity and version compatibility. Observes continuity; does not prove a handoff occurred",
+        description: "Compare a snapshot (inline or stored) with running state for process identity, attachment, screen continuity and snapshot schema compatibility. Observes continuity; does not prove a handoff occurred",
         scope: "read",
         params: "{snapshot?}",
     },
