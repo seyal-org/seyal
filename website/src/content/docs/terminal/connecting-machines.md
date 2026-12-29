@@ -121,7 +121,7 @@ A host saved from your SSH config says which file it follows. **Open the File** 
 
 ### Save a host
 
-In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. (**Not in release 2026.12.16**)
+In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. To replace a field, focus it, press **⌘A** (Ctrl+A on Linux), then type or paste the new value. (**Not in release 2026.12.16**)
 
 **Save** stores the host and contacts nothing. **Save and Connect** (Return) also opens a tab. **Esc** hides the form and keeps the draft. **Cancel** discards it. A save that cannot be done opens the field that is in the way and says why. A saved host is shown and chosen: under **All Hosts** when the page you were on does not list it. (**Not in release 2026.12.16**)
 
