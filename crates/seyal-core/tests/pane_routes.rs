@@ -56,15 +56,23 @@ read -r hold
                 "dir": "right"}),
         )
         .unwrap();
+    owner.call("files.roots", json!({"set": [&root]})).unwrap();
+    let ordinary = root.join("ordinary.txt");
+    std::fs::write(&ordinary, "ordinary file").unwrap();
+    owner
+        .call("files.preview", json!({"path": ordinary}))
+        .unwrap();
     let descriptor = root.join("pane-service.json");
     let contents = std::fs::read(&descriptor).unwrap();
-    let alternate_name = root.join("route-file-link.json");
-    std::fs::hard_link(&descriptor, &alternate_name).unwrap();
-    for path in [&descriptor, &alternate_name] {
+    let mut assert_store_refusal = |path: &Path| {
         let preview = owner
             .call("files.preview", json!({"path": path}))
             .unwrap_err();
         assert_eq!(preview.kind(), Some(seyal_protocol::ErrorCode::Denied));
+        assert!(
+            preview.to_string().contains("Seyal's own stores"),
+            "{preview}"
+        );
         let capture = owner
             .call(
                 "capture.start",
@@ -72,7 +80,15 @@ read -r hold
             )
             .unwrap_err();
         assert_eq!(capture.kind(), Some(seyal_protocol::ErrorCode::Denied));
-    }
+        assert!(
+            capture.to_string().contains("Seyal's own stores"),
+            "{capture}"
+        );
+    };
+    assert_store_refusal(&descriptor);
+    let alternate_name = root.join("route-file-link.json");
+    std::fs::hard_link(&descriptor, &alternate_name).unwrap();
+    assert_store_refusal(&alternate_name);
     assert_eq!(std::fs::read(descriptor).unwrap(), contents);
 
     let cli = wait_until(|| value(&root.join("cli.json")));
