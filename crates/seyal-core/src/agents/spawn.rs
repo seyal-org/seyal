@@ -102,7 +102,11 @@ impl Runtime {
             "agent.mail_read" | "agent.mail_ack" => {
                 let target = params["agent"].as_str().unwrap_or("");
                 let owns_exact_session = target == me
-                    && self.agents.locked().get(&me).is_some_and(|a| a.session == session);
+                    && self
+                        .agents
+                        .locked()
+                        .get(&me)
+                        .is_some_and(|a| a.session == session);
                 if owns_exact_session {
                     Some(Ok(()))
                 } else {
