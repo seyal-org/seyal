@@ -332,9 +332,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if snap.exited {
             continue;
         }
-        let Some((fd, cols, rows, pid)) = s.live_handoff_parts() else {
-            continue;
-        };
+        let (fd, cols, rows, pid) = s.live_handoff_parts().ok_or_else(|| {
+            bad(format!(
+                "cannot transfer live terminal session {id}: PTY descriptor, size or process ID is unavailable"
+            ))
+        })?;
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": snap.generation, "login_shell": s.is_login_shell()});
@@ -453,6 +455,19 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             format!("successor does not support {SCHEMA}"),
+        ));
+    }
+    // Earlier compatible /4 children omit the protocol and still preflight the offer before
+    // opening state. A child that advertises an incompatible protocol gets no state or PTYs.
+    if let Some(protocol) = hello.get("protocol")
+        && protocol.as_u64() != Some(u64::from(crate::proto::VERSION))
+    {
+        return Err(abort(
+            &mut child,
+            format!(
+                "protocol mismatch: successor {protocol}, this build {}",
+                crate::proto::VERSION
+            ),
         ));
     }
     let supervised = managed::enabled();
@@ -618,7 +633,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
     };
     write_msg(
         &mut conn,
-        &json!({"hello": SCHEMA, "grant_work": true, "managed_service": managed::enabled()}),
+        &json!({"hello": SCHEMA, "protocol": crate::proto::VERSION,
+            "grant_work": true, "managed_service": managed::enabled()}),
     )?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
@@ -928,7 +944,9 @@ mod endpoint_tests {
         let listener = UnixListener::bind(&path).unwrap();
         let peer = std::thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
-            assert_eq!(read_msg(&mut conn).unwrap()["hello"], SCHEMA);
+            let hello = read_msg(&mut conn).unwrap();
+            assert_eq!(hello["hello"], SCHEMA);
+            assert_eq!(hello["protocol"], crate::proto::VERSION);
             write_msg(
                 &mut conn,
                 &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION}, "sessions":[]}),

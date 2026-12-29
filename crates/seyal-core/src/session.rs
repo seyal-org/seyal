@@ -478,10 +478,12 @@ impl Session {
         // A nonce-bound observation never crosses a runtime handoff. The next Core must issue a
         // new challenge for an explicitly admitted turn.
         self.set_screen_reply_tap(None);
-        let pty = self.pty.locked();
-        let (cols, rows) = pty.size()?;
+        let (fd, (cols, rows)) = {
+            let pty = self.pty.locked();
+            (pty.raw_fd()?, pty.size()?)
+        };
         let pid = self.child.locked().process_id()?;
-        Some((pty.raw_fd()?, cols, rows, i32::try_from(pid).ok()?))
+        Some((fd, cols, rows, i32::try_from(pid).ok()?))
     }
 
     /// A live reference to the reader's master duplicate, plus the current size and child pid.
