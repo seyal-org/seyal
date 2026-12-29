@@ -523,6 +523,50 @@ fn bell_mail_refresh_uses_new_same_name_occupancy_as_a_distinct_row() {
 }
 
 #[test]
+fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
+    use super::panels::Act;
+    let (mut app, _) = app_with_real_tabs(1);
+    let started = app.call(
+        "agent.start",
+        json!({"name":"mailer","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+    );
+    let pane = started["pane"].as_str().unwrap().to_owned();
+    let sent = app.call(
+        "agent.mail_send",
+        json!({"to":"mailer","body":"private test body"}),
+    );
+    app.refresh_agent_status();
+    assert_eq!(
+        app.attention_count(),
+        1,
+        "unread mail contributes to the bell badge"
+    );
+
+    app.open_bell();
+    let (index, entry) = entry_for(&app, "mailer").expect("unread mail is visible");
+    assert_eq!(entry.primary, Act::Show);
+    assert_ne!(app.focused, pane);
+    app.inbox_act(index, Act::Show);
+    assert_eq!(
+        app.focused, pane,
+        "the mail row focuses its exact agent pane"
+    );
+
+    app.call(
+        "agent.mail_ack",
+        json!({"agent":"mailer","ids":[sent["id"]]}),
+    );
+    app.refresh_agent_status();
+    assert_eq!(
+        app.attention_count(),
+        0,
+        "acknowledged mail leaves the badge"
+    );
+    app.open_bell();
+    assert!(entry_for(&app, "mailer").is_none());
+}
+
+#[test]
 fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     let (mut app, _) = app_with_real_tabs(1);
     for name in ["broken", "waiting"] {

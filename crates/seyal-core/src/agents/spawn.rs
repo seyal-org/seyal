@@ -24,6 +24,8 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.focus", "agent"),
     ("thread.get", "agent"),
     ("thread.transcript", "agent"),
+    ("agent.mail_read", "agent"),
+    ("agent.mail_ack", "agent"),
 ];
 
 /// The parameter of `method` that names the agent or task [`Runtime::spawn_gate`] decides about,
@@ -60,6 +62,8 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.result"
             | "agent.delegation"
             | "agent.wait"
+            | "agent.mail_read"
+            | "agent.mail_ack"
             | "approval.request"
             | "approval.status"
             | "approval.run"
@@ -99,6 +103,20 @@ impl Runtime {
             ends.is_some_and(|(parent, _)| parent == session)
         };
         match method {
+            "agent.mail_read" | "agent.mail_ack" => {
+                let target = params["agent"].as_str().unwrap_or("");
+                let owns_exact_session = target == me
+                    && self
+                        .agents
+                        .locked()
+                        .get(&me)
+                        .is_some_and(|a| a.session == session);
+                if owns_exact_session {
+                    Some(Ok(()))
+                } else {
+                    denied(format!("{method}: a pane may access only its own mailbox"))
+                }
+            }
             "agent.guide" => Some(Ok(())),
             "agent.mail_read" | "agent.mail_ack" => {
                 let named = params["agent"].as_str();

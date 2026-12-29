@@ -133,6 +133,7 @@ impl App {
                 let name = agent["agent"].as_str()?;
                 Some(json!({
                     "type":"mail", "agent":name, "pane":agent["pane"],
+                    "session":agent["session"], "run_id":agent["run_id"],
                     "kind":agent["kind"], "workspace":agent["workspace"],
                     "mail":agent["mail"], "source":"mail",
                     "state":if mail.unwoken > 0 { "blocked" } else { "working" }
