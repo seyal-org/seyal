@@ -18,6 +18,7 @@ use crate::{
     profiles::{OPT_IN_TOKEN, is_opt_in},
     requests::Status,
     runtime::Runtime,
+    runtime::scripting::ConfigSource,
     settings::{CONSENT_KEYS, DEFS, is_consent_key},
     sync::LockExt,
 };
@@ -237,7 +238,7 @@ impl Runtime {
                     self.sx
                         .config_keys
                         .locked()
-                        .insert(k.to_owned(), (src.to_owned(), *line));
+                        .insert(k.to_owned(), ConfigSource::applied(src.to_owned(), *line));
                 }
                 continue;
             }
@@ -380,10 +381,15 @@ impl Runtime {
             let now = match value {
                 Some(v) => {
                     s.values.insert(key.to_owned(), v.clone());
+                    self.sx
+                        .config_keys
+                        .locked()
+                        .insert(key.to_owned(), ConfigSource::applied(src.to_owned(), line));
                     v.clone()
                 }
                 None => {
                     s.values.remove(key);
+                    self.sx.config_keys.locked().remove(key);
                     (d.default)()
                 }
             };
@@ -396,17 +402,12 @@ impl Runtime {
         let _ = self.acknowledge_settings(seq);
         match value {
             Some(v) => {
-                self.sx
-                    .config_keys
-                    .locked()
-                    .insert(key.to_owned(), (src.to_owned(), line));
                 self.emit(
                     "settings.changed",
                     json!({"key": key, "value": v, "scope": "shared", "client": null}),
                 );
             }
             None => {
-                self.sx.config_keys.locked().remove(key);
                 self.emit(
                     "settings.changed",
                     json!({"key": key, "reset": true, "client": null}),
@@ -533,8 +534,8 @@ impl Runtime {
         src: &str,
         values: &BTreeMap<String, (Value, usize)>,
     ) -> Vec<Value> {
-        let supplied = self.sx.config_keys.locked().clone();
         let s = self.settings.locked();
+        let supplied = self.sx.config_keys.locked();
         if !s.consent.initialised {
             return vec![];
         }
@@ -545,7 +546,7 @@ impl Runtime {
                 (None, Some(d))
                     if supplied
                         .get(k)
-                        .is_some_and(|(from, _)| src.is_empty() || from == src) =>
+                        .is_some_and(|entry| src.is_empty() || entry.file == src) =>
                 {
                     ((d.default)(), 0, true)
                 }
