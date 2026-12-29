@@ -293,6 +293,18 @@ mod tests {
     }
 
     #[test]
+    fn a_delivered_prompt_left_in_the_input_is_not_shown_as_working() {
+        let handovers = json!([{
+            "from": "lead", "to": "worker", "status": "running", "delivery": "delivered",
+            "needs_attention": {"kind": "input_pending"}
+        }]);
+        assert_eq!(
+            cards(&handovers)[0].detail,
+            "prompt still in the agent's input"
+        );
+    }
+
+    #[test]
     fn wait_parses_known_kinds_and_ignores_the_rest() {
         let w = Wait::parse_at(
             &json!({"kind":"background","source":"reported","background":{"count":3,"types":["bash"]},

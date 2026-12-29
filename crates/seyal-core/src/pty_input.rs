@@ -333,6 +333,33 @@ mod tests {
     }
 
     #[test]
+    fn stopping_a_delayed_submit_drops_enter_and_following_input() {
+        struct Capture(mpsc::Sender<Vec<u8>>);
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.send(bytes.to_vec()).unwrap();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (capture, received) = mpsc::channel();
+        let (mut input, writer, _, control) =
+            spawn_input_writer(Box::new(Capture(capture)), false).unwrap();
+        input.submit(b"paste".to_vec(), b"\r".to_vec(), Duration::from_secs(30)).unwrap();
+        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), b"paste");
+        input.write_all(b"following input").unwrap();
+        control.stop();
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        writer.join().unwrap();
+    }
+
+    #[test]
     fn writer_barrier_acknowledges_only_after_earlier_write_all_finishes() {
         let (release, gate) = mpsc::channel();
         let (mut w, writer, _, control) = spawn_input_writer(Box::new(Stuck(gate)), false).unwrap();
