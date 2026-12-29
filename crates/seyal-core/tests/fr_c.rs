@@ -118,11 +118,24 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
     let mut c = Client::connect(&sock).unwrap();
     let s = echo_tab(&mut c);
     wait_text(&sock, &s, "UP-");
+    // Force more than one engine publication so replay alone cannot accidentally match the
+    // predecessor's last generation.
+    for i in 0..6 {
+        let marker = format!("before-handoff-{i}");
+        c.call(
+            "session.send_text",
+            json!({"session": s, "text": format!("{marker}\n")}),
+        )
+        .unwrap();
+        wait_text(&sock, &s, &format!("GOT:{marker}"));
+    }
     let before = read(&mut c, &s);
     let pid = session_pid(&mut c, &s);
     assert!(before.contains(&format!("UP-{pid}")), "{before}");
     let snap = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"].clone();
     let old_pid = snap["daemon"]["pid"].as_i64().unwrap();
+    let generation = snap["sessions"][0]["generation"].as_u64().unwrap();
+    assert!(generation >= 6, "{snap}");
 
     let r = c.call("handoff.live", json!({})).unwrap();
     assert_eq!(r["handed_off"][0]["pid"].as_i64(), Some(pid), "{r}");
@@ -134,12 +147,26 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
     let _ = old.wait();
     assert!(!alive(old_pid), "predecessor exited");
 
+    let verification = &r["verification"];
+    assert_eq!(verification["verdict"], "continuous", "{verification}");
+    assert_eq!(verification["daemon_pid_changed"], true);
+    assert_eq!(verification["sessions"][0]["session"], s);
+    assert_eq!(verification["sessions"][0]["snapshot_pid"], pid);
+    assert_eq!(verification["sessions"][0]["output_continues"], true);
+
     // The successor answers on the same socket with the same child, screen and generation.
     wait_for("successor", 20, || Client::connect(&sock).is_ok());
     let mut c = Client::connect(&sock).unwrap();
     let v = c.call("handoff.verify", json!({"snapshot": snap})).unwrap();
     assert_eq!(v["verdict"], "continuous", "{v}");
     assert_eq!(v["daemon_pid_changed"], true);
+
+    let mut later = snap;
+    later["sessions"][0]["generation"] = json!(generation + 100);
+    let gap = c.call("handoff.verify", json!({"snapshot": later})).unwrap();
+    assert_ne!(gap["verdict"], "continuous", "{gap}");
+    assert_eq!(gap["sessions"][0]["attached_to_same_pid"], true);
+    assert_eq!(gap["sessions"][0]["output_continues"], false);
     assert!(alive(pid), "the shell survived the upgrade");
     assert_eq!(session_pid(&mut c, &s), pid);
     assert!(read(&mut c, &s).contains(&format!("UP-{pid}")));
@@ -162,6 +189,63 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     // Nothing of this test is left running: the successor has ended too.
     wait_for("the successor to be gone", 10, || !alive(successor));
+}
+
+#[test]
+fn live_handoff_delivers_unbroken_output_written_while_the_predecessor_is_paused() {
+    let dir = tmp("out");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let gate = dir.join("emit");
+    let written = dir.join("written");
+    let script = r#"
+echo SEQ-1
+while [ ! -f "$1" ]; do sleep 0.01; done
+i=2
+while [ "$i" -le 18 ]; do echo SEQ-$i; i=$((i+1)); done
+: > "$2"
+exec sleep 60
+"#;
+    let s = c
+        .call(
+            "session.create",
+            json!({"cols": 40, "rows": 25,
+            "argv": ["/bin/sh", "-c", script, "numbered-output", &gate, &written]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_text(&sock, &s, "SEQ-1");
+    let pid = session_pid(&mut c, &s);
+    // The launcher begins only after the predecessor has fenced its reader and taken its
+    // replay snapshot. Do not start the new daemon until every numbered write is queued.
+    let wrapper = successor_script(
+        &dir,
+        &format!(
+            ": > '{}'; while [ ! -f '{}' ]; do sleep 0.01; done",
+            gate.display(),
+            written.display()
+        ),
+        &dir.join("successor.log"),
+    );
+    let r = c.call("handoff.live", json!({"exe": wrapper})).unwrap();
+    let successor = r["successor_pid"].as_i64().unwrap();
+    old.extra.extend([successor, pid]);
+    drop(c);
+    let _ = old.wait();
+
+    wait_text(&sock, &s, "SEQ-18");
+    let mut c = Client::connect(&sock).unwrap();
+    let actual: Vec<_> = read(&mut c, &s)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("SEQ-")?.parse::<usize>().ok())
+        .collect();
+    assert_eq!(actual, (1..=18).collect::<Vec<_>>());
+    assert_eq!(session_pid(&mut c, &s), pid);
+    let _ = c.call("core.stop", json!({}));
+    wait_for("output successor stopped", 10, || !alive(successor));
 }
 
 /// #431: a pane opened with `remote.session` keeps where it runs across a live handoff, so

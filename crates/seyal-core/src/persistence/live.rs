@@ -316,7 +316,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         };
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "login_shell": s.is_login_shell()});
+            "generation": snap.generation, "login_shell": s.is_login_shell()});
         let replay_state = s
             .history_replay()
             .map_err(|_| bad("could not read the history of a live session"))?;
@@ -440,7 +440,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     rt.release_state_lock();
     let mut relock = Relock(rt, true);
-    let go: Result<(), String> = (|| {
+    let go: Result<Option<Value>, String> = (|| {
         let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_ref().as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
@@ -464,21 +464,26 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if got != want {
             return Err("successor did not adopt every session".into());
         }
+        // Older compatible /4 successors only send the adopted set.
+        let verification = r.get("verification").filter(|v| v.is_object()).cloned();
         write_msg(&mut conn, &json!({"go": true})).map_err(|e| e.to_string())?;
         let r = read_msg(&mut conn).map_err(|e| format!("successor never started serving: {e}"))?;
         if r["serving"] == true {
-            Ok(())
+            Ok(verification)
         } else {
             Err("successor failed to take over the socket".into())
         }
     })();
-    if let Err(why) = go {
-        let _ = write_msg(&mut conn, &json!({"go": false}));
-        return Err(abort(
-            &mut child,
-            format!("{why}; this daemon keeps running and no process was touched"),
-        ));
-    }
+    let verification = match go {
+        Ok(verification) => verification,
+        Err(why) => {
+            let _ = write_msg(&mut conn, &json!({"go": false}));
+            return Err(abort(
+                &mut child,
+                format!("{why}; this daemon keeps running and no process was touched"),
+            ));
+        }
+    };
     cleanup();
     // The successor owns the state directory now; this process only exits.
     relock.1 = false;
@@ -504,10 +509,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         std::thread::sleep(Duration::from_millis(150));
         std::process::exit(0);
     });
-    Ok(
-        json!({"handed_off": handed, "successor_pid": child.id(), "predecessor_pid": std::process::id(),
-        "note": "old daemon exits now; processes kept their pids. This is a live handoff, not a cold restart"}),
-    )
+    let mut reply = json!({"handed_off": handed, "successor_pid": child.id(),
+        "predecessor_pid": std::process::id(),
+        "note": "old daemon exits now; processes kept their pids. This is a live handoff, not a cold restart"});
+    if let Some(verification) = verification {
+        reply["verification"] = verification;
+    }
+    Ok(reply)
 }
 
 /// Only the history-owning /4 envelope is accepted. Earlier /3 shapes cannot represent
@@ -617,6 +625,7 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             cols,
             rows,
             replay.as_bytes(),
+            s["generation"].as_u64().unwrap_or(0),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,
@@ -649,7 +658,16 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
         .map_err(|e| fail(&mut conn, e.message))?;
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
-    write_msg(&mut conn, &json!({"adopted": adopted})).map_err(|e| e.to_string())?;
+    let verification = if adopted.is_empty() {
+        json!({"verdict": "no_sessions", "sessions": []})
+    } else {
+        super::handoff::verify(rt, &msg, false)
+    };
+    write_msg(
+        &mut conn,
+        &json!({"adopted": adopted, "verification": verification}),
+    )
+    .map_err(|e| e.to_string())?;
     let go = read_msg(&mut conn).map_err(|e| e.to_string())?;
     if go["go"] != true {
         return Err("predecessor cancelled the handoff".into());
@@ -724,6 +742,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
+        generation: u64,
         login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
@@ -736,9 +755,9 @@ impl Runtime {
         let s = crate::session::Session::adopt_deferred(
             fd,
             pid,
-            cols,
-            rows,
+            (cols, rows),
             replay,
+            generation,
             start,
             move || {
                 bell.ring();
@@ -869,6 +888,7 @@ mod endpoint_tests {
             80,
             24,
             b"",
+            0,
             false,
             SessMeta::default(),
         )

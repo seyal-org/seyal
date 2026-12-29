@@ -425,7 +425,7 @@ impl Session {
             &[],
             start,
             wake,
-            false,
+            None,
         )
     }
 
@@ -447,7 +447,7 @@ impl Session {
             replay,
             start,
             wake,
-            false,
+            None,
         )
     }
 
@@ -456,9 +456,9 @@ impl Session {
     pub(crate) fn adopt_deferred(
         fd: std::os::fd::OwnedFd,
         pid: i32,
-        cols: u16,
-        rows: u16,
+        (cols, rows): (u16, u16),
         replay: &[u8],
+        generation: u64,
         start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
@@ -469,7 +469,7 @@ impl Session {
             replay,
             start,
             wake,
-            true,
+            Some(generation),
         )
     }
 
@@ -502,8 +502,9 @@ impl Session {
             hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
-        defer_io: bool,
+        handoff_generation: Option<u64>,
     ) -> Result<Session> {
+        let defer_io = handoff_generation.is_some();
         let shell_pid = spawned.child.process_id();
         let login_shell = Arc::new(std::sync::atomic::AtomicBool::new(login_shell));
         let engine_login_shell = login_shell.clone();
@@ -515,7 +516,14 @@ impl Session {
         if let Some((style, blink)) = cursor {
             let _ = tx.send(Msg::StartCursor(style, blink));
         }
-        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        // Replay advances the predecessor's generation just like any new publication.
+        let shared = Arc::new((
+            Mutex::new(Shared {
+                generation: handoff_generation.unwrap_or(0),
+                ..Shared::default()
+            }),
+            Condvar::new(),
+        ));
 
         let reader = spawned.reader;
         let out = tx.clone();

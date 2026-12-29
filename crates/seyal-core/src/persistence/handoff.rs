@@ -54,7 +54,7 @@ fn digest(text: &str) -> String {
         .collect()
 }
 
-fn sessions(rt: &Arc<Runtime>) -> Vec<Value> {
+fn sessions(rt: &Arc<Runtime>, compare_screens: bool) -> Vec<Value> {
     let mut ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
     ids.sort();
     ids.iter()
@@ -62,8 +62,12 @@ fn sessions(rt: &Arc<Runtime>) -> Vec<Value> {
             let s = rt.session(id)?;
             let (pid, pgid) = s.pids();
             let text = rt.call("session.read", json!({"session": id})).ok()?;
-            Some(json!({"session": id, "pid": pid, "pgid": pgid, "generation": s.generation(), "exited": s.snapshot().exited,
-                "screen_sha256": digest(text["text"].as_str().unwrap_or(""))}))
+            let mut row = json!({"session": id, "pid": pid, "pgid": pgid,
+                "generation": text["generation"], "exited": text["exited"]});
+            if compare_screens {
+                row["screen_sha256"] = json!(digest(text["text"].as_str().unwrap_or("")));
+            }
+            Some(row)
         })
         .collect()
 }
@@ -71,7 +75,7 @@ fn sessions(rt: &Arc<Runtime>) -> Vec<Value> {
 fn snapshot(rt: &Arc<Runtime>) -> Value {
     json!({"schema": "seyal.handoff", "version": SCHEMA_VERSION, "taken_ms": now_ms(),
         "daemon": {"version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "pid": std::process::id(), "boot": rt.st.boot},
-        "platform": std::env::consts::OS, "layout_revision": rt.layout_revision(), "sessions": sessions(rt),
+        "platform": std::env::consts::OS, "layout_revision": rt.layout_revision(), "sessions": sessions(rt, true),
         "claims": {"live_handoff": false, "pids_survive": "unverified"}})
 }
 
@@ -90,7 +94,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .iter()
                 .filter(|j| j["state"] == "running")
                 .count();
-            let s = sessions(rt);
+            let s = sessions(rt, false);
             let under_daemon = rt.sx.shutdown.locked().is_some();
             Ok(json!({
                 "live_handoff": {"supported": under_daemon && !seyal_protocol::release_policy::manual_service_restart_for_this_build(), "action": "handoff.live",
@@ -149,35 +153,58 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     json!({"verdict": "incompatible", "recovery": "cold_restart", "reason": "snapshot schema is not supported by this build; nothing was assumed"}),
                 );
             }
-            let now = sessions(rt);
-            let mut rows = vec![];
-            let mut all_alive = true;
-            for s in snap["sessions"].as_array().into_iter().flatten() {
-                let id = s["session"].as_str().unwrap_or("");
-                let cur = now.iter().find(|x| x["session"] == id);
-                let pid = s["pid"].as_i64().unwrap_or(0) as i32;
-                let alive = pid_alive(pid);
-                let same_pid = cur.is_some_and(|c| c["pid"] == s["pid"]);
-                let screen_same = cur.is_some_and(|c| c["screen_sha256"] == s["screen_sha256"]);
-                let output_continues =
-                    cur.is_some_and(|c| c["generation"].as_u64() >= s["generation"].as_u64());
-                all_alive &= alive;
-                rows.push(json!({"session": id, "snapshot_pid": pid, "pid_alive": alive, "attached_to_same_pid": same_pid,
-                    "screen_unchanged": screen_same, "output_continues": output_continues}));
-            }
-            let continuous = !rows.is_empty()
-                && rows.iter().all(|r| {
-                    r["pid_alive"] == true
-                        && r["attached_to_same_pid"] == true
-                        && r["output_continues"] == true
-                });
-            Ok(
-                json!({"verdict": if continuous { "continuous" } else if all_alive && !rows.is_empty() { "children_alive_not_attached" } else { "not_continuous" },
-                "recovery": if continuous { "none" } else { "cold_restart" },
-                "daemon_pid_changed": snap["daemon"]["pid"] != json!(std::process::id()), "sessions": rows,
-                "note": "pid and screen evidence only; it shows continuity, not that a handoff happened"}),
-            )
+            Ok(verify(rt, &snap, true))
         }
         other => Err(err("unknown_method", other.to_string())),
     }
+}
+
+/// Compare observed successors to an inspection snapshot or a private adoption offer.
+/// The live offer proves PID and generation before I/O release; it carries no screen digest.
+pub(super) fn verify(rt: &Arc<Runtime>, snap: &Value, compare_screens: bool) -> Value {
+    let now = sessions(rt, compare_screens);
+    let mut rows = vec![];
+    let mut all_alive = true;
+    for s in snap["sessions"].as_array().into_iter().flatten() {
+        let id = s["session"].as_str().unwrap_or("");
+        let cur = now.iter().find(|x| x["session"] == id);
+        let pid = s["pid"].as_i64().unwrap_or(0) as i32;
+        let alive = pid_alive(pid);
+        let same_pid = cur.is_some_and(|c| c["pid"] == s["pid"]);
+        let output_continues = cur
+            .and_then(|c| c["generation"].as_u64())
+            .zip(s["generation"].as_u64())
+            .is_some_and(|(current, expected)| current >= expected);
+        all_alive &= alive;
+        let mut row = json!({"session": id, "snapshot_pid": pid, "pid_alive": alive,
+            "attached_to_same_pid": same_pid, "output_continues": output_continues});
+        if compare_screens {
+            row["screen_unchanged"] =
+                json!(cur.is_some_and(|c| c["screen_sha256"] == s["screen_sha256"]));
+        }
+        rows.push(row);
+    }
+    let continuous = !rows.is_empty()
+        && rows.iter().all(|r| {
+            r["pid_alive"] == true
+                && r["attached_to_same_pid"] == true
+                && r["output_continues"] == true
+        });
+    json!({
+        "verdict": if continuous {
+            "continuous"
+        } else if all_alive && !rows.is_empty() {
+            "children_alive_not_attached"
+        } else {
+            "not_continuous"
+        },
+        "recovery": if continuous { "none" } else { "cold_restart" },
+        "daemon_pid_changed": snap["daemon"]["pid"] != json!(std::process::id()),
+        "sessions": rows,
+        "note": if compare_screens {
+            "pid and screen evidence only; it shows continuity, not that a handoff happened"
+        } else {
+            "pid and generation checked in the successor before PTY ownership release"
+        }
+    })
 }
