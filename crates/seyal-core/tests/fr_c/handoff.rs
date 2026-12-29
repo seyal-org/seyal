@@ -342,6 +342,119 @@ fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
 
 /// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
 /// by a directory) must leave the old daemon answering on the public path with its shell intact.
+fn a_failed_post_bind_handoff(mode: &str) {
+    use std::os::unix::fs::MetadataExt;
+
+    if !Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        common::skipped("no python3 for the post-bind handoff fixture");
+        return;
+    }
+    let dir = tmp("hs");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let predecessor = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"]["daemon"]["pid"]
+        .as_u64()
+        .unwrap();
+    let incumbent_inode = std::fs::metadata(&sock).unwrap().ino();
+    let marker = dir.join("published");
+    let fixture = dir.join("fail_after_bind.py");
+    std::fs::write(
+        &fixture,
+        include_str!("../fixtures/handoff_fail_after_bind.py"),
+    )
+    .unwrap();
+    let wrapper = successor_script(
+        &dir,
+        &format!(
+            "exec python3 -I '{}' {mode} '{}' \"$@\"",
+            fixture.display(),
+            marker.display()
+        ),
+        &dir.join("successor.log"),
+    );
+    let error = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("successor never started serving"),
+        "{error}"
+    );
+    let other_inode: u64 = std::fs::read_to_string(marker).unwrap().parse().unwrap();
+    assert_ne!(
+        other_inode, incumbent_inode,
+        "the successor had swapped the socket"
+    );
+    if mode == "state-lost" {
+        old.extra.push(pid);
+        assert!(
+            error
+                .to_string()
+                .contains("could not retake the state directory"),
+            "{error}"
+        );
+        assert_eq!(std::fs::metadata(&sock).unwrap().ino(), other_inode);
+        let refused = c
+            .call(
+                "session.send_text",
+                json!({"session": s, "text": "must-not-write\n"}),
+            )
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("live handoff is in progress"),
+            "{refused}"
+        );
+        return;
+    }
+    assert_eq!(std::fs::metadata(&sock).unwrap().ino(), incumbent_inode);
+
+    let mut fresh = Client::connect(&sock).unwrap();
+    assert_eq!(
+        fresh.call("handoff.snapshot", json!({})).unwrap()["snapshot"]["daemon"]["pid"],
+        predecessor
+    );
+    assert_eq!(session_pid(&mut fresh, &s), pid);
+    fresh
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "still-alive\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:still-alive");
+    assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".seyal-handoff-")
+    }));
+    let _ = fresh.call("core.stop", json!({}));
+    let _ = old.wait();
+}
+
+#[test]
+fn live_handoff_restores_the_public_socket_after_a_post_bind_crash() {
+    a_failed_post_bind_handoff("crash");
+}
+
+#[test]
+fn live_handoff_restores_the_public_socket_after_a_post_bind_timeout() {
+    a_failed_post_bind_handoff("timeout");
+}
+
+#[test]
+fn live_handoff_leaves_admission_fenced_when_the_state_claim_is_lost() {
+    a_failed_post_bind_handoff("state-lost");
+}
+
+/// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
+/// by a directory) must leave the old daemon answering on the public path with its shell intact.
 #[test]
 fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
     let dir = tmp("bf");

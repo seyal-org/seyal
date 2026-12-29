@@ -212,13 +212,14 @@ pub fn serve_after_bind(
         path,
         others,
         None::<fn() -> Result<()>>,
+        None,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
 
 /// `serve` with an explicit list of other socket paths to check for a rival daemon.
 pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<()> {
-    serve_inner(rt, path, others, None::<fn() -> Result<()>>, None)
+    serve_inner(rt, path, others, None::<fn() -> Result<()>>, None, None)
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
@@ -230,12 +231,23 @@ pub fn serve_takeover(
     bound: impl FnOnce() -> Result<()>,
     after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
 ) -> Result<()> {
+    serve_takeover_marked(rt, path, None, bound, after_bind)
+}
+
+pub(crate) fn serve_takeover_marked(
+    rt: Arc<Runtime>,
+    path: &Path,
+    rollback_marker: Option<&Path>,
+    bound: impl FnOnce() -> Result<()>,
+    after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
+) -> Result<()> {
     let rt2 = rt.clone();
     serve_inner(
         rt,
         path,
         &[],
         Some(bound),
+        rollback_marker,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
@@ -254,7 +266,7 @@ pub fn serve_new_with(
     bound: impl FnOnce(),
 ) -> Result<()> {
     check_dir(path)?;
-    let listener = bind_private(path, false)?;
+    let listener = bind_private(path, false, None)?;
     bound();
     serve_listener_with(rt, listener, gauges)
 }
@@ -268,7 +280,11 @@ pub fn serve_new_with(
 /// predecessor's, so the path always names a listener and a failed bind leaves the old one alone;
 /// a path too long for the temporary name is refused rather than bound in place.
 /// Without it, an existing path (even a stale socket) is never replaced silently.
-fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
+fn bind_private(
+    path: &Path,
+    replace: bool,
+    rollback_marker: Option<&Path>,
+) -> Result<UnixListener> {
     if !replace && fs::symlink_metadata(path).is_ok() {
         return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
     }
@@ -292,8 +308,13 @@ fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
         }
         Err(e) => return Err(e.into()),
     };
-    let placed = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-        .and_then(|()| fs::rename(&tmp, path));
+    let placed = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).and_then(|()| {
+        if let Some(marker) = rollback_marker {
+            // Identify which socket the incumbent may replace on rollback before we swap it in.
+            fs::hard_link(&tmp, marker)?;
+        }
+        fs::rename(&tmp, path)
+    });
     if let Err(e) = placed {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
@@ -306,6 +327,7 @@ fn serve_inner(
     path: &Path,
     others: &[PathBuf],
     takeover: Option<impl FnOnce() -> Result<()>>,
+    rollback_marker: Option<&Path>,
     after_bind: Option<Box<dyn FnOnce() + 'static>>,
 ) -> Result<()> {
     if let Some(dir) = path.parent() {
@@ -344,7 +366,7 @@ fn serve_inner(
         }
         fs::remove_file(path)?;
     }
-    let listener = bind_private(path, takeover.is_some())?;
+    let listener = bind_private(path, takeover.is_some(), rollback_marker)?;
     if let Some(bound) = takeover {
         bound()?;
     }

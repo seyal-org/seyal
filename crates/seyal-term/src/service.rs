@@ -356,7 +356,7 @@ fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> St
             )
         }
         _ => {
-            "The old service was left running. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
+            "Check whether the older service is still reachable. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
         }
     };
     format!(
@@ -809,6 +809,11 @@ mod tests {
         ));
         let pool = upgrade_failure(&pool, exe, None);
         assert!(!pool.contains("running jobs"), "{pool}");
+        assert!(
+            pool.contains("Check whether the older service is still reachable"),
+            "{pool}"
+        );
+        assert!(!pool.contains("was left running"), "{pool}");
         assert!(
             pool.contains("Do not stop it unless you are willing to end its shells"),
             "{pool}"
