@@ -368,8 +368,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
         .map_err(|e| bad(e.message))?;
-    let grant_work = crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
-        .map_err(|e| bad(e.message))?;
+    let grant_work =
+        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
+            .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
 
@@ -379,8 +380,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
         "socket_rollback": rollback.name()});
     if !grant_work.is_empty() {
-        envelope["grant_work"] = serde_json::to_value(&grant_work)
-            .map_err(|e| bad(e.to_string()))?;
+        envelope["grant_work"] =
+            serde_json::to_value(&grant_work).map_err(|e| bad(e.to_string()))?;
     }
     let body = serde_json::to_vec(&envelope).map_err(|e| bad(e.to_string()))?;
     if body.len() > MAX_MSG {
