@@ -46,8 +46,9 @@ NoNewPrivileges=yes\nPrivateTmp=no\n\n[Install]\nWantedBy=default.target\n"
         }
         "launchd" => Ok(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\
-  <key>Label</key><string>seyald</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{}</string>\n    <string>{}</string>\n  </array>\n\
+  <key>Label</key><string>{}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{}</string>\n    <string>{}</string>\n  </array>\n\
   <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict>\n</plist>\n",
+            seyal_client::channel::DAEMON_LABEL,
             xml(exe),
             xml(socket)
         )),

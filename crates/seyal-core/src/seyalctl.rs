@@ -230,11 +230,17 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     crate::integrations::registration_manifest(info)?
                 }
                 None => {
-                    let state_dir = crate::runtime::Runtime::default_state_dir();
+                    let state_dir = match crate::runtime::Runtime::check_default_state_channel() {
+                        Ok(()) => Some(crate::runtime::Runtime::default_state_dir()),
+                        Err(error) => {
+                            eprintln!("saved registration profiles unavailable: {error}");
+                            None
+                        }
+                    };
                     let config_agents = crate::userconfig::path()
                         .and_then(|p| p.parent().map(|d| d.join("agents")));
                     crate::agents::manifest::Store::with_read_only_overrides(
-                        Some(&state_dir),
+                        state_dir.as_deref(),
                         config_agents.as_deref(),
                     )
                     .active

@@ -37,6 +37,10 @@ An empty `argv` starts your login shell. Use the ID returned by the create or li
 | Request stop only when idle | `seyald --stop --if-idle` |
 | Print a service-manager unit | `seyald --print-unit systemd` or `seyald --print-unit launchd` |
 
+On builds with channel isolation, launchd agents use the labels `seyald`, `seyald-beta`,
+and `seyald-dev`. When saving the printed systemd units, use the corresponding
+`.service` filenames to install them side by side.
+
 Printing a unit leaves its installation up to the operator. Review the executable and socket paths before deploying it. If using an explicit socket, pass its path to the daemon's status, reload, and stop commands too.
 
 Reload keeps the last good configuration if the file has a TOML syntax error. A bad value can reset an ordinary setting previously applied from the file. See [how changes apply](/configure/customize/#how-changes-apply).

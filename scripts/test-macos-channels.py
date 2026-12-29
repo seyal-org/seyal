@@ -148,6 +148,12 @@ def main():
                     command = f"{shlex.quote(str(other))} --ctl config.path"
                     verify_refusal(bin_path, env, command)
         beta, _ = services["seyal-beta"]
+        prod, _ = services["seyal"]
+        report = {"id": "foreign-window", "socket": str(runtime / "seyal-beta/core.sock"), "focused": False}
+        result = call(prod, env, "--ctl", "window.report", json.dumps(report), check=False)
+        assert result.returncode != 0 and "different Seyal channel" in result.stderr, result
+        assert not ctl(prod, env, "window.list")
+
         production_state = root / "production-custom"
         production_state.mkdir(mode=0o700)
         owner = production_state / ".seyal-channel"

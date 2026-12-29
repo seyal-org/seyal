@@ -72,6 +72,9 @@ pub const SSH_MARK: &str = pick("", "b", "d");
 /// Resumable transfer suffix for an app-owned partial file beside the user-selected target.
 pub const TRANSFER_PART_SUFFIX: &str = pick(".seyal-part", ".seyal-beta-part", ".seyal-dev-part");
 
+/// Service manager name for a user-installed headless runtime.
+pub const DAEMON_LABEL: &str = pick("seyald", "seyald-beta", "seyald-dev");
+
 /// The pane variable that names the channel of the app a pane belongs to.
 pub const PANE_CHANNEL_VAR: &str = "SEYAL_PANE_CHANNEL";
 
