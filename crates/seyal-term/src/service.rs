@@ -220,6 +220,8 @@ fn run_on_socket(
         env!("CARGO_PKG_VERSION"),
         socket.display()
     );
+    // Claim the channel root before resolving named sessions beneath it.
+    Runtime::claim_default_state_channel().map_err(|error| ServiceError(error.to_string()))?;
     // One writer per state directory: a second service on the same state is refused.
     let state_file = Some(state_file_for(name.as_deref()));
     let runtime = if adoption.is_some() {
@@ -470,6 +472,7 @@ fn start_detached(_: Option<&str>, socket: &Path) -> Result<PathBuf, String> {
 
 #[cfg(feature = "embedded")]
 fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> {
+    Runtime::claim_default_state_channel().map_err(|error| error.to_string())?;
     let log = log_file_for(name);
     // Keep the log bounded: start a fresh one when it has grown large.
     if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1 << 20) {
@@ -601,6 +604,10 @@ pub(crate) fn list() -> Vec<(String, &'static str)> {
     // Saved sessions are the runtime's state files; a client-only build does not know them.
     #[cfg(feature = "embedded")]
     {
+        if let Err(error) = Runtime::check_default_state_channel() {
+            eprintln!("saved sessions unavailable: {error}");
+            return rows;
+        }
         let sessions = Runtime::default_state_file()
             .parent()
             .map(|d| d.join("sessions"));

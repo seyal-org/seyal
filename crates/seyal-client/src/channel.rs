@@ -64,6 +64,9 @@ pub const WINDOW_TITLE: &str = pick(
 /// Short channel marker for SSH control paths, which must fit a Unix socket address.
 pub const SSH_MARK: &str = pick("", "b", "d");
 
+/// Resumable transfer suffix for an app-owned partial file beside the user-selected target.
+pub const TRANSFER_PART_SUFFIX: &str = pick(".seyal-part", ".seyal-beta-part", ".seyal-dev-part");
+
 /// The pane variable that names the channel of the app a pane belongs to.
 pub const PANE_CHANNEL_VAR: &str = "SEYAL_PANE_CHANNEL";
 

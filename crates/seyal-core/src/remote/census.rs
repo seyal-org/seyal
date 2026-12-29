@@ -346,7 +346,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
         "the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead)",
     ),
     ("<host>", "the destination given to the action"),
-    ("<part>", "the partial upload, `<remote_path>.seyal-part`"),
+    (
+        "<part>",
+        "the channel-specific partial upload beside the remote path",
+    ),
     (
         "<direct>",
         "ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>",
@@ -488,7 +491,10 @@ mod tests {
                 .command,
             format!("head -c {} -- '<path>'", crate::remote::MAX_READ + 1)
         );
-        assert_eq!(crate::remote::copy::PART, ".seyal-part");
+        assert_eq!(
+            crate::remote::copy::PART,
+            seyal_client::channel::TRANSFER_PART_SUFFIX
+        );
         let listed = actions();
         for d in DELEGATES {
             for v in d.via.split(", ") {
