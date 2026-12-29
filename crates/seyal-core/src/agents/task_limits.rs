@@ -832,12 +832,7 @@ mod tests {
 
     #[test]
     fn failed_durable_reservation_keeps_staged_victims_and_clears_its_fence() {
-        let dir = std::env::temp_dir().join(format!(
-            "seyal-task-eviction-fail-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_dir("task-eviction-fail");
         std::fs::create_dir_all(&dir).unwrap();
         let rt = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
         let max = super::super::orch::MAX_TASKS;
@@ -858,7 +853,7 @@ mod tests {
             assert!(team.task_eviction_syncing.is_none());
         });
         let _ = rt.shutdown(std::time::Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 
     #[test]
