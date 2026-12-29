@@ -231,6 +231,15 @@ const TOP: &[(&str, N)] = &[
             ("placeholders", Leaf),
             ("paste_submit_delay_ms", Leaf),
             (
+                "rendered_cursor",
+                T(&[
+                    ("column", Leaf),
+                    ("footer", Leaf),
+                    ("footer_rows", Leaf),
+                    ("separators", Leaf),
+                ]),
+            ),
+            (
                 "styled",
                 T(&[
                     ("mark", Leaf),

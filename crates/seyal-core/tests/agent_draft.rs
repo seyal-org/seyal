@@ -82,7 +82,7 @@ fn a_draft_is_kept_byte_for_byte_and_delivery_waits_until_it_is_sent() {
     let kinds = [
         ("one", "claude", "printf '> '"),
         ("two", "codex", "printf '> '"),
-        ("three", "gemini", "printf '❯ '"),
+        ("three", "gemini", "printf '> '"),
         ("four", "cust", "printf '» '"),
     ];
     ok(
@@ -536,7 +536,7 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
     child(
         &mut orch,
         "asking",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     child(
