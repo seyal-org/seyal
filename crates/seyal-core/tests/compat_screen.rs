@@ -426,23 +426,28 @@ fn a_programs_osc52_write_reaches_clipboard_latest_only_when_allowed_and_never_i
     let _ = run(
         &on,
         &format!(
-            "printf '\\033]52;c;aGVsbG8gd29ybGQ=\\007'; sleep 1; printf '\\033]52;c;'; {big}; printf '\\007'; sleep 1; printf '\\033]52;c;bWFya2Vy\\007'"
+            "printf '\\033]52;c;aGVsbG8gd29ybGQ=\\007'; sleep 1; printf '\\033]52;c;'; {big}; printf '\\007'; sleep 1; printf '\\033]52;c;bWFya2Vy\\007'; printf '\\033]52;c;c2V0dGxlZA==\\007'"
         ),
         40,
         4,
     );
-    // The clipboard stores the text before it publishes the event.
-    probe::until("the marker write event", || {
-        events(&on, "clipboard.written")
-            .iter()
-            .any(|e| e["data"]["bytes"] == 6)
+    // The runtime publishes each write before processing the next one from this PTY.
+    // Wait for the final write's text and event before checking the entire event list.
+    probe::until("the final write", || {
+        ok(&on, "clipboard.latest", json!({}))["text"] == "settled"
+            && events(&on, "clipboard.written")
+                .last()
+                .is_some_and(|e| e["data"]["bytes"] == 7)
     });
-    assert_eq!(ok(&on, "clipboard.latest", json!({}))["text"], "marker");
     let written: Vec<u64> = events(&on, "clipboard.written")
         .iter()
         .map(|e| e["data"]["bytes"].as_u64().unwrap())
         .collect();
-    assert_eq!(written, [11, 6], "the over-limit write was dropped whole");
+    assert_eq!(
+        written,
+        [11, 6, 7],
+        "the over-limit write was dropped whole"
+    );
 }
 
 fn until_denied(r: &Arc<Runtime>) {
