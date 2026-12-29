@@ -45,6 +45,7 @@ tail = 7
 contains = ["type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
 
 [input]
+paste_submit_delay_ms = 75
 marks = [">"]
 placeholders = ["Type your message or @path/to/file"]
 

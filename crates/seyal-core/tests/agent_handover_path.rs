@@ -51,11 +51,13 @@ fn a_handover_to_a_busy_agent_times_out_at_the_setting_and_the_work_is_left_alon
         json!({"key": "agent.task_wait_secs", "value": 2}),
     );
     let started = Instant::now();
+    // Read access lets the fixture test the delivery deadline regardless of which working
+    // directories Core has observed by the time this task is admitted.
     // No delivery_timeout_secs: the setting is the deadline.
     let h = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "busy", "task": "never taken"}),
+        json!({"from": "boss", "to": "busy", "access": "read", "task": "never taken"}),
     );
     let row = until("the handover timed out", || {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));

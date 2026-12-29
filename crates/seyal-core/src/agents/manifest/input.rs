@@ -31,6 +31,9 @@ pub struct InputProfile {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub styled: Option<StyledPlaceholder>,
+    /// Delay after paste before sending Enter to the same PTY.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paste_submit_delay_ms: Option<u16>,
     /// Evidence for an empty composer that draws an inverted blank instead of a VT cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_cursor: Option<RenderedCursor>,
@@ -75,6 +78,7 @@ impl InputProfile {
             borders: pick(&self.borders, &base.borders),
             placeholders: pick(&self.placeholders, &base.placeholders),
             styled: self.styled.clone().or_else(|| base.styled.clone()),
+            paste_submit_delay_ms: self.paste_submit_delay_ms.or(base.paste_submit_delay_ms),
             rendered_cursor: self
                 .rendered_cursor
                 .clone()
@@ -83,6 +87,9 @@ impl InputProfile {
     }
 
     pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.paste_submit_delay_ms.is_some_and(|delay| delay > 250) {
+            return Err("paste submission delay exceeds 250 ms");
+        }
         for list in [&self.marks, &self.borders, &self.placeholders] {
             if list.len() > MAX_ITEMS
                 || list

@@ -843,6 +843,7 @@
     "marks": [
      ">"
     ],
+    "paste_submit_delay_ms": 75,
     "placeholders": [
      "Type your message or @path/to/file"
     ],

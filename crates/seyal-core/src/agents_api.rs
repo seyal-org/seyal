@@ -789,8 +789,11 @@ impl Runtime {
             submission_settled,
             ..
         } = self.sample_agent_state(name, expected)?;
-        // Whether a person has an unsent draft: automated text waits while one is there.
-        let person_draft = self.draft_present(name, &sid, false).ok();
+        // Read the composer once for the draft and interrupted submission indicators.
+        let input = self.input_draft(name, &sid).ok();
+        let person_draft = input.as_ref().map(|(draft, text, unsent)| {
+            blocked_input::screen_draft_present(*draft, text, *unsent)
+        });
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -830,6 +833,20 @@ impl Runtime {
             v["blocked_prompt"] = prompt;
         }
         v["submission_settled"] = json!(submission_settled);
+        if !exited
+            && !submission_settled
+            && !matches!(st, State::Failed | State::Blocked)
+            && ag.submission_generation != 0
+            && !ag.turn_record.activity()
+            && ag
+                .reported_work
+                .is_some_and(|work| work.has_waited(START_WINDOW))
+            && input.as_ref().is_some_and(|(draft, _, unsent)| {
+                *draft == crate::agents::manifest::Draft::Present && !unsent
+            })
+        {
+            v["submission_input_pending"] = json!(true);
+        }
         v["submission"] =
             json!(
                 (ag.submission_generation != 0).then(|| crate::agent::Submission {

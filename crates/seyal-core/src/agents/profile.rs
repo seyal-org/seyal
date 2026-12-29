@@ -230,6 +230,7 @@ const TOP: &[(&str, N)] = &[
             ("marks", Leaf),
             ("borders", Leaf),
             ("placeholders", Leaf),
+            ("paste_submit_delay_ms", Leaf),
             (
                 "rendered_cursor",
                 T(&[
