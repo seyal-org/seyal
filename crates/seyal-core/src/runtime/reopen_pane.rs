@@ -650,16 +650,25 @@ mod tests {
 
         /// What a screen holds once `word` is on it.
         fn screen_with(r: &Arc<Runtime>, session: &str, word: &str) -> String {
+            screen_until(r, session, word, |text| text.contains(word))
+        }
+
+        fn screen_until(
+            r: &Arc<Runtime>,
+            session: &str,
+            expected: &str,
+            ready: impl Fn(&str) -> bool,
+        ) -> String {
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
                 let read = ok(r, "session.read", json!({"session": session}));
                 let text = read["text"].as_str().unwrap().to_owned();
-                if text.contains(word) {
+                if ready(&text) {
                     return text;
                 }
                 assert!(
                     std::time::Instant::now() < end,
-                    "expected fixture text never appeared"
+                    "expected fixture text never appeared: {expected}"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -828,7 +837,13 @@ mod tests {
                 e.type_line(&other, mark.trim_end());
             }
             e.type_line(&other, "own-last");
-            screen_with(&e.r, &other, "own-last");
+            // The PTY can echo the final input before cat has written its output.
+            screen_until(&e.r, &other, "both copies of own-last", |text| {
+                text.lines()
+                    .filter(|line| line.trim_end() == "own-last")
+                    .count()
+                    >= 2
+            });
             e.save(&other);
             let got = ok(&e.r, "history.get", json!({"session": other}));
             let lines = got["lines"].as_array().unwrap();
