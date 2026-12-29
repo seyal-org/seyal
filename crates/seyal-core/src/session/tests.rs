@@ -716,8 +716,14 @@ impl LoopbackSsh {
                 .expect("ssh-keygen is present")
                 .success()
         };
-        assert!(generate(&host), "ssh-keygen failed to create the loopback host key");
-        assert!(generate(&client), "ssh-keygen failed to create the loopback client key");
+        assert!(
+            generate(&host),
+            "ssh-keygen failed to create the loopback host key"
+        );
+        assert!(
+            generate(&client),
+            "ssh-keygen failed to create the loopback client key"
+        );
         std::fs::copy(client.with_extension("pub"), &authorized).unwrap();
         std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -993,7 +999,10 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         thread::sleep(Duration::from_millis(10));
     }
     let stale = session.snapshot().screen;
-    assert!(stale.alt_screen && stale.mouse, "fixture did not retain stale modes before login-shell publication: {stale:?}");
+    assert!(
+        stale.alt_screen && stale.mouse,
+        "fixture did not retain stale modes before login-shell publication: {stale:?}"
+    );
     session.set_login_shell(true);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
