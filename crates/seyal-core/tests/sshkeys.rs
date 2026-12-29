@@ -207,6 +207,8 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
     common::restrict(&keys);
 
     // The ssh wrapper: real ssh with the test's own config, recording every argv it is given.
+    let linked_keys = root.join("linked-keys");
+    std::os::unix::fs::symlink(&keys, &linked_keys).unwrap();
     let ext_sock = p.ext_sock.clone();
     let config = root.join("ssh_config");
     std::fs::write(
@@ -215,7 +217,7 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
             "Host external-agent.test\n  IdentityAgent {}\nMatch exec \"touch {}/match-exec-ran\"\nHost *\n  IdentityFile {}/id_cfg\n",
             ext_sock.display(),
             root.display(),
-            keys.display()
+            linked_keys.display()
         ),
     )
     .unwrap();

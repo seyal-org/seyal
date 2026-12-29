@@ -91,7 +91,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "config.issues",
-        "Problems found by the latest config reload, for a client to show",
+        "Problems and held changes from the latest config reload. A held change includes a request ID in request only while the request is open",
         "read",
         "{}",
     ),
