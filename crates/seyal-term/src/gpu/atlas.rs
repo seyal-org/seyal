@@ -40,6 +40,7 @@ pub(super) struct CellFit {
 pub(super) enum AtlasError {
     Full,
     Missing(CacheKey),
+    MissingProcessMark(char),
 }
 
 impl std::fmt::Display for AtlasError {
@@ -47,6 +48,9 @@ impl std::fmt::Display for AtlasError {
         match self {
             Self::Full => f.write_str("glyph atlas is full"),
             Self::Missing(key) => write!(f, "failed to rasterize {key:?}"),
+            Self::MissingProcessMark(mark) => {
+                write!(f, "failed to rasterize process mark {mark:?}")
+            }
         }
     }
 }
@@ -67,6 +71,7 @@ pub(super) struct GlyphAtlas {
     /// Renderer-drawn block glyphs by character and cell size, so a cell-size change (line height,
     /// font size) draws new ones instead of reusing a bitmap of the old size.
     pub(super) exact: HashMap<(char, i32, i32), AtlasGlyph>,
+    process_marks: HashMap<(char, u32), AtlasGlyph>,
     pub(super) coverage_shelf: Shelf,
     pub(super) color_shelf: Shelf,
     pub(super) bitmap_scale: ScaleContext,
@@ -197,6 +202,7 @@ impl GlyphAtlas {
             sampler,
             entries: HashMap::new(),
             exact: HashMap::new(),
+            process_marks: HashMap::new(),
             coverage_shelf: shelf(),
             color_shelf: shelf(),
             bitmap_scale: ScaleContext::new(),
@@ -225,6 +231,7 @@ impl GlyphAtlas {
     pub(super) fn clear(&mut self, queue: &wgpu::Queue) {
         self.entries.clear();
         self.exact.clear();
+        self.process_marks.clear();
         self.generation += 1;
         self.coverage_shelf = Shelf {
             x: 1,
@@ -262,6 +269,38 @@ impl GlyphAtlas {
                 },
             );
         }
+    }
+
+    /// Load the bundled outlines directly into the UI atlas without adding a fallback font.
+    pub(super) fn process_mark(
+        &mut self,
+        queue: &wgpu::Queue,
+        mark: char,
+        size: u32,
+    ) -> Result<AtlasGlyph, AtlasError> {
+        if let Some(glyph) = self.process_marks.get(&(mark, size)) {
+            return Ok(*glyph);
+        }
+        const FONT: &[u8] = include_bytes!("../../assets/process-marks/process-marks.ttf");
+        let missing = || AtlasError::MissingProcessMark(mark);
+        let font = swash::FontRef::from_index(FONT, 0).ok_or_else(missing)?;
+        let id = font.charmap().map(mark);
+        if id == 0 {
+            return Err(missing());
+        }
+        let mut scaler = self.bitmap_scale.builder(font).size(size as f32).build();
+        let image = Render::new(&[Source::Outline])
+            .format(Format::Alpha)
+            .render(&mut scaler, id)
+            .ok_or_else(missing)?;
+        let glyph = self.upload_procedural_glyph(
+            queue,
+            &image.data,
+            image.placement.width,
+            image.placement.height,
+        )?;
+        self.process_marks.insert((mark, size), glyph);
+        Ok(glyph)
     }
 
     pub(super) fn rasterize(

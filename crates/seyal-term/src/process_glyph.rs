@@ -44,9 +44,12 @@ const HEX: [Stroke; 6] = [
 
 /// The glyph names the manifest can use.
 #[cfg(test)]
-pub(crate) const GLYPHS: [&str; 33] = [
+pub(crate) const GLYPHS: [&str; 36] = [
     "shell",
     "git",
+    "branch",
+    "rust",
+    "ssh",
     "build",
     "agent",
     "test",
@@ -83,7 +86,7 @@ pub(crate) const GLYPHS: [&str; 33] = [
 fn strokes(name: &str) -> Vec<Stroke> {
     match name {
         // Three commit nodes and the branch that curves back to the trunk.
-        "git" => {
+        "branch" => {
             let mut v = vec![
                 Ring(5.0, 4.0, 1.4),
                 Ring(5.0, 12.0, 1.4),
@@ -236,6 +239,13 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(10.0, 13.0, 10.0, 7.5),
             Line(13.0, 13.0, 13.0, 3.0),
         ],
+        // A key with an open bow and two teeth. Leave room for the opening at 1×.
+        "ssh" => vec![
+            Ring(4.4, 7.2, 3.0),
+            Line(7.1, 7.2, 14.0, 7.2),
+            Line(10.5, 7.2, 10.5, 9.5),
+            Line(14.0, 7.2, 14.0, 10.6),
+        ],
         "remote" => vec![
             Rect(2.5, 3.5, 11.0, 9.0, 2.0),
             Line(5.0, 7.5, 6.5, 8.7),
@@ -379,6 +389,22 @@ pub(crate) fn draw(
     name: &str,
     color: UiColor,
 ) {
+    let mark = match name {
+        "git" => Some('\u{e000}'),
+        "rust" => Some('\u{e001}'),
+        _ => None,
+    };
+    if let Some(mark) = mark {
+        scene.text(UiText {
+            rect: [cx - extent, cy - extent * 0.75, extent * 2.0, extent * 1.5],
+            color,
+            size: extent,
+            align_center: true,
+            process_mark: Some(mark),
+            ..UiText::default()
+        });
+        return;
+    }
     if let Some(letters) = monogram(name) {
         scene.text(UiText {
             rect: [cx - extent, cy - extent * 0.5, extent * 2.0, extent],
@@ -471,6 +497,10 @@ mod tests {
         for name in GLYPHS.iter().copied().chain(["unknown"]) {
             let mut scene = UiScene::default();
             draw(&mut scene, [50.0, 50.0], 16.0, name, [255; 4]);
+            if matches!(name, "git" | "rust") {
+                assert_eq!(scene.len(), 1, "{name}");
+                continue;
+            }
             let shapes = scene.shapes();
             assert!(!shapes.is_empty(), "{name}");
             for s in shapes {

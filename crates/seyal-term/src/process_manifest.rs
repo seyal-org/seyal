@@ -357,7 +357,7 @@ mod tests {
         }
         assert_eq!(manifest.lookup("git").unwrap().glyph, "git");
         assert_eq!(manifest.lookup("ls").unwrap().glyph, "folder");
-        assert_eq!(manifest.lookup("cargo").unwrap().glyph, "monogram-rs");
+        assert_eq!(manifest.lookup("cargo").unwrap().glyph, "rust");
         assert_eq!(manifest.lookup("tail").unwrap().glyph, "logs");
         assert_eq!(manifest.lookup("hyperfine").unwrap().glyph, "bench");
         assert_eq!(manifest.lookup("claude").unwrap().glyph, "monogram-cl");
@@ -418,16 +418,23 @@ mod tests {
     fn the_shipped_manifest_covers_the_language_and_tool_kinds() {
         let manifest = Manifest::shipped();
         for (program, glyph) in [
-            ("node", "monogram-nd"),
+            ("git", "git"),
+            ("lazygit", "branch"),
+            ("ssh", "ssh"),
+            ("sftp", "ssh"),
+            ("scp", "ssh"),
+            ("mosh", "ssh"),
+            ("telnet", "remote"),
+            ("node", "node"),
             ("bun", "monogram-bn"),
             ("deno", "monogram-dn"),
-            ("rustc", "monogram-rs"),
-            ("rust-analyzer", "monogram-rs"),
-            ("python3", "monogram-py"),
-            ("uv", "monogram-py"),
-            ("go", "monogram-go"),
-            ("rails", "monogram-rb"),
-            ("gradle", "monogram-jv"),
+            ("rustc", "rust"),
+            ("rust-analyzer", "rust"),
+            ("python3", "python"),
+            ("uv", "python"),
+            ("go", "go"),
+            ("rails", "ruby"),
+            ("gradle", "java"),
             ("k9s", "k8s"),
             ("nvim", "editor"),
             ("psql", "db"),
@@ -452,7 +459,7 @@ mod tests {
         let shipped = Manifest::shipped();
         assert_eq!(
             shipped.markers()[0],
-            ("Cargo.toml".to_owned(), "monogram-rs".to_owned())
+            ("Cargo.toml".to_owned(), "rust".to_owned())
         );
         assert!(
             shipped

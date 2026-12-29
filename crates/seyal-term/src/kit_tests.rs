@@ -130,12 +130,17 @@ fn a_two_line_row_carries_a_tile_a_detail_line_and_a_check_column() {
         colors,
     );
     assert_eq!(scene.shapes()[0].rect[2], 20.0, "a 20 pt tile on two lines");
-    let texts: Vec<&str> = scene
-        .texts()
+    let marks_and_labels = scene.texts();
+    assert_eq!(
+        marks_and_labels[0].process_mark,
+        Some('\u{e001}'),
+        "Cargo uses a bundled logomark"
+    );
+    let texts: Vec<&str> = marks_and_labels[1..]
         .iter()
         .map(|text| text.text.as_str())
         .collect();
-    assert_eq!(texts, ["RS", "build", "~/code/seyal \u{b7} cargo"]);
+    assert_eq!(texts, ["build", "~/code/seyal \u{b7} cargo"]);
 }
 
 #[test]

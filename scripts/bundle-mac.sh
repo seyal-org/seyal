@@ -56,6 +56,7 @@ cat > "$helper/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 cp LICENSE "$app/Contents/Resources/LICENSE"
+cp crates/seyal-term/assets/process-marks/NOTICES.txt "$app/Contents/Resources/PROCESS_MARK_NOTICES.txt"
 python3 -I crates/seyal-core/scripts/supply-chain.py --engine-notices "$app/Contents/Resources/ENGINE_NOTICES.txt"
 
 # Icon: drawn by scripts/make-icon.py, then iconutil.
