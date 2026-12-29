@@ -283,10 +283,11 @@ impl Runtime {
             let token = self.issue_terminal_token(session, pane_id.as_deref())?;
             env.push(("SEYAL_PANE_TOKEN".into(), token));
         }
-        if !uncredentialed && (pane_id.is_some() || scoped_spawn)
-            && let Some(route) = self.st.pane_route.get().and_then(|p| p.to_str())
-        {
-            env.push((crate::pane_route::ENV.into(), route.into()));
+        if has_session_context && let Some(route) = self.st.pane_route.get() {
+            env.push((
+                crate::pane_route::ENV.into(),
+                crate::pane_route::env_value(route),
+            ));
         }
         if has_session_context || (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             env.push((

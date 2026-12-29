@@ -37,7 +37,9 @@ impl ToolEndpoint {
         Self {
             explicit: std::env::var_os("SEYAL_SOCKET").map(PathBuf::from),
             pane: (!seyal_client::channel::in_foreign_pane())
-                .then(|| std::env::var_os(crate::pane_route::ENV).map(PathBuf::from))
+                .then(|| {
+                    std::env::var_os(crate::pane_route::ENV).map(crate::pane_route::descriptor_path)
+                })
                 .flatten(),
         }
     }

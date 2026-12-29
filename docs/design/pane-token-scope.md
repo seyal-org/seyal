@@ -64,10 +64,13 @@ Core tests: `tests/orch_pane_token.rs`.
 
 ## Local service routing
 
-A service binds its socket and atomically publishes an owner-only descriptor in its own
-state directory. A pane inherits the descriptor location through `SEYAL_PANE_ROUTE`. Tools
+The desktop background service and the headless daemon bind their socket and atomically
+publish an owner-only descriptor in their own state directory. A local session, including a
+resumed one, inherits the descriptor location through `SEYAL_PANE_ROUTE`. Tools
 check the socket identity and peer process against the descriptor before presenting any
 credential. A route adds no permissions and a bad route never tries the default service or
 starts another one. Live handoff updates the same descriptor to the successor's socket.
 The raw socket path stays out of pane environments and remote panes do not receive the route
 hint. A client started from an older pane without the route uses its usual discovery rules.
+The in-process `--local` and `--snapshot` diagnostic modes are outside this routing contract.
+Use an isolated environment and their explicit socket when exercising IPC from those modes.

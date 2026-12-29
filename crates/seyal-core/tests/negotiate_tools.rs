@@ -138,6 +138,24 @@ fn seyalctl_json_only_allows_mcp_fallback_for_an_unavailable_local_socket() {
     std::fs::create_dir(&unsafe_dir).unwrap();
     std::fs::set_permissions(&unsafe_dir, std::fs::Permissions::from_mode(0o772)).unwrap();
     let untrusted = ctl_at(&unsafe_dir.join("absent.sock"), &["--json", "agent.start"]);
+    let unsafe_default = unsafe_dir.join(seyal_client::channel::DIR);
+    std::fs::create_dir(&unsafe_default).unwrap();
+    std::fs::set_permissions(&unsafe_default, std::fs::Permissions::from_mode(0o772)).unwrap();
+    let default = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env_remove("SEYAL_SOCKET")
+        .env("XDG_RUNTIME_DIR", &unsafe_dir)
+        .args(["--json", "agent.start"])
+        .output()
+        .unwrap();
+    assert_eq!(default.status.code(), Some(3));
+    let error: serde_json::Value = serde_json::from_slice(&default.stdout).unwrap();
+    assert_eq!(error["error"]["mcp_fallback"], false);
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writable")
+    );
     let auth = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .env("SEYAL_SOCKET", &s.path)
         .env("SEYAL_PANE_TOKEN", "synthetic-invalid")
