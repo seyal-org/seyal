@@ -211,11 +211,15 @@ pub(super) fn cards(handovers: &Value) -> Vec<Card> {
                 h["to"].as_str().unwrap_or("?"),
                 h["summary"].as_str().unwrap_or("")
             ),
-            detail: status_text(
-                h["status"].as_str().unwrap_or(""),
-                h["delivery"].as_str().unwrap_or(""),
-            )
-            .to_owned(),
+            detail: if h["status"] == "running" && h["needs_attention"]["kind"] == "input_pending" {
+                "prompt still in the agent's input".to_owned()
+            } else {
+                status_text(
+                    h["status"].as_str().unwrap_or(""),
+                    h["delivery"].as_str().unwrap_or(""),
+                )
+                .to_owned()
+            },
         })
         .collect();
     out.truncate(3);

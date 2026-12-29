@@ -201,7 +201,12 @@ impl Runtime {
         view: &Value,
         own_status: bool,
     ) {
-        let now = attention_of(view);
+        let now = attention_of(view).or_else(|| {
+            (view["submission_input_pending"] == true
+                && ext.submission.is_some()
+                && view["submission"]["generation"].as_u64() == ext.submission)
+                .then(|| ("input_pending", "prompt is still in the agent's input".into()))
+        });
         match (&ext.attention, &now) {
             (None, None) => {}
             (Some(a), Some((kind, _))) if a.kind == *kind => {}

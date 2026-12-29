@@ -9,5 +9,8 @@ order = 3
 
 [detect]
 
+[input]
+paste_submit_delay_ms = 75
+
 [launch]
 command = ["gemini"]
