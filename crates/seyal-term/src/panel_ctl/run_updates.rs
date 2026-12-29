@@ -34,7 +34,7 @@ impl App {
             run.reply_history_refresh_pending = false;
             run.reply_history_loading = true;
         }
-        if !self.start_run_io(&run_id, &path, None, RunIoOperation::ReplyHistory)
+        if !self.start_run_reply_history_io(&run_id, &path)
             && let Some(run) = self.panels.run_evidence.as_mut()
         {
             run.reply_history_loading = false;

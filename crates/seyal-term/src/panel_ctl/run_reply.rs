@@ -63,7 +63,7 @@ impl App {
             run.reply_loading = false;
             run.reply_error = Some("Reply is busy; try again shortly".into());
         }
-        if !self.start_run_io(run_id, path, None, RunIoOperation::ReplyHistory)
+        if !self.start_run_reply_history_io(run_id, path)
             && let Some(run) = self.panels.run_evidence.as_mut()
         {
             run.reply_history_loading = false;
@@ -125,15 +125,15 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn apply_run_reply_history(&mut self, run_id: &str, result: Value) {
-        let Some(run) = self
-            .panels
-            .run_evidence
-            .as_mut()
-            .filter(|run| run.run_id == run_id && run.view == RunView::Reply)
-        else {
+    pub(super) fn apply_run_reply_history(&mut self, ticket_id: u64, run_id: &str, result: Value) {
+        let Some(run) = self.panels.run_evidence.as_mut().filter(|run| {
+            run.run_id == run_id
+                && run.view == RunView::Reply
+                && run.reply_history_ticket == Some(ticket_id)
+        }) else {
             return;
         };
+        run.reply_history_ticket = None;
         run.reply_history_loading = false;
         if result.get("error").is_some() || result["run_id"].as_str() != Some(run_id) {
             run.reply_history_complete = false;
