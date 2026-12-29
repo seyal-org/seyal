@@ -655,9 +655,7 @@ impl Runtime {
             return None;
         };
         let mut agents = self.agents.locked();
-        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return None;
-        };
+        let agent = agents.get_mut(name).filter(|a| a.session == sid)?;
         let ok_token = v["token"]
             .as_str()
             .is_some_and(|t| super::token_matches(token, t));
