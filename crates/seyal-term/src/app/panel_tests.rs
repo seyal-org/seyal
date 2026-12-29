@@ -451,7 +451,7 @@ fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
     let (mut app, _) = app_with_real_tabs(1);
     app.overlay = Overlay::Bell;
     app.agents = json!([
-        {"agent":"worker","state":"working","mail":{
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
             "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
         }}
     ]);
@@ -528,9 +528,14 @@ fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
     let (mut app, _) = app_with_real_tabs(1);
     let started = app.call(
         "agent.start",
-        json!({"name":"mailer","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+        json!({"name":"mailer","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split","focus":false}),
     );
     let pane = started["pane"].as_str().unwrap().to_owned();
+    assert_ne!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        pane,
+        "the worker is not focused before Show"
+    );
     let sent = app.call(
         "agent.mail_send",
         json!({"to":"mailer","body":"private test body"}),
@@ -551,6 +556,11 @@ fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
         app.focused, pane,
         "the mail row focuses its exact agent pane"
     );
+    assert_eq!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        pane,
+        "Core confirms the same exact pane is focused"
+    );
 
     app.call(
         "agent.mail_ack",
@@ -562,8 +572,43 @@ fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
         0,
         "acknowledged mail leaves the badge"
     );
-    app.open_bell();
-    assert!(entry_for(&app, "mailer").is_none());
+    assert!(
+        !app.panels
+            .bell
+            .iter()
+            .any(|row| row["type"] == "mail" && row["agent"] == "mailer"),
+        "acknowledgement removes the mail-only row"
+    );
+    let lifecycle = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["agent"] == "mailer")
+        .expect("the legitimate lifecycle row remains visible");
+    assert_eq!(lifecycle["mail"]["unread_count"], 0);
+}
+
+#[test]
+fn bell_refresh_clears_mail_from_a_same_name_row_when_its_pane_changed() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![json!({
+        "agent":"worker", "pane":"old-pane", "session":"s1", "run_id":"r1",
+        "mail":{"unread_count":1,"unwoken_count":1}
+    })];
+    app.refresh_open_bell_mail(&json!([{
+        "agent":"worker", "state":"working", "pane":"new-pane", "session":"s1", "run_id":"r1",
+        "mail":{"unread_count":2,"unwoken_count":1,"last_unwoken_reason":"off"}
+    }]));
+    assert!(app.panels.bell[0]["mail"].is_null());
+    let current = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["type"] == "mail")
+        .expect("the current pane gets a distinct mail row");
+    assert_eq!(current["pane"], "new-pane");
+    assert_eq!(current["mail"]["unread_count"], 2);
 }
 
 #[test]
