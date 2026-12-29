@@ -51,11 +51,13 @@ fn a_handover_to_a_busy_agent_times_out_at_the_setting_and_the_work_is_left_alon
         json!({"key": "agent.task_wait_secs", "value": 2}),
     );
     let started = Instant::now();
+    // Read access lets the fixture test the delivery deadline regardless of which working
+    // directories Core has observed by the time this task is admitted.
     // No delivery_timeout_secs: the setting is the deadline.
     let h = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "busy", "task": "never taken"}),
+        json!({"from": "boss", "to": "busy", "access": "read", "task": "never taken"}),
     );
     let row = until("the handover timed out", || {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
@@ -228,6 +230,47 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
     );
     assert_eq!(row["result"]["submission"]["session"], "s2");
     assert_eq!(row["ignored_reports"], 1, "{row}");
+}
+
+#[test]
+fn a_settled_handover_without_a_claim_shows_its_outcome_and_accepts_a_late_report() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", token_worker("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let h = ok(
+        &r,
+        "agent.handover",
+        json!({
+            "from": "boss", "to": "worker", "task": "report when done", "access": "read"
+        }),
+    );
+    let task = &h["task"];
+    delivered(&r, task);
+    assert_eq!(
+        ok(&r, "agent.handovers", json!({"task": task}))["status"],
+        "running",
+        "a queued or sent prompt is not a completed turn"
+    );
+
+    end_turn(&r, "worker", None);
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "child_finished_without_result", "{row}");
+    assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
+    assert_eq!(row["result"], Value::Null, "{row}");
+    let handover = ok(&r, "agent.handovers", json!({"task": task}));
+    assert_eq!(handover["status"], row["status"], "{handover}");
+    assert_eq!(handover["inferred"]["source"], "unavailable", "{handover}");
+    assert!(handover["outcome_age_ms"].as_u64().is_some(), "{handover}");
+
+    let late = report_result(&r, "worker", task, "the authenticated reply");
+    assert_eq!(late["accepted"], true, "{late}");
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "done", "{row}");
+    assert_eq!(row["result"]["source"], "claimed", "{row}");
+    assert_eq!(row["result"]["text"], "the authenticated reply", "{row}");
 }
 
 #[test]
@@ -404,4 +447,122 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
         events.to_string().contains("agent.task_attention"),
         "{events}"
     );
+}
+
+const CODEX_TRUST: &str = include_str!("fixtures/screens/codex-0.180.0-folder-trust.txt");
+const CODEX_LIMIT: &str = include_str!("fixtures/screens/codex-0.180.0-usage-limit.txt");
+
+fn codex_worker(r: &Arc<Runtime>, name: &str, script: &str) -> Value {
+    let started = ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": "codex", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+    );
+    ok(
+        r,
+        "session.resize",
+        json!({"session": started["session"], "cols": 105, "rows": 33}),
+    );
+    started["session"].clone()
+}
+
+fn wait_for_attention(r: &Arc<Runtime>, task: &Value, kind: &str) -> Value {
+    until(kind, || {
+        let row = ok(r, "agent.handovers", json!({"task": task}));
+        (row["needs_attention"]["kind"] == kind).then_some(row)
+    })
+}
+
+fn check_alert_reason(r: &Arc<Runtime>, agent: &str, kind: &str, reason: &Value) {
+    until("notification with the handover reason", || {
+        let alerts = ok(r, "alert.list", json!({}));
+        alerts["alerts"]
+            .as_array()?
+            .iter()
+            .any(|a| {
+                a["agent"] == agent
+                    && a["kind"] == kind
+                    && a["reason"] == *reason
+                    && a["line"].as_str().unwrap_or("").len() <= 160
+            })
+            .then_some(())
+    });
+}
+
+#[test]
+fn codex_folder_trust_holds_a_queued_handover_for_a_manual_answer() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "notify.channel", "value": "in_app"}),
+    );
+    ok(&r, "agent.start", generic("boss"));
+    let script = format!(
+        "stty -echo; printf '\\033[2J\\033[H%s' '{}'; IFS= read -r line; printf 'ANSWERED:%s' \"$line\"; sleep 60",
+        CODEX_TRUST,
+    );
+    codex_worker(&r, "trust", &script);
+    let h = ok(
+        &r,
+        "agent.handover",
+        json!({"from": "boss", "to": "trust", "access": "read", "task": "stay queued", "delivery_timeout_secs": 25}),
+    );
+    let row = wait_for_attention(&r, &h["task"], "approval");
+    assert_eq!(row["status"], "queued", "{row}");
+    assert_eq!(row["delivered"]["delivered"], false, "{row}");
+    assert_eq!(row["needs_attention"]["reason"], "Trust this folder?");
+    check_alert_reason(&r, "trust", "request", &row["needs_attention"]["reason"]);
+    let prompt = ok(&r, "agent.blocked", json!({"agent": "trust"}));
+    assert_eq!(prompt["prompt_detected"], true, "{prompt}");
+    assert_eq!(prompt["can_approve"], false, "{prompt}");
+    assert_eq!(prompt["can_deny"], false, "{prompt}");
+    let answer = r
+        .call(
+            "agent.answer",
+            json!({"agent": "trust", "choice": "approve", "fingerprint": prompt["fingerprint"]}),
+        )
+        .unwrap_err();
+    assert_eq!(answer.code, "no_keys");
+    assert!(!screen(&r, "trust").contains("ANSWERED:"));
+}
+
+#[test]
+fn codex_usage_limit_needs_attention_on_the_delivered_turn_with_or_without_reports() {
+    for hooks in [false, true] {
+        let r = Runtime::new();
+        ok(
+            &r,
+            "settings.set",
+            json!({"key": "notify.channel", "value": "in_app"}),
+        );
+        ok(&r, "agent.start", generic("boss"));
+        let (banner, composer) = CODEX_LIMIT.split_once("› Ask Codex").unwrap();
+        let script = format!(
+            "stty -echo; prompt() {{ printf '\\033[2J\\033[H\n› \\033[2mAsk Codex%s\\033[0m\\033[2;3H' '{composer}'; }}; \
+             prompt; IFS= read -r line; printf '\\033[2J\\033[Hesc to interrupt\n'; \
+             sleep 2; printf '\\033[2J\\033[H\\033[31m%s\\033[0m› \\033[2mAsk Codex%s\\033[0m\\033[5;3H' '{banner}' '{composer}'; sleep 60"
+        );
+        codex_worker(&r, "limited", &script);
+        let h = ok(
+            &r,
+            "agent.handover",
+            json!({"from": "boss", "to": "limited", "access": "read", "task": "trigger provider usage limit"}),
+        );
+        delivered(&r, &h["task"]);
+        if hooks {
+            common::report_ok(&r, json!({"agent": "limited", "state": "working"}));
+        }
+        let row = wait_for_attention(&r, &h["task"], "rate_limited");
+        assert_eq!(row["delivery"], "delivered", "{row}");
+        let reason = &row["needs_attention"]["reason"];
+        assert!(
+            reason
+                .as_str()
+                .unwrap()
+                .contains("You’ve hit your usage limit.")
+        );
+        assert!(reason.as_str().unwrap().contains("try again at 9:30 PM."));
+        check_alert_reason(&r, "limited", "failed", reason);
+    }
 }

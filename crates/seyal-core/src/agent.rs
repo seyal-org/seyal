@@ -416,8 +416,8 @@ pub fn resolve_at(
     if exited {
         return (State::Done, Source::Observed);
     }
-    if observed == State::Blocked {
-        return (State::Blocked, Source::Observed);
+    if matches!(observed, State::Blocked | State::Failed) {
+        return (observed, Source::Observed);
     }
     match report {
         Some(r) if r.is_fresh(now, lim) => (r.state, Source::Reported),
@@ -545,6 +545,10 @@ impl ReportedWork {
             deferred: false,
             work_seen: None,
         }
+    }
+
+    pub(crate) fn has_waited(self, duration: Duration) -> bool {
+        self.at.elapsed() >= duration
     }
 
     pub(crate) fn after_pending_output(at: Instant) -> Self {

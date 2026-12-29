@@ -288,6 +288,19 @@
    "identify": [
     "claude"
    ],
+   "input": {
+    "borders": [],
+    "marks": [],
+    "painted_suggestion": {
+     "border": "─",
+     "plain_foreground": [
+      95,
+      95,
+      95
+     ]
+    },
+    "placeholders": []
+   },
    "instructions": {
     "mode": "skill_dir",
     "path": [
@@ -618,6 +631,35 @@
    "rules": [
     {
      "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "trust this folder?",
+      "trust and continue",
+      "back to agent command center"
+     ],
+     "deny_keys": [],
+     "detail": "Trust this folder?",
+     "id": "trust-folder",
+     "last_line": [
+      "enter continue · esc back · ⌃c quit"
+     ],
+     "state": "blocked",
+     "tail": 200
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "■ you’ve hit your usage limit.",
+      "try again at"
+     ],
+     "deny_keys": [],
+     "id": "usage-limit",
+     "state": "failed",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "› ask ",
@@ -658,10 +700,25 @@
     "copilot"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
-   "identify": [],
+   "identify": [
+    "copilot v"
+   ],
+   "input": {
+    "borders": [
+     "│"
+    ],
+    "marks": [
+     "❯",
+     "┃"
+    ],
+    "placeholders": []
+   },
    "mcp_add": [],
    "mcp_list": [],
    "mcp_remove": [],
@@ -669,10 +726,95 @@
    "models": [],
    "order": 8,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "copilot",
+    "copilot-darwin-arm64",
+    "copilot-darwin-x64",
+    "copilot-linux-arm64",
+    "copilot-linux-x64"
+   ],
    "queue": false,
    "resume": [],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you trust the files in this folder?",
+      "yes, and remember this folder for future sessions"
+     ],
+     "deny_keys": [],
+     "id": "folder-trust",
+     "state": "blocked",
+     "tail": 9
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to run this command?",
+      "│ ❯ 1. yes",
+      "│   2. yes, and don't ask again",
+      "│   3. no, and tell copilot"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "command-allow-once",
+     "state": "blocked",
+     "tail": 8
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to run this command?",
+      "no, and tell copilot"
+     ],
+     "deny_keys": [],
+     "id": "command-confirmation",
+     "state": "blocked",
+     "tail": 8
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "working ctrl+c interrupt"
+     ],
+     "deny_keys": [],
+     "id": "working",
+     "state": "working",
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "interactive · manual approval · / commands",
+      "❯"
+     ],
+     "deny_keys": [],
+     "id": "composer",
+     "state": "idle",
+     "tail": 5
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "interactive · manual approval · / commands",
+      "╹▀",
+      "┃"
+     ],
+     "deny_keys": [],
+     "id": "composer-boxed",
+     "state": "idle",
+     "tail": 5
+    }
+   ]
   },
   "droid": {
    "command": [
@@ -700,10 +842,35 @@
     "gemini"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
-   "identify": [],
+   "identify": [
+    "gemini cli v"
+   ],
+   "input": {
+    "borders": [],
+    "marks": [
+     ">"
+    ],
+    "paste_submit_delay_ms": 75,
+    "placeholders": [
+     "Type your message or @path/to/file"
+    ],
+    "rendered_cursor": {
+     "column": 3,
+     "footer": "workspace (/directory)",
+     "footer_rows": 2,
+     "separators": [
+      "─",
+      "▄",
+      "▀"
+     ]
+    }
+   },
    "mcp_add": [],
    "mcp_list": [],
    "mcp_remove": [],
@@ -711,10 +878,81 @@
    "models": [],
    "order": 3,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "gemini",
+    "gemini-cli"
+   ],
    "queue": false,
    "resume": [],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you trust the files in this folder?",
+      "don't trust"
+     ],
+     "deny_keys": [],
+     "id": "folder-trust",
+     "state": "blocked",
+     "tail": 11
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "allow execution of [shell]?",
+      "│ ● 1. allow once",
+      "│   2. allow for this session",
+      "│   3. no, suggest changes (esc)"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "shell-allow-once",
+     "state": "blocked",
+     "tail": 7
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "allow execution of",
+      "allow once"
+     ],
+     "deny_keys": [],
+     "id": "execution-confirmation",
+     "state": "blocked",
+     "tail": 12
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "(esc to cancel,"
+     ],
+     "deny_keys": [],
+     "id": "working",
+     "state": "working",
+     "tail": 12
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "type your message or @path/to/file",
+      "workspace (/directory)",
+      "sandbox",
+      "/model"
+     ],
+     "deny_keys": [],
+     "id": "composer",
+     "state": "idle",
+     "tail": 7
+    }
+   ]
   },
   "generic": {
    "command": [],

@@ -24,6 +24,12 @@ fn recorded_screens_read_as_what_they_show() {
         ("codex", "codex-working.txt", "working"),
         ("opencode", "opencode-idle.txt", "idle"),
         ("opencode", "opencode-working.txt", "working"),
+        ("copilot", "copilot-1.0.129-trust.txt", "blocked"),
+        ("copilot", "copilot-1.0.129-working.txt", "working"),
+        ("copilot", "copilot-1.0.129-ready.txt", "idle"),
+        ("gemini", "gemini-0.74.1-trust.txt", "blocked"),
+        ("gemini", "gemini-0.74.1-working.txt", "working"),
+        ("gemini", "gemini-0.74.1-ready.txt", "idle"),
     ] {
         let got = manifest.detect(kind, &screen(file));
         assert_eq!(got.state, want, "{kind} {file}: {:?}", got.evidence);
@@ -49,6 +55,83 @@ fn a_screen_no_rule_reads_stays_unknown_and_other_kinds_do_not_borrow_rules() {
         assert_eq!(got.state, "unknown", "{kind}");
     }
     assert_eq!(manifest.detect("claude", "$ ls\nfile\n").state, "unknown");
+}
+
+#[test]
+fn only_the_selected_one_time_command_approval_can_send_keys() {
+    let manifest = Store::default().active;
+    for (kind, file, selected, other) in [
+        (
+            "copilot",
+            "copilot-1.0.129-approval.txt",
+            "│ ❯ 1. Yes",
+            "│   1. Yes",
+        ),
+        (
+            "gemini",
+            "gemini-0.74.1-approval.txt",
+            "│ ● 1. Allow once",
+            "│   1. Allow once",
+        ),
+    ] {
+        let once = screen(file);
+        let detected = manifest.detect(kind, &once);
+        assert_eq!(detected.state, "blocked");
+        let rule = detected.rule.unwrap();
+        assert_eq!(rule.approve_keys, ["Enter"]);
+        assert_eq!(rule.deny_keys, ["Escape"]);
+        assert!(!rule.auto);
+
+        let other = if kind == "copilot" {
+            screen("copilot-1.0.129-persistent-choice.txt")
+        } else {
+            once.replace(selected, other)
+                .replace("│   2. Allow", "│ ● 2. Allow")
+        };
+        let detected = manifest.detect(kind, &other);
+        assert_eq!(detected.state, "blocked");
+        let rule = detected.rule.unwrap();
+        assert!(rule.approve_keys.is_empty());
+        assert!(rule.deny_keys.is_empty());
+
+        let generic = manifest.detect(kind, "press enter to confirm");
+        assert_eq!(
+            generic.state, "unknown",
+            "{kind} must not borrow generic keys"
+        );
+    }
+}
+
+#[test]
+fn foreground_process_names_identify_each_provider_without_a_launch_record() {
+    use seyal_core::agents::identify::{Via, kind_of};
+    let loaded = Store::default().active;
+    let fixture = [
+        (
+            "node",
+            vec!["node", "/fixture/@google/gemini-cli/bundle/gemini.js"],
+            "gemini",
+            Via::Script,
+        ),
+        (
+            "npx",
+            vec!["npx", "@google/gemini-cli@0.74.1"],
+            "gemini",
+            Via::Package,
+        ),
+        ("copilot-darwin-arm64", vec![], "copilot", Via::Name),
+    ];
+    for (program, args, kind, via) in fixture {
+        let result = kind_of(
+            &loaded.manifest,
+            program,
+            || Some(args.into_iter().map(str::to_owned).collect()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.kind, kind);
+        assert_eq!(result.via, via);
+    }
 }
 
 use std::{

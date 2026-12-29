@@ -105,6 +105,7 @@ const RULE: &[(&str, N)] = &[
     ("deny_keys", Leaf),
     ("auto", Leaf),
     ("wait", Leaf),
+    ("detail", Leaf),
 ];
 const PERM: &[(&str, N)] = &[
     ("name", Leaf),
@@ -229,6 +230,20 @@ const TOP: &[(&str, N)] = &[
             ("marks", Leaf),
             ("borders", Leaf),
             ("placeholders", Leaf),
+            ("paste_submit_delay_ms", Leaf),
+            (
+                "painted_suggestion",
+                T(&[("border", Leaf), ("plain_foreground", Leaf)]),
+            ),
+            (
+                "rendered_cursor",
+                T(&[
+                    ("column", Leaf),
+                    ("footer", Leaf),
+                    ("footer_rows", Leaf),
+                    ("separators", Leaf),
+                ]),
+            ),
             (
                 "styled",
                 T(&[
@@ -391,6 +406,7 @@ struct RuleDoc {
     #[serde(default)]
     auto: bool,
     wait: Option<super::manifest::HookWait>,
+    detail: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -704,6 +720,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             deny_keys: r.deny_keys,
             auto: r.auto,
             wait: r.wait,
+            detail: r.detail,
         })
         .collect();
     let screen_reply = integration.as_ref().and_then(|i| i.screen_reply.clone());

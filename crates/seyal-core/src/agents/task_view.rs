@@ -94,13 +94,29 @@ impl Runtime {
                     t.summary.clone(),
                     t.depth,
                     t.ext.clone().unwrap_or_default(),
+                    super::task_borrowed::settled_handover_reply(t).is_some(),
                 )
             })
         })?;
-        let (parent, child, child_session, status, delivery, result, created, summary, depth, ext) =
-            t;
+        let (
+            parent,
+            child,
+            child_session,
+            status,
+            delivery,
+            result,
+            created,
+            summary,
+            depth,
+            ext,
+            unreported,
+        ) = t;
         let summary = self.scrub_text(&summary);
-        let shown = self.shown_status(id).unwrap_or_else(|| status.clone());
+        let shown = if unreported {
+            super::task_borrowed::HANDOVER_UNREPORTED.into()
+        } else {
+            self.shown_status(id).unwrap_or_else(|| status.clone())
+        };
         let live = !child_session.is_empty();
         let provisional = result.is_some() && shown != "done";
         let result = result

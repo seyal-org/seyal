@@ -496,13 +496,10 @@ impl Caller {
         }
     }
 
-    fn denied(&self, method: &str) -> ErrorBody {
+    fn denied(method: &str) -> ErrorBody {
         err(
             "denied",
-            format!(
-                "{method}: this connection is limited to sessions {:?}, panes {:?}, hosts {:?}; cross-target calls are denied",
-                self.sessions, self.panes, self.hosts
-            ),
+            format!("This connection can't use {method} outside its permitted targets"),
         )
     }
 
@@ -565,10 +562,10 @@ impl Caller {
             return Ok(());
         }
         let Some(declared) = schema(method) else {
-            return Err(self.denied(method));
+            return Err(Self::denied(method));
         };
         if widening(method).iter().any(|k| params[*k] == true) || BEYOND_TARGET.contains(&method) {
-            return Err(self.denied(method));
+            return Err(Self::denied(method));
         }
         for (key, kind) in declared {
             let list = match kind {
@@ -582,7 +579,7 @@ impl Caller {
                 if matches!(kind, Host | Kube) {
                     return Err(self.missing_target(method, *kind, params[*key].as_str()));
                 }
-                return Err(self.denied(method));
+                return Err(Self::denied(method));
             }
         }
         Ok(())

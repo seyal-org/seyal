@@ -684,6 +684,24 @@ fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
 }
 
 #[test]
+fn a_title_bar_hairline_marks_the_edge_of_the_workspace_in_both_appearances() {
+    let mut app = app_with_tabs(2);
+    let width = 1200.0;
+    let toolbar = Toolbar::new(&app, width);
+    for dark in [false, true] {
+        app.os_dark = dark;
+        let colors = app.chrome_colors();
+        assert_eq!(colors.dark, dark);
+        let mut ui = UiScene::default();
+        toolbar.draw(&mut ui, &app, width, colors);
+        assert!(ui.shapes().iter().any(|shape| {
+            shape.rect == [0.0, scene::TITLE_HEIGHT - 1.0, width, 1.0]
+                && shape.fill == super::tokens::line(dark)
+        }));
+    }
+}
+
+#[test]
 fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
     let app = app_with_tabs(3);
     let toolbar = Toolbar::new(&app, 1200.0);
@@ -704,6 +722,38 @@ fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
         toolbar.hit([last[0] + last[2] + 16.0, last[1] + last[3] / 2.0]),
         Some(Tool::NewTab)
     ));
+}
+
+#[test]
+fn titlebar_tabs_grow_with_room_and_leave_the_new_tab_button_reachable() {
+    let app = app_with_tabs(3);
+    let widths = |bar: &Toolbar| {
+        bar.tab_slots()
+            .iter()
+            .map(|(rect, _)| rect[2])
+            .collect::<Vec<_>>()
+    };
+    let compact = Toolbar::new(&app, 780.0);
+    let wide = Toolbar::new(&app, 1440.0);
+    assert_eq!(compact.tab_slots().len(), 3);
+    assert_eq!(wide.tab_slots().len(), 3);
+    for (compact_width, wide_width) in widths(&compact).into_iter().zip(widths(&wide)) {
+        assert!(wide_width > compact_width);
+    }
+
+    for pixels in (813..=1800).step_by(7) {
+        let width = pixels as f32 / 1.25;
+        let bar = Toolbar::new(&app, width);
+        let add = bar.control_rect(&Tool::NewTab).expect("new tab fits");
+        assert!(matches!(
+            bar.hit([add[0] + add[2] / 2.0, add[1] + add[3] / 2.0]),
+            Some(Tool::NewTab)
+        ));
+        let with_jump = Toolbar::build(&app, width, true);
+        if with_jump.has_jump() && with_jump.strip().is_some_and(|strip| !strip.scrolls) {
+            assert!(bar.has_jump(), "search and tabs fit at {width} pt");
+        }
+    }
 }
 
 #[test]
@@ -1172,6 +1222,7 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             panels::SidebarMenuAction::RenamePane,
+            panels::SidebarMenuAction::MovePaneToTab,
             panels::SidebarMenuAction::SetObjective,
             panels::SidebarMenuAction::ViewObjective,
             panels::SidebarMenuAction::ClearObjective,

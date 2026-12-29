@@ -596,6 +596,36 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
     batch
 }
 
+// An older or Core-only service will refuse this optional action. Keep its normal toasts.
+fn coordinate_desktop_alerts(mut batch: Value, client: &mut Client) -> Value {
+    let Some(events) = batch.as_array_mut() else {
+        return batch;
+    };
+    let urgent = |event: &Value| {
+        event["kind"] == "alert.new"
+            && crate::app::service::has_notification_fallback(&event["data"])
+    };
+    let seqs: Vec<_> = events
+        .iter()
+        .filter(|event| urgent(event))
+        .filter_map(|event| event["seq"].as_u64())
+        .collect();
+    if !seqs.is_empty()
+        && let Ok(Ok(reply)) = client.call_checked(
+            crate::app::service::ALERT_CLAIM_ACTION,
+            json!({"seqs": seqs}),
+        )
+        && let Some(attempted) = reply["desktop_attempted"].as_array()
+    {
+        for event in events.iter_mut().filter(|event| urgent(event)) {
+            if attempted.contains(&event["seq"]) {
+                event["desktop_attempted"] = Value::Bool(true);
+            }
+        }
+    }
+    batch
+}
+
 impl EventSource {
     /// Events after `*after`. A new connection to a service (it may have restarted, and its
     /// sequence numbers with it) starts over from 0.
@@ -640,7 +670,7 @@ impl EventSource {
                         let batch = normalize_poll(&v, after);
                         let live_after = live_after
                             .get_or_insert_with(|| v["last_seq"].as_u64().unwrap_or(*after));
-                        mark_replayed_alerts(batch, live_after)
+                        coordinate_desktop_alerts(mark_replayed_alerts(batch, live_after), c)
                     }
                     Ok(Err(_)) => {
                         std::thread::sleep(Duration::from_millis(500));
@@ -787,6 +817,53 @@ mod lost_reply_tests {
             ),
         )
         .unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fresh_window_uses_desktop_attempts_only_when_the_service_reports_them() {
+        for supports_claims in [false, true] {
+            let path = crate::test_support::unique_socket("window-alert-replay");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let service = std::thread::spawn(move || {
+                let (mut conn, _) = listener.accept().unwrap();
+                answer_hello(&mut conn);
+                let Some(Frame::Request(poll)) = read_frame(&mut conn).unwrap() else {
+                    panic!("expected events.poll");
+                };
+                assert_eq!(poll.method, "events.poll");
+                assert_eq!(poll.params["after"], 0);
+                let result = json!({
+                    "boot": "test", "last_seq": 3, "gap": false,
+                    "events": [
+                        {"seq": 1, "kind": "alert.new", "data": {"kind": "request", "channel": "in_app"}},
+                        {"seq": 2, "kind": "alert.new", "data": {"kind": "failed", "channel": "in_app"}},
+                        {"seq": 3, "kind": "alert.new", "data": {"kind": "turn", "channel": "in_app"}}
+                    ]
+                });
+                write_frame(&mut conn, &Response::success(poll.id, result)).unwrap();
+                let Some(Frame::Request(claim)) = read_frame(&mut conn).unwrap() else {
+                    panic!("expected window.alerts");
+                };
+                assert_eq!(claim.method, crate::app::service::ALERT_CLAIM_ACTION);
+                assert_eq!(claim.params["seqs"], json!([1, 2]));
+                let reply = if supports_claims {
+                    Response::success(claim.id, json!({"desktop_attempted": [1]}))
+                } else {
+                    Response::failure(claim.id, ErrorBody::new("unknown_method", "unsupported"))
+                };
+                write_frame(&mut conn, &reply).unwrap();
+            });
+
+            let mut source = EventSource::Remote(path.clone(), None, None, None);
+            let batch = source.poll(&mut 0);
+            service.join().unwrap();
+            assert_eq!(batch[0]["replayed"], true);
+            assert_eq!(batch[0]["desktop_attempted"] == true, supports_claims);
+            assert!(batch[1]["desktop_attempted"].is_null());
+            assert!(batch[2]["desktop_attempted"].is_null());
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     /// A stand-in service speaking majors `min..=max`, with the strict session.running contract

@@ -6,33 +6,62 @@
 //! is showing, and to forward `ui.screenshot` to the window that can render it.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
 use crate::lock::LockExt;
-use serde_json::json;
+use serde_json::{Value, json};
 use seyal_client::Client;
 use seyal_core::runtime::{ActionSpec, Runtime};
 use seyal_protocol::ErrorBody;
 
 const TTL: Duration = Duration::from_secs(10);
 const BEAT: Duration = Duration::from_secs(3);
+const ALERT_BATCH: usize = 128;
+// Core only replays its most recent 4096 events. There can be at most one claim per event.
+const ALERT_HISTORY: usize = 4096;
 
 struct Info {
     socket: PathBuf,
     focused: bool,
     session: Option<String>,
     /// The adapter the window renders with, for diagnostics.
-    gpu: Option<serde_json::Value>,
+    gpu: Option<Value>,
     seen: Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct Windows {
-    map: Mutex<HashMap<String, Info>>,
+    state: Mutex<WindowRegistry>,
+}
+
+#[derive(Default)]
+struct WindowRegistry {
+    map: HashMap<String, Info>,
+    alerts: BTreeMap<u64, AlertRoute>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlertRoute {
+    Window,
+    Desktop,
+}
+
+impl WindowRegistry {
+    fn prune_windows(&mut self) {
+        self.map.retain(|_, w| w.seen.elapsed() < TTL);
+    }
+
+    fn claim(&mut self, seq: u64, route: AlertRoute) -> AlertRoute {
+        let route = *self.alerts.entry(seq).or_insert(route);
+        if self.alerts.len() > ALERT_HISTORY {
+            self.alerts.pop_first();
+        }
+        route
+    }
 }
 
 fn error(code: &str, message: impl Into<String>) -> ErrorBody {
@@ -44,9 +73,31 @@ fn error(code: &str, message: impl Into<String>) -> ErrorBody {
 
 impl Windows {
     fn live<R>(&self, f: impl FnOnce(&HashMap<String, Info>) -> R) -> R {
-        let mut map = self.map.locked();
-        map.retain(|_, w| w.seen.elapsed() < TTL);
-        f(&map)
+        let mut state = self.state.locked();
+        state.prune_windows();
+        f(&state.map)
+    }
+
+    /// Any attached window can show in-app alerts, even when it lacks focus.
+    pub(crate) fn has_attached(&self) -> bool {
+        self.live(|m| !m.is_empty())
+    }
+
+    /// Selects the desktop fallback only once, and only if no window can show this alert.
+    pub(crate) fn claim_desktop_alert(&self, seq: u64) -> bool {
+        let mut state = self.state.locked();
+        state.prune_windows();
+        if !state.map.is_empty() || state.alerts.contains_key(&seq) {
+            return false;
+        }
+        state.claim(seq, AlertRoute::Desktop);
+        true
+    }
+
+    fn claim_window_alerts(&self, seqs: impl Iterator<Item = u64>) -> Vec<u64> {
+        let mut state = self.state.locked();
+        seqs.filter(|&seq| state.claim(seq, AlertRoute::Window) == AlertRoute::Desktop)
+            .collect()
     }
 
     /// A focused window is showing this pane, so the user is looking at it.
@@ -63,9 +114,9 @@ impl Windows {
         socket: PathBuf,
         focused: bool,
         session: Option<String>,
-        gpu: Option<serde_json::Value>,
+        gpu: Option<Value>,
     ) {
-        self.map.locked().insert(
+        self.state.locked().map.insert(
             id.to_owned(),
             Info {
                 socket,
@@ -78,7 +129,7 @@ impl Windows {
     }
 
     /// Each attached window with the GPU adapter it reported.
-    pub(super) fn gpus(&self) -> Vec<serde_json::Value> {
+    pub(super) fn gpus(&self) -> Vec<Value> {
         self.live(|m| {
             m.iter()
                 .map(|(id, w)| json!({"id": id, "gpu": w.gpu}))
@@ -87,7 +138,7 @@ impl Windows {
     }
 
     fn detach(&self, id: &str) -> bool {
-        self.map.locked().remove(id).is_some()
+        self.state.locked().map.remove(id).is_some()
     }
 
     /// The window that should render a screenshot: the focused one, else the latest to report.
@@ -119,7 +170,7 @@ fn own_socket(path: &std::path::Path) -> Result<(), ErrorBody> {
 }
 
 /// Registers the window actions on the service's runtime.
-pub(crate) fn install(rt: &Runtime) -> Result<Arc<Windows>, ErrorBody> {
+pub(crate) fn install(rt: &Arc<Runtime>) -> Result<Arc<Windows>, ErrorBody> {
     let windows = Arc::new(Windows::default());
     let w = windows.clone();
     rt.register_untargeted_action(
@@ -193,6 +244,45 @@ pub(crate) fn install(rt: &Runtime) -> Result<Arc<Windows>, ErrorBody> {
                 .map_err(|e| error("unavailable", format!("window not reachable: {e}")))?
         },
     )?;
+    if cfg!(target_os = "macos") {
+        let w = windows.clone();
+        let rt_weak = Arc::downgrade(rt);
+        rt.register_untargeted_action(
+            ActionSpec {
+                name: super::service::ALERT_CLAIM_ACTION,
+                description: "Coordinate urgent in-app alert delivery with the desktop notifier",
+                scope: "admin",
+                params: "{seqs: event sequence numbers, up to 128}",
+            },
+            move |p| {
+                let seqs = p["seqs"]
+                    .as_array()
+                    .filter(|seqs| seqs.len() <= ALERT_BATCH)
+                    .and_then(|seqs| {
+                        seqs.iter()
+                            .map(|seq| seq.as_u64().filter(|&seq| seq > 0))
+                            .collect::<Option<BTreeSet<_>>>()
+                    })
+                    .ok_or_else(|| {
+                        error("invalid_params", "provide up to 128 event sequence numbers")
+                    })?;
+                let Some(&first) = seqs.first() else {
+                    return Ok(json!({"desktop_attempted": []}));
+                };
+                let rt = rt_weak
+                    .upgrade()
+                    .ok_or_else(|| error("unavailable", "service is stopping"))?;
+                let events = rt.events_after(first - 1, Duration::ZERO);
+                let eligible = events.iter().filter_map(|event| {
+                    (seqs.contains(&event.seq)
+                        && event.kind == "alert.new"
+                        && super::service::has_notification_fallback(&event.data))
+                    .then_some(event.seq)
+                });
+                Ok(json!({"desktop_attempted": w.claim_window_alerts(eligible)}))
+            },
+        )?;
+    }
     Ok(windows)
 }
 
@@ -201,7 +291,7 @@ pub(crate) fn install(rt: &Runtime) -> Result<Arc<Windows>, ErrorBody> {
 pub(crate) struct WindowState {
     pub focused: bool,
     pub session: Option<String>,
-    pub gpu: Option<serde_json::Value>,
+    pub gpu: Option<Value>,
 }
 
 /// The window's reporter: sends its state on change and every `BEAT`, and says goodbye on drop.
@@ -223,7 +313,7 @@ impl Reporter {
                 loop {
                     let (state, closing) = {
                         let g = lock.locked();
-                        if first {
+                        if first || g.1 {
                             first = false;
                             g.clone()
                         } else {
@@ -243,6 +333,12 @@ impl Reporter {
                         continue;
                     };
                     let sent = if closing {
+                        // Closing can end the event loop before the last focus change renders.
+                        // Remove this window's focused tab before its presence disappears.
+                        let _ = c.call(
+                            "alert.focus",
+                            json!({"client": super::service::alert_focus_client()}),
+                        );
                         c.call("window.detach", json!({"id": window_id}))
                     } else {
                         c.call(
@@ -294,6 +390,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_first_window_and_the_desktop_notifier_cannot_both_claim_an_alert() {
+        let windows = Windows::default();
+        for seq in 1..=16 {
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let native = scope.spawn(|| {
+                    barrier.wait();
+                    windows.claim_desktop_alert(seq)
+                });
+                barrier.wait();
+                let attempted = windows.claim_window_alerts([seq].into_iter());
+                assert_eq!(attempted.contains(&seq), native.join().unwrap());
+            });
+            assert!(!windows.claim_desktop_alert(seq));
+        }
+    }
+
+    #[test]
+    fn alert_claims_keep_the_most_recent_sequences_and_stay_bounded() {
+        let windows = Windows::default();
+        assert!(windows.claim_desktop_alert(1));
+        assert!(windows.claim_desktop_alert(2));
+        windows.claim_window_alerts(3..=(ALERT_HISTORY as u64 + 1));
+        let state = windows.state.locked();
+        assert_eq!(state.alerts.len(), ALERT_HISTORY);
+        assert!(!state.alerts.contains_key(&1));
+        assert!(state.alerts.get(&2) == Some(&AlertRoute::Desktop));
+    }
+
+    #[test]
     fn only_a_focused_window_showing_the_pane_suppresses_notifications() {
         let w = Windows::default();
         assert!(!w.watching(Some("s1")));
@@ -311,7 +437,7 @@ mod tests {
     fn a_window_that_stops_reporting_is_forgotten() {
         let w = Windows::default();
         w.report("a", "/tmp/a".into(), true, Some("s1".into()), None);
-        w.map.lock().unwrap().get_mut("a").unwrap().seen =
+        w.state.locked().map.get_mut("a").unwrap().seen =
             Instant::now() - TTL - Duration::from_secs(1);
         assert!(!w.watching(Some("s1")));
         assert!(w.render_target().is_none());

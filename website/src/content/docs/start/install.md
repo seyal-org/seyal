@@ -92,8 +92,10 @@ defaults read /Applications/Seyal.app/Contents/Info CFBundleShortVersionString
 ```
 
 :::caution
-`seyal` itself has no `--version` or `--help` option, and an unknown option opens a new window instead of printing an error. `seyal --ctl help` lists the command-line actions. `seyal --ctl --version` and `core.info` report the command-line tool’s own package version (`0.1.0`), not the app release, so use the command above to check which release is installed.
+In release 2026.12.16, help and version flags on `seyal` open a window. Use the command above to check the installed release and `seyal --ctl help` to list actions. `seyal --ctl --version` reports the CLI package version and `core.info` reports the running service’s package version.
 :::
+
+On the development branch, `seyal --version` prints the installed release and `seyal --help` lists launch modes. Both exit with status 0 without opening a window. Unrecognized top-level arguments print a usage error and exit with status 2. (**Not in release 2026.12.16**)
 
 ## Update
 

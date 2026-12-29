@@ -123,7 +123,7 @@ fn centered(x: f32, w: f32, h: f32) -> Rect {
 fn capsule_width(title: &str) -> f32 {
     let name = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
-    (lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+    lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)
 }
 
 /// Where the title-bar strip stands: the clipped viewport, the whole content and each
@@ -246,7 +246,7 @@ impl Toolbar {
                 window: None,
             };
         }
-        // Tabs are in the title bar: a tray after the workspace button holds content-sized
+        // Tabs are in the title bar: a tray after the workspace button holds resizable
         // capsules, and the "+" and "⋯" buttons follow it, outside the tray.
         let tray_start = left_end + 8.0;
         let region_end = tools_left - 6.0;
@@ -343,11 +343,14 @@ impl Toolbar {
             ]
         });
         let mut at = tray.map_or(tray_start, |t| t[0] + t[2] + TRAY_BUTTONS_GAP);
-        if at + BUTTON <= region_end {
+        // The strip already reserved these slots. Rebuilding the coordinates can round an
+        // exactly filled strip a fraction of a pixel past its budget at fractional scales.
+        let button_fits = |at: f32| at + BUTTON <= region_end + 0.01;
+        if button_fits(at) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::NewTab));
             at += BUTTON;
         }
-        if scrolls && at + BUTTON <= region_end {
+        if scrolls && button_fits(at) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::Sessions));
         }
         Self {
@@ -417,6 +420,13 @@ impl Toolbar {
             [0.0, 0.0, width, TITLE_HEIGHT],
             0.0,
             colors.bar,
+            NONE,
+        );
+        shape(
+            scene,
+            [0.0, TITLE_HEIGHT - 1.0, width, 1.0],
+            0.0,
+            super::tokens::line(colors.dark),
             NONE,
         );
         draw_bottom_margin(scene, geometry.status_line(), colors);

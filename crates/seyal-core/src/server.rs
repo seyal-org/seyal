@@ -220,13 +220,14 @@ pub fn serve_after_bind(
         path,
         others,
         None::<fn() -> Result<()>>,
+        None,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
 
 /// `serve` with an explicit list of other socket paths to check for a rival daemon.
 pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<()> {
-    serve_inner(rt, path, others, None::<fn() -> Result<()>>, None)
+    serve_inner(rt, path, others, None::<fn() -> Result<()>>, None, None)
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
@@ -238,12 +239,23 @@ pub fn serve_takeover(
     bound: impl FnOnce() -> Result<()>,
     after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
 ) -> Result<()> {
+    serve_takeover_marked(rt, path, None, bound, after_bind)
+}
+
+pub(crate) fn serve_takeover_marked(
+    rt: Arc<Runtime>,
+    path: &Path,
+    rollback_marker: Option<&Path>,
+    bound: impl FnOnce() -> Result<()>,
+    after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
+) -> Result<()> {
     let rt2 = rt.clone();
     serve_inner(
         rt,
         path,
         &[],
         Some(bound),
+        rollback_marker,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
@@ -262,7 +274,7 @@ pub fn serve_new_with(
     bound: impl FnOnce(),
 ) -> Result<()> {
     check_dir(path)?;
-    let listener = bind_private(path, false)?;
+    let listener = bind_private(path, false, None)?;
     bound();
     serve_listener_with(rt, listener, gauges)
 }
@@ -276,7 +288,11 @@ pub fn serve_new_with(
 /// predecessor's, so the path always names a listener and a failed bind leaves the old one alone;
 /// a path too long for the temporary name is refused rather than bound in place.
 /// Without it, an existing path (even a stale socket) is never replaced silently.
-fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
+fn bind_private(
+    path: &Path,
+    replace: bool,
+    rollback_marker: Option<&Path>,
+) -> Result<UnixListener> {
     if !replace && fs::symlink_metadata(path).is_ok() {
         return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
     }
@@ -300,8 +316,13 @@ fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
         }
         Err(e) => return Err(e.into()),
     };
-    let placed = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-        .and_then(|()| fs::rename(&tmp, path));
+    let placed = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).and_then(|()| {
+        if let Some(marker) = rollback_marker {
+            // Identify which socket the incumbent may replace on rollback before we swap it in.
+            fs::hard_link(&tmp, marker)?;
+        }
+        fs::rename(&tmp, path)
+    });
     if let Err(e) = placed {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
@@ -314,6 +335,7 @@ fn serve_inner(
     path: &Path,
     others: &[PathBuf],
     takeover: Option<impl FnOnce() -> Result<()>>,
+    rollback_marker: Option<&Path>,
     after_bind: Option<Box<dyn FnOnce() + 'static>>,
 ) -> Result<()> {
     seyal_client::socket::check_channel_path(path)?;
@@ -364,7 +386,7 @@ fn serve_inner(
             fs::remove_file(path)?;
         }
     }
-    let listener = bind_private(path, takeover.is_some())?;
+    let listener = bind_private(path, takeover.is_some(), rollback_marker)?;
     if let Some(bound) = takeover {
         bound()?;
     }
@@ -535,8 +557,10 @@ fn capped_caller(origin: &crate::pane_peer::Origin) -> Caller {
     caller
 }
 
-/// Said to a program that runs inside Seyal when a call needs more than a pane may do.
-const PANE_HINT: &str = " (this program runs inside a Seyal pane or a job started by Seyal, which may only read and type into its own pane unless it presents the token Seyal gave it: a tool started inside a pane, such as an MCP server, must keep the pane's environment, above all SEYAL_PANE_TOKEN, rather than start with a cleaned one; otherwise run it from a terminal outside Seyal, or make the change in the Seyal window)";
+const DENIAL_RECOVERY: &str =
+    "Run the command from a terminal outside Seyal, or make the change in the Seyal window.";
+const PANE_TOOL_HINT: &str =
+    "A tool started in a pane should keep the pane's environment, including SEYAL_PANE_TOKEN.";
 
 fn strings(v: &serde_json::Value) -> Option<Vec<String>> {
     v.as_array().map(|a| {
@@ -896,18 +920,18 @@ fn handle_inner(
                 ),
             }
         };
-        // A program inside Seyal that asks for more than it may is told the way forward.
-        let resp = match (&acc.origin, resp) {
-            (Some(_), mut r) if !r.ok && r.error.as_ref().is_some_and(|e| e.code == "denied") => {
-                if let Some(e) = r.error.as_mut()
-                    && !e.message.ends_with(PANE_HINT)
-                {
-                    e.message.push_str(PANE_HINT);
-                }
-                r
+        let mut resp = resp;
+        if acc.origin.is_some()
+            && let Some(error) = resp.error.as_mut()
+            && error.code == "denied"
+        {
+            let reason = error.message.trim_end_matches('.');
+            error.message = format!("{reason}. {DENIAL_RECOVERY}");
+            if pane_origin && acc.token.is_none() {
+                error.message.push(' ');
+                error.message.push_str(PANE_TOOL_HINT);
             }
-            (_, r) => r,
-        };
+        }
         // A wait during which the grant ended answers as that, never as a result.
         let resp = match waited.then(|| ended_grant(rt, &acc)).flatten() {
             Some((grant, why)) => {

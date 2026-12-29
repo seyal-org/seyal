@@ -115,9 +115,8 @@ fn flat(m: &Manifest) -> Value {
     v
 }
 
-/// Bundled profiles retain the recorded manifest fields, plus the explicit Bob additions in the
-/// fixture. The fixture was refreshed from `flat(&profile::bundled())`; only Bob was intentionally
-/// changed for this qualification.
+/// The bundled profiles expose the recorded manifest fields. Profile-specific changes are
+/// recorded for the corresponding kinds in the fixture.
 #[test]
 fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     let golden: Value =

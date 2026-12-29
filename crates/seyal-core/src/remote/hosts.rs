@@ -100,10 +100,22 @@ pub(crate) struct Op {
 /// `hosts.json` of `dir`, checked, and why it may not be written if it may not. With
 /// `handed_off` the file is a successor's: it is only read.
 fn read_hosts(dir: Option<&Path>, handed_off: bool) -> (Vec<Profile>, Option<String>) {
+    let mut hosts_frozen = None;
+    // Check the version first. A newer store can still be readable, but it must stay in place.
+    if let Some(d) = dir
+        && let Ok(b) =
+            crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
+        && serde_json::from_slice::<Value>(&b)
+            .ok()
+            .and_then(|m| m["version"].as_u64())
+            .is_some_and(|v| v > STORE_VERSION)
+    {
+        hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
+    }
+
     // Only a missing file means "no hosts". A file that is there but cannot be read (permission,
     // I/O error, too large) freezes saving so the next save cannot replace it; one that is
     // not valid profiles is set aside whole.
-    let mut hosts_frozen = None;
     let profiles: Vec<Profile> = dir
         .and_then(|d| {
             let f = d.join("hosts.json");
@@ -111,10 +123,9 @@ fn read_hosts(dir: Option<&Path>, handed_off: bool) -> (Vec<Profile>, Option<Str
                 Ok(b) => b,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
                 Err(e) => {
-                    hosts_frozen = Some(format!(
-                        "hosts.json is unreadable ({:?}); left untouched",
-                        e.kind()
-                    ));
+                    hosts_frozen.get_or_insert_with(|| {
+                        format!("hosts.json is unreadable ({:?}); left untouched", e.kind())
+                    });
                     return None;
                 }
             };
@@ -122,7 +133,10 @@ fn read_hosts(dir: Option<&Path>, handed_off: bool) -> (Vec<Profile>, Option<Str
                 Ok(p) => Some(p),
                 Err(_) => {
                     // A successor's file (`handed_off`) is left where it is.
-                    if !handed_off && crate::private::set_aside(&f, "corrupt").is_err() {
+                    if !handed_off
+                        && hosts_frozen.is_none()
+                        && crate::private::set_aside(&f, "corrupt").is_err()
+                    {
                         hosts_frozen =
                             Some("hosts.json is unreadable and could not be set aside".into());
                     }
@@ -135,18 +149,6 @@ fn read_hosts(dir: Option<&Path>, handed_off: bool) -> (Vec<Profile>, Option<Str
         .into_iter()
         .filter(|p| p.validate().is_ok())
         .collect();
-    // A store marked by a newer build is left as it is: this one cannot know what it holds.
-    if hosts_frozen.is_none()
-        && let Some(d) = dir
-        && let Ok(b) =
-            crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
-        && serde_json::from_slice::<Value>(&b)
-            .ok()
-            .and_then(|m| m["version"].as_u64())
-            .is_some_and(|v| v > STORE_VERSION)
-    {
-        hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
-    }
     (profiles, hosts_frozen)
 }
 
@@ -534,6 +536,61 @@ mod tests {
         let _ = crate::test_support::remove_own(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_newer_incompatible_host_store_is_preserved_in_place() {
+        let dir = root("future-host-store");
+        let hosts = dir.join("hosts.json");
+        let marker = dir.join(META_FILE);
+        let future_payload = br#"{"profiles":[]}"#;
+        let future_marker = serde_json::json!({"version": STORE_VERSION + 1}).to_string();
+        std::fs::write(&hosts, future_payload).unwrap();
+        std::fs::write(&marker, &future_marker).unwrap();
+
+        let state = State::new(Some(dir.clone()), None);
+        let current = crate::sync::LockExt::locked(&state.hosts);
+        assert!(current.profiles.is_empty());
+        state.save_hosts(&current);
+        assert_eq!(
+            crate::sync::LockExt::locked(&state.hosts_frozen).as_deref(),
+            Some("hosts.json was written by a newer version; left untouched")
+        );
+        assert_eq!(std::fs::read(&hosts).unwrap(), future_payload);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), future_marker);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        drop(current);
+        drop(state);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_current_host_store_is_set_aside() {
+        let dir = root("corrupt-host-store");
+        let hosts = dir.join("hosts.json");
+        let marker = dir.join(META_FILE);
+        let current_marker = serde_json::json!({"version": STORE_VERSION}).to_string();
+        let corrupt_payload = b"[{";
+        std::fs::write(&hosts, corrupt_payload).unwrap();
+        std::fs::write(&marker, &current_marker).unwrap();
+
+        let (profiles, frozen) = read_hosts(Some(&dir), false);
+        assert!(profiles.is_empty());
+        assert!(frozen.is_none());
+        assert!(!hosts.exists());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), current_marker);
+        let quarantine = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .as_encoded_bytes()
+                    .starts_with(b"hosts.json.corrupt-")
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(quarantine).unwrap(), corrupt_payload);
+        crate::test_support::remove_own(&dir).unwrap();
     }
 
     /// SEC-01 / LNX-04: a parent that is another mode or a link is not used, and nothing

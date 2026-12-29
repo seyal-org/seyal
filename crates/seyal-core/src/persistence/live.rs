@@ -32,6 +32,11 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
+#[path = "live_socket.rs"]
+mod socket_rollback;
+use crate::service::managed;
+use socket_rollback::SocketRollback;
+
 const SCHEMA: &str = "seyal.handoff.live/5";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
@@ -44,6 +49,20 @@ pub struct PendingAdoption {
     conn: UnixStream,
     msg: Value,
     fds: Vec<OwnedFd>,
+}
+
+impl PendingAdoption {
+    pub(crate) fn rollback_marker(&self, public: &Path) -> std::io::Result<Option<PathBuf>> {
+        self.msg
+            .get("socket_rollback")
+            .map(|value| {
+                let name = value
+                    .as_str()
+                    .ok_or_else(|| std::io::Error::other("invalid handoff rollback directory"))?;
+                socket_rollback::marker(public, name)
+            })
+            .transpose()
+    }
 }
 
 struct SessionFence {
@@ -288,6 +307,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     if let Some(why) = rt.packs.handoff_blockers(rt).first() {
         return Err(err("busy", why.clone()));
     }
+    let rollback = SocketRollback::prepare(&public)
+        .map_err(|e| bad(format!("could not prepare public socket rollback: {e}")))?;
     let mut parts = vec![];
     let mut sessions = vec![];
     let live: Vec<(String, Arc<crate::session::Session>)> = rt
@@ -316,7 +337,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         };
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "login_shell": s.is_login_shell()});
+            "generation": snap.generation, "login_shell": s.is_login_shell()});
         let replay_state = s
             .history_replay()
             .map_err(|_| bad("could not read the history of a live session"))?;
@@ -348,17 +369,23 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
         .map_err(|e| bad(e.message))?;
+    let grant_work =
+        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
+            .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
 
     let history = super::restore::history_to_wire(rt);
-    let body = serde_json::to_vec(
-        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
+    let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id(),
         "channel": seyal_client::channel::DIR}, "sessions": sessions,
-        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
-    )
-    .map_err(|e| bad(e.to_string()))?;
+        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
+        "socket_rollback": rollback.name()});
+    if !grant_work.is_empty() {
+        envelope["grant_work"] =
+            serde_json::to_value(&grant_work).map_err(|e| bad(e.to_string()))?;
+    }
+    let body = serde_json::to_vec(&envelope).map_err(|e| bad(e.to_string()))?;
     if body.len() > MAX_MSG {
         return Err(bad(format!(
             "live handoff envelope exceeds {MAX_MSG} bytes"
@@ -448,6 +475,19 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
                 .to_owned(),
         ));
     }
+    let supervised = managed::enabled();
+    if supervised && hello["managed_service"] != true {
+        return Err(abort(
+            &mut child,
+            "successor does not support managed service handoff".into(),
+        ));
+    }
+    if !grant_work.is_empty() && hello["grant_work"] != true {
+        return Err(abort(
+            &mut child,
+            "successor does not preserve grant-owned work".into(),
+        ));
+    }
     // The compatibility probe is complete while this process still owns state. Only now may a
     // matching successor acquire it; any failure retakes it before this call returns.
     struct Relock<'a>(&'a Runtime, bool);
@@ -460,7 +500,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     rt.release_state_lock();
     let mut relock = Relock(rt, true);
-    let go: Result<(), String> = (|| {
+    let go: Result<Option<Value>, String> = (|| {
         let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_ref().as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
@@ -484,37 +524,58 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if got != want {
             return Err("successor did not adopt every session".into());
         }
+        let verification = r.get("verification");
+        check_verification(verification, want.is_empty())?;
+        let verification = verification.cloned();
         write_msg(&mut conn, &json!({"go": true})).map_err(|e| e.to_string())?;
         let r = read_msg(&mut conn).map_err(|e| format!("successor never started serving: {e}"))?;
-        if r["serving"] == true {
-            Ok(())
-        } else {
-            Err("successor failed to take over the socket".into())
+        if r["serving"] != true {
+            return Err("successor failed to take over the socket".into());
         }
+        if supervised && !managed::in_service_group(child.id()) {
+            return Err("successor detached from the managed service".into());
+        }
+        write_msg(&mut conn, &json!({"release": true}))
+            .map_err(|e| format!("could not release PTY ownership to the successor: {e}"))?;
+        Ok(verification)
     })();
-    if let Err(why) = go {
-        let _ = write_msg(&mut conn, &json!({"go": false}));
-        return Err(abort(
-            &mut child,
-            format!("{why}; this daemon keeps running and no process was touched"),
-        ));
-    }
-    cleanup();
-    // The successor owns the state directory now; this process only exits.
+    let verification = match go {
+        Ok(verification) => verification,
+        Err(why) => {
+            // Reap the tentative owner before retaking state or making a pathname reachable.
+            let _ = child.kill();
+            if let Err(e) = child.wait() {
+                cleanup();
+                // The child may still take the socket or state. Keep admission and I/O fenced.
+                relock.1 = false;
+                admission_pause.commit();
+                session_fence.commit();
+                return Err(bad(format!("{why}; could not reap successor: {e}")));
+            }
+            relock.1 = false;
+            rt.retake_state_lock();
+            if rt.state_lock_status() != "held" {
+                cleanup();
+                admission_pause.commit();
+                session_fence.commit();
+                return Err(bad(format!(
+                    "{why}; could not retake the state directory; the predecessor remains paused"
+                )));
+            }
+            let restored = rollback.restore();
+            cleanup();
+            return Err(bad(match restored {
+                Ok(()) => format!("{why}; this daemon keeps running on the public socket"),
+                Err(e) => format!("{why}; could not restore the predecessor's public socket: {e}"),
+            }));
+        }
+    };
+    // A complete release frame commits PTY ownership. The predecessor must not resume I/O
+    // after this point, even if the successor subsequently dies.
     relock.1 = false;
     admission_pause.commit();
     session_fence.commit();
-    if let Err(e) = write_msg(&mut conn, &json!({"release": true})) {
-        // Socket takeover already happened and all rollback is disarmed. The old process cannot
-        // continue as a service without a socket, so leave an honest error and exit promptly.
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(150));
-            std::process::exit(1);
-        });
-        return Err(bad(format!(
-            "successor did not receive PTY ownership release; predecessor exits: {e}"
-        )));
-    }
+    cleanup();
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
@@ -524,10 +585,26 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         std::thread::sleep(Duration::from_millis(150));
         std::process::exit(0);
     });
-    Ok(
-        json!({"handed_off": handed, "successor_pid": child.id(), "predecessor_pid": std::process::id(),
-        "note": "old daemon exits now; processes kept their pids. This is a live handoff, not a cold restart"}),
-    )
+    let mut reply = json!({"handed_off": handed, "successor_pid": child.id(),
+        "predecessor_pid": std::process::id(),
+        "note": "old daemon exits now; processes kept their pids. This is a live handoff, not a cold restart"});
+    if let Some(verification) = verification {
+        reply["verification"] = verification;
+    }
+    Ok(reply)
+}
+
+/// Older compatible /4 peers omit verification; newer peers must pass it before takeover.
+fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result<(), &'static str> {
+    let expected = if no_sessions {
+        "no_sessions"
+    } else {
+        "continuous"
+    };
+    if verification.is_some_and(|report| report["verdict"] != expected) {
+        return Err("successor did not verify the offered sessions");
+    }
+    Ok(())
 }
 
 fn check_peer(msg: &Value, schema_key: &str, role: &str) -> anyhow::Result<()> {
@@ -583,7 +660,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
     };
     write_msg(
         &mut conn,
-        &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR}),
+        &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
+            "grant_work": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.
@@ -668,6 +746,7 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             cols,
             rows,
             replay.as_bytes(),
+            s["generation"].as_u64().unwrap_or(0),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,
@@ -681,6 +760,13 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
         .map_err(|e| fail(&mut conn, e.message))?;
         adopted.push(id.to_string());
     }
+    let verification = if adopted.is_empty() {
+        json!({"verdict": "no_sessions", "sessions": []})
+    } else {
+        super::handoff::verify(rt, &msg, false)
+    };
+    check_verification(Some(&verification), adopted.is_empty())
+        .map_err(|why| fail(&mut conn, why.to_owned()))?;
     let pane_grants: crate::security::token::PaneGrantHandoff = serde_json::from_value(
         msg.get("pane_grants")
             .cloned()
@@ -697,10 +783,20 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             .ok_or_else(|| fail(&mut conn, "agent adoption receipt is missing".into()))?,
     )
     .map_err(|_| fail(&mut conn, "agent adoption receipt is invalid".into()))?;
+    if let Some(grant_work) = msg.get("grant_work") {
+        serde_json::from_value::<crate::grant_work::handoff::HandoffWork>(grant_work.clone())
+            .map_err(|_| fail(&mut conn, "grant ownership receipt is invalid".into()))?
+            .restore(rt, &adopted, &agent_adoption)
+            .map_err(|e| fail(&mut conn, e.message))?;
+    }
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
         .map_err(|e| fail(&mut conn, e.message))?;
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
-    write_msg(&mut conn, &json!({"adopted": adopted})).map_err(|e| e.to_string())?;
+    write_msg(
+        &mut conn,
+        &json!({"adopted": adopted, "verification": verification}),
+    )
+    .map_err(|e| e.to_string())?;
     let go = read_msg(&mut conn).map_err(|e| e.to_string())?;
     if go["go"] != true {
         return Err("predecessor cancelled the handoff".into());
@@ -775,6 +871,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
+        generation: u64,
         login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
@@ -787,9 +884,9 @@ impl Runtime {
         let s = crate::session::Session::adopt_deferred(
             fd,
             pid,
-            cols,
-            rows,
+            (cols, rows),
             replay,
+            generation,
             start,
             move || {
                 bell.ring();
@@ -812,6 +909,32 @@ impl Runtime {
 #[cfg(test)]
 mod endpoint_tests {
     use super::*;
+
+    #[test]
+    fn a_reported_handoff_verification_mismatch_cannot_advance_to_takeover() {
+        let rt = Runtime::new();
+        let created = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
+            .unwrap();
+        let id = created["session"].as_str().unwrap();
+        let session = rt.session(id).unwrap();
+        let (pid, _) = session.pids();
+        let offer = |generation| json!({"sessions": [{"session": id, "pid": pid, "generation": generation}]});
+        let before = session.generation();
+        let matched = super::super::handoff::verify(&rt, &offer(before), false);
+        assert!(check_verification(Some(&matched), false).is_ok());
+        let ahead = super::super::handoff::verify(&rt, &offer(before + 100), false);
+        assert_eq!(ahead["sessions"][0]["attached_to_same_pid"], true);
+        assert_eq!(ahead["sessions"][0]["output_continues"], false);
+        assert!(check_verification(Some(&ahead), false).is_err());
+        assert!(
+            check_verification(None, false).is_ok(),
+            "a compatible peer without a continuity report"
+        );
+        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), true).is_ok());
+        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), false).is_err());
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
 
     #[test]
     fn only_v5_with_exact_history_clearance_and_channel_is_accepted() {
@@ -973,6 +1096,7 @@ mod endpoint_tests {
             80,
             24,
             b"",
+            0,
             false,
             SessMeta::default(),
         )

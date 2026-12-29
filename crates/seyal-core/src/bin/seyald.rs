@@ -8,6 +8,7 @@ use seyal_core::{runtime::Runtime, server};
 const HELP: &str = "usage: seyald [socket-path]
        seyald --status [socket-path]    show the running daemon (exit 3 if none)
        seyald --stop [options] [socket-path]
+           --wait         wait for the service socket to close
            --if-idle      refuse (exit 4) while jobs run or screens are changing
            --restart      stop and start again
            --no-restore   do not recreate the saved layout at the next start
@@ -32,6 +33,13 @@ fn main() -> anyhow::Result<()> {
         Some("--version") => {
             println!("seyald {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
+        }
+        Some("--supervise") => {
+            let sock = argv
+                .get(1)
+                .map(Into::into)
+                .unwrap_or_else(server::default_socket);
+            return seyal_core::service::supervise(std::env::current_exe()?, &sock);
         }
         Some("--print-unit") => {
             let kind = argv.get(1).map(String::as_str).unwrap_or("");
@@ -58,6 +66,9 @@ fn main() -> anyhow::Result<()> {
         Some(flag @ ("--status" | "--stop" | "--reload")) => {
             let rest = &argv[1..];
             let has = |f: &str| rest.iter().any(|a| a == f);
+            if flag == "--stop" && has("--wait") && has("--restart") {
+                anyhow::bail!("--wait and --restart cannot be combined");
+            }
             let path: std::path::PathBuf = rest
                 .iter()
                 .find(|a| !a.starts_with("--"))
@@ -94,6 +105,9 @@ fn main() -> anyhow::Result<()> {
                 }
                 Ok(mut c) => match c.call(method, params) {
                     Ok(v) => {
+                        if flag == "--stop" && has("--wait") {
+                            seyal_core::service::wait_for_stop(&path)?;
+                        }
                         println!("{v}");
                         Ok(())
                     }

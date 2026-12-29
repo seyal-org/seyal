@@ -216,6 +216,16 @@ impl Runtime {
                 "prompt contains control characters; use agent.keys for keys",
             ));
         }
+        let kind = self
+            .agents
+            .locked()
+            .get(&a.agent)
+            .map(|agent| agent.kind.clone())
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        let delay = self.x_inner(|i| {
+            let input = i.manifest.active.manifest.input_for(&kind);
+            Duration::from_millis(u64::from(input.paste_submit_delay_ms.unwrap_or(0)))
+        });
         let initial_generation = evidence.generation;
         let (submission, input_epoch) = loop {
             if s.snapshot().screen.scroll.offset != 0 {
@@ -241,7 +251,7 @@ impl Runtime {
                         )));
                     }
                     self.while_granted(grant, || {
-                        s.try_submit_prompt_with_epoch(a.text.clone(), evidence.screen_generation, !force)
+                        s.try_submit_prompt_with_epoch(a.text.clone(), evidence.screen_generation, !force, delay)
                     })
                     .unwrap_or_else(|| Err(err(
                         "denied",

@@ -1,7 +1,68 @@
 use super::*;
 
+const USAGE: &str = "Usage: seyal [--session NAME] [--window-size WIDTHxHEIGHT]
+       seyal --help | --version
+       seyal session list | session start NAME
+       seyal --stop-all    Stop all background services and their shells
+
+With no arguments, open the terminal window.";
+
+#[cfg(feature = "embedded")]
+const EMBEDDED_USAGE: &str = "Embedded modes:
+  --service [--session NAME]    Run a background service without a window
+  --ctl [--session NAME] ...    Run a CLI action (help lists actions)
+  --mcp [--session NAME]        Serve MCP over standard input and output
+  --local                       Open a window with its own runtime
+  --snapshot FILE [--size WIDTHxHEIGHT] [--scale N] [--script FILE]
+                                Render an offscreen snapshot
+  --bench                       Run the renderer benchmark
+
+--ctl --version reports the seyalctl package version.";
+
+fn usage_error(message: impl std::fmt::Display) -> ! {
+    eprintln!("seyal: {message}. See seyal --help.");
+    std::process::exit(2);
+}
+
 pub(crate) fn run() {
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>();
+    let mut args = args.unwrap_or_else(|_| usage_error("arguments must be valid UTF-8"));
+    #[cfg(target_os = "macos")]
+    if args.first().is_some_and(|arg| {
+        // Launch Services can supply its process serial number to a Finder launch.
+        arg.strip_prefix("-psn_")
+            .and_then(|serial| serial.split_once('_'))
+            .is_some_and(|(high, low)| {
+                [high, low]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+    }) {
+        args.remove(0);
+    }
+    let session = take_session(&mut args).unwrap_or_else(|error| usage_error(error));
+    match args.as_slice() {
+        [arg] if matches!(arg.as_str(), "--help" | "-h") => {
+            println!("{USAGE}");
+            #[cfg(feature = "embedded")]
+            println!("\n{EMBEDDED_USAGE}");
+            println!("\nExit status: 0 success, 2 invalid arguments or startup failure.");
+            return;
+        }
+        [arg] if arg == "--version" => {
+            if let Some(version) = update::Version::running() {
+                println!("seyal {version}");
+            } else {
+                println!("seyal {} (package version)", env!("CARGO_PKG_VERSION"));
+            }
+            return;
+        }
+        _ => {}
+    }
+    let window_size = validate_args(&mut args).unwrap_or_else(|error| usage_error(error));
     // A service caps the allocator's arenas first, while this is the only thread; a window does
     // not change its allocator.
     #[cfg(feature = "embedded")]
@@ -14,13 +75,6 @@ pub(crate) fn run() {
     std::panic::set_hook(Box::new(|_| {
         eprintln!("panic: privacy configuration unavailable; payload and backtrace omitted");
     }));
-    let session = match take_session(&mut args) {
-        Ok(session) => session,
-        Err(message) => {
-            eprintln!("{message}");
-            std::process::exit(2);
-        }
-    };
     #[cfg(all(target_os = "macos", feature = "embedded"))]
     if let Err(error) = service::dispatch_bundle_role(&args) {
         eprintln!("service failed: {error}");
@@ -129,7 +183,7 @@ pub(crate) fn run() {
             }
             return;
         }
-        if std::env::args().any(|a| a == "--bench") {
+        if args.iter().any(|a| a == "--bench") {
             if let Err(err) = run_bench() {
                 eprintln!("benchmark failed: {err}");
                 std::process::exit(2);
@@ -139,8 +193,6 @@ pub(crate) fn run() {
     }
     // Only the window writes the timeline; service, ctl and bench children inherit the variable.
     trace::init();
-    let window_size =
-        take_window_size(&mut args).unwrap_or_else(|error| fatal("window size", error));
     macos_menu::disable_system_additions();
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -297,6 +349,60 @@ pub(super) fn take_session(args: &mut Vec<String>) -> Result<Option<String>, Str
     Ok(Some(name))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchError {
+    RequiresEmbedded(String),
+    UnexpectedArgument { argument: String, after: String },
+    UnrecognizedArgument(String),
+    WindowSize(&'static str),
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RequiresEmbedded(flag) => write!(f, "{flag} requires an embedded build"),
+            Self::UnexpectedArgument { argument, after } => {
+                write!(f, "unexpected argument {argument:?} after {after}")
+            }
+            Self::UnrecognizedArgument(arg) => write!(f, "unrecognized argument {arg:?}"),
+            Self::WindowSize(message) => f.write_str(message),
+        }
+    }
+}
+
+fn validate_args(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, LaunchError> {
+    match args.first().map(String::as_str) {
+        Some(flag @ ("--service" | "--adopt" | "--mcp" | "--ctl" | "--snapshot"))
+            if !cfg!(feature = "embedded") =>
+        {
+            return Err(LaunchError::RequiresEmbedded(flag.to_owned()));
+        }
+        // These commands already validate their own arguments.
+        Some("session" | "--ctl" | "--snapshot" | "--adopt") => return Ok(None),
+        Some(flag @ ("--service" | "--mcp" | "--stop-all" | "--help" | "-h" | "--version")) => {
+            return if let Some(extra) = args.get(1) {
+                Err(LaunchError::UnexpectedArgument {
+                    argument: extra.clone(),
+                    after: flag.to_owned(),
+                })
+            } else {
+                Ok(None)
+            };
+        }
+        _ => {}
+    }
+    let window_size = take_window_size(args).map_err(LaunchError::WindowSize)?;
+    for arg in args {
+        if !matches!(arg.as_str(), "--local" | "--bench") {
+            return Err(LaunchError::UnrecognizedArgument(arg.clone()));
+        }
+        if !cfg!(feature = "embedded") {
+            return Err(LaunchError::RequiresEmbedded(arg.clone()));
+        }
+    }
+    Ok(window_size)
+}
+
 fn take_window_size(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, &'static str> {
     let Some(index) = args.iter().position(|arg| arg == "--window-size") else {
         return Ok(None);
@@ -344,6 +450,35 @@ pub(super) fn session_command(args: &[String]) -> i32 {
         _ => {
             eprintln!("usage: seyal-term session list | session start NAME");
             2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_launch_keeps_its_existing_options() {
+        let mut empty = Vec::new();
+        assert_eq!(validate_args(&mut empty), Ok(None));
+
+        let mut named = ["--session", "workspace", "--window-size", "1200x800"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(take_session(&mut named), Ok(Some("workspace".into())));
+        assert_eq!(validate_args(&mut named), Ok(Some((1200, 800))));
+        assert!(named.is_empty());
+        #[cfg(feature = "embedded")]
+        {
+            let mut local = ["--local", "--window-size", "640x480"]
+                .map(str::to_owned)
+                .to_vec();
+            assert_eq!(validate_args(&mut local), Ok(Some((640, 480))));
+            assert_eq!(local, ["--local"]);
+            let mut bench = vec!["--bench".to_owned()];
+            assert_eq!(validate_args(&mut bench), Ok(None));
+            assert_eq!(bench, ["--bench"]);
         }
     }
 }

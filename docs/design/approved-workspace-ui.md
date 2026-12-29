@@ -89,4 +89,4 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 
 ## Shipped: attention (bell inbox)
 
-The bell opens the inbox (Needs you, Working, Done); the sidebar Agents section is gone. Approvals are reviewed on the full request card, then allowed there; the inbox rejects inline. See `design-system.md` for the component rules.
+The bell opens the inbox (Needs you, Working, Failed, Done); the sidebar Agents section is gone. Approvals are reviewed on the full request card, then allowed there; the inbox rejects inline. See `design-system.md` for the component rules.

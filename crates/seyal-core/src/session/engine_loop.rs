@@ -24,7 +24,7 @@ fn recover_local_shell_modes(
 pub(super) fn run(
     engine: &mut VtEngine,
     rx: &Receiver<Msg>,
-    writer: &mut Box<dyn Write + Send>,
+    writer: &mut crate::pty_input::InputQueue,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
     (stop, interest, pty, input_control): (
@@ -138,18 +138,17 @@ pub(super) fn run(
                         let _ = writer.write_all(&b);
                     }
                 }
-                Msg::PasteAndSubmit(t) => {
-                    // Paste and Enter leave as one chunk, so a full queue never keeps one without
-                    // the other.
-                    let mut chunk = engine.encode_paste(&t).unwrap_or_default();
-                    if let Ok(b) = engine.encode_key(&KeyPress {
+                Msg::PasteAndSubmit(t, delay) => {
+                    let enter = KeyPress {
                         key: crate::engine::api::Key::Enter,
                         mods: Default::default(),
                         text: Some("\r".into()),
-                    }) {
-                        chunk.extend_from_slice(&b);
+                    };
+                    if let (Ok(paste), Ok(enter)) =
+                        (engine.encode_paste(&t), engine.encode_key(&enter))
+                    {
+                        let _ = writer.submit(paste, enter, delay);
                     }
-                    let _ = writer.write_all(&chunk);
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
@@ -356,7 +355,7 @@ pub(super) fn run(
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
-            s.generation += 1;
+            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.
