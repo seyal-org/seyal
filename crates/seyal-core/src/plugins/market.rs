@@ -44,7 +44,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "market.install",
         description: "Stage one index entry as a plugin after verifying its manifest hash. This only creates the approval request (plugin.stage); activate after it is approved",
         scope: "control",
-        params: "{name, version?}",
+        params: "{name, version?:string}",
     },
     ActionSpec {
         name: "market.unpin",
@@ -174,12 +174,21 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "market.install" => {
             let name = str_arg(&p, "name")?;
+            let version = p["version"].as_str();
             let (dir, entries) = load(rt)?;
             let e = entries
                 .iter()
                 .filter(|e| e.name == name)
-                .find(|e| p["version"].as_str().is_none_or(|v| v == e.version))
-                .ok_or_else(|| err("not_found", format!("no entry {name} in the index")))?;
+                .find(|e| version.is_none_or(|v| v == e.version))
+                .ok_or_else(|| {
+                    let description = match version {
+                        Some(version) => {
+                            format!("no entry {name} with version {version} in the index")
+                        }
+                        None => format!("no entry {name} in the index"),
+                    };
+                    err("not_found", description)
+                })?;
             if !is_hex(&e.sha256) {
                 return Err(err(
                     "invalid_index",
