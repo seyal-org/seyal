@@ -74,11 +74,45 @@ fn settings_deletion_keeps_approved_mcp_value_before_and_after_restart() {
     drop(r);
     let r = Runtime::with_state(Some(d.join("layout.json")));
     assert_eq!(value(&r, "mcp.grant"), false);
+    ok(
+        &r,
+        "privacy.delete",
+        json!({"what":["settings"], "confirm":"delete"}),
+    );
+    let events_before_reset = ok(&r, "events.poll", json!({"after": 0}));
+    let count_before_reset = events_before_reset
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant")
+        .count();
     ok(&r, "settings.reset", json!({"key":"mcp.grant"}));
     assert_eq!(
         value(&r, "mcp.grant"),
         true,
         "a person's explicit reset uses the current default"
+    );
+    let events_after_reset = ok(&r, "events.poll", json!({"after": 0}));
+    let count_after_reset = events_after_reset
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant")
+        .count();
+    assert_eq!(count_after_reset, count_before_reset + 1);
+    ok(&r, "settings.reset", json!({"key":"mcp.grant"}));
+    let events_after_noop = ok(&r, "events.poll", json!({"after": 0}));
+    assert_eq!(
+        events_after_noop
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(
+                |event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant"
+            )
+            .count(),
+        count_after_reset,
+        "resetting the effective default again emits no duplicate change"
     );
 }
 
