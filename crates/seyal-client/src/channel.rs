@@ -20,7 +20,6 @@ const fn equals(a: &str, b: &str) -> bool {
     true
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Channel {
     Release,
     Beta,
@@ -68,8 +67,8 @@ pub const SSH_MARK: &str = pick("", "b", "d");
 /// The pane variable that names the channel of the app a pane belongs to.
 pub const PANE_CHANNEL_VAR: &str = "SEYAL_PANE_CHANNEL";
 
-/// Beta and dev discard foreign pane identities, including identities from older unmarked
-/// production panes. Production retains the legacy in-pane authority behavior.
+/// A marked pane belongs to the channel that launched it. Older unmarked panes are
+/// treated as production panes so their credentials keep the legacy behavior.
 pub fn in_foreign_pane() -> bool {
     foreign(
         std::env::var_os(PANE_CHANNEL_VAR).as_deref(),
@@ -98,7 +97,7 @@ pub fn pane_id() -> Option<String> {
 }
 
 fn foreign(marker: Option<&OsStr>, in_pane: bool) -> bool {
-    !RELEASE && in_pane && marker != Some(OsStr::new(DIR))
+    in_pane && marker.unwrap_or_else(|| OsStr::new("seyal")) != OsStr::new(DIR)
 }
 
 #[cfg(test)]
@@ -106,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn beta_and_dev_recognize_foreign_panes() {
+    fn each_channel_recognizes_foreign_panes() {
         let ours = Some(OsStr::new(DIR));
         assert!(!foreign(ours, true));
         assert!(!foreign(None, false));
@@ -115,7 +114,7 @@ mod tests {
             .into_iter()
             .filter(|name| *name != DIR)
         {
-            assert_eq!(foreign(Some(OsStr::new(other)), true), !RELEASE);
+            assert!(foreign(Some(OsStr::new(other)), true), "{other}");
         }
     }
 

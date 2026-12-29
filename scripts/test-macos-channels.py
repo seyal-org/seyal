@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import plistlib
+import shlex
 import subprocess
 import tempfile
 import time
@@ -61,6 +62,8 @@ def start(root, app, directory, title, bundle_id, env, stack):
                                 stdin=subprocess.DEVNULL, stdout=out, stderr=out)
     stack.callback(clean_up, proc, bin_path, env)
     wait_ready(proc, bin_path, env, log)
+    launched = subprocess.check_output(["/bin/ps", "-ww", "-p", str(proc.pid), "-o", "comm="], text=True).strip()
+    assert Path(launched).resolve() == helper / "Contents/MacOS/seyal-term-service", launched
     assert (root / "run" / directory / "core.sock").is_socket()
     assert Path(ctl(bin_path, env, "config.path")["path"]) == root / ".config" / directory / "config.toml"
     ws = ctl(bin_path, env, "workspace.create", {"name": directory, "cwd": str(root)})["workspace"]
@@ -69,22 +72,26 @@ def start(root, app, directory, title, bundle_id, env, stack):
     return bin_path, proc
 
 
-def verify_shell(bin_path, env, directory):
-    workspaces = ctl(bin_path, env, "layout.get")["model"]["workspaces"]
-    assert [ws["name"] for ws in workspaces] == [directory]
+def run_in_shell(bin_path, env, command, expected):
     sessions = ctl(bin_path, env, "session.list")
     assert len(sessions) == 1
     session = sessions[0]["session"]
-    nonce = uuid.uuid4().hex
-    reply = f"{directory}: {nonce}"
-    command = f"printf '%s: %s\\n' '{directory}' '{nonce}'\n"
-    ctl(bin_path, env, "session.send_text", {"session": session, "text": command})
+    ctl(bin_path, env, "session.send_text", {"session": session, "text": command + "\n"})
     deadline = time.monotonic() + 5
+    text = ""
     while time.monotonic() < deadline:
-        if reply in ctl(bin_path, env, "session.read", {"session": session})["text"]:
+        text = ctl(bin_path, env, "session.read", {"session": session})["text"]
+        if expected in text:
             return
         time.sleep(0.05)
-    raise RuntimeError(f"{directory} shell did not respond")
+    raise RuntimeError(f"{bin_path}: missing {expected!r} in shell output: {text}")
+
+
+def verify_shell(bin_path, env, directory):
+    workspaces = ctl(bin_path, env, "layout.get")["model"]["workspaces"]
+    assert [ws["name"] for ws in workspaces] == [directory]
+    nonce = uuid.uuid4().hex
+    run_in_shell(bin_path, env, f"printf '%s: %s\\n' '{directory}' '{nonce}'", f"{directory}: {nonce}")
 
 
 def main():
@@ -108,6 +115,12 @@ def main():
             services[directory] = start(root, target / filename, directory, title, bundle_id, env, stack)
         for directory, (bin_path, _) in services.items():
             verify_shell(bin_path, env, directory)
+
+        for origin, (bin_path, _) in services.items():
+            for destination, (other, _) in services.items():
+                if origin != destination:
+                    command = f"{shlex.quote(str(other))} --ctl config.path"
+                    run_in_shell(bin_path, env, command, f"/.config/{destination}/config.toml")
 
         beta, proc = services["seyal-beta"]
         assert "1 service(s) stopped" in call(beta, env, "--stop-all").stdout

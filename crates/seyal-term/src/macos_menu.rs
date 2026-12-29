@@ -37,13 +37,15 @@ thread_local! {
 /// Services, Show All, Zoom, Bring All to Front); Hide, Hide Others, Minimize and Quit would carry
 /// a shortcut, so they are Seyal items instead (`menu_model.rs`).
 #[cfg(target_os = "macos")]
+fn about_title() -> String {
+    format!("About {}", seyal_client::channel::APP_NAME)
+}
+
+#[cfg(target_os = "macos")]
 fn system_item(system: System) -> muda::PredefinedMenuItem {
     use muda::PredefinedMenuItem as P;
     match system {
-        System::About => P::about(
-            Some(&format!("About {}", seyal_client::channel::APP_NAME)),
-            None,
-        ),
+        System::About => P::about(Some(&about_title()), None),
         System::Services => P::services(None),
         System::ShowAll => P::show_all(None),
         System::Zoom => P::zoom(None),
@@ -179,13 +181,7 @@ pub(crate) fn invalidate() {
 
 /// Titles of the system's ready-made items the bar uses (muda's own words).
 #[cfg(target_os = "macos")]
-const SYSTEM_TITLES: &[&str] = &[
-    "About Seyal",
-    "Services",
-    "Show All",
-    "Zoom",
-    "Bring All to Front",
-];
+const SYSTEM_TITLES: &[&str] = &["Services", "Show All", "Zoom", "Bring All to Front"];
 
 /// Takes the key equivalent off every item of the main menu that is Seyal's own (the items of the
 /// model and the system items it chose), submenus included. Items macOS adds to a menu by itself
@@ -221,6 +217,7 @@ pub(crate) fn clear_key_equivalents() -> usize {
     };
     let mut ours: std::collections::HashSet<String> =
         SYSTEM_TITLES.iter().map(|t| (*t).to_owned()).collect();
+    ours.insert(about_title());
     // Matching by title is safe: macOS's own items have other titles (the model has no "Enter Full
     // Screen", "Start Dictation" or "Emoji & Symbols"), so none of them is ever touched.
     for menu in model(&MenuState::default()) {

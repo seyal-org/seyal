@@ -126,12 +126,13 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 impl Dialog {
     pub(crate) fn title(&self) -> String {
         format!(
-            "{} Seyal?",
+            "{} {}?",
             if self.verb == Verb::Quit {
                 "Quit"
             } else {
                 "Close"
-            }
+            },
+            seyal_client::channel::APP_NAME,
         )
     }
 
@@ -631,8 +632,9 @@ mod tests {
     fn the_verb_changes_the_title_and_the_first_button_and_nothing_else() {
         let close = describe(Verb::Close, &running(1), &layout(), &json!([]));
         let quit = describe(Verb::Quit, &running(1), &layout(), &json!([]));
-        assert_eq!(close.title(), "Close Seyal?");
-        assert_eq!(quit.title(), "Quit Seyal?");
+        let app = seyal_client::channel::APP_NAME;
+        assert_eq!(close.title(), format!("Close {app}?"));
+        assert_eq!(quit.title(), format!("Quit {app}?"));
         assert_eq!(close.keep_title(), "Keep running in background and close");
         assert_eq!(quit.keep_title(), "Keep running in background and quit");
         assert_eq!(close.rows, quit.rows);

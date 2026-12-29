@@ -29,7 +29,7 @@ help:
 	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
 	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
 	@echo "make bundle       build $(CHANNEL_APP) (ad-hoc signed, macOS; CHANNEL=dev, beta or release)"
-	@echo "make package      per-product archives and Seyal.app.zip in dist/"
+	@echo "make package      production per-product archives and Seyal.app.zip in dist/"
 	@echo "make install-cli  symlink the selected channel command to the bundle's seyal-term in ~/.local/bin"
 	@echo "make stop         stop the running service and all its shells (asks first)"
 	@echo "make clean-tools  delete .tools/"
@@ -46,7 +46,8 @@ run: bundle
 STOP_EXE = $(CHANNEL_APP)/Contents/MacOS/seyal-term
 else
 run:
-	@$(ZIG) cargo run --release --locked -p seyal-term --bin seyal-term --target-dir "$(RUN_TARGET)"
+	@$(ZIG) cargo build --release --locked --workspace --target-dir "$(RUN_TARGET)"
+	@"$(STOP_EXE)"
 STOP_EXE = $(RUN_TARGET)/release/seyal-term
 endif
 
