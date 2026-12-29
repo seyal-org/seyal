@@ -199,6 +199,8 @@ fn an_expired_pane_or_limited_grant_gets_guidance_without_an_enable_button() {
     let mut app = fresh();
     app.agent_access_denied("pane_credential");
     assert!(app.notices.latest().unwrap().text.contains("Reconnect"));
+    app.agent_access_denied("connection_credential");
+    assert!(app.notices.latest().unwrap().text.contains("current grant"));
     app.agent_access_denied("outside_grant");
     assert!(
         app.notices

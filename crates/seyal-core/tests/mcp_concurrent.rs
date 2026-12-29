@@ -115,15 +115,28 @@ fn real_adapter(
     std::process::ChildStdin,
     std::io::BufReader<std::process::ChildStdout>,
 ) {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
-        .env("SEYAL_SOCKET", socket)
+    real_adapter_with_token(socket, None)
+}
+
+fn real_adapter_with_token(
+    socket: &std::path::Path,
+    token: Option<&str>,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"));
+    cmd.env("SEYAL_SOCKET", socket)
         .env_remove("SEYAL_TOKEN")
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_SCOPES")
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(std::process::Stdio::piped());
+    if let Some(token) = token {
+        cmd.env("SEYAL_TOKEN", token);
+    }
+    let mut child = cmd.spawn().unwrap();
     let input = child.stdin.take().unwrap();
     let output = std::io::BufReader::new(child.stdout.take().unwrap());
     (child, input, output)
@@ -215,6 +228,41 @@ fn agent_access_notice_is_for_actions_and_is_bounded_across_mcp_connections() {
         access_notices(&mut owner),
         vec![json!({"reason": "shared_mcp_off"})]
     );
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn an_external_mcp_token_refusal_offers_reconnect_only_when_an_action_is_attempted() {
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-connection-access");
+    let token = owner
+        .call(
+            "token.issue",
+            json!({
+                "kind": "agent", "label": "expired connection fixture", "subject": "external-client",
+                "ttl_secs": 60, "scopes": ["control", "read"]
+            }),
+        )
+        .unwrap();
+    owner
+        .call("token.revoke", json!({"token_id": token["token_id"]}))
+        .unwrap();
+
+    let (mut adapter, mut input, mut output) =
+        real_adapter_with_token(&socket, token["token"].as_str());
+    let inventory = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
+    assert!(is_error(&inventory), "{inventory}");
+    assert!(text(&inventory).contains("auth_failed"), "{inventory}");
+    assert!(access_notices(&mut owner).is_empty());
+    let denied = call_action(&mut input, &mut output, 2, "agent.start", json!({}));
+    assert!(is_error(&denied), "{denied}");
+    assert!(text(&denied).contains("auth_failed"), "{denied}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
     owner.call("core.stop", json!({})).unwrap();
     assert!(daemon.wait().unwrap().success());
 }

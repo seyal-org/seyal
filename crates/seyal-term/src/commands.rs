@@ -195,6 +195,11 @@ impl App {
                 "Reconnect the agent from its Seyal pane, then retry the action.",
                 false,
             ),
+            "connection_credential" => (
+                "Reconnect the agent tool",
+                "This connection needs a current grant. Reconnect, then retry the action.",
+                false,
+            ),
             "outside_grant" => (
                 "Agent access denied",
                 "Check the tool reply for the target and its access limits. Try from a pane the agent can access.",

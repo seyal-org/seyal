@@ -9,12 +9,13 @@ use serde_json::json;
 pub(crate) enum Reason {
     SharedMcpOff,
     PaneCredential,
+    ConnectionCredential,
     OutsideGrant,
 }
 
 /// Clock for each static reason. A new connection cannot reset the limit.
 #[derive(Default)]
-pub(crate) struct Notices(Mutex<[Option<Instant>; 3]>);
+pub(crate) struct Notices(Mutex<[Option<Instant>; 4]>);
 
 impl Notices {
     fn due(&self, reason: Reason) -> bool {
@@ -37,6 +38,7 @@ impl Reason {
         let reason = match self {
             Self::SharedMcpOff => "shared_mcp_off",
             Self::PaneCredential => "pane_credential",
+            Self::ConnectionCredential => "connection_credential",
             Self::OutsideGrant => "outside_grant",
         };
         // Deliberately untargeted: restricted event readers cannot see this, and it does

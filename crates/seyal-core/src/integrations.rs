@@ -503,11 +503,18 @@ fn adapter_call(
                     }
                     (n.applied.clone(), n.auth.clone())
                 };
+                // A handshake can stop a mutation before it reaches the service. Tell the
+                // service which action needs attention, while keeping inventory and reads quiet.
+                let notice_for = crate::access_notice::actionable(action).then_some(action);
                 // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
                 let mut authenticated = None;
                 let mut token = env_token();
                 if let Some(t) = &token {
-                    match c.call("core.auth", serde_json::json!({"token": t})) {
+                    let mut auth = serde_json::json!({"token": t});
+                    if let Some(action) = notice_for {
+                        auth["notice_for"] = serde_json::json!(action);
+                    }
+                    match c.call("core.auth", auth) {
                         Ok(granted) => authenticated = Some(granted),
                         Err(e) if seyal_client::channel::refused_elsewhere(t, &e) => token = None,
                         Err(e) => return Err(e.to_string()),
@@ -518,7 +525,14 @@ fn adapter_call(
                 {
                     // The token the MCP client presented in-band, first, as the routine connection
                     // holds it: nothing on this connection runs on the wider shared grant.
-                    if let Err(e) = c.call("core.auth", auth.clone()) {
+                    let mut auth = auth.clone();
+                    if let Some(fields) = auth.as_object_mut() {
+                        fields.remove("notice_for");
+                        if let Some(action) = notice_for {
+                            fields.insert("notice_for".to_owned(), serde_json::json!(action));
+                        }
+                    }
+                    if let Err(e) = c.call("core.auth", auth) {
                         client = None;
                         return Err(e.to_string());
                     }
@@ -548,9 +562,7 @@ fn adapter_call(
                 } else {
                     serde_json::json!({"profile": "mcp"})
                 };
-                if crate::access_notice::actionable(action) {
-                    // A failed MCP handshake can prevent an action from reaching the service.
-                    // Tool inventory and reads still connect without requesting a desktop notice.
+                if let Some(action) = notice_for {
                     restrict["notice_for"] = serde_json::json!(action);
                 }
                 if in_band.is_some() {

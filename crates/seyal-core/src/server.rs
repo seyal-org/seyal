@@ -644,6 +644,7 @@ fn handle_inner(
                 access_notice = Some(match why {
                     OPT_IN_OFF => Reason::SharedMcpOff,
                     _ if pane_origin => Reason::PaneCredential,
+                    _ if acc.token.is_some() => Reason::ConnectionCredential,
                     _ => Reason::OutsideGrant,
                 });
             }
@@ -830,8 +831,14 @@ fn handle_inner(
                         }
                     }
                     Err(ErrorBody { code, message }) => {
-                        if code == "auth_failed" && pane_origin {
-                            access_notice = Some(Reason::PaneCredential);
+                        if code == "auth_failed" {
+                            access_notice = if pane_origin {
+                                Some(Reason::PaneCredential)
+                            } else if wants_notice {
+                                Some(Reason::ConnectionCredential)
+                            } else {
+                                None
+                            };
                         }
                         failure(req.id, &code, message)
                     }
