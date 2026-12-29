@@ -328,7 +328,13 @@ fn desktop_registration_reads_the_active_manifest_and_honors_both_switches() {
         common::write_program(
             &executable,
             &format!(
-                "#!/bin/sh\ncase "$1" in\n  list-servers) if test -f '{marker}'; then /bin/cat '{marker}'; fi;;\n  add-server) printf '%s -- %s\\n' "$2" "$4" > '{marker}';;\n  *) exit 2;;\nesac\n",
+                r#"#!/bin/sh
+case "$1" in
+  list-servers) if test -f '{marker}'; then /bin/cat '{marker}'; fi;;
+  add-server) printf '%s -- %s\n' "$2" "$4" > '{marker}';;
+  *) exit 2;;
+esac
+"#,
                 marker = marker.display()
             ),
         );
