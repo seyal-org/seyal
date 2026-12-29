@@ -1001,10 +1001,13 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         .join("|");
     assert!(
         text.contains("uv \u{b7} work"),
-        "the subtitle is the process: {text}"
+        "the subtitle contains the resolved process"
     );
     for secret in ["hunter2", "--token", "pytest"] {
-        assert!(!text.contains(secret), "{secret} in {text}");
+        assert!(
+            !text.contains(secret),
+            "sensitive process metadata is redacted"
+        );
     }
     // The tile is the resolved program's (pytest: test), not the launcher's (uv: python).
     let fills = |tab: &navigator::TabRow| -> Vec<_> {
