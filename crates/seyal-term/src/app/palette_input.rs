@@ -562,6 +562,34 @@ impl App {
         ctx
     }
 
+    /// The pane may belong to a tab other than the window's active one.
+    fn pane_move_destinations(&self, pane: &str) -> Vec<Choice> {
+        let source = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|ws| ws["tabs"].as_array().into_iter().flatten())
+            .find(|tab| {
+                let mut panes = Vec::new();
+                tabstrip::collect(&tab["root"], &mut panes);
+                panes.iter().any(|id| id == pane)
+            })
+            .and_then(|tab| tab["id"].as_str());
+        let Some(source) = source else {
+            return Vec::new();
+        };
+        super::tab_jump::tabs(self, true)
+            .into_iter()
+            .filter(|tab| tab.id != source)
+            .map(|tab| {
+                let detail = tab.located();
+                let mut choice = Choice::new(tab.id, tab.title);
+                choice.detail = Some(detail);
+                choice
+            })
+            .collect()
+    }
+
     /// The full row of `name` in a `actions.search` reply (with its parameters).
     fn row_in_search(found: &Value, name: &str) -> Option<Value> {
         found["results"]
@@ -822,6 +850,16 @@ impl App {
                         full[key] = found[key].clone();
                     }
                 }
+            }
+        }
+        if name == "pane.move" && full["preset"]["tab"].is_null() {
+            // The current tab is never an implicit destination. A pane menu supplies its own
+            // source pane, even when another pane has focus.
+            ctx.tab = None;
+            let source = full["preset"]["pane"].as_str().or(ctx.pane.as_deref());
+            ctx.tabs = source.map_or_else(Vec::new, |pane| self.pane_move_destinations(pane));
+            if let Some(source) = source {
+                full["preset"]["pane"] = json!(source);
             }
         }
         let row = &full;
