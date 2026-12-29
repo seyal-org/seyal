@@ -1006,6 +1006,43 @@ fn a_wheel_over_the_gap_still_scrolls_the_active_session() {
 }
 
 #[test]
+fn modal_overlays_consume_the_wheel_without_scrolling_the_terminal() {
+    for overlay in [Overlay::Palette, Overlay::Bell, Overlay::Quit] {
+        let mut app = window();
+        type_line(&mut app, "seq 1 300");
+        wait_for(&mut app, "the last line", |a| has_line(a, "300"));
+        let pane = app.views[0].pane.clone();
+        mv!(app, content_point(&app, &pane));
+        let before = screen_text_of(&app);
+
+        // Leave a partial terminal gesture, then make a modal consume a complete turn.
+        app.wheel_phased(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(app.cell.1) / 2.0)),
+            MOVED,
+        );
+        app.overlay = overlay;
+        app.wheel(MouseScrollDelta::LineDelta(0.0, 10.0));
+        assert_eq!(
+            screen_text_of(&app),
+            before,
+            "{overlay:?} passed the wheel through"
+        );
+
+        // The modal clears the old fraction; it cannot combine with the next normal gesture.
+        app.overlay = Overlay::None;
+        app.wheel_phased(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(app.cell.1) / 2.0)),
+            MOVED,
+        );
+        assert_eq!(
+            screen_text_of(&app),
+            before,
+            "{overlay:?} retained stale wheel input"
+        );
+    }
+}
+
+#[test]
 fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
