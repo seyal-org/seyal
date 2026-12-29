@@ -672,6 +672,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Occluded(occluded) => {
                 self.window_occluded = occluded;
+                self.force_dirty |= !self.panels.activity.agents.is_empty();
                 trace::mark(if occluded {
                     "window_occluded"
                 } else {
@@ -688,6 +689,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                self.force_dirty |= !self.panels.activity.agents.is_empty();
                 self.hints_modifiers_changed();
                 if focused {
                     // X11 leaves the urgency hint set until the client clears it.
@@ -715,6 +717,13 @@ impl ApplicationHandler<UserEvent> for App {
         if self.close_window {
             el.exit();
             return;
+        }
+        if self
+            .agent_icon_wake
+            .is_some_and(|end| end <= Instant::now())
+        {
+            self.agent_icon_wake = None;
+            self.force_dirty = true;
         }
         if self
             .pending_key_sequence
@@ -868,7 +877,7 @@ impl ApplicationHandler<UserEvent> for App {
             )
             .map_or(next, |deadline| next.min(deadline));
             // Signal motion: at most one frame per 33 ms (about 30 a second), only for a visible,
-            // focused window with a pane that animates; the scene is not rebuilt, only the
+            // focused window with an active signal; the scene is not rebuilt, only the
             // shader clock moves. A redraw is requested only when the interval has passed, or
             // the redraw itself would wake the loop again at the display rate.
             let next = if self.signal_frames_due() {
@@ -914,6 +923,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
+            let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()
