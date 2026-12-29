@@ -202,7 +202,7 @@ impl Runtime {
         };
         let wake = self.mail_wake(to, &sid, id);
         // Metadata only: never the body.
-        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind}));
+        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind, "wake": wake}));
         Ok(
             json!({"id": id, "thread": thread, "to": to, "from": from, "verified_sender": verified, "wake": wake}),
         )

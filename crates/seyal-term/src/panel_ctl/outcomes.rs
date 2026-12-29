@@ -135,6 +135,11 @@ impl App {
             Some("working") => 1,
             _ => 2,
         });
+        if let Ok(inbox) = self.call("agent.inbox", json!({})) {
+            items.extend(inbox["mail"].as_array().into_iter().flatten().map(|mail| {
+                json!({"type":"mail", "agent":mail["agent"], "pane":mail["pane"], "headline":mail["unread"], "age_secs":0})
+            }));
+        }
         items
     }
 }

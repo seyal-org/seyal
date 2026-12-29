@@ -1194,6 +1194,15 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         json!({"to": "mb", "body": "from a client"}),
     );
     assert_eq!(c["verified_sender"], false);
+    let inbox = ok(&r, "agent.inbox", json!({}));
+    let mail_meta = inbox["mail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["agent"] == "mb")
+        .unwrap();
+    assert!(mail_meta["unread"].as_str().unwrap().contains("2 unread"));
+    assert!(!mail_meta.to_string().contains("hi"));
     let m = ok(
         &r,
         "agent.mail_read",
@@ -1229,6 +1238,8 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         .find(|e| e["kind"] == "agent.mail")
         .unwrap();
     assert!(!e.to_string().contains("there"));
+    assert_eq!(e["wake"]["reason"], "hook_event_only");
+    assert_eq!(e["wake"]["woken"], false);
     // bounded mailbox
     for i in 0..70 {
         let r2 = r.call(

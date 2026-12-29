@@ -215,6 +215,22 @@ fn entry(
                 primary: Act::Clear,
             }
         }
+        Some("mail") => {
+            let agent = plain(row["agent"].as_str().unwrap_or("agent"), 48);
+            InboxEntry {
+                group: Group::NeedsYou,
+                source,
+                title: format!("Mail for {agent}"),
+                detail: plain(row["headline"].as_str().unwrap_or("Unread agent mail"), 120),
+                age: String::new(),
+                state: "blocked",
+                program: String::new(),
+                tile: Tile::Notice,
+                evidence: "Unread message metadata; message text stays in the mailbox".to_owned(),
+                acts: vec![Act::Show],
+                primary: Act::Show,
+            }
+        }
         Some("background") => {
             // Work an agent started belongs here. A plain process in a terminal does not: it is
             // listed in Activity, not in the inbox.
