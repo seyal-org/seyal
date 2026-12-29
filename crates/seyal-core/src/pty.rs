@@ -140,7 +140,10 @@ fn validate_login_shell_interpreter(shell: &str) -> Result<()> {
     use std::{
         ffi::OsStr,
         io::BufRead,
-        os::unix::{fs::{OpenOptionsExt, PermissionsExt}, ffi::OsStrExt},
+        os::unix::{
+            ffi::OsStrExt,
+            fs::{OpenOptionsExt, PermissionsExt},
+        },
     };
 
     let file = match std::fs::OpenOptions::new()
@@ -151,7 +154,10 @@ fn validate_login_shell_interpreter(shell: &str) -> Result<()> {
         Ok(file) => file,
         Err(_) => return Ok(()), // `spawn_command` returns the authoritative error below.
     };
-    if !file.metadata().is_ok_and(|metadata| metadata.file_type().is_file()) {
+    if !file
+        .metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_file())
+    {
         return Ok(());
     }
     let mut line = Vec::with_capacity(128);
@@ -192,7 +198,10 @@ fn validate_login_shell_interpreter(shell: &str) -> Result<()> {
         Err(_) => return Ok(()),
     };
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
-        anyhow::bail!("login shell interpreter {:?} is not executable", path.display());
+        anyhow::bail!(
+            "login shell interpreter {:?} is not executable",
+            path.display()
+        );
     }
     Ok(())
 }
