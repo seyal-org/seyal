@@ -14,6 +14,7 @@ build() { # <package> <bins...>
   for b in "$@"; do cp "target/release/$b" "$stage/"; done
   if [ "$pkg" = seyal-term ]; then
     cp docs/term-product-README.md "$stage/README.md"
+    cp crates/seyal-term/assets/process-marks/NOTICES.txt "$stage/PROCESS_MARK_NOTICES.txt"
   else
     cp README.md "$stage/README.md"
   fi

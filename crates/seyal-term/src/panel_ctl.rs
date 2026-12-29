@@ -687,19 +687,26 @@ impl App {
         let context = self.appearance.process_icons_context;
         let mut changed = false;
         for row in rows {
-            let tile = row.process.as_deref().map(|process| {
-                let program = super::process_tile::program_name(process);
-                let program = manifest.resolve_launcher(&program, &row.argv.0);
-                let program = manifest.resolve_subcommand(&program, &row.argv.0);
-                let cwd = row.cwd.as_deref().filter(|cwd| cwd.starts_with('/'));
-                match cwd {
-                    Some(cwd) if context && manifest.is_shell(&program) => {
-                        let project = row.project.clone();
-                        self.folder_tile(cwd, project, &manifest).unwrap_or(program)
+            let tile = row
+                .process
+                .as_deref()
+                .map(|process| {
+                    let program = super::process_tile::program_name(process);
+                    let program = manifest.resolve_launcher(&program, &row.argv.0);
+                    let program = manifest.resolve_subcommand(&program, &row.argv.0);
+                    let cwd = row.cwd.as_deref().filter(|cwd| cwd.starts_with('/'));
+                    match cwd {
+                        Some(cwd) if context && manifest.is_shell(&program) => {
+                            let project = row.project.clone();
+                            self.folder_tile(cwd, project, &manifest).unwrap_or(program)
+                        }
+                        _ => program,
                     }
-                    _ => program,
-                }
-            });
+                })
+                .or_else(|| {
+                    // Core supplies the SSH destination for managed remote sessions.
+                    row.host.as_ref().map(|_| "ssh".to_owned())
+                });
             // An agent's pane takes its kind's tile, whatever program the pane runs; with no kind
             // reported, a program the icon list does not know still gets the agent glyph.
             let tile = match (&row.agent, tile) {

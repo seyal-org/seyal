@@ -173,10 +173,15 @@ pub(crate) fn draw_kind(
         ..UiShape::default()
     });
     gloss(scene, [x, y, size, size], radius);
+    // Give the key and the two logomarks more room inside the same tile.
+    let glyph_ratio = match icon.glyph.as_str() {
+        "git" | "rust" | "ssh" => 0.75,
+        _ => 0.56,
+    };
     super::process_glyph::draw(
         scene,
         [x + size * 0.5, y + size * 0.5],
-        (size * 0.56).max(8.0),
+        (size * glyph_ratio).max(8.0),
         &icon.glyph,
         [255; 4],
     );
@@ -309,17 +314,21 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_shows_a_glyph_not_letters_and_shells_and_unknown_programs_get_the_prompt() {
+    fn process_tiles_draw_distinct_glyphs_for_the_shell_unknown_programs_and_git() {
         let colors = crate::app::appearance::Appearance::default().colors(false, false);
-        let count = |process: Option<&str>| {
+        let tile = |process: Option<&str>| {
             let mut scene = UiScene::default();
             draw(&mut scene, [0.0; 2], 28.0, process, None, [255; 4], colors);
-            assert!(scene.texts().is_empty(), "{process:?} draws no letters");
-            scene.shapes().len()
+            scene
         };
-        assert_eq!(count(Some("bash")), count(None));
-        assert_ne!(count(Some("zsh")), count(Some("never-heard-of-it")));
-        assert_ne!(count(Some("git")), count(Some("zsh")));
+        let shell = tile(Some("zsh"));
+        let unknown = tile(Some("never-heard-of-it"));
+        assert!(shell.texts().is_empty() && unknown.texts().is_empty());
+        assert_eq!(shell.shapes().len(), tile(None).shapes().len());
+        assert_ne!(shell.shapes().len(), unknown.shapes().len());
+        let git = tile(Some("git"));
+        assert_eq!(git.texts().len(), 1);
+        assert_eq!(git.texts()[0].process_mark, Some('\u{e000}'));
     }
 
     #[test]

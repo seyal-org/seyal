@@ -45,26 +45,32 @@ fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
     let cwd = dir.to_str().unwrap();
     let mut app = App::with_runtime(None, Runtime::new());
     app.appearance.process_icons_context = true;
+    let mut managed_ssh = tile_row("", cwd, "");
+    managed_ssh.process = None;
+    managed_ssh.host = Some("fixture.example".into());
     let mut rows = vec![
         tile_row("-zsh", cwd, ""),
         tile_row("ssh", cwd, "ssh host"),
         tile_row("uv", cwd, "uv run --token *** pytest"),
         tile_row("zsh", "relative/path", ""),
         tile_row("htop", cwd, "htop"),
+        managed_ssh,
     ];
     assert!(app.retile(&mut rows));
     let tiles: Vec<_> = rows.iter().map(|row| row.tile.as_deref()).collect();
     assert_eq!(
         tiles,
         [
-            Some(":monogram-rs"),
+            Some(":rust"),
             Some("ssh"),
             Some("pytest"),
             Some("zsh"),
-            Some("htop")
+            Some("htop"),
+            Some("ssh")
         ],
         "only a shell at its prompt follows its folder"
     );
+    assert_eq!(rows[5].process, None);
     assert!(!app.retile(&mut rows), "a second pass changes nothing");
     // The setting turns it off; the subtitle's process is Core's word either way.
     app.appearance.process_icons_context = false;

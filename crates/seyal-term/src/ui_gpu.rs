@@ -129,6 +129,8 @@ pub(crate) struct UiText {
     pub align_center: bool,
     /// Draw in the terminal's font (code, diffs) instead of the interface face.
     pub mono: bool,
+    /// A bundled process logomark, independent of the configured UI face.
+    pub process_mark: Option<char>,
     pub caret: bool,
     pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
@@ -875,6 +877,36 @@ impl Raster<'_> {
         }
 
         let color = linear_color(text.color);
+        if let Some(mark) = text.process_mark {
+            return match self
+                .atlas
+                .process_mark(self.queue, mark, size.round().max(1.0) as u32)
+            {
+                Ok(glyph) => {
+                    let (width, height) = (glyph.width as f32, glyph.height as f32);
+                    let rect = [
+                        (clip[0] + (clip[2] - width) * 0.5).round(),
+                        (clip[1] + (clip[3] - height) * 0.5).round(),
+                        width,
+                        height,
+                    ];
+                    let clip = match text.clip {
+                        Some(extra) => intersect(clip, extra.map(|v| v * scale)),
+                        None => Some(clip),
+                    };
+                    out.extend(clip.and_then(|clip| Instance::glyph(rect, glyph, clip, color)));
+                    true
+                }
+                Err(AtlasError::Full) if self.retry_atlas => false,
+                Err(error) => {
+                    if !self.reported_error {
+                        eprintln!("pixel UI process mark atlas: {error}");
+                        self.reported_error = true;
+                    }
+                    true
+                }
+            };
+        }
         let caret_width = scale.min(clip[2]);
         let caret_gap = 2.0 * scale;
         let reserve = if text.caret {
