@@ -422,6 +422,13 @@ impl Toolbar {
             colors.bar,
             NONE,
         );
+        shape(
+            scene,
+            [0.0, TITLE_HEIGHT - 1.0, width, 1.0],
+            0.0,
+            super::tokens::line(colors.dark),
+            NONE,
+        );
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
             // Stand-ins for the system's traffic lights in captures.

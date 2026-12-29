@@ -33,7 +33,7 @@ A finish is a complete token set. The finish for the appearance in force also co
 | `surface.hover` | row hover | black 4 % | white 4.5 % |
 | `surface.field` | text fields | black 5 % | white 7 % |
 | `surface.menu` | popovers, menus | white 90 % | `#26272c` at 92 % |
-| `line` | hairlines | black 7 % | white 7 % |
+| `line` | hairlines, including the lower edge of the title bar | black 7 % | white 7 % |
 | `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#6a6a72` / `#a6a6ae` | `#ececf0` / `#a8a9b1` / `#5f6068` |
 | `text.secondary` on a tray fill | the groove or capsule tray under a label (sidebar subtitles, unselected segments, the overflow tile, the jump field) | `#5e5e66` | same as `text.secondary` |
 | `accent` | focus ring, selection check, switch track | `#2f6bff` | `#4b82ff` |
