@@ -233,6 +233,7 @@ const STORES: &[&str] = &[
     "service",
     // The one-writer lock (`statelock.rs`): replacing it lets a second runtime take the directory.
     "state.lock",
+    crate::statelock::CHANNEL_FILE,
     "crashes.jsonl",
     "crashes.jsonl.tmp",
 ];
@@ -452,12 +453,14 @@ impl Runtime {
             }
             v.push(d);
         }
-        if let Some(def) = Runtime::default_state_file()
-            .parent()
-            .and_then(|d| std::fs::canonicalize(d).ok())
-            && !v.contains(&def)
+        for dir in std::iter::once(Runtime::default_state_dir())
+            .chain(crate::statelock::managed_state_roots().map(|(_, root)| root))
         {
-            v.push(def);
+            if let Ok(root) = std::fs::canonicalize(dir)
+                && !v.contains(&root)
+            {
+                v.push(root);
+            }
         }
         v
     }
