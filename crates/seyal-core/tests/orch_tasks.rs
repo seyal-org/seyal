@@ -3,6 +3,8 @@
 //! cancellation order, budgets, deadlock refusal and approval routing. A stand-in reports its
 //! result the way a real child does: through `agent.result` with its own pane token.
 mod common;
+#[path = "orch_tasks/preflight.rs"]
+mod preflight;
 
 use std::{
     path::{Path, PathBuf},

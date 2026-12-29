@@ -299,6 +299,56 @@ impl Runtime {
                 ));
             }
         }
+        let target_forms = usize::from(p["to"].is_string())
+            + usize::from(p["new"].is_object())
+            + usize::from(p["thread"].is_string());
+        if target_forms != 1 {
+            return Err(err(
+                "invalid_params",
+                "name the target with exactly one of `to` (an agent), `new` ({kind|argv, name?, placement?, cwd?}) or `thread` (an earlier task)",
+            ));
+        }
+        // Resolve deterministic existing targets before reservation can evict history. Request
+        // replay above deliberately precedes these checks so an exact retry survives target exit.
+        let preflight_target = if let Some(to) = p["to"].as_str() {
+            if to == from {
+                return Err(err(
+                    "invalid_params",
+                    "cannot send a task to the same agent",
+                ));
+            }
+            Some((to.to_string(), self.x_session(to)?))
+        } else if let Some(thread) = thread_task {
+            let found = self.x_team(|i| {
+                i.tasks.get(thread).map(|task| {
+                    (
+                        task.child.clone(),
+                        task.child_session.clone(),
+                        task.parent.clone(),
+                    )
+                })
+            });
+            let Some((child, session, parent)) = found else {
+                return Err(err("not_found", format!("no task {thread} to follow up")));
+            };
+            if parent != from {
+                return Err(err(
+                    "denied",
+                    format!("task {thread} is not one of {from}'s tasks"),
+                ));
+            }
+            if self.x_session(&child).ok().as_deref() != Some(session.as_str()) {
+                return Err(err(
+                    "orphaned",
+                    format!(
+                        "the agent that did {thread} ({child}) is gone, so the follow-up has nowhere to go; start a new agent with `new`"
+                    ),
+                ));
+            }
+            Some((child, session))
+        } else {
+            None
+        };
         let mut scope = self.task_scope(&from, &from_session, p)?;
         let expected_target_identity = super::task_scope::expected_target_identity(p)?;
         if expected_target_identity.is_some_and(|expected| scope.target_identity != Some(expected))
@@ -486,17 +536,33 @@ impl Runtime {
                             ),
                         ));
                     }
+                    if preflight_target
+                        .as_ref()
+                        .is_none_or(|(expected_child, expected_session)| {
+                            expected_child != &child || expected_session != &session
+                        })
+                    {
+                        return Err(err(
+                            "orphaned",
+                            format!("task {t} target changed before delivery"),
+                        ));
+                    }
                     thread_created = c_created;
                     (child, session, false)
                 }
                 (None, Some(to), false) => {
-                    if to == from {
+                    let s = self.x_session(to)?;
+                    if preflight_target
+                        .as_ref()
+                        .is_none_or(|(expected_child, expected_session)| {
+                            expected_child != to || expected_session != &s
+                        })
+                    {
                         return Err(err(
-                            "invalid_params",
-                            "cannot send a task to the same agent",
+                            "orphaned",
+                            format!("agent {to} changed before delivery"),
                         ));
                     }
-                    let s = self.x_session(to)?;
                     (to.to_string(), s, false)
                 }
                 (None, None, true) => {
