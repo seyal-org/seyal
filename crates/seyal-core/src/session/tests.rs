@@ -1037,7 +1037,7 @@ fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
             ..Start::default()
         };
         let session =
-            Session::from_spawned(spawned, false, (80, 24), &[], start, || {}, false).unwrap();
+            Session::from_spawned(spawned, false, (80, 24), &[], start, || {}, None).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert!(!text(&session.snapshot().screen).contains("printed"));
         session.release(b"already here\r\n".to_vec());
