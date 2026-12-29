@@ -17,6 +17,10 @@ A relative path starts from the verified working directory of a local pane. An a
 
 Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/). For a start-to-finish example with a test run and a safe cleanup, follow [Try a change in its own checkout](/terminal/test-in-a-worktree/).
 
+## Use mouse controls in terminal apps
+
+In terminal apps that use cell-based mouse input, small movements within the clicked cell still count as a click. Move into another cell to drag. (**Not in release 2026.12.16**.)
+
 ## Check jobs and requests
 
 - **Jobs** run commands in the runtime. Inspect jobs with `job.list`, read output with `job.output`, and use `job.wait` when your next step depends on completion. [Run a background job](/reference/jobs/).
