@@ -337,31 +337,55 @@ pub(super) fn take_session(args: &mut Vec<String>) -> Result<Option<String>, Str
     Ok(Some(name))
 }
 
-fn validate_args(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchError {
+    RequiresEmbedded(String),
+    UnexpectedArgument { argument: String, after: String },
+    UnrecognizedArgument(String),
+    WindowSize(&'static str),
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RequiresEmbedded(flag) => write!(f, "{flag} requires an embedded build"),
+            Self::UnexpectedArgument { argument, after } => {
+                write!(f, "unexpected argument {argument:?} after {after}")
+            }
+            Self::UnrecognizedArgument(arg) => write!(f, "unrecognized argument {arg:?}"),
+            Self::WindowSize(message) => f.write_str(message),
+        }
+    }
+}
+
+fn validate_args(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, LaunchError> {
     match args.first().map(String::as_str) {
         Some(flag @ ("--service" | "--adopt" | "--mcp" | "--ctl" | "--snapshot"))
             if !cfg!(feature = "embedded") =>
         {
-            return Err(format!("{flag} requires an embedded build"));
+            return Err(LaunchError::RequiresEmbedded(flag.to_owned()));
         }
         // These commands already validate their own arguments.
         Some("session" | "--ctl" | "--snapshot" | "--adopt") => return Ok(None),
         Some(flag @ ("--service" | "--mcp" | "--stop-all" | "--help" | "-h" | "--version")) => {
             return if let Some(extra) = args.get(1) {
-                Err(format!("unexpected argument {extra:?} after {flag}"))
+                Err(LaunchError::UnexpectedArgument {
+                    argument: extra.clone(),
+                    after: flag.to_owned(),
+                })
             } else {
                 Ok(None)
             };
         }
         _ => {}
     }
-    let window_size = take_window_size(args)?;
+    let window_size = take_window_size(args).map_err(LaunchError::WindowSize)?;
     for arg in args {
         if !matches!(arg.as_str(), "--local" | "--bench") {
-            return Err(format!("unrecognized argument {arg:?}"));
+            return Err(LaunchError::UnrecognizedArgument(arg.clone()));
         }
         if !cfg!(feature = "embedded") {
-            return Err(format!("{arg} requires an embedded build"));
+            return Err(LaunchError::RequiresEmbedded(arg.clone()));
         }
     }
     Ok(window_size)
