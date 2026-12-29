@@ -732,8 +732,13 @@ fn connect_with(
             ClientError::Connect(io)
                 if matches!(io.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
         );
+        let recovery = if socket.can_start_default() {
+            "start the service if it is stopped"
+        } else {
+            "check that the selected service is running"
+        };
         let message = format!(
-            "connection_failed: cannot reach seyald at {}: {e} (start it with seyald)",
+            "connection_failed: cannot reach seyald at {}: {e} ({recovery})",
             socket.display()
         );
         exit_action_error(json, &message, 3, "not_dispatched", fallback);
