@@ -675,7 +675,9 @@ mod tests {
         let handoffs = Arc::new(AtomicUsize::new(0));
         let observed_handoffs = handoffs.clone();
         let server = thread::spawn(move || {
-            for _ in 0..3 {
+            // The initial connection checks ownership and requests handoff. The second
+            // connection checks the successor, or confirms the old service stayed up.
+            for _ in 0..2 {
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let (mut stream, _) = loop {
                     match listener.accept() {
