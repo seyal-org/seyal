@@ -53,7 +53,8 @@ and have independent background services, settings and layouts.
 
 For local testing on macOS, run `make run` from the source checkout for Dev. Use
 `make run CHANNEL=beta` to build and launch Beta, or `make run CHANNEL=release` for a
-local production build. These commands use the selected channel’s default Seyal paths.
+local production build. These commands use the selected channel’s paths unless you
+configure explicit overrides.
 Use the installed stable app for daily work once it is available.
 For a manual install of an isolated beta, extract `Seyal Beta.app` and move it to
 `/Applications`. The bundled command is `"/Applications/Seyal Beta.app/Contents/MacOS/seyal-term"`.

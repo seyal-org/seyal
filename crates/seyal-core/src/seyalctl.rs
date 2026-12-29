@@ -96,6 +96,15 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
+    if let Some(message) = seyal_client::channel::foreign_pane_refusal() {
+        exit_action_error(
+            json,
+            &format!("foreign_channel: {message}"),
+            3,
+            "not_dispatched",
+            false,
+        );
+    }
     if let Some(limits) = limits {
         return run_action(&method, args.next(), &socket, json, Some(&limits));
     }

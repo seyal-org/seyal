@@ -6,10 +6,9 @@ CHANNEL ?= $(or $(SEYAL_CHANNEL),dev)
 export SEYAL_CHANNEL := $(CHANNEL)
 CHANNEL_APP := $(shell . scripts/macos-channel.sh && macos_channel "$(CHANNEL)" && printf 'target/%s' "$$app_file")
 RUN_TARGET := $(or $(CARGO_TARGET_DIR),target)/run/$(CHANNEL)
-# A source run may start from another Seyal pane or a shell with test overrides.
-RUN_ENV := env -u SEYAL_SOCKET -u SEYAL_STATE_DIR -u SEYAL_CONFIG -u SEYAL_TOKEN \
-	-u SEYAL_PANE -u SEYAL_SESSION -u SEYAL_PANE_TOKEN -u SEYAL_PANE_ROUTE \
-	-u SEYAL_PANE_CHANNEL -u SEYAL_CLI
+# A source run may start from another Seyal pane. Explicit profile paths are preserved.
+RUN_ENV := env -u SEYAL_TOKEN -u SEYAL_PANE -u SEYAL_SESSION -u SEYAL_PANE_TOKEN \
+	-u SEYAL_PANE_ROUTE -u SEYAL_PANE_CHANNEL -u SEYAL_CLI
 
 .DEFAULT_GOAL := help
 .PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-blog-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
@@ -134,7 +133,7 @@ install-cli:
 
 stop:
 	@printf 'Stop the $(CHANNEL) Seyal service and end ALL its shells? [y/N] '; read a; \
-	case "$$a" in y|Y|yes) env -u SEYAL_SOCKET "$(STOP_EXE)" --ctl core.stop ;; *) echo cancelled ;; esac
+	case "$$a" in y|Y|yes) "$(STOP_EXE)" --ctl core.stop ;; *) echo cancelled ;; esac
 
 clean-tools:
 	rm -rf .tools

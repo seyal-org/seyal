@@ -322,18 +322,23 @@ fn cli_refuses_a_marked_foreign_pane_before_connecting() {
         "seyal"
     };
     let s = stand_in("foreign-pane", 1, version::VERSION);
-    let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("SEYAL_SOCKET", &s.path)
-        .env("SEYAL_SESSION", "s1")
-        .env("SEYAL_PANE_CHANNEL", other)
-        .env("SEYAL_PANE_ROUTE", s.dir.join("pane-service.json"))
-        .env("SEYAL_PANE_TOKEN", "fixture-foreign-token")
-        .args(["--json", "session.list"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let message = String::from_utf8_lossy(&output.stdout);
-    assert!(message.contains("different Seyal channel"), "{message}");
+    for args in [
+        &["--json", "session.list"][..],
+        &["--json", "config", "path"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("SEYAL_SOCKET", &s.path)
+            .env("SEYAL_SESSION", "s1")
+            .env("SEYAL_PANE_CHANNEL", other)
+            .env("SEYAL_PANE_ROUTE", s.dir.join("pane-service.json"))
+            .env("SEYAL_PANE_TOKEN", "fixture-foreign-token")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8_lossy(&output.stdout);
+        assert!(message.contains("different Seyal channel"), "{message}");
+    }
     assert_eq!(s.hellos.load(Ordering::SeqCst), 0);
     assert_eq!(s.others.load(Ordering::SeqCst), 0);
 }
