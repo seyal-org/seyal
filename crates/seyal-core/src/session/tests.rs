@@ -1058,3 +1058,63 @@ fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
 
 #[path = "tests/ssh_recovery.rs"]
 mod ssh_recovery;
+
+#[test]
+fn live_handoff_refuses_a_running_terminal_without_a_master_before_launch() {
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+    use serde_json::json;
+
+    let dir = crate::test_support::unique_dir("missing-master");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let public = dir.join("core.sock");
+    let _listener = UnixListener::bind(&public).unwrap();
+    crate::persistence::live::set_socket(&public);
+    let rt = crate::runtime::Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+    rt.set_shutdown_hook(|| {});
+
+    let create = || {
+        let reply = rt
+            .call(
+                "session.create",
+                json!({"argv": ["/bin/sh", "-c", "echo ready; while read line; do echo got:$line; done"]}),
+            )
+            .unwrap();
+        let id = reply["session"].as_str().unwrap().to_owned();
+        let session = rt.session(&id).unwrap();
+        assert!(wait_for(&session, "ready"));
+        (id, session)
+    };
+    let (unavailable, session) = create();
+    let (healthy, other) = create();
+    // Keep the real terminal's reader and writer connected while its controller loses the
+    // master handle needed to inspect the PTY. A live-looking session must not be dropped.
+    session.pty.locked().close_master();
+    assert!(!session.snapshot().exited);
+    assert!(session.live_handoff_parts().is_none());
+
+    let launcher = dir.join("successor.sh");
+    std::fs::write(&launcher, "#!/bin/sh\n: > \"$3.launched\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let result = rt.call("handoff.live", json!({"exe": launcher}));
+    let launched = dir.join("core.sock.launched").exists();
+    let state = rt.state_lock_status();
+
+    rt.call(
+        "session.send_text",
+        json!({"session": healthy, "text": "after-failure\n"}),
+    )
+    .unwrap();
+    assert!(wait_for(&other, "got:after-failure"));
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+
+    let error = result.unwrap_err();
+    assert_eq!(error.code, "handoff_failed");
+    assert!(
+        error.message.contains(&unavailable) && error.message.contains("transfer"),
+        "{error:?}; successor launched = {launched}"
+    );
+    assert!(!launched);
+    assert_eq!(state, "held");
+}

@@ -582,6 +582,60 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
 }
 
 #[test]
+fn live_handoff_refuses_the_launched_successors_protocol_before_sending_descriptors() {
+    if !Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        common::skipped("no python3 for the successor protocol fixture");
+        return;
+    }
+    let dir = tmp("protocol");
+    let sock = dir.join("core.sock");
+    let mut incumbent = start_daemon(&sock);
+    let mut client = Client::connect(&sock).unwrap();
+    let session = echo_tab(&mut client);
+    wait_text(&sock, &session, "UP-");
+    let pid = session_pid(&mut client, &session);
+    incumbent.extra.push(pid);
+    let launcher = successor_script(
+        &dir,
+        r#"exec python3 -I -c '
+import json, socket, struct, sys
+from pathlib import Path
+with socket.socket(socket.AF_UNIX) as conn:
+    conn.connect(sys.argv[2])
+    hello = json.dumps({"hello": "seyal.handoff.live/4", "protocol": 0}).encode()
+    conn.sendall(struct.pack(">I", len(hello)) + hello)
+    if conn.recv(1):
+        Path(sys.argv[3] + ".offer").touch()
+' "$@""#,
+        &dir.join("successor.log"),
+    );
+    let failure = client
+        .call("handoff.live", json!({"exe": launcher}))
+        .unwrap_err();
+    assert!(
+        failure.to_string().contains("protocol mismatch"),
+        "{failure}"
+    );
+    assert!(!dir.join("core.sock.offer").exists());
+
+    let mut still = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut still, &session), pid);
+    still
+        .call(
+            "session.send_text",
+            json!({"session": session, "text": "still-owned\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &session, "GOT:still-owned");
+    let _ = still.call("core.stop", json!({}));
+    let _ = incumbent.wait();
+}
+
+#[test]
 fn handoff_refuses_legacy_position_based_history_before_adoption() {
     use seyal_core::persistence::live::check_compat;
     for schema in [

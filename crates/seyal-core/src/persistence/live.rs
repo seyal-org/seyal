@@ -332,9 +332,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if snap.exited {
             continue;
         }
-        let Some((fd, cols, rows, pid)) = s.live_handoff_parts() else {
-            continue;
-        };
+        let (fd, cols, rows, pid) = s.live_handoff_parts().ok_or_else(|| {
+            bad(format!(
+                "cannot transfer live terminal session {id}: PTY descriptor, size or process ID is unavailable"
+            ))
+        })?;
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": snap.generation, "login_shell": s.is_login_shell()});
@@ -449,12 +451,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let hello = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
-    if hello["hello"] != SCHEMA {
-        return Err(abort(
-            &mut child,
-            format!("successor does not support {SCHEMA}"),
-        ));
-    }
+    check_hello(&hello, crate::proto::VERSION).map_err(|error| abort(&mut child, error.message))?;
     let supervised = managed::enabled();
     if supervised && hello["managed_service"] != true {
         return Err(abort(
@@ -587,6 +584,27 @@ fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result
     Ok(())
 }
 
+/// Earlier /4 children speak native wire protocol 1 and did not include it in their hello.
+fn check_hello(hello: &Value, expected_protocol: u32) -> Result<(), ErrorBody> {
+    const LEGACY_V4_PROTOCOL: u64 = 1;
+
+    if hello["hello"] != SCHEMA {
+        return Err(bad(format!("successor does not support {SCHEMA}")));
+    }
+    let protocol = match hello.get("protocol") {
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| bad("successor hello contains a malformed protocol version"))?,
+        None => LEGACY_V4_PROTOCOL,
+    };
+    if protocol != u64::from(expected_protocol) {
+        return Err(bad(format!(
+            "protocol mismatch: successor {protocol}, this build {expected_protocol}"
+        )));
+    }
+    Ok(())
+}
+
 /// Only the history-owning /4 envelope is accepted. Earlier /3 shapes cannot represent
 /// exact ownership and clearance together, so they must use a cold restart.
 pub fn check_compat(msg: &Value) -> Result<(), String> {
@@ -618,7 +636,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
     };
     write_msg(
         &mut conn,
-        &json!({"hello": SCHEMA, "grant_work": true, "managed_service": managed::enabled()}),
+        &json!({"hello": SCHEMA, "protocol": crate::proto::VERSION,
+            "grant_work": true, "managed_service": managed::enabled()}),
     )?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
@@ -919,6 +938,23 @@ mod endpoint_tests {
     }
 
     #[test]
+    fn a_legacy_handoff_hello_is_only_compatible_with_native_protocol_one() {
+        let legacy = json!({"hello": SCHEMA});
+        assert!(check_hello(&legacy, 1).is_ok());
+        assert_eq!(
+            check_hello(&legacy, 2).unwrap_err().message,
+            "protocol mismatch: successor 1, this build 2"
+        );
+        let current = json!({"hello": SCHEMA, "protocol": 2});
+        assert!(check_hello(&current, 2).is_ok());
+        let malformed = json!({"hello": SCHEMA, "protocol": {"unexpected": "fixture"}});
+        assert_eq!(
+            check_hello(&malformed, 1).unwrap_err().message,
+            "successor hello contains a malformed protocol version"
+        );
+    }
+
+    #[test]
     fn old_predecessors_are_refused_before_runtime_adoption() {
         let path = std::env::temp_dir().join(format!(
             "seyal-handoff-compat-{}-{}.sock",
@@ -928,7 +964,9 @@ mod endpoint_tests {
         let listener = UnixListener::bind(&path).unwrap();
         let peer = std::thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
-            assert_eq!(read_msg(&mut conn).unwrap()["hello"], SCHEMA);
+            let hello = read_msg(&mut conn).unwrap();
+            assert_eq!(hello["hello"], SCHEMA);
+            assert_eq!(hello["protocol"], crate::proto::VERSION);
             write_msg(
                 &mut conn,
                 &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION}, "sessions":[]}),
