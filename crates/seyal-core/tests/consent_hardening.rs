@@ -511,12 +511,17 @@ fn a_program_in_a_pane_is_capped_whatever_it_presents_and_an_outside_client_is_n
         assert_eq!(rc.trim(), "4", "{name} was not denied: {text}");
     }
     let text = read(&out.join("stripped.out"));
-    assert!(
-        text.contains("outside Seyal")
-            && text.contains("Seyal window")
-            && text.contains("SEYAL_PANE_TOKEN"),
-        "the way forward is named: {text}"
+    let recovery = text.find(
+        "Run the command from a terminal outside Seyal, or make the change in the Seyal window.",
     );
+    let tool_hint = text.find("SEYAL_PANE_TOKEN");
+    assert!(
+        matches!((recovery, tool_hint), (Some(recovery), Some(hint)) if recovery < hint),
+        "the recovery advice comes before the tool hint: {text}"
+    );
+    let text = read(&out.join("token.out"));
+    assert!(text.contains("outside Seyal"), "{text}");
+    assert!(!text.contains("SEYAL_PANE_TOKEN"), "{text}");
     assert_eq!(
         read(&out.join("read.rc")).trim(),
         "0",
