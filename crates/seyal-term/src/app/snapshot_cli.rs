@@ -269,8 +269,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let snapshot_socket = SnapshotSocket::start(runtime)?;
     for (step_index, step) in script.iter().enumerate() {
         if let Some(kind) = step["mouse"].as_str() {
-            let x = step["x"].as_f64().ok_or("mouse step needs x")? * scale as f64;
-            let y = step["y"].as_f64().ok_or("mouse step needs y")? * scale as f64;
+            let (x, y) = match step["target"].as_str() {
+                Some("active_tab_close") => {
+                    let toolbar = Toolbar::new(&app, app.geometry().viewport[2]);
+                    let [x, y, w, h] = toolbar
+                        .control_rect(&Tool::TabClose(app.tab.clone()))
+                        .ok_or("the active tab has no visible close button")?;
+                    (f64::from(x + w / 2.0), f64::from(y + h / 2.0))
+                }
+                Some(target) => return Err(format!("unknown mouse target {target}")),
+                None => (
+                    step["x"].as_f64().ok_or("mouse step needs x")?,
+                    step["y"].as_f64().ok_or("mouse step needs y")?,
+                ),
+            };
             let mut held = ModifiersState::empty();
             for name in step["mods"].as_array().into_iter().flatten() {
                 match name.as_str().unwrap_or("") {
@@ -282,7 +294,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             app.modifiers = held;
-            app.move_pointer((x, y));
+            app.move_pointer((x * f64::from(scale), y * f64::from(scale)));
             match kind {
                 "wheel" => {
                     use winit::event::MouseScrollDelta;
