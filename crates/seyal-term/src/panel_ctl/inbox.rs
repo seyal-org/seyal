@@ -266,38 +266,49 @@ impl App {
                 self.refresh_inbox_after_answer();
                 self.sync();
             }
-            Act::Show => {
-                let pane = row["pane"].as_str().map(str::to_owned);
-                self.set_overlay(Overlay::None);
-                match row["type"].as_str() {
-                    Some("background") => {
-                        let place = row["bg"]
-                            .as_u64()
-                            .and_then(|i| self.panels.activity.background.get(i as usize))
-                            .and_then(|b| b.place.clone());
-                        if let Some(place) = place {
-                            self.goto_place(&place);
-                        }
+            Act::Show => match row["type"].as_str() {
+                Some("background") => {
+                    self.set_overlay(Overlay::None);
+                    let place = row["bg"]
+                        .as_u64()
+                        .and_then(|i| self.panels.activity.background.get(i as usize))
+                        .and_then(|b| b.place.clone());
+                    if let Some(place) = place {
+                        self.goto_place(&place);
                     }
-                    Some("request") => {
-                        if let Some(pane) = pane {
-                            self.reveal_pane(pane);
-                        }
-                    }
-                    _ => {
-                        if let (Some(agent), Some(session), Some(pane)) =
-                            (row["agent"].as_str(), row["session"].as_str(), pane)
-                        {
-                            self.change_focus(super::super::dispatch::FocusTarget::Agent {
-                                agent: agent.to_owned(),
-                                session: session.to_owned(),
-                                pane,
-                            });
-                        }
-                    }
+                    self.sync();
                 }
-                self.sync();
-            }
+                Some("request") => {
+                    self.set_overlay(Overlay::None);
+                    if let Some(pane) = row["pane"].as_str() {
+                        self.reveal_pane(pane.to_owned());
+                    }
+                    self.sync();
+                }
+                _ => {
+                    let identity = (
+                        row["agent"].as_str().filter(|s| !s.is_empty()),
+                        row["session"].as_str().filter(|s| !s.is_empty()),
+                        row["pane"].as_str().filter(|s| !s.is_empty()),
+                    );
+                    let (Some(agent), Some(session), Some(pane)) = identity else {
+                        self.notify_error(
+                            "Agent unavailable",
+                            "This agent no longer has the same visible pane.",
+                            None,
+                        );
+                        self.sync();
+                        return;
+                    };
+                    self.set_overlay(Overlay::None);
+                    self.change_focus(super::super::dispatch::FocusTarget::Agent {
+                        agent: agent.to_owned(),
+                        session: session.to_owned(),
+                        pane: pane.to_owned(),
+                    });
+                    self.sync();
+                }
+            },
             Act::Snooze | Act::Clear if row["attention_key"].is_string() => {
                 let pane = row["pane"].as_str().unwrap_or("").to_owned();
                 let key = row["attention_key"].as_str().unwrap_or("").to_owned();
