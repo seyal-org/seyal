@@ -32,7 +32,7 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
-const SCHEMA: &str = "seyal.handoff.live/4";
+const SCHEMA: &str = "seyal.handoff.live/5";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
@@ -354,7 +354,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let history = super::restore::history_to_wire(rt);
     let body = serde_json::to_vec(
         &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
-        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
+        "protocol": crate::proto::VERSION, "pid": std::process::id(),
+        "channel": seyal_client::channel::DIR}, "sessions": sessions,
         "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
     )
     .map_err(|e| bad(e.to_string()))?;
@@ -422,10 +423,23 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let hello = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
-    if hello["hello"] != SCHEMA {
+    check_peer(&hello, "hello", "successor").map_err(|why| abort(&mut child, why))?;
+    // Exchange identities without any descriptors while the incumbent owns state. Wait for
+    // the successor to accept the predecessor's channel before transferring anything.
+    write_msg(
+        &mut conn,
+        &json!({"schema": SCHEMA, "channel": seyal_client::channel::DIR}),
+    )
+    .map_err(|e| abort(&mut child, format!("could not send compatibility offer: {e}")))?;
+    let ready = read_msg(&mut conn)
+        .map_err(|e| abort(&mut child, format!("no compatibility acknowledgment: {e}")))?;
+    if ready["ready"] != true {
         return Err(abort(
             &mut child,
-            format!("successor does not support {SCHEMA}"),
+            ready["error"]
+                .as_str()
+                .unwrap_or("successor did not accept the compatibility offer")
+                .to_owned(),
         ));
     }
     // The compatibility probe is complete while this process still owns state. Only now may a
@@ -510,12 +524,34 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
 }
 
-/// Only the history-owning /4 envelope is accepted. Earlier /3 shapes cannot represent
-/// exact ownership and clearance together, so they must use a cold restart.
+fn check_peer(msg: &Value, schema_key: &str, role: &str) -> Result<(), String> {
+    if msg[schema_key] != SCHEMA {
+        return Err(format!(
+            "unsupported handoff schema {} from {role}; a cold restart is required",
+            msg[schema_key]
+        ));
+    }
+    check_channel(&msg["channel"], role)
+}
+
+fn check_channel(theirs: &Value, role: &str) -> Result<(), String> {
+    let ours = seyal_client::channel::DIR;
+    if theirs == ours {
+        Ok(())
+    } else {
+        Err(format!(
+            "handoff channel mismatch: {role} {:?}, this build {ours}",
+            theirs.as_str().unwrap_or("unknown")
+        ))
+    }
+}
+
+/// The /5 envelope adds a channel handshake before descriptors can be sent.
 pub fn check_compat(msg: &Value) -> Result<(), String> {
     if msg["schema"] != SCHEMA {
         return Err(format!("unsupported handoff schema {}", msg["schema"]));
     }
+    check_channel(&msg["daemon"]["channel"], "predecessor")?;
     let theirs = msg["daemon"]["protocol"].as_u64();
     if theirs != Some(u64::from(crate::proto::VERSION)) {
         return Err(format!(
@@ -539,7 +575,15 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         let _ = write_msg(conn, &json!({"error": why}));
         anyhow::Error::msg(why.to_owned())
     };
-    write_msg(&mut conn, &json!({"hello": SCHEMA}))?;
+    write_msg(
+        &mut conn,
+        &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR}),
+    )?;
+    // This offer carries no descriptors, so a wrong-channel predecessor is refused before
+    // the successor accepts custody of any PTY.
+    let offer = read_msg(&mut conn)?;
+    check_peer(&offer, "schema", "predecessor").map_err(|why| fail(&mut conn, &why))?;
+    write_msg(&mut conn, &json!({"ready": true}))?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
     if n != 4 {
@@ -763,18 +807,18 @@ mod endpoint_tests {
     use super::*;
 
     #[test]
-    fn only_v4_with_exact_history_clearance_is_accepted() {
-        let valid = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},
+    fn only_v5_with_exact_history_clearance_and_channel_is_accepted() {
+        let valid = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR},
             "history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&valid).is_ok());
         let rt = Runtime::new();
-        let actual = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},"history":super::super::restore::history_to_wire(&rt)});
+        let actual = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR},"history":super::super::restore::history_to_wire(&rt)});
         assert!(check_compat(&actual).is_ok());
         for schema in [
             "seyal.handoff.live/1",
             "seyal.handoff.live/2",
             "seyal.handoff.live/3",
-            "seyal.handoff.live/5",
+            "seyal.handoff.live/4",
         ] {
             let mut old = valid.clone();
             old["schema"] = json!(schema);
@@ -783,6 +827,11 @@ mod endpoint_tests {
         let mut missing = valid.clone();
         missing.as_object_mut().unwrap().remove("history");
         assert!(check_compat(&missing).is_err());
+        let mut wrong_channel = valid.clone();
+        wrong_channel["daemon"]["channel"] = json!("other");
+        assert!(check_compat(&wrong_channel).unwrap_err().contains("channel mismatch"));
+        wrong_channel["daemon"].as_object_mut().unwrap().remove("channel");
+        assert!(check_compat(&wrong_channel).unwrap_err().contains("channel mismatch"));
         let mut malformed = valid;
         malformed["history"]["cleared_ranges"] = json!([[3, 2]]);
         assert!(check_compat(&malformed).is_err());
@@ -809,7 +858,7 @@ mod endpoint_tests {
             assert_eq!(read_msg(&mut conn).unwrap()["hello"], SCHEMA);
             write_msg(
                 &mut conn,
-                &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION}, "sessions":[]}),
+                &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR}, "sessions":[]}),
             )
             .unwrap();
             read_msg(&mut conn).unwrap()
@@ -817,6 +866,33 @@ mod endpoint_tests {
         assert!(preflight(&path).is_err());
         assert!(peer.join().unwrap()["error"].as_str().is_some());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn wrong_channel_predecessor_never_receives_ready() {
+        let path = std::env::temp_dir().join(format!(
+            "seyal-handoff-channel-{}-{}.sock",
+            std::process::id(),
+            crate::security::token::random_hex(6).unwrap()
+        ));
+        let listener = UnixListener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let hello = read_msg(&mut conn).unwrap();
+            assert_eq!(hello["channel"], seyal_client::channel::DIR);
+            write_msg(&mut conn, &json!({"schema": SCHEMA, "channel": "other"})).unwrap();
+            read_msg(&mut conn).unwrap()
+        });
+        assert!(preflight(&path).is_err());
+        let refusal = peer.join().unwrap();
+        assert!(refusal["error"].as_str().unwrap().contains("channel mismatch"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn wrong_channel_successor_fails_the_hello() {
+        let hello = json!({"hello": SCHEMA, "channel": "other"});
+        assert!(check_peer(&hello, "hello", "successor").unwrap_err().contains("channel mismatch"));
     }
 
     #[test]
