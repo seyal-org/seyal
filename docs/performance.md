@@ -45,6 +45,15 @@ With N synthetic stand-in agents that show work until they report, it asserts: a
 
 This synthetic test measures liveness and latency under load. Its bounds catch a stalled or runaway service. Single-agent and multi-agent waits subscribe to the target sessions and runs. Output and state changes signal those subscribers. Quiet-window and report expiry deadlines trigger fresh samples. The supervisor scans report files and signals the affected session and run when a report is accepted or a backlog changes. Pending or unreadable reports can still require a retry at 200 ms. On socket waits, disconnect and grant checks run on their own cadence without taking a fresh state sample. The remaining CPU cost is measured with and without waits.
 
+A focused #418 rerun compared `da3f152aa79150201757c316d1708608011cf3c7` with `50daeb04c1945775b25e6e2f7cb872e16f6a12d5` on macOS 27.2.1 arm64 (Apple M5 Pro, 24 GiB, Rust 1.100.1, AC power, automatic power mode). The isolated release harness passed three paired trials per mode. Run `scripts/test.sh --release --locked -p seyal-core --test agent_scale_smoke -- --ignored --exact scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive --nocapture` with `SEYAL_SCALE_AGENTS=100` or `SEYAL_SCALE_MODE=300-no-tab`.
+
+| Synthetic mode | Baseline CPU, zero / all waits | Candidate CPU, zero / all waits | Wait return p99 range, baseline / candidate |
+|---|---:|---:|---:|
+| 100 visible tabs, 101 waits | 0.006 / 0.024 cores | 0.006 / 0.012 cores | 0.141–0.180 / 0.097–0.129 ms |
+| 300 PTYs without tabs, 301 waits | 0.006 / 0.104 cores | 0.006 / 0.026 cores | 0.284–8.981 / 0.362–11.268 ms |
+
+CPU figures are medians from the embedded runtime. With all waits outstanding, the candidate used 50% less CPU at 100 tabs and 75% less at 300 PTYs. CPU still rose when waits were added. The 300 visible-tab target and authenticated provider acceptance require separate evidence.
+
 ## Status of #134 and #388
 
 The following numbers come from the provider-neutral branch at `146a4c15` on macOS 27.2.1, Apple M5 Pro, 24 GiB, Rust 1.100.1, release build. The Mac was on battery with background builds. These are functional scale observations. A second 100-agent run reduced contention. No matched baseline comparison or Linux run is implied.
