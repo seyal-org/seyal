@@ -172,7 +172,7 @@ pub struct Tokens {
     pub next: u64,
     pub file: Option<PathBuf>,
     pub store: crate::store_schema::StoreStatus,
-    /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
+    /// Live work started under each token ID (cold restart does not retain ownership).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
     pub(crate) remote: super::held::Held,
     /// Fault seam for the table's writes (tests only; `None` writes normally).
@@ -320,7 +320,7 @@ impl Tokens {
         &self,
         bindings: &[(String, Option<String>)],
     ) -> Result<PaneGrantHandoff, crate::proto::ErrorBody> {
-        if !self.durable() || self.store.quarantined.is_some() || !self.owned.is_empty() {
+        if !self.durable() || self.store.quarantined.is_some() {
             return Err(handoff_grants_error());
         }
         let expected = self.pane_handoff_receipts(bindings)?;
@@ -343,6 +343,15 @@ impl Tokens {
         } else {
             Err(handoff_grants_error())
         }
+    }
+
+    /// Check the active durable identity of an owner without transferring its credentials.
+    pub(crate) fn handoff_owner_fingerprint(&self, id: &str) -> Option<String> {
+        let grant = self.items.iter().find(|grant| grant.id == id)?;
+        if !grant.authenticatable(now()) {
+            return None;
+        }
+        serde_json::to_string(grant).ok().map(|encoded| hash(&encoded))
     }
 
     fn pane_handoff_receipts(

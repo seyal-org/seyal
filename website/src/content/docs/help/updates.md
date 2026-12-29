@@ -37,6 +37,8 @@ When both builds support verification, the successful `handoff.live` reply inclu
 
 Active jobs, pending approvals, drafts, unsupported terminals and unfinished orchestration work can delay a live handoff. If both services support socket rollback and the successor fails before terminal ownership changes hands, the original service returns to its public socket. If rollback cannot be confirmed, the window reports the failure. Check which service replies before restarting. Stop a service manually only when ending its shells is acceptable. (**Not in release 2026.12.16**.)
 
+For supported handoffs, a local terminal started under a grant stays owned by that grant. Revoking the grant after the handoff still stops its terminal. If the successor cannot verify or preserve grant ownership, the current service keeps those terminals and refuses the handoff.
+
 Stable macOS releases leave a compatible running service in place, so the updated Core becomes active after a service restart. Save or finish work, choose **Quit Seyal and End All Shells** from the command palette, confirm, and relaunch Seyal. The saved layout reopens with fresh shells. The old shell processes and jobs end when the service stops. If an older service prevents the window from opening, the startup alert leaves it running and gives a command scoped to that service. See [session restore behavior](/terminal/session-state/). (**Not in release 2026.12.16**.)
 
 When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
