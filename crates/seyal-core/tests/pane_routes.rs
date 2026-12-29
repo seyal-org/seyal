@@ -32,18 +32,7 @@ fn cli_and_mcp_follow_the_panes_custom_socket_without_touching_the_default() {
     let decoy = UnixListener::bind(&standard).unwrap();
     decoy.set_nonblocking(true).unwrap();
 
-    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
-        .arg(&custom)
-        .env("SEYAL_STATE_DIR", &root)
-        .current_dir(&root)
-        .stdin(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut daemon = common::Daemon {
-        child,
-        extra: vec![],
-    };
-    common::wait_ready(&custom);
+    let mut daemon = start_daemon(&root, &custom);
     let mut owner = Client::connect(&custom).unwrap();
     let script = r#"
 set -eu
@@ -96,4 +85,74 @@ read -r hold
 fn value(path: &Path) -> Option<serde_json::Value> {
     let bytes = std::fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+fn start_daemon(root: &Path, custom: &Path) -> common::Daemon {
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(custom)
+        .env("SEYAL_STATE_DIR", root)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let daemon = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    common::wait_ready(custom);
+    daemon
+}
+
+#[test]
+fn resumed_session_reads_its_own_custom_service_with_the_default_also_live() {
+    let root = common::unique_dir("resume-route");
+    let custom = root.join("named.sock");
+    let standard = seyal_core::server::default_socket();
+    let decoy = UnixListener::bind(&standard).unwrap();
+    decoy.set_nonblocking(true).unwrap();
+
+    let session = {
+        let mut daemon = start_daemon(&root, &custom);
+        let mut owner = Client::connect(&custom).unwrap();
+        let pane = owner
+            .call(
+                "pane.new",
+                json!({"argv": ["/bin/sh", "-c", "read -r hold"]}),
+            )
+            .unwrap();
+        owner.call("core.stop", json!({})).unwrap();
+        assert!(daemon.wait().unwrap().success());
+        pane["session"].clone()
+    };
+
+    let mut daemon = start_daemon(&root, &custom);
+    let mut owner = Client::connect(&custom).unwrap();
+    let report = root.join("resumed.json");
+    let script = r#"
+set -eu
+test -n "${SEYAL_SESSION:-}"
+test -z "${SEYAL_PANE_TOKEN:-}${SEYAL_PANE:-}${SEYAL_SOCKET:-}"
+echo resumed-on-this-service
+"$1" --json session.read "{"session":"$SEYAL_SESSION"}" > "$2"
+read -r hold
+"#;
+    let resumed = owner
+        .call(
+            "session.resume",
+            json!({"session": session, "argv": ["/bin/sh", "-c", script, "resume-route",
+            env!("CARGO_BIN_EXE_seyalctl"), report]}),
+        )
+        .unwrap();
+    assert_eq!(resumed["origin"], "resumed", "{resumed}");
+    let output = wait_until(|| {
+        assert!(
+            matches!(decoy.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
+            "the resumed session's CLI contacted the default service",
+        );
+        value(&report)
+    });
+    assert_eq!(output["matched"], true, "{output}");
+
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
 }
