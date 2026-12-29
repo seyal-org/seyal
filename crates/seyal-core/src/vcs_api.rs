@@ -41,6 +41,7 @@ struct At {
     a: Option<String>,
     b: Option<String>,
     agent: Option<String>,
+    run_id: Option<String>,
     #[serde(default)]
     force: bool,
     #[serde(default)]
@@ -67,6 +68,31 @@ fn ge(e: String) -> crate::proto::ErrorBody {
 fn need<'a>(v: &'a Option<String>, what: &str) -> Result<&'a str, crate::proto::ErrorBody> {
     v.as_deref()
         .ok_or_else(|| err("invalid_params", format!("missing {what}")))
+}
+
+fn require_optional_string(p: &Value, key: &str) -> Result<(), crate::proto::ErrorBody> {
+    if p.get(key).is_some_and(|value| !value.is_string()) {
+        return Err(err(
+            "invalid_params",
+            format!("{key} must be a string when present"),
+        ));
+    }
+    Ok(())
+}
+
+fn require_agent_run(
+    rt: &Arc<Runtime>,
+    agent: &str,
+    run_id: &str,
+) -> Result<(), crate::proto::ErrorBody> {
+    let current = rt.call("agent.get", json!({"agent": agent}))?;
+    if current["run_id"].as_str() != Some(run_id) {
+        return Err(err(
+            "stale",
+            "the named agent no longer occupies the run bound to this checkpoint",
+        ));
+    }
+    Ok(())
 }
 
 /// Agents working in `path` right now (their process sits inside it): writers a restore must not race.
@@ -97,7 +123,9 @@ fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|r| r.as_str().map(String::from))
+        .filter_map(|r| r.as_str())
+        // Recheck the ambient caller's scope and the nearest checkout marker before invoking Git.
+        .filter_map(|repo| rt.authorized_checkout_root(std::path::Path::new(repo)))
         .collect();
     // The home repository leads; the others keep the order they were entered in.
     repos.sort_by_key(|r| Some(r.as_str()) != home);
@@ -188,9 +216,16 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             vcs::worktree::begin(&a.path, a.label.as_deref().unwrap_or("review")).map_err(ge)
         }
         "checkpoint.create" => {
+            require_optional_string(&p, "run_id")?;
             let mut a: At = params(p)?;
             a.path = rt.authorize_repo(&a.path)?;
             let label = need(&a.label, "label")?;
+            if let Some(run_id) = &a.run_id {
+                rt.validate_run_checkout(run_id, &a.path)?;
+                if let Some(agent) = &a.agent {
+                    require_agent_run(rt, agent, run_id)?;
+                }
+            }
             // At a turn boundary only: an agent mid-turn is still writing.
             let mut note = String::new();
             let mut who = Value::Null;
@@ -205,7 +240,16 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                 who = json!({"agent": agent, "state": v["state"], "source": v["source"], "turn": v["turn"]});
                 note = who.to_string();
             }
+            if let (Some(agent), Some(run_id)) = (&a.agent, &a.run_id) {
+                // The name may have been reused while checkpoint preflight was running. Never
+                // let force turn a run-bound request into a checkpoint for the replacement.
+                require_agent_run(rt, agent, run_id)?;
+                rt.validate_run_checkout(run_id, &a.path)?;
+            }
             let id = vcs::checkpoint_create_noted(&a.path, label, &note).map_err(ge)?;
+            if let Some(run_id) = &a.run_id {
+                rt.record_run_artifact(run_id, &a.path, "checkpoint", json!({"id":id}));
+            }
             Ok(json!({"id": id, "taken_at": who, "excluded": vcs::worktree::excluded(&a.path)}))
         }
         "checkpoint.list" => {
@@ -261,5 +305,43 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             )
         }
         other => Err(err("unknown_method", format!("no action {other}"))),
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_run_tests {
+    use super::require_agent_run;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    fn named_checkpoint_run_must_match_the_current_agent_incarnation() {
+        let rt = Arc::new(crate::runtime::Runtime::new());
+        for name in ["first", "replacement"] {
+            rt.call(
+                "agent.start",
+                json!({"name":name,"kind":"standin","argv":["/bin/sh","-c","sleep 60"]}),
+            )
+            .expect("start fixture agent");
+        }
+        let original = rt
+            .call("agent.get", json!({"agent":"first"}))
+            .expect("first agent")["run_id"]
+            .as_str()
+            .expect("Core run id")
+            .to_owned();
+        let current = rt
+            .call("agent.get", json!({"agent":"replacement"}))
+            .expect("replacement agent")["run_id"]
+            .as_str()
+            .expect("Core run id")
+            .to_owned();
+        assert_ne!(original, current);
+        assert_eq!(
+            require_agent_run(&rt, "replacement", &original)
+                .expect_err("alias points to another run")
+                .code,
+            "stale"
+        );
     }
 }

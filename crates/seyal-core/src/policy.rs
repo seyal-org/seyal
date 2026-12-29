@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 23;
+pub const POLICY_REVISION: u32 = 30;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -151,23 +151,33 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // Reviewed exception: `secret.job` takes stored secrets by name only (never values) and its
     // schedule needs its own approval bound to the exact action and params digest.
     let brokered = name == "secret.job";
-    // `bulk.transfer` belongs to the connection that opened the transfer: a later approval or
-    // schedule has no such connection, so it can carry neither.
-    let owned_by_connection = name == "bulk.transfer";
+    // These actions belong to the connection that opened the transfer or proved the local
+    // process peer: a later approval or schedule has no such connection, so it can carry neither.
+    let owned_by_connection = matches!(
+        name,
+        "bulk.transfer" | "agent.screen_reply_challenge" | "agent.handover.preview"
+    );
+    // Recovery consumes a single-writer claim before launching the next adapter or PTY.
+    // Neither a schedule nor a delegated approval may exercise the owner's claim.
+    let owner_recovery = matches!(name, "run.takeover" | "run.resume");
     let special_dispatch = matches!(
         name,
         "remote.open_session" | "remote.open_typed" | "remote.reopen_session" | "connections.show"
     );
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";
-    let approvable =
-        !privileged && !name.starts_with("approval.") && !owned_by_connection && !special_dispatch;
+    let approvable = !privileged
+        && !name.starts_with("approval.")
+        && !owned_by_connection
+        && !special_dispatch
+        && !owner_recovery;
     let schedulable = (!privileged || brokered)
         && !name.starts_with("schedule.")
         && !name.starts_with("script.")
         && !name.starts_with("flow.")
         && !owned_by_connection
         && !special_dispatch
+        && !owner_recovery
         && !person_present
         && name != "core.stop";
     (approvable, schedulable)

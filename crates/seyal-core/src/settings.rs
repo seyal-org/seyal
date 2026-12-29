@@ -36,7 +36,13 @@ pub struct Def {
 /// anything off or shrinking the age erases records); and every `packs.<id>` key, because a pack
 /// is a group of actions only a person may switch (on or off). A caller without `approve` cannot
 /// set or reset them.
-pub(crate) const CONSENT_KEYS: [&str; 17] = [
+pub(crate) const CONSENT_KEYS: [&str; 23] = [
+    "runs.enabled",
+    "runs.save_text",
+    "runs.git_evidence",
+    "runs.max_age_days",
+    "runs.max_records",
+    "runs.max_bytes",
     "mcp.grant",
     "agents.approval_rules",
     "update.auto_check",
@@ -752,6 +758,7 @@ impl Runtime {
                 // The reply follows a write that covers this change (see `store_writer`).
                 self.acknowledge_settings(seq)?;
                 if changed {
+                    self.agent_wait.publish_all();
                     self.emit(
                         "settings.changed",
                         json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
@@ -882,6 +889,7 @@ impl Runtime {
                 };
                 self.acknowledge_settings(seq)?;
                 for k in &changed {
+                    self.agent_wait.publish_all();
                     self.emit(
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),

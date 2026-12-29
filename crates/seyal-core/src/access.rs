@@ -45,7 +45,16 @@ pub const OPEN: &[&str] = &[
     "actions.describe",
     "palette.scopes",
     "api.schema",
+    // The handler restricts the detailed onboarding view to the person and the bounded workers
+    // projection to eligible live leads. Keeping the entry reachable lets that check run for a
+    // pane caller instead of failing the generic no-target default deny.
+    "agent.guide",
+    // The task reply handler checks the same exact task giver rule as agent.await. Its selector
+    // is an opaque task id, not a terminal target.
+    "agent.reply",
     "events.poll",
+    // The action itself proves the target from kernel peer identity; its JSON cannot name one.
+    "agent.screen_reply_challenge",
     "help",
 ];
 
@@ -152,6 +161,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.resize_percent"
         | "pane.reorder"
         | "pane.title"
+        | "pane.objective.get"
+        | "pane.objective.set"
+        | "pane.objective.clear"
         | "pane.report"
         | "pane.subagent"
         | "pane.timeline"
@@ -700,6 +712,22 @@ const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.p
 /// checks) asks this, never `unlimited()` directly.
 pub(crate) fn acts_for_person(caller: &Caller) -> bool {
     caller.unlimited()
+}
+
+/// A personal note is local by default. Sharing it through an explicit pane-targeted grant
+/// requires both the action and that pane, in addition to the normal target and scope gate.
+pub(crate) fn objective_allowed(method: &str, pane: &str) -> bool {
+    let caller = current();
+    caller.remote_grant.is_none()
+        && (acts_for_person(&caller)
+            || (caller
+                .actions
+                .as_ref()
+                .is_some_and(|actions| actions.iter().any(|s| s == method))
+                && caller
+                    .panes
+                    .as_ref()
+                    .is_some_and(|panes| panes.iter().any(|p| p == pane))))
 }
 
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.

@@ -42,6 +42,7 @@ use crate::{
     access::Caller,
     proto::Event,
     runtime::{CallResult, Runtime, err, state::PaneOrigin},
+    sync::LockExt,
 };
 
 /// What a pack's stores say about themselves, for `core.health`: lock poisoned, frozen (with
@@ -85,6 +86,21 @@ pub(crate) struct AgentClosed {
     pub as_child: Vec<Value>,
     /// Open work the agent had given.
     pub as_parent: Vec<Value>,
+    /// Exact task receipts changed by closure, including terminal writer holds.
+    pub persist_tasks: Vec<String>,
+}
+
+/// A live assignment tied to one exact worker. No submitted text or results cross this boundary.
+#[derive(serde::Serialize)]
+pub(crate) struct CurrentTask {
+    pub id: String,
+    pub run_id: String,
+    pub submission_generation: Option<u64>,
+    pub parent: String,
+    pub thread: Option<String>,
+    pub status: String,
+    pub delivery: String,
+    pub needs_attention: Option<Value>,
 }
 
 /// What a pack knows about one agent that core's own agent views show.
@@ -94,6 +110,14 @@ pub(crate) struct AgentFacts {
     pub queued_replies: usize,
     /// Ids of open tasks at either end of which the agent is.
     pub open_tasks: Vec<String>,
+    pub current_task: Option<CurrentTask>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MailFacts {
+    pub unread_count: usize,
+    pub unwoken_count: usize,
+    pub last_unwoken_reason: Option<String>,
 }
 
 /// One entry a pack adds to the person's inbox (`inbox.list`).
@@ -159,6 +183,11 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn agent_facts(&self, _name: &str, _session: &str, _slots: Option<&Slots>) -> AgentFacts {
         AgentFacts::default()
     }
+    /// Exact-session mail summary for agent list/get. This must stay independent of broader pack
+    /// facts so these views do not scan task state for each listed agent.
+    fn mail_facts(&self, _name: &str) -> Option<MailFacts> {
+        None
+    }
     /// The directory to snapshot as the agent these slots belong to ends a turn. Asked of every
     /// pack, on or off, with `ext.inner` held: the turn is counted in the same step.
     fn checkpoint_dir(&self, _slots: &Slots) -> Option<PathBuf> {
@@ -167,6 +196,10 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     /// The sessions that gave and received task `task`, if it is this pack's: what the gate of a
     /// pane's own token decides by. Asked of every pack, on or off.
     fn task_ends(&self, _task: &str) -> Option<(String, String)> {
+        None
+    }
+    /// Targeted local pane context only. Never add this label to broad agent facts.
+    fn assigned_objective(&self, _agent: &crate::agent::Agent) -> Option<(String, String)> {
         None
     }
     /// What the pack has to tell the person. Asked of every pack, on or off.
@@ -437,6 +470,7 @@ impl PackRegistry {
                     .unwrap_or_default();
             all.as_child.extend(one.as_child);
             all.as_parent.extend(one.as_parent);
+            all.persist_tasks.extend(one.persist_tasks);
         }
         all
     }
@@ -470,8 +504,22 @@ impl PackRegistry {
             all.unread_mail += one.unread_mail;
             all.queued_replies += one.queued_replies;
             all.open_tasks.extend(one.open_tasks);
+            all.current_task = all.current_task.or(one.current_task);
         }
         all
+    }
+
+    pub(crate) fn mail_facts(&self, rt: &Runtime, name: &str, session: &str) -> Option<MailFacts> {
+        let agents = rt.agents.locked();
+        if agents
+            .get(name)
+            .is_none_or(|agent| agent.session != session)
+        {
+            return None;
+        }
+        self.all.iter().find_map(|hook| {
+            crate::runtime::state::contain(rt, hook.id(), || hook.mail_facts(name)).flatten()
+        })
     }
 
     pub(crate) fn checkpoint_dir(&self, rt: &Runtime, slots: &Slots) -> Option<PathBuf> {
@@ -483,6 +531,16 @@ impl PackRegistry {
     pub(crate) fn task_ends(&self, rt: &Runtime, task: &str) -> Option<(String, String)> {
         self.all.iter().find_map(|h| {
             crate::runtime::state::contain(rt, h.id(), || h.task_ends(task)).flatten()
+        })
+    }
+
+    pub(crate) fn assigned_objective(
+        &self,
+        rt: &Runtime,
+        ag: &crate::agent::Agent,
+    ) -> Option<(String, String)> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.assigned_objective(ag)).flatten()
         })
     }
 
@@ -562,8 +620,9 @@ impl PackRegistry {
         })
     }
 
-    pub(crate) fn handoff_blockers(&self, rt: &Runtime) -> Vec<String> {
-        self.on(rt).flat_map(|h| h.handoff_blockers()).collect()
+    pub(crate) fn handoff_blockers(&self, _rt: &Runtime) -> Vec<String> {
+        // Switching a pack off can leave work or unread evidence in its existing tables.
+        self.all.iter().flat_map(|h| h.handoff_blockers()).collect()
     }
 
     pub(crate) fn action_scope(

@@ -89,9 +89,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.focus",
-        description: "Focus a pane",
+        description: "Focus a pane, optionally requiring the session still at that pane",
         scope: "control",
-        params: "{pane}",
+        params: "{pane, expected_session?:string}",
     },
     ActionSpec {
         name: "pane.zoom",
@@ -230,6 +230,24 @@ pub(super) const SPECS: &[ActionSpec] = &[
         description: "Set or reset a pane title override",
         scope: "control",
         params: "{pane, title?}",
+    },
+    ActionSpec {
+        name: "pane.objective.get",
+        description: "Read the pinned objective for one pane or, for a local person, its current assignment label. Layout and templates omit both",
+        scope: "read",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.objective.set",
+        description: "Explicitly retain or replace a bounded private objective for one pane; this is inert user-provided context, not a prompt or task state",
+        scope: "control",
+        params: "{pane, objective}",
+    },
+    ActionSpec {
+        name: "pane.objective.clear",
+        description: "Delete the explicitly retained private objective for one pane",
+        scope: "control",
+        params: "{pane}",
     },
     ActionSpec {
         name: "pane.multifocus",

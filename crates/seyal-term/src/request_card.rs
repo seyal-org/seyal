@@ -86,11 +86,8 @@ pub(super) struct Facts {
 pub(super) enum Kind {
     /// An approval. `None`: the request has no Core review, so it is only text from the agent.
     Approve(Option<Box<Facts>>),
-    /// A permission prompt from an agent. It is never approved by this card.
-    AgentPrompt {
-        churning: bool,
-        can_deny: bool,
-    },
+    /// A Core-owned agent prompt. It is displayed as a prompt, never as generic approval facts.
+    AgentPrompt(AgentPrompt),
     Pick,
     Multi {
         min: usize,
@@ -98,6 +95,15 @@ pub(super) enum Kind {
     },
     Prompt(Schema),
     Unknown(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AgentPrompt {
+    pub agent: String,
+    pub session: String,
+    pub pane: Option<String>,
+    pub churning: bool,
+    pub can_deny: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -239,62 +245,91 @@ fn facts(review: &Value) -> Option<Facts> {
     })
 }
 
-/// Returns a display-only copy of a validated agent prompt review. The request and its digest
-/// remain unchanged; the card uses this only to label the prompt and reduce decorative dividers.
-fn agent_prompt(review: &Value) -> Option<(bool, bool, String)> {
-    if review["kind"].as_str() != Some("agent_prompt")
-        || review["agent"].as_str().is_none_or(str::is_empty)
-        || review["session"].as_str().is_none_or(str::is_empty)
-        || review["rule"].as_str().is_none_or(str::is_empty)
-        || review["effect"].as_str().is_none()
-        || !valid_digest(review["digest"].as_str()?)
-        || !valid_digest(review["rule_digest"].as_str()?)
-    {
+fn agent_prompt(review: &Value) -> Option<(AgentPrompt, String)> {
+    if review["kind"].as_str() != Some("agent_prompt") {
         return None;
     }
-    let churning = review["churning"].as_bool() == Some(true);
-    let can_deny = review["can_deny"].as_bool()? && !churning;
-    review["can_approve"].as_bool()?;
+    let legacy = review.get("version").is_none();
+    if !legacy && review["version"].as_u64() != Some(1) {
+        return None;
+    }
+    let agent = review["agent"].as_str().filter(|s| !s.is_empty())?;
+    review["agent_kind"].as_str().filter(|s| !s.is_empty())?;
+    review["rule"].as_str().filter(|s| !s.is_empty())?;
+    let rule_digest = review["rule_digest"].as_str()?;
+    if rule_digest.len() != 16 || !rule_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let session = review["session"].as_str().filter(|s| !s.is_empty())?;
+    let digest = review["digest"].as_str()?;
+    if digest.len() != 16 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let lines = review["prompt"].as_array()?;
     if lines.len() > 14
         || lines
             .iter()
-            .any(|line| line.as_str().is_none_or(|s| s.len() > 200))
+            .any(|line| line.as_str().is_none_or(|s| s.len() > 1024))
     {
         return None;
     }
-    let detail = lines
+    if review["can_approve"].as_bool().is_none()
+        || review["can_deny"].as_bool().is_none()
+        || review["effect"].as_str().is_none()
+        || (!legacy && review["churning"].as_bool().is_none())
+        || review["churning"]
+            .as_bool()
+            .is_some_and(|v| v && review["can_deny"] == true)
+    {
+        return None;
+    }
+    let pane = if legacy {
+        None
+    } else {
+        match review.get("pane")? {
+            Value::String(pane) if !pane.is_empty() => Some(pane.clone()),
+            Value::Null => None,
+            _ => return None,
+        }
+    };
+    let churning = review["churning"].as_bool() == Some(true);
+    let can_deny = !churning && review["can_deny"].as_bool() == Some(true);
+    let prompt = lines
         .iter()
         .filter_map(Value::as_str)
         .map(compress_separator_line)
         .collect::<Vec<_>>()
         .join("\n");
-    Some((churning, can_deny, detail))
-}
-
-fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+    Some((
+        AgentPrompt {
+            agent: agent.to_owned(),
+            session: session.to_owned(),
+            pane,
+            churning,
+            can_deny,
+        },
+        prompt,
+    ))
 }
 
 const SEPARATOR_RUN_MIN: usize = 32;
 
-/// Collapse only a complete line of the known decorative separator glyph. Mixed lines and
-/// shorter runs remain byte-for-byte intact for the normal safety escaping below.
 fn compress_separator_line(line: &str) -> String {
-    let count = line.chars().count();
-    if count >= SEPARATOR_RUN_MIN && line.chars().all(|c| c == '\u{254c}') {
-        format!("[separator line: {count} characters]")
+    // Only one exact, allowlisted horizontal glyph repeated across the entire logical line is
+    // compressed. No trimming or substring matching: command text remains character-for-character.
+    let mut chars = line.chars();
+    let Some(first) = chars.next() else {
+        return line.to_owned();
+    };
+    if first != '\u{254c}' {
+        return line.to_owned();
+    }
+    let count = 1 + chars.take_while(|c| *c == first).count();
+    if count >= SEPARATOR_RUN_MIN && count == line.chars().count() {
+        format!("<U+254C> x {count}")
     } else {
         line.to_owned()
     }
-}
-
-fn compress_prompt_text(detail: &str) -> String {
-    detail
-        .split('\n')
-        .map(compress_separator_line)
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn schema(value: &Value) -> Schema {
@@ -312,12 +347,10 @@ impl Card {
     pub(super) fn from_request(request: &Value) -> Self {
         if request["kind"] == "approve" && request["review"]["kind"] == "agent_prompt" {
             let (kind, detail) = match agent_prompt(&request["review"]) {
-                Some((churning, can_deny, detail)) => {
-                    (Kind::AgentPrompt { churning, can_deny }, detail)
-                }
+                Some((prompt, detail)) => (Kind::AgentPrompt(prompt), detail),
                 None => (
                     Kind::Unknown("agent_prompt".to_owned()),
-                    compress_prompt_text(&text(request, "detail")),
+                    text(request, "detail"),
                 ),
             };
             return Self {
@@ -387,7 +420,8 @@ impl Card {
             && match &self.kind {
                 Kind::Approve(Some(f)) => f.unattended.is_none(),
                 Kind::Pick | Kind::Multi { .. } | Kind::Prompt(_) => true,
-                Kind::Approve(None) | Kind::AgentPrompt { .. } | Kind::Unknown(_) => false,
+                Kind::Approve(None) | Kind::Unknown(_) => false,
+                Kind::AgentPrompt(_) => false,
             }
     }
 
@@ -431,21 +465,21 @@ impl Card {
     }
 
     pub(super) fn deny_offered(&self) -> bool {
-        match self.kind {
-            Kind::AgentPrompt { can_deny, .. } => can_deny,
-            Kind::Unknown(ref kind) if kind == "agent_prompt" => false,
+        match &self.kind {
+            Kind::AgentPrompt(prompt) => prompt.can_deny,
+            Kind::Unknown(kind) if kind == "agent_prompt" => false,
             _ => true,
         }
     }
 
-    /// The pane "Open pane" goes to: the verified asker for an approval, or the routed pane for
-    /// a question or agent permission prompt.
+    /// The pane "Open pane" goes to: the verified asker for an approval, the pane the question
+    /// was asked from otherwise.
     pub(super) fn pane(&self) -> Option<String> {
         match &self.kind {
             Kind::Approve(Some(f)) => f.asker_pane.clone(),
             Kind::Approve(None) => self.return_pane.clone(),
-            Kind::AgentPrompt { .. } => self.return_pane.clone(),
-            Kind::Unknown(kind) if kind == "agent_prompt" => self.return_pane.clone(),
+            Kind::AgentPrompt(prompt) => prompt.pane.clone(),
+            Kind::Unknown(kind) if kind == "agent_prompt" => None,
             _ => self.return_pane.clone(),
         }
     }
@@ -478,14 +512,12 @@ impl Card {
                 },
             },
             Kind::Approve(None) => "A request Seyal has no safety review for".to_owned(),
-            Kind::AgentPrompt { churning, .. } if *churning => {
-                "This agent prompt keeps changing; review and answer it in its pane".to_owned()
-            }
-            Kind::AgentPrompt { .. } => {
-                "Review and answer this permission prompt in its pane".to_owned()
-            }
-            Kind::Unknown(kind) if kind == "agent_prompt" => {
-                "Review this agent permission prompt in its pane".to_owned()
+            Kind::AgentPrompt(prompt) => {
+                if prompt.churning {
+                    "The permission prompt changed; review the current prompt in its pane".into()
+                } else {
+                    "Review the current permission prompt and answer in its pane".into()
+                }
             }
             Kind::Unknown(_) => "A request Seyal cannot show".to_owned(),
             _ => self.title.clone(),
@@ -508,8 +540,7 @@ impl Card {
                 None => "Approval needed",
             },
             Kind::Approve(None) => "A request without a safety review",
-            Kind::AgentPrompt { .. } => "Agent permission prompt",
-            Kind::Unknown(kind) if kind == "agent_prompt" => "Agent permission prompt",
+            Kind::AgentPrompt(_) => "Agent permission prompt",
             Kind::Pick => "Choose one",
             Kind::Multi { .. } => "Choose several",
             Kind::Prompt(_) => "Type an answer",

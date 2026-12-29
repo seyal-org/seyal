@@ -841,6 +841,45 @@ fn activity_refresh_preserves_wheel_scroll_and_keyboard_navigation_follows_selec
 }
 
 #[test]
+fn activity_run_history_keeps_rows_on_error_and_clears_only_on_success() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, false);
+    app.panels.activity.runs = super::super::panels::parse_runs(&json!({"items":[{
+        "run_id":"run-kept","agent":"worker","state":"running","disposition":"live"
+    }]}));
+    app.apply_panel_state(
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"error":{
+            "code":"unavailable","message":"retry"
+        }}}),
+    );
+    assert_eq!(app.panels.activity.runs.len(), 1);
+    assert!(app.panels.activity.runs_notice.is_some());
+
+    app.apply_panel_state(
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"ok":{"items":[]}}}),
+    );
+    assert!(app.panels.activity.runs.is_empty());
+    assert!(app.panels.activity.runs_notice.is_none());
+    assert_eq!(app.panels.activity_runs_supported, Some(true));
+
+    app.apply_panel_state(
+        json!({"rows":[],"_activity_ticket":0,"_activity_epoch":app.rt.restarts(),"_activity_runs":{"error":{
+            "code":"unknown_method","message":"missing"
+        }}}),
+    );
+    assert_eq!(app.panels.activity_runs_supported, Some(false));
+    assert!(
+        app.panels
+            .activity
+            .runs_notice
+            .as_deref()
+            .unwrap()
+            .contains("unavailable")
+    );
+    assert_eq!(app.panels.act_rows()[0].name, "Run history unavailable");
+}
+
+#[test]
 fn an_accessible_activity_process_opens_its_pane_after_reordering() {
     let mut app = sidebar_app();
     let pane = app.focused.clone();
@@ -886,3 +925,9 @@ fn an_accessible_activity_process_opens_its_pane_after_reordering() {
     assert!(app.activate_accessible_activity(id));
     assert_eq!(app.focused, pane);
 }
+
+#[path = "tests/run.rs"]
+mod run;
+
+#[path = "tests/run_timing.rs"]
+mod run_timing;

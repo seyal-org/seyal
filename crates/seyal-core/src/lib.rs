@@ -42,6 +42,7 @@ runtime_modules! {
     mod access_notice;
     mod activity;
     pub mod agent;
+    mod agent_wait;
     pub mod agent_cli;
     pub mod agents;
     mod agents_api;

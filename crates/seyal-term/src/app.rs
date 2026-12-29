@@ -119,6 +119,9 @@ mod environment_tag;
 #[cfg(test)]
 #[path = "app/field_text_tests.rs"]
 mod field_text_tests;
+#[cfg(test)]
+#[path = "app/handoff_ui_tests.rs"]
+mod handoff_ui_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -468,8 +471,12 @@ enum UserEvent {
     FilesReady(String, backend::CallResult),
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
-    PanelChanges(String, Value),
+    PanelChanges(u64, String, Value),
     PanelState(Value),
+    /// Bounded run detail, timeline, and maintenance work returned by the service worker.
+    RunIo(panel_ctl::RunIoReply),
+    /// One stable-cursor page of run history, fetched from the service worker.
+    ActivityRuns(panel_ctl::ActivityRunsReply),
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),
@@ -629,8 +636,6 @@ struct App {
     agents_pending: bool,
     agents_dirty: bool,
     agent_status: HashMap<String, (String, String, String)>,
-    /// Number of agents with unread mail, kept current from the existing agent list refresh.
-    unread_mail_agents: usize,
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
     appearance: Appearance,
@@ -774,6 +779,14 @@ struct App {
     palette_tx: std::sync::mpsc::Sender<(u64, usize, Value)>,
     palette_rx: std::sync::mpsc::Receiver<(u64, usize, Value)>,
     palette_dispatch: Option<dispatch::Dispatch>,
+    /// Search Panes uses the same bounded Core projection on a worker so typing never blocks
+    /// terminal input. Sequence and overlay checks discard replies for an older query or view.
+    pane_search_seq: u64,
+    pane_search_latest: Arc<std::sync::atomic::AtomicU64>,
+    pane_search_pending: bool,
+    pane_search_tx: std::sync::mpsc::Sender<(u64, String, Value)>,
+    pane_search_rx: std::sync::mpsc::Receiver<(u64, String, Value)>,
+    pane_search_dispatch: Option<dispatch::Dispatch>,
     /// Tests stand in for the service with this.
     palette_hook: Option<PaletteHook>,
     /// Live agents as of the last search, for the forms that pick one.
@@ -904,6 +917,7 @@ impl Drop for App {
             &mut self.read_dispatch,
             &mut self.resize_dispatch,
             &mut self.palette_dispatch,
+            &mut self.pane_search_dispatch,
         ]);
     }
 }

@@ -19,6 +19,7 @@ impl Runtime {
     pub fn shutdown(&self, bound: Duration) -> ShutdownReport {
         self.life.run_shutdown(bound, |life, budget| {
             let mut report = ShutdownReport::default();
+            self.agent_wait.publish_all();
             // Wake every waiter that sleeps on a runtime condition.
             // Each notify is made with the waiters' mutex held: a waiter that checked
             // `stopping()` under the lock is then either already waiting (and is woken) or has
@@ -34,6 +35,7 @@ impl Runtime {
             report.tasks_cancelled = crate::pool::cancel_owner(life.id());
             life.drain_until(budget.at(0.25));
             // Durable state is written while the sessions still know their directories.
+            self.shutdown_acp();
             self.flush_durable();
             self.more.power.stop();
             report.jobs_stopped = self.packs.stop_work(self, JOB_GRACE.min(bound / 8));
@@ -51,6 +53,7 @@ impl Runtime {
     /// Writes the layout and the breadth-family state once, bypassing nothing: a frozen
     /// (newer-format) layout is still left alone by `save`.
     fn flush_durable(&self) {
+        self.flush_runs();
         self.save_layout();
         self.more.save();
         self.packs.flush(self);

@@ -257,6 +257,8 @@ fn deleting_every_kind_of_data_lists_every_kind_core_declares() {
     let entry = app.action_entry("privacy.delete");
     let kinds = confirm_generic::declared_kinds(entry.as_ref(), "what");
     assert_eq!(kinds.len(), 12, "Core declares twelve kinds: {kinds:?}");
+    // Run deletion requires its own preview and digest. It is never a generic checkbox.
+    assert!(!kinds.iter().any(|kind| kind == "runs"));
     app.open_confirm("privacy.delete", json!({"what": kinds}));
     let rich = app
         .confirm

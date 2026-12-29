@@ -24,9 +24,11 @@ pub const INSTRUCTIONS: &str = concat!(
     Use seyal_pane_new for shells or tabs, and seyal_run_command for a command and its exit code. \
     Do not put a newline in seyal_pane_new text. Use seyal_session_read to inspect a pane and \
     seyal_session_wait to wait for output or exit. Use seyal_agent_prompt, seyal_agent_wait, \
-    seyal_agent_task, seyal_agent_await and seyal_agent_handover for agents. Discover other actions \
-    through seyal_actions_search and call them with seyal_call. Results distinguish observations \
-    from agent claims.",
+    seyal_agent_task and seyal_agent_await for assignments. For workers, use seyal_agent_guide; \
+    use seyal_agent_reply only for an exact task result. Discover other actions through \
+    seyal_actions_search and call them with seyal_call. Results distinguish observations from agent claims. \
+    If an action explains that the current grant does not allow it, explain that limit to the user; do not try \
+    another route or change the grant.",
 );
 
 /// The tool server program next to this one, if there is one.
@@ -208,12 +210,30 @@ pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(Str
 }
 
 /// Decode the registration recipes returned by the active runtime.
-pub(crate) fn registration_manifest(mut reply: serde_json::Value) -> serde_json::Result<Manifest> {
-    serde_json::from_value(
-        reply
-            .get_mut("registration")
-            .map_or(serde_json::Value::Null, serde_json::Value::take),
-    )
+pub(crate) fn registration_manifest(mut reply: serde_json::Value) -> anyhow::Result<Manifest> {
+    let projection = reply
+        .get_mut("registration")
+        .map_or(serde_json::Value::Null, serde_json::Value::take);
+    checked_registration_manifest(&projection)
+}
+
+fn checked_registration_manifest(projection: &serde_json::Value) -> anyhow::Result<Manifest> {
+    if !projection
+        .get("version")
+        .is_some_and(serde_json::Value::is_number)
+        || !projection
+            .get("kinds")
+            .is_some_and(serde_json::Value::is_object)
+    {
+        anyhow::bail!("active agent registration manifest is unavailable or invalid");
+    }
+    let manifest: Manifest = serde_json::from_value(projection.clone()).map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
+    manifest.validate().map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
+    Ok(manifest)
 }
 
 /// Automatic desktop registration reads its gate, recipes and path through the window's client.
@@ -242,6 +262,32 @@ pub fn auto_register(
         Some(launch),
         command_path,
     )))
+}
+
+/// Registers the kinds from the `agent.manifest {registration:true}` projection returned by the
+/// active runtime. Desktop clients use this instead of consulting their bundled manifest, so a
+/// custom kind or approved override follows the same registry as `seyalctl setup`.
+pub fn ensure_registered_from_projection(
+    projection: &serde_json::Value,
+    launch: Vec<String>,
+    command_path: &str,
+) -> anyhow::Result<Vec<(String, Outcome)>> {
+    if !projection
+        .get("version")
+        .is_some_and(serde_json::Value::is_number)
+        || !projection
+            .get("kinds")
+            .is_some_and(serde_json::Value::is_object)
+    {
+        anyhow::bail!("active agent registration manifest is unavailable or invalid");
+    }
+    let manifest = checked_registration_manifest(projection)?;
+    Ok(ensure_registered_with(
+        &manifest,
+        false,
+        Some(launch),
+        command_path,
+    ))
 }
 
 /// [`ensure_registered`] against a given manifest. Silent about a registration that names

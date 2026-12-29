@@ -7,7 +7,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -23,12 +23,69 @@
   },
   "bob": {
    "command": [
-    "bob"
+    "bob",
+    "chat"
    ],
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "SessionStart",
+      "report": "hook"
+     },
+     {
+      "event": "UserPromptSubmit",
+      "report": "working"
+     },
+     {
+      "event": "PreToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "PostToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "PreCompact",
+      "report": "hook"
+     },
+     {
+      "event": "PostCompact",
+      "report": "hook"
+     },
+     {
+      "event": "Stop",
+      "report": "hook"
+     },
+     {
+      "event": "SessionEnd",
+      "report": "hook"
+     }
+    ],
+    "rules": [
+     {
+      "event": "PostToolUse",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "reply": "last_assistant_message",
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [
+     ".bob",
+     "settings",
+     "settings.json"
+    ]
+   },
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -37,9 +94,15 @@
    "models": [],
    "order": 9,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "bob"
+   ],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "bob",
+    "chat",
+    "--resume"
+   ],
    "rules": []
   },
   "claude": {
@@ -54,7 +117,7 @@
     "events": [
      {
       "event": "UserPromptSubmit",
-      "report": "working"
+      "report": "hook"
      },
      {
       "event": "Notification",
@@ -98,6 +161,12 @@
      }
     ],
     "rules": [
+     {
+      "event": "UserPromptSubmit",
+      "out": {
+       "state": "working"
+      }
+     },
      {
       "event": "Notification",
       "out": {
@@ -205,7 +274,16 @@
      ".claude",
      "settings.json"
     ],
-    "transcript_field": "transcript_path"
+    "transcript_field": "transcript_path",
+    "correlation": {
+     "submit_event": "UserPromptSubmit",
+     "stop_event": "Stop",
+     "session_field": "session_id",
+     "submit_key_field": "prompt_id",
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message",
+     "prompt_envelope": "pasted_content_v1"
+    }
    },
    "identify": [
     "claude"
@@ -376,7 +454,7 @@
     "events": [
      {
       "event": "UserPromptSubmit",
-      "report": "working"
+      "report": "hook"
      },
      {
       "event": "PermissionRequest",
@@ -400,6 +478,12 @@
      }
     ],
     "rules": [
+     {
+      "event": "UserPromptSubmit",
+      "out": {
+       "state": "working"
+      }
+     },
      {
       "event": "PostToolUse",
       "out": {
@@ -429,7 +513,8 @@
      {
       "event": "Stop",
       "out": {
-       "state": "idle"
+       "state": "idle",
+       "reply": "last_assistant_message"
       }
      }
     ],
@@ -437,11 +522,24 @@
      ".codex",
      "hooks.json"
     ],
-    "transcript_field": "transcript_path"
+    "transcript_field": "transcript_path",
+    "correlation": {
+     "submit_event": "UserPromptSubmit",
+     "stop_event": "Stop",
+     "session_field": "session_id",
+     "submit_key_field": "turn_id",
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message"
+    }
    },
    "identify": [
     "codex"
    ],
+   "input": {
+    "borders": [],
+    "marks": ["›"],
+    "placeholders": ["Ask Codex to do anything"]
+   },
    "instructions": {
     "mode": "managed_block",
     "path": [
@@ -562,7 +660,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -583,7 +681,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -604,7 +702,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -1257,7 +1355,26 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
+   "input": {
+    "borders": ["│", "|"],
+    "marks": ["┃"],
+    "placeholders": [],
+    "styled": {
+     "mark": "┃",
+     "gap": 2,
+     "prefix": "Ask anything… \"",
+     "suffix": "\"",
+     "quote": "\"",
+     "mode_label": "Build",
+     "rule": "╹",
+     "rule_fill": "▀",
+     "rule_fill_cells": 74,
+     "footer_key": "ctrl+p",
+     "footer_caption": "commands",
+     "footer_right": 17
+    }
+   },
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
@@ -1286,7 +1403,8 @@
      "confidence": "medium",
      "contains": [
       "ctrl+p commands",
-      "╹▀▀▀"
+      "╹▀▀▀",
+      "┃"
      ],
      "deny_keys": [],
      "id": "composer-idle",
@@ -1302,7 +1420,7 @@
    "default_permission": null,
    "effort_args": [],
    "efforts": [],
-   "hide_presets": true,
+   "hide_presets": false,
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],

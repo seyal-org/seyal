@@ -94,3 +94,21 @@ The [implementation handoff](../design/agent-orchestration-completion.md#10-impl
 
 ## Domain ownership clarification (2026-12-26)
 The amended [ADR-0005](0005-agents-crate.md) is authoritative for placement: Teamwork owns coordination, delegated task state, dependencies, reservations and receipts; the existing agent domain owns basic agent profiles/turn facts and run projections according to their record ownership; Review owns acceptance evidence. Core owns managed-effect, authorization, process and session authority, and exposes the single action/projection contract. The word Core in earlier decisions describes that authority or the current physical runtime, not ownership of every task algorithm. Use existing Teamwork pack boundaries, no mandatory Core dependency on orchestration, no new pack/service or physical extraction gate. Core/basic-agent/SSH/Kubernetes paths remain usable with Teamwork off, with protective and reconciliation hooks preserved. See [dependency audit](../design/agent-orchestration-completion.md#11-dependency-audit-and-core-independence) and #86. Existing run/turn/task and verification requirements stay intact.
+
+## Run history and recovery on the development branch (2026-12-28)
+
+The agent domain keeps the run projection and its bounded event tail together in a versioned, atomically replaced file. A durable write cannot pair one revision’s projection with another revision’s log. An abrupt exit can lose observations since the last flush. An unconfirmed outcome remains orphaned on cold restore. A tentative live successor neither settles nor rewrites the previous owner’s records before the handoff commits. Malformed, linked, unreadable and future records are counted and left alone.
+
+The history lock is a leaf. File commits use the same state-directory writer fence as the existing task and approval stores. Those stores retain their own authorities and recovery contracts. A run carries only a bounded display copy of relevant receipts. Archived paths, names, session handles and reported messages confer no permission. Text excerpts and Git object retention are separate opt-ins. The operator reviews an exact cleanup digest before any removal.
+
+Private Git refs use a bounded transaction journal in the same atomic run record. Before refs
+change, `pending_git` records the proposed bounded link set while the worktree projection remains
+the original state. On committed owner restore, recovery verifies each repository identity and
+either observes the original refs or compare-and-swaps exactly the proposal back to the original.
+Missing or displaced refs leave the marker and a visible problem; cleanup, scans, pinning and
+resume/takeover claims remain blocked. This is process-crash recovery using the local filesystem's
+reported durability; it does not claim recovery from arbitrary hardware or filesystem failure.
+Tentative handoff does no journal recovery writes. A
+successful ref update is published by atomically replacing the row with the proposed projection.
+Prune writes the same marker before removing private refs, so an interrupted prune restores its
+original pins instead of guessing whether cleanup completed.

@@ -628,6 +628,7 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
     app.viewport_size = (1300, 820);
     app.setup_layout();
     app.reset_palette_items();
+    app.set_overlay(Overlay::Palette);
     app.query = "settings".into();
     app.refilter_now();
     let index = app
@@ -635,7 +636,6 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
         .iter()
         .position(|a| a["name"] == "Settings…")
         .expect("the palette lists Settings…");
-    app.set_overlay(Overlay::Palette);
     app.run_palette_entry(index);
     assert!(app.settings_open());
     assert!(app.overlay == Overlay::Settings);

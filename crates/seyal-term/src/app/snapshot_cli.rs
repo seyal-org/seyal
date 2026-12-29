@@ -1,4 +1,5 @@
 use super::gpu::UiColor;
+use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;
 
@@ -96,6 +97,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.os_reduced_motion = true;
     app.setup_layout();
     let pane = app.focused.clone();
+    let initial_pane = pane.clone();
     app.rt
         .call(
             "pane.restore",
@@ -299,14 +301,24 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         } else if let Some(check) = step.get("assert_pane_text") {
             // The text of the pane at this position in the tab: it has or lacks a string.
             app.refresh_layout();
-            let index = check["pane"]
-                .as_u64()
-                .ok_or("assert_pane_text needs pane")? as usize;
-            let session = app
-                .views
-                .get(index)
-                .map(|view| view.session.clone())
-                .ok_or_else(|| format!("no pane {index}"))?;
+            let (index, session) = if check["pane"] == "focused" {
+                (
+                    usize::MAX,
+                    app.active_session()
+                        .ok_or("assert_pane_text needs a focused session")?
+                        .to_owned(),
+                )
+            } else {
+                let index = check["pane"]
+                    .as_u64()
+                    .ok_or("assert_pane_text needs pane")? as usize;
+                let session = app
+                    .views
+                    .get(index)
+                    .map(|view| view.session.clone())
+                    .ok_or_else(|| format!("no pane {index}"))?;
+                (index, session)
+            };
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 let screen = app.rt.screen(&session).map(|(screen, _)| screen);
@@ -437,6 +449,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.sync();
                 continue;
             }
+            if app.overlay == Overlay::Search {
+                app.query.push_str(step["text"].as_str().unwrap_or(""));
+                app.selected = 0;
+                app.refresh_search_results();
+                app.settle_palette();
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             if app.overlay == Overlay::Palette {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
@@ -491,6 +512,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "Space" => Some(NamedKey::Space),
                 "Escape" => Some(NamedKey::Escape),
                 "PageDown" => Some(NamedKey::PageDown),
+                "End" => Some(NamedKey::End),
+                "Home" => Some(NamedKey::Home),
                 _ => None,
             };
             if key == "Cmd+K" && app.overlay == Overlay::Palette && app.form.is_none() {
@@ -584,6 +607,18 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 continue;
             }
+            if app.overlay == Overlay::None
+                && app.panels.focus == Some(PanelFocus::Right)
+                && app.panels.run_evidence.is_some()
+                && key.chars().count() == 1
+                && matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "n" | "t" | "c" | "k" | "r" | "v"
+                )
+                && app.panel_key(&WinitKey::Character(key.to_owned().into()))
+            {
+                continue;
+            }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
@@ -592,15 +627,22 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.open_keymap();
             } else if key.eq_ignore_ascii_case("SearchPanes") {
                 app.open_pane_search();
+            } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Search {
+                app.handle_key(&KeyInput {
+                    logical: WinitKey::Named(NamedKey::Enter),
+                    bare: WinitKey::Named(NamedKey::Enter),
+                    text: None,
+                    repeat: false,
+                });
             } else if key.eq_ignore_ascii_case("Hints") {
                 app.open_hints();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {
+                app.set_overlay(Overlay::Palette);
                 app.query.clear();
                 app.reset_palette_items();
                 app.settle_palette();
-                app.set_overlay(Overlay::Palette);
             } else if key.eq_ignore_ascii_case("Cmd+Shift+S")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+S")
             {
@@ -659,22 +701,49 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.refresh_layout();
                 app.force_dirty = true;
             } else if key.eq_ignore_ascii_case("Activity") {
-                app.set_panel("activity", true, false);
+                app.toggle_panel("activity");
             } else if key == "CloseWindow" {
                 app.request_quit(quit::Verb::Close);
             } else if key.eq_ignore_ascii_case("Cmd+Q") {
                 app.request_quit(quit::Verb::Quit);
             } else if app.overlay == Overlay::Confirm
-                && matches!(key, "Escape" | "Enter" | "Tab" | "Left" | "Right")
+                && matches!(
+                    key,
+                    "Escape"
+                        | "Enter"
+                        | "Tab"
+                        | "Shift+Tab"
+                        | "Left"
+                        | "Right"
+                        | "Up"
+                        | "Down"
+                        | "PageUp"
+                        | "PageDown"
+                        | "Home"
+                        | "End"
+                )
             {
                 let named = match key {
                     "Escape" => NamedKey::Escape,
                     "Enter" => NamedKey::Enter,
                     "Tab" => NamedKey::Tab,
                     "Left" => NamedKey::ArrowLeft,
-                    _ => NamedKey::ArrowRight,
+                    "Right" => NamedKey::ArrowRight,
+                    "Up" => NamedKey::ArrowUp,
+                    "Down" => NamedKey::ArrowDown,
+                    "PageUp" => NamedKey::PageUp,
+                    "PageDown" => NamedKey::PageDown,
+                    "Home" => NamedKey::Home,
+                    "End" => NamedKey::End,
+                    _ => NamedKey::Tab,
+                };
+                app.modifiers = if key == "Shift+Tab" {
+                    ModifiersState::SHIFT
+                } else {
+                    ModifiersState::empty()
                 };
                 app.confirm_key(&WinitKey::Named(named));
+                app.modifiers = ModifiersState::empty();
             } else if key == "Escape" && app.overlay == Overlay::Find {
                 app.close_find();
             } else if key == "Escape" {
@@ -717,6 +786,28 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if actual != expected {
                 return Err(format!(
                     "snapshot step {step_index} expected {expected} panes, found {actual}"
+                ));
+            }
+        } else if let Some(expected) = step["assert_run_view"].as_str() {
+            let actual = app.panels.run_evidence.as_ref().map(|run| match run.view {
+                RunView::Now => "now",
+                RunView::Timeline => "timeline",
+                RunView::Reply => "reply",
+                RunView::Changes => "changes",
+                RunView::Tasks => "tasks",
+            });
+            if actual != Some(expected) {
+                return Err(format!(
+                    "snapshot step {step_index} expected run view {expected}, found {actual:?}"
+                ));
+            }
+        } else if let Some(agent) = step["assert_agent_focused"].as_str() {
+            let current = app.call("agent.get", json!({"agent":agent}));
+            if current.get("error").is_some()
+                || current["pane"].as_str() != Some(app.focused.as_str())
+            {
+                return Err(format!(
+                    "snapshot step {step_index} expected agent {agent} in the focused pane"
                 ));
             }
         } else if let Some(expected) = step["assert_views"].as_u64() {
@@ -766,6 +857,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(action) = step["action"].as_str() {
             let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if action.starts_with("pane.") && params["pane"] == "initial" {
+                params["pane"] = json!(initial_pane);
+            }
             if action.starts_with("session.") && params["session"] == "focused" {
                 params["session"] = json!(app.active_session().ok_or("no focused session")?);
             }
@@ -793,7 +887,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "tab.create" && params.get("workspace").is_none() {
                 params["workspace"] = json!(app.workspace);
             }
-            if action == "agent.start" && params.get("workspace").is_none() {
+            if action == "agent.start"
+                && params.get("workspace").is_none()
+                && params["driver"] != "acp"
+            {
                 params["workspace"] = json!(app.workspace);
             }
             if app.snapshot_mode

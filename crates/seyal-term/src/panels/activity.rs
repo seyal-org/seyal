@@ -54,6 +54,187 @@ pub(in crate::app) struct BgItem {
     pub place: Option<Place>,
 }
 
+/// Bounded run history projected into the existing Activity panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum RunState {
+    Starting,
+    Running,
+    Idle,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+    #[default]
+    Unknown,
+}
+
+impl RunState {
+    fn parse(value: &str) -> Self {
+        match value {
+            "starting" | "queued" => Self::Starting,
+            "running" | "active" | "working" => Self::Running,
+            "idle" => Self::Idle,
+            "waiting" | "blocked" => Self::Waiting,
+            "completed" | "done" => Self::Completed,
+            "failed" | "error" => Self::Failed,
+            "cancelled" | "canceled" => Self::Cancelled,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Idle => "idle",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct RunItem {
+    pub run_id: String,
+    pub started_ms: u64,
+    pub agent: String,
+    pub state: RunState,
+    pub disposition: String,
+    pub source: String,
+    pub activity: String,
+    pub pinned: bool,
+    pub needs_attention: bool,
+    pub root_run_id: Option<String>,
+    pub parent_run_id: Option<String>,
+    pub depth: usize,
+}
+
+pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
+    let mut runs = value["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(20)
+        .filter_map(|item| {
+            Some(RunItem {
+                run_id: opt(&item["run_id"], 96)?,
+                started_ms: item["started_ms"].as_u64().unwrap_or(0),
+                agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
+                state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
+                disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
+                source: opt(&item["source"], 24).unwrap_or_else(|| "unverified".into()),
+                activity: opt(&item["activity"], 120).unwrap_or_default(),
+                pinned: item["pinned"] == true,
+                needs_attention: item["wait"].is_object() || item["stalled"] == true,
+                root_run_id: opt(&item["root_run_id"], 96),
+                parent_run_id: opt(&item["parent_run_id"], 96),
+                depth: 0,
+            })
+        })
+        .collect::<Vec<_>>();
+    order_run_tree(&mut runs);
+    runs
+}
+
+/// Keep exact roots together and place a known parent before its children, even when a parent
+/// arrived on a later page. Missing ancestors remain top-level with their parent id visible.
+pub(in crate::app) fn order_run_tree(runs: &mut Vec<RunItem>) {
+    runs.sort_by(|a, b| {
+        b.started_ms
+            .cmp(&a.started_ms)
+            .then_with(|| a.run_id.cmp(&b.run_id))
+    });
+    let positions: std::collections::HashMap<String, usize> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| (run.run_id.clone(), i))
+        .collect();
+    let mut roots = Vec::new();
+    for run in runs.iter() {
+        let root = run.root_run_id.as_deref().unwrap_or(&run.run_id).to_owned();
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    let mut ordered = Vec::with_capacity(runs.len());
+    let mut visited = std::collections::HashSet::new();
+    for root in roots {
+        let members = runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| run.root_run_id.as_deref().unwrap_or(&run.run_id) == root)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let children = |parent: &str| {
+            let mut rows = members
+                .iter()
+                .copied()
+                .filter(|&index| runs[index].parent_run_id.as_deref() == Some(parent))
+                .collect::<Vec<_>>();
+            rows.sort_by(|&a, &b| {
+                runs[b]
+                    .started_ms
+                    .cmp(&runs[a].started_ms)
+                    .then_with(|| runs[a].run_id.cmp(&runs[b].run_id))
+            });
+            rows
+        };
+        let mut top = members
+            .iter()
+            .copied()
+            .filter(|&index| {
+                runs[index].parent_run_id.as_deref().is_none_or(|parent| {
+                    positions.get(parent).is_none_or(|&parent_index| {
+                        runs[parent_index]
+                            .root_run_id
+                            .as_deref()
+                            .unwrap_or(&runs[parent_index].run_id)
+                            != root
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        top.sort_by(|&a, &b| {
+            runs[b]
+                .started_ms
+                .cmp(&runs[a].started_ms)
+                .then_with(|| runs[a].run_id.cmp(&runs[b].run_id))
+        });
+        let mut stack = top
+            .into_iter()
+            .rev()
+            .map(|index| (index, 0usize))
+            .collect::<Vec<_>>();
+        while let Some((index, depth)) = stack.pop() {
+            if !visited.insert(index) {
+                continue;
+            }
+            let mut run = runs[index].clone();
+            run.depth = depth.min(3);
+            ordered.push(run);
+            let mut nested = children(&runs[index].run_id)
+                .into_iter()
+                .filter(|child| !visited.contains(child))
+                .map(|child| (child, depth.saturating_add(1)))
+                .collect::<Vec<_>>();
+            nested.reverse();
+            stack.append(&mut nested);
+        }
+        // Any remaining nodes are cycles; show them without inventing ancestry.
+        for index in members {
+            if visited.insert(index) {
+                let mut run = runs[index].clone();
+                run.depth = 0;
+                ordered.push(run);
+            }
+        }
+    }
+    *runs = ordered;
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct Activity {
     pub agents: Vec<AgentNode>,
@@ -61,6 +242,14 @@ pub(in crate::app) struct Activity {
     /// Every background job and process Core reported (the Activity view and the inbox list all
     /// of them).
     pub background: Vec<BgItem>,
+    pub runs: Vec<RunItem>,
+    /// Stable Core cursor pair for the next recent run page.
+    pub runs_cursor: Option<Value>,
+    pub runs_as_of: Option<Value>,
+    pub runs_more: bool,
+    pub runs_loading: bool,
+    /// Bounded status when retained run history is unavailable; previous rows remain visible.
+    pub runs_notice: Option<String>,
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
     /// urgent family first. Every agent is in it once.
     pub tree: Vec<usize>,
@@ -108,6 +297,15 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         .filter_map(|x| {
             let name = opt(&x["agent"], 48)?;
             let title = agent_display_name(&name, x["kind"].as_str());
+            let wait = Wait::parse(&x["wait"])
+                .or_else(|| Wait::parse(&x["current_task"]["needs_attention"]));
+            let state = if wait.as_ref().is_some_and(|w| {
+                matches!(w.kind, super::WaitKind::Approval | super::WaitKind::Input)
+            }) {
+                "blocked"
+            } else {
+                x["state"].as_str().unwrap_or("")
+            };
             Some(AgentNode {
                 named: title == plain(&name, 48),
                 kind: opt(&x["kind"], 48),
@@ -115,11 +313,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 title,
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
-                dot: Dot::with_wait(
-                    x["state"].as_str().unwrap_or(""),
-                    x["unseen"] == true,
-                    Wait::parse(&x["wait"]).as_ref(),
-                ),
+                dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
@@ -156,6 +350,12 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
         agents,
         background,
+        runs: Vec::new(),
+        runs_cursor: None,
+        runs_as_of: None,
+        runs_more: false,
+        runs_loading: false,
+        runs_notice: None,
         tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),

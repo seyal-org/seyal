@@ -69,9 +69,18 @@ mechanism = "json-hooks"
 settings = [".claude", "settings.json"]
 transcript_field = "transcript_path"
 
+[integration.hooks.correlation]
+submit_event = "UserPromptSubmit"
+stop_event = "Stop"
+session_field = "session_id"
+submit_key_field = "prompt_id"
+prompt_field = "prompt"
+reply_field = "last_assistant_message"
+prompt_envelope = "pasted_content_v1"
+
 [[integration.hooks.events]]
 event = "UserPromptSubmit"
-report = "working"
+report = "hook"
 
 [[integration.hooks.events]]
 event = "Notification"
@@ -112,6 +121,10 @@ report = "subagent start"
 [[integration.hooks.events]]
 event = "SubagentStop"
 report = "subagent stop"
+
+[[integration.hooks.rules]]
+event = "UserPromptSubmit"
+out = { state = "working" }
 
 [[integration.hooks.rules]]
 event = "Notification"

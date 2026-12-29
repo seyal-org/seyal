@@ -3,11 +3,15 @@
 **Goal.** Supporting a new agent CLI is a data file plus recorded fixtures. No kind name in Rust.
 
 ## Status (slice A2-1, branch core/packs-profiles)
-- Done: profile schema v1 parser with typed errors and unknown-key errors (`agents/profile.rs`); the nine built-in kinds as bundled TOML (`agents/profiles/*.toml`) that are now the only source of `Manifest::builtin()` (the Rust tables are deleted; `tests/agent_profiles.rs` compares the registry with a golden recorded from them); `agent.manifest_load` takes a TOML profile (path or inline text in the `json` field) next to JSON manifest v1; persistence of action-loaded profiles in `agent-profiles.json` and startup overrides from `<config>/agents/*.toml`; one identification service (`agents/identify.rs`) with interpreter/launcher unwrapping; made-up kind `zeta` end to end; growth guard for kind names in Rust.
-- Parsed and stored, not acted on yet: `aliases`, `[drivers.acp]`, `[instructions]`, the ADR keys of `[integration]` (`config`, `shape`, `authority`, `min_version`, `[[integration.events]]`, `[integration.fields]`), `[capabilities]` other than `queue`.
+- Done: profile schema v1 parser with typed errors and unknown-key errors (`agents/profile.rs`); built-in kinds as bundled TOML (`agents/profiles/*.toml`) that are the source of `Manifest::builtin()`; `agent.manifest_load` takes a TOML profile (path or inline text in the `json` field) next to JSON manifest v1; persistence of action-loaded profiles in `agent-profiles.json` and startup overrides from `<config>/agents/*.toml`; one identification service (`agents/identify.rs`) with interpreter/launcher unwrapping; generic hook installation and reporting from profile data; the typed ACP driver; made-up kind `zeta` end to end; growth guard for kind names in Rust.
+- Parsed and stored, not acted on yet: `aliases`, `[instructions]`, the ADR keys of `[integration]` (`config`, `shape`, `authority`, `min_version`, `[[integration.events]]`, `[integration.fields]`), `[capabilities]` other than `queue`. `[drivers.acp]` supplies the structured driver command.
 - Engine 1 differences from the sketch below: `[[detect.rules]]` take the keys the screen engine has today (`contains`, `last_line`, `tail`, `confidence`, `approve_keys`, `deny_keys`, `wait`: `approval` (the default) or `input`, the kind a blocked screen match waits for); `region`, `any`, `not`, `line_regex` and `priority` are errors until the engine implements them. `launch.resume`, `mcp.register` and `mcp.remove` must have the forms the engine can express (`{session}` last; `{launch...}` last; `{name}` as exactly one argument of `mcp.remove`). `mcp.remove` is optional; a profile without it keeps a built-in kind's form. `{value}` is the preset placeholder. Added keys carry today's behaviour until the single `agent hook` slice: `order`, `launch.hide_presets`, `detect.drop_rules`, `detect.wrappers`, `detect.interpreters`, `detect.launchers`, `[integration.hooks]`, `[integration.legacy]`, `[transcript]`.
 - Merge rules: a file or load for an existing kind replaces the sections it names and keeps the capability sections it omits (resume, MCP, hooks, legacy hooks, transcript); `generic` rules merge with the shared ones as before. Order: bundled, saved loads, then `<config>/agents/*.toml`.
-- Not done: single `agent hook` entry point, mechanism installers rewrite, ACP driver, fixtures/qualification, environment-hint wiring (`identify::kind_of` takes the hint; no caller passes one yet).
+- Not done: recorded real-provider fixtures and live qualification (Bob remains unqualified); environment-hint wiring (`identify::kind_of` takes the hint; no caller passes one yet).
+
+### Styled input hints on the development branch
+
+A profile can set `[input.styled]` for a single-line hint whose text changes. The bundled `opencode.toml` is a complete example. `mark` and `gap` locate the text. `prefix`, `suffix` and `quote` constrain its variable part. `mode_label`, `rule`, `rule_fill` and `rule_fill_cells` describe the surrounding rows. `footer_key`, `footer_caption` and `footer_right` identify the footer at an offset from the right edge. The hint must share the caption’s foreground and differ from the key. A wrap or mismatch leaves the normal draft checks in effect. Verify the empty field, copied hint with the cursor at the start, and a wrapped draft against the provider before distributing a rule.
 
 ### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
 | Place | What | Later slice |
@@ -144,65 +148,12 @@ real tool and its `--help`; nothing is guessed.
 - A grep test: no kind-name string literal in Core's agent modules (`agent.rs`, `agents/`,
   `hooks.rs`, `integrations.rs`) outside tests.
 
-## IBM Bob (AGT-066): verified facts and draft profile
-Scope: **Bob Shell** (`bob`, the terminal agent) is supported. Bob IDE is a desktop editor, not a
-terminal program, so it cannot run in a pane; Seyal does not drive it. Shared task history between
-Bob Shell and editors is Bob's own feature and is not claimed by Seyal.
-Sources: `@ibm/bob` 2.1.0 package (README, ACP.md, read without running) and bob.ibm.com docs
-(lifecycle hooks, ACP, non-interactive, subagents, changelog), Dec 2026.
-- CLI: `bob` (chat), `bob run` (headless; **needs `BOB_API_KEY`**, SSO not reused; `--format
-  json|stream-json`, `--max-cost`, `--max-turns`, `--mode`), `bob acp`, `bob mcp add|add-json|remove|list`,
-  `-r/--resume [task-id|latest]`, `--list-tasks` (NDJSON `{id,title,status,workspace,updatedAt}` when
-  not a TTY). Node program: detection needs the interpreter rule.
-- Documented hooks (global `~/.bob/settings/settings.json`, workspace `.bob/settings.json`, the
-  latter skipped in untrusted folders; Claude-like nested shape `{matcher, hooks:[{type:"command",
-  command, timeout}]}`, run via `sh -c`, 10 s default timeout): `SessionStart {session_id, cwd,
-  source}`, `UserPromptSubmit {prompt}`, `PreToolUse {tool_name, tool_input, tool_use_id}`,
-  `PostToolUse`, `PreCompact`, `PostCompact`, `Stop {last_assistant_message}`, `SessionEnd {reason}`
-  (changelog). Stdout of SessionStart/UserPromptSubmit/PostToolUse reaches the model. No documented
-  permission/blocked event (the bundle contains undocumented `PermissionRequest`,
-  `PermissionResolved`, `Notification`: not used).
-- Subagents (`explore`, `general`) run inside the process and need approval to spawn; subtasks are
-  separate threads. No subagent hook; ACP `subagent_update` is the only structured source.
-- Enterprise: `EnforcedHooks` policy lets administrators inject hooks for all users.
-- Skills: `~/.bob/skills/<name>/SKILL.md` (global) or `.bob/skills/` (project), YAML front matter;
-  activating one asks for approval unless `skill` is in `approval.allowed_permissions`.
+## IBM Bob Shell profile (AGT-066)
 
-```toml
-id = "bob"
-display = "IBM Bob Shell"
-[detect]
-process_names = ["bob"]                       # script basename under node
-identify = []                                 # A6 records TUI screens; rules come from fixtures
-[launch]
-command = ["bob"]
-resume = ["bob", "--resume", "{session}"]
-[drivers.acp]
-command = ["bob", "acp"]
-takeover = ["bob", "--resume", "{session}"]   # A6 must prove an ACP task resumes in the TUI
-meta = { "bob/mode" = "{mode}" }
-[[drivers.acp.permissions]]
-name = "trust-workspaces"; args = ["--trust"]; weakens = true
-[[drivers.acp.permissions]]
-name = "auto-approve"; args = ["--auto-approve"]; weakens = true
-[integration]
-mechanism = "json-hooks"; shape = "nested"; authority = "session"
-config = "{home}/.bob/settings/settings.json"; min_version = "2.1.0"
-events = [
-  { event = "SessionStart", report = "session" },     { event = "SessionEnd", report = "session_end" },
-  { event = "UserPromptSubmit", report = "working" }, { event = "PreToolUse", report = "tool_start" },
-  { event = "PostToolUse", report = "tool_end" },     { event = "PreCompact", report = "compaction" },
-  { event = "Stop", report = "turn_end" },
-]
-[integration.fields]
-session = ["session_id"]; cwd = ["cwd"]; reply = ["last_assistant_message"]
-tool = ["tool_name"]; tool_id = ["tool_use_id"]; file = ["tool_input.path"]; prompt = ["prompt"]
-[instructions]
-mechanism = "skill-dir"; path = "{home}/.bob/skills"
-[capabilities]
-reply = "hook"                                # "protocol" under the acp driver
-```
-`--accept-license` is never in a profile: license acceptance stays with the person. `authority`
-moves to `lifecycle` only if fixtures show `Stop` on completion, error and user interrupt; blocked
-state in the TUI stays screen-detected until Bob documents a permission hook. MCP registration
-(`bob mcp add …`) is filled in from the real `--help` in A6.
+The bundled `bob` profile declares `bob chat`, `bob chat --resume <task-id>` and `bob acp`. Detection uses the same basename and interpreter rules as other profiles. Seyal leaves trust, licensing and permissions to the user. The profile omits takeover because an ACP session ID has not been shown to identify a Bob task.
+
+The POSIX hook installer targets `~/.bob/settings/settings.json`. Session start, session end and compaction are informational. They establish neither readiness nor a completed turn. Prompt submission and tool completion report work. A `Stop` event can include `last_assistant_message`. As with every profile, unstamped replies provide hints. The reporter neither answers a tool request nor changes approval settings.
+
+A synthetic CLI and daemon test exercises the hook path and refuses to type into an unrecognized startup screen. No Bob executable, subscription, live screen recording or authenticated ACP session was available. Screen detection, hook delivery by Bob itself, provider task resume and the Windows hook command remain unqualified.
+
+Sources reviewed 2026-12-28: [Bob Shell interactive sessions and resume](https://bob.ibm.com/docs/shell/getting-started/start-bobshell-interactive), [Bob ACP integration](https://bob.ibm.com/docs/shell/features/acp), [Bob lifecycle hooks](https://bob.ibm.com/docs/ide/configuration/lifecycle-hooks), and [Bob Shell changelog](https://bob.ibm.com/docs/shell/changelog).

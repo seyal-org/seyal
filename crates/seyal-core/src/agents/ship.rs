@@ -37,6 +37,7 @@ pub(crate) struct Plan {
     pub digest: String,
     pub committed: Option<String>,
     pub pushed: Option<String>,
+    pub run_id: Option<String>,
 }
 
 /// The review comments and shipping plans in progress: the Review pack's, in memory only, behind
@@ -285,8 +286,21 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no plan {id}")))
     }
 
+    fn optional_run_id(p: &Value) -> Result<Option<String>, crate::proto::ErrorBody> {
+        match p.get("run_id") {
+            None => Ok(None),
+            Some(Value::String(id)) if crate::agents::runs::valid_id(id) => Ok(Some(id.clone())),
+            Some(Value::String(_)) => Err(err("invalid_params", "run_id must be a Core run id")),
+            Some(_) => Err(err("invalid_params", "run_id must be a string")),
+        }
+    }
+
     fn x_ship_preview(self: &Arc<Self>, p: &Value) -> CallResult {
+        let run_id = Self::optional_run_id(p)?;
         let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         let (dg, head, por) = digest(&path).map_err(ge)?;
         let branch = git_out(&path, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(ge)?;
         let remote_name = p["remote"].as_str().unwrap_or("origin");
@@ -328,6 +342,7 @@ impl Runtime {
                     digest: dg.clone(),
                     committed: None,
                     pushed: None,
+                    run_id: run_id.clone(),
                 },
             );
             // Bounded: the oldest plans go (a plan is a few strings; ids rise with time).
@@ -364,8 +379,14 @@ impl Runtime {
             return Err(err("invalid_params", "empty message"));
         }
         let Plan {
-            path, digest: dg, ..
+            path,
+            digest: dg,
+            run_id,
+            ..
         } = self.plan_get(id)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         if confirm != dg {
             return Err(err(
                 "confirmation_mismatch",
@@ -384,7 +405,13 @@ impl Runtime {
         }
         // Hooks and filters of this repository run here, so it must be one the user trusts.
         crate::security::gittrust::require_publishable(self, &path)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         super::git_out_publish(&path, &["add", "-A"]).map_err(ge)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         super::git_out_publish(&path, &["commit", "-q", "-m", &msg])
             .map_err(|e| err("commit_failed", sanitize(&e, 2000, true)))?;
         let (ndg, head, _) = digest(&path).map_err(ge)?;
@@ -396,6 +423,14 @@ impl Runtime {
             }
         });
         self.emit("ship.committed", json!({"plan": id, "commit": head}));
+        if let Some(run_id) = &run_id {
+            self.record_run_artifact(
+                run_id,
+                &path,
+                "ship_commit",
+                json!({"plan":id,"commit":head}),
+            );
+        }
         Ok(
             json!({"plan": id, "commit": head, "previous": prev, "source": "observed", "next": "ship.push with confirm = this commit"}),
         )
@@ -415,11 +450,15 @@ impl Runtime {
         let confirm = req_str(p, "confirm")?;
         let Plan {
             path,
+            run_id,
             branch,
             head,
             remote,
             ..
         } = self.plan_get(id)?;
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
+        }
         let remote = remote.ok_or_else(|| err("no_remote", "the plan has no remote"))?;
         if branch == "HEAD" || PROTECTED.contains(&branch.as_str()) {
             return Err(err(
@@ -451,6 +490,9 @@ impl Runtime {
                     "a push to this local destination is refused (it defines code a push would run there, or git cannot resolve it to a plain repository): {runs:?}"
                 ),
             ));
+        }
+        if let Some(run_id) = &run_id {
+            self.validate_run_checkout(run_id, &path)?;
         }
         let mut push = crate::gitsafe::command(&path, crate::gitsafe::Profile::Publish);
         push.args([
@@ -487,6 +529,14 @@ impl Runtime {
                     pl.pushed = Some(head.clone());
                 }
             });
+            if let Some(run_id) = &run_id {
+                self.record_run_artifact(
+                    run_id,
+                    &path,
+                    "ship_push",
+                    json!({"plan":id,"commit":head,"verified":true}),
+                );
+            }
         }
         self.emit(
             "ship.pushed",

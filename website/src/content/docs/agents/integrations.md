@@ -27,9 +27,9 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | Claude Code | `~/.claude/settings.json` | Prompt submission, notifications, turn stop, and sub-agent start or stop |
 | Codex | `~/.codex/hooks.json` | Prompt submission, permission requests, and turn stop |
 
-**Not in release 2026.12.16.** Claude Code's built-in `Stop` hook can include the agent's last message in an unstamped report. After a managed prompt, the report is a status hint and its reply text is discarded. A report must carry the stamp issued for that submission to deliver its reply. If no reply arrives, use the wait outcome to determine what happened and read the assistant text with `thread.transcript` when available. See [coordinate agents](/agents/coordination/).
+**Not in release 2026.12.16.** A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
-**Not in release 2026.12.16:** the hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it only to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
+**Not in release 2026.12.16:** the hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
 
 The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
 
@@ -39,9 +39,25 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16.** Uninstall and reinstall also remove a recorded hook for an event the kind's profile no longer lists (the profile changed after the install), as long as the entry is still exactly the one Seyal wrote for that kind. Entries of your own, and those of another kind whose profile uses the same settings file, are left alone.
 
-**Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. Reinstall and uninstall require an ownership record and an exact match for the root `notify` block. The installer preserves surrounding bytes and reports matching blocks it kept because they lack a record, including manually copied blocks and older installs. It refuses other root `notify` entries and edited blocks.
+**Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. Reinstall and uninstall require an ownership record and an exact match for the root `notify` block. After an interrupted install, retry or uninstall can recover when the same settings file still matches the approved write. The installer preserves surrounding bytes and reports matching blocks it kept because they lack a record, including manually copied blocks and older installs. It refuses other root `notify` entries and edited blocks.
 
 **Not in release 2026.12.16.** Profile and legacy installers refuse symlinks anywhere in the settings path. If settings change during a confirmed edit, Seyal reports a conflict. Retry to apply the edit to the latest settings.
+
+## Cooperative reply frames
+
+**Unreleased.** A custom wrapper can supply a last-resort reply for a visible Teamwork task with `reply:"turn"`. Opt in with `screen_reply = { protocol = "seyal-frame-v1" }` under the profile’s `[integration]` table. No bundled profile enables this.
+
+1. Launch the wrapper through the profile’s command. Read `SEYAL_AGENT_NAME` and `SEYAL_RUN` from the launch environment. Read the task ID from the delivered task header.
+2. From the wrapper process itself, open a fresh verified connection to the default local service socket. Use `agent.screen_reply_challenge` with `agent`, `run_id` and `task`. A child process cannot request this on the wrapper’s behalf. Omit socket overrides and inherited connections.
+3. Close the connection. Keep the one-use nonce out of the provider’s input, environment and logs. Within 120 seconds, write one frame using that nonce and the UTF-8 length of the reply in bytes, up to 8 KiB. Use LF line endings for the byte count.
+
+```text
+[[seyal-reply:v1:<nonce>:<byte_count>]]
+<reply bytes>
+[[/seyal-reply:v1:<nonce>]]
+```
+
+The frame is visible in the terminal. Keep it as the final output until the turn settles independently. If someone types or resizes the terminal after task submission, the frame can no longer supply the reply. A frame cannot settle the turn, grant permission or answer a prompt. A stronger source such as an explicit result, a correlated hook or a qualified transcript takes precedence. If Core cannot verify the process, profile, task or submission, the frame is unavailable.
 
 ## Add hooks for another agent kind
 
@@ -50,6 +66,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 - **Not in release 2026.12.16.** `settings` names the agent's settings file as one to four plain names under your home directory (for example `[".example-agent", "hooks.json"]`). A name may not be empty, `..`, or contain a path separator. The file must be JSON with a top-level `hooks` object of event lists, as the built-in kinds use.
 - **Not in release 2026.12.16.** `events` lists up to 32 events to hook. Each has an `event` name (letters, digits, `_` and `-`) and a `report`: a state (`working`, `idle`, `blocked`, `done`, `failed`), `subagent start`, `subagent stop`, or `hook`, which sends the event's JSON to Seyal to be read by the rules.
 - **Not in release 2026.12.16.** `rules` lists up to 64 rows for events whose report is `hook`. A row names the `event`, optionally a `when` (a payload `field` and the `values` that select the row), and an `out`: `{"state":"blocked","wait":"approval"|"input","detail":"<field>"}`, `{"state":"working"}`, `{"state":"failed","fields":["<field>"]}`, or `{"state":"idle","background":"<field>","reply":"<field>"}`. The first matching row wins. An event with no matching row changes nothing.
+- **Not in release 2026.12.16.** Optional `correlation` names a `submit_event`, `stop_event`, `session_field`, `submit_key_field`, `prompt_field` and `reply_field`. Both events must be declared with `report = "hook"`. The hook helper hashes the named prompt field before forwarding it. Optional `prompt_envelope = "pasted_content_v1"` strips one exact matching four-hex wrapper before hashing; an unmatched or multiple wrapper has its prompt field removed while the safe working event is still reported. Core uses these fields only for a one-use managed-task reply join; this declaration does not grant hook events lifecycle or input authority. Old profiles without it continue to load and their hook replies are not correlated.
 
 ```json
 {"version": 1, "kinds": {"example": {"command": ["example-agent"], "hooks": {
@@ -66,6 +83,8 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16.** Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Adding or changing `transcript` or `hooks.transcript_field` needs the `approve` scope, like the rest of the profile. Codex's transcript layout has yet to be verified against a live Codex session.
 
+**Not in release 2026.12.16.** A profile can also opt in to task replies from that file. Set `transcript.reply` to an object such as `{"session_path":["sessionId"],"turn_path":["turnId"]}` only if the assistant records contain the same session and turn identifiers as the correlated submit and stop hooks. Seyal records the file position at submission and reads only newly appended text after the turn settles. It rejects replacement, truncation, a changed prefix and ambiguous matches. A matching hook reply takes precedence. Without a qualified match, Seyal leaves the reply unavailable.
+
 ## Verify or remove a hook
 
 Open an agent in a Seyal pane. From a second shell, use `seyal --ctl agent.list` to check the agent’s state and `source`. Release 2026.12.16 does not bundle `seyalctl`. Without a separately discoverable helper, `SEYAL_CLI` is unset and hooks that use it cannot report. Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
@@ -80,11 +99,11 @@ To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal -
 
 ## Connect MCP
 
-The desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. On the development branch, automatic registration also requires `mcp.grant` to be on. Desktop startup and `seyalctl setup` use the running service’s active agent profiles, including approved custom kinds and overrides that declare registration commands. (**Not in release 2026.12.16**)
+The desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. It uses the running service's active agent manifest, so saved/configured custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. If the service is down, `seyalctl setup --dry-run` previews saved and configuration-directory profiles without changing them. On the development branch, automatic registration also requires `mcp.grant` to be on. (**Not in release 2026.12.16**)
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
 
-**Not in release 2026.12.16.** Seyal finds agent programs using `agents.command_path`, the app's PATH, and the login shell's PATH, in that order. This lets the desktop find shell-installed agents when opened from Finder. Once a new agent session has loaded the Seyal MCP tools, you can ask it to open a new Seyal pane and run an installed coding agent there.
+**Not in release 2026.12.16.** Seyal finds agent programs using `agents.command_path`, the app's PATH, and the login shell's PATH, in that order. Direct launch, presets, parallel attempts and native resume use that search order. Each parallel attempt starts in its own worktree. A malformed argument list stops the launch. Once a new agent session has loaded the Seyal MCP tools, you can ask it to open a new Seyal pane and run an installed coding agent there.
 
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 
@@ -93,3 +112,49 @@ For access limited to a specific client, issue a scoped token. See [MCP setup an
 Seyal knows launch forms for Claude Code and Codex when you supply a provider session ID to `agent.start` as `resume`. Use the ID from the agent provider, which differs from Seyal's agent name, pane ID, and terminal session ID. Live provider resume is unverified. Keep the provider's own resume instructions available when recovering after a service restart.
 
 **Not in release 2026.12.16.** Set `hooks.opt_in_events` to the hook events installed only when `agent.hook_post_tool` is on. The default is `["PostToolUse"]`. An empty list installs all profile events regardless of that setting.
+
+## IBM Bob Shell
+
+**Not in release 2026.12.16.** The development profile uses the installed `bob` command. Sign in with Bob first and review any license or workspace prompts yourself. To preview the global hook changes, run `seyal --ctl hooks.install '{"agent":"bob"}'`. The preview leaves `~/.bob/settings/settings.json` unchanged.
+
+Session start and end events do not make a prompt ready. The profile can report prompt submission, tool completion and a turn-end reply. Bob Shell has not passed live qualification. In particular, check approval dialogs in the terminal. Automatic recognition of Bob's screen prompts and resuming a headless session in a pane remain unverified.
+
+## Use an ACP adapter from a profile
+
+**Unreleased.** Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+
+For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
+
+```toml
+[drivers.acp]
+command = ["npx", "-y", "@agentclientprotocol/codex-acp"]
+```
+
+For Claude, the [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) publishes a `claude-agent-acp` executable:
+
+```toml
+[drivers.acp]
+command = ["claude-agent-acp"]
+```
+
+For OpenCode, the development build was tested with OpenCode 2.5.1 and an existing sign-in. Choose a model you can use in the worker’s project before delegating. For guarded edits, configure the agent to ask permission for the relevant operation.
+
+```toml
+[drivers.acp]
+command = ["opencode", "acp"]
+```
+
+Select `driver: "acp"` for a structured run. Terminal launch remains the default. Sign in through the adapter before starting. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
+
+### Continue a structured session
+
+**Unreleased.** Use the local owner connection and a run ID from `run.list`. Check `run.get` for the state of the original writer before choosing how to continue.
+
+- `seyal --ctl run.resume '{"run_id":"<run-id>"}'` resumes a stopped conversation through a compatible adapter. A successful resume creates a new run with `resumed_from` pointing to the earlier run. It sends no old prompt.
+- `seyal --ctl run.takeover '{"run_id":"<run-id>"}'` opens a terminal for the same run between turns. It needs a tested `takeover` command in the profile’s `[drivers.acp]` section. Supply the provider session ID as a single `{session}` argument. Seyal checks that the previous adapter stopped before it starts the terminal.
+
+For `run.resume`, the adapter must advertise ACP `session/resume`. Support for `session/load` alone is insufficient. Seyal records a one-use claim before starting the adapter to prevent a second writer. A launch or negotiation failure after that point can consume the continuation even if the provider received no prompt.
+
+A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.
+
+A worker started with a pane’s grant cannot switch to a terminal while that grant owns the live adapter. Wait for the current turn to end and close the worker first. Once the stop is confirmed, the local owner can take over a compatible saved session. The terminal keeps the run ID and gets a new session under the owner’s control. Revoking the original pane’s grant leaves that terminal running.

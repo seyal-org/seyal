@@ -193,10 +193,17 @@ fn login_shell_dirs() -> Vec<PathBuf> {
 /// login shell's, then this process's, without repeats. A launcher script that names its
 /// interpreter through `env` finds it wherever the program itself was found.
 pub(crate) fn child_path(setting: &str) -> Option<String> {
+    child_path_for(setting, false)
+}
+
+/// Profile launchers receive only absolute PATH entries so a checkout-local `.` or relative
+/// directory cannot shadow the manifest-resolved executable's helper programs. Explicit argv
+/// keeps the caller's existing environment lookup behavior.
+pub(crate) fn child_path_for(setting: &str, profile_launch: bool) -> Option<String> {
     let mut dirs = dirs_of_setting(setting);
     dirs.extend(login_shell_dirs());
     if let Some(p) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&p));
+        dirs.extend(inherited_path_dirs(&p, profile_launch));
     }
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
@@ -204,20 +211,34 @@ pub(crate) fn child_path(setting: &str) -> Option<String> {
     std::env::join_paths(dirs).ok()?.into_string().ok()
 }
 
+fn inherited_path_dirs(path: &std::ffi::OsStr, absolute_only: bool) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| !absolute_only || dir.is_absolute())
+        .collect()
+}
+
 /// The directories to search, first to last, without repeats.
 pub(crate) fn search_dirs(setting: &str, with_login_shell: bool) -> Vec<PathBuf> {
+    search_dirs_for(setting, with_login_shell, false)
+}
+
+pub(crate) fn search_dirs_for(
+    setting: &str,
+    with_login_shell: bool,
+    absolute_only: bool,
+) -> Vec<PathBuf> {
     let login = if with_login_shell {
         login_shell_dirs()
     } else {
         vec![]
     };
-    search_with(setting, login)
+    search_with(setting, login, absolute_only)
 }
 
-fn search_with(setting: &str, login: Vec<PathBuf>) -> Vec<PathBuf> {
+fn search_with(setting: &str, login: Vec<PathBuf>, absolute_only: bool) -> Vec<PathBuf> {
     let mut dirs = dirs_of_setting(setting);
     if let Some(p) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&p));
+        dirs.extend(inherited_path_dirs(&p, absolute_only));
     }
     dirs.extend(login);
     let mut seen = std::collections::HashSet::new();
@@ -248,7 +269,16 @@ pub(crate) fn find_for_inventory(cmd: &str, setting: &str) -> Option<PathBuf> {
     if crate::access::current().has("control") {
         return find(cmd, setting);
     }
-    find_in(cmd, &search_with(setting, SHELL_CACHE.cached()))
+    find_in(cmd, &search_with(setting, SHELL_CACHE.cached(), false))
+}
+
+/// Inventory-only resolution that never starts a login shell, even for an owner. Uses the
+/// configured path, process PATH, and an already cached login-shell path when available.
+pub(crate) fn find_cached_for_inventory(cmd: &str, setting: &str) -> Option<PathBuf> {
+    if cmd.contains('/') {
+        return find_in(cmd, &[]);
+    }
+    find_in(cmd, &search_with(setting, SHELL_CACHE.cached(), false))
 }
 
 /// Agent CLIs may print help or version information on either stream.
@@ -329,6 +359,21 @@ mod tests {
         );
         assert_eq!(parse_shell_path("no markers"), None);
         assert_eq!(parse_shell_path(&format!("{BEGIN}{END}")), None);
+    }
+
+    #[test]
+    fn profile_launch_path_discards_empty_and_relative_inherited_entries() {
+        let inherited = std::env::join_paths([
+            PathBuf::new(),
+            PathBuf::from("relative-bin"),
+            PathBuf::from("/safe/bin"),
+        ])
+        .unwrap();
+        let profile = inherited_path_dirs(&inherited, true);
+        assert_eq!(profile, vec![PathBuf::from("/safe/bin")]);
+        let explicit = inherited_path_dirs(&inherited, false);
+        assert_eq!(explicit.len(), 3);
+        assert_eq!(explicit[1], PathBuf::from("relative-bin"));
     }
 
     #[test]

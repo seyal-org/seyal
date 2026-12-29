@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::{
     Owner,
-    hooks::{AgentClosed, AgentFacts, InboxEntry, PackHooks, StoreStatus},
+    hooks::{AgentClosed, AgentFacts, PackHooks, StoreStatus},
     owner_of,
     slots::Slots,
     store_files::TeamworkData,
@@ -206,12 +206,26 @@ impl PackHooks for TeamworkPack {
         }
     }
 
+    fn privacy_delete(&self, kind: &str) -> Option<Vec<String>> {
+        if kind != "agent_tasks" {
+            return None;
+        }
+        Some(match self.runtime() {
+            Some(rt) => rt
+                .erase_task_bodies_preserving_requests()
+                .err()
+                .map(|e| vec![format!("tasks: could not erase task bodies safely ({e})")])
+                .unwrap_or_default(),
+            None => vec!["tasks: Teamwork runtime is unavailable".into()],
+        })
+    }
+
     fn live_objects(&self) -> Vec<Value> {
         let i = self.team.locked();
         let mut out: Vec<Value> = i
             .tasks
             .iter()
-            .filter(|(_, t)| !is_terminal(&t.status))
+            .filter(|(_, t)| !is_terminal(&t.status) || t.status == "suspended")
             .map(|(id, t)| {
                 let kind = match (&t.ext, t.kind) {
                     (Some(_), _) => "task",
@@ -251,20 +265,63 @@ impl PackHooks for TeamworkPack {
         self.team.locked().facts(name, session, slots)
     }
 
+    fn mail_facts(&self, name: &str) -> Option<super::hooks::MailFacts> {
+        self.team.locked().mail_facts(name)
+    }
+
+    fn inbox_items(&self) -> Vec<super::hooks::InboxEntry> {
+        self.team.locked().unread_mail()
+    }
+
+    fn assigned_objective(&self, ag: &crate::agent::Agent) -> Option<(String, String)> {
+        let team = self.team.locked();
+        let (id, task) = team.current_assignment(&ag.name, &ag.session)?;
+        let ext = task.ext.as_ref()?;
+        if ext.run_id.as_deref() != Some(ag.run.id.as_str())
+            || ext
+                .submission
+                .is_some_and(|g| g != ag.submission_generation)
+            || task.summary.is_empty()
+        {
+            return None;
+        }
+        Some((id.clone(), task.summary.clone()))
+    }
+
     fn task_ends(&self, task: &str) -> Option<(String, String)> {
         let i = self.team.locked();
         let t = i.tasks.get(task)?;
         Some((t.parent_session.clone(), t.child_session.clone()))
     }
 
-    fn inbox_items(&self) -> Vec<InboxEntry> {
-        self.team.locked().unread_mail()
-    }
-
-    /// A task in flight is carried by an agent session that survives a handoff, and its record is
-    /// on disk: nothing here blocks one.
+    /// Task history is durable, but live drivers, private mail and dispatch are process-owned.
     fn handoff_blockers(&self) -> Vec<String> {
-        Vec::new()
+        let state = self.team.locked();
+        let unfinished = state.tasks.values().any(|task| {
+            !(is_terminal(&task.status)
+                || matches!(task.status.as_str(), "closed" | "parent_closed"))
+        });
+        let live_fan = state.fans.values().any(|fan| {
+            fan.advancing
+                || fan.attempts.iter().any(|attempt| {
+                    attempt.status == "pending" || (attempt.status == "started" && !attempt.ended)
+                })
+        });
+        let unread = state.mail.values().flatten().any(|mail| !mail.seen);
+        if unfinished
+            || state.bare_deliveries != 0
+            || live_fan
+            || unread
+            || self.pump.load(Ordering::Acquire)
+            || self.dispatching.load(Ordering::Acquire)
+        {
+            vec![
+                "Teamwork has unfinished work or unread mail; reconcile it before handing off"
+                    .into(),
+            ]
+        } else {
+            Vec::new()
+        }
     }
 }
 

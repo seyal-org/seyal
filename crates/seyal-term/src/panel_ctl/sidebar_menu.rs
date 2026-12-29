@@ -130,7 +130,14 @@ impl App {
                 },
             ],
             NavigationTarget::Pane(id) => {
-                let mut actions = vec![RenamePane];
+                let mut actions = vec![RenamePane, SetObjective, ViewObjective, ClearObjective];
+                if self
+                    .panels
+                    .pane_metadata(id)
+                    .is_some_and(|row| row.agent.is_some())
+                {
+                    actions.push(HandoffAgent);
+                }
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
                 }
@@ -213,14 +220,16 @@ impl App {
             self.sync();
             return;
         }
-        let Some(index) = self
+        let index = self
             .panels
             .navigator
             .iter()
-            .position(|row| row.target() == target)
-        else {
+            .position(|row| row.target() == target);
+        if index.is_none()
+            && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
+        {
             return;
-        };
+        }
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
@@ -228,7 +237,7 @@ impl App {
         let row = layout
             .rows
             .iter()
-            .find(|(_, i)| *i == index)
+            .find(|(_, i)| Some(*i) == index)
             .map_or(layout.header, |(row, _)| *row);
         self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
         self.menu_lens = true;
@@ -331,6 +340,54 @@ impl App {
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (SetObjective, NavigationTarget::Pane(id)) => {
+                    let value = self.call("pane.objective.get", json!({"pane":id}));
+                    let initial = if value["source"] == "manual" {
+                        value["objective"].as_str().unwrap_or("").to_owned()
+                    } else {
+                        String::new()
+                    };
+                    self.ask_sidebar_name(
+                        "pane.objective.set",
+                        "objective",
+                        json!({"pane":id}),
+                        initial,
+                    );
+                }
+                (ViewObjective, NavigationTarget::Pane(id)) => {
+                    let value = self.call("pane.objective.get", json!({"pane":id}));
+                    let objective = value["objective"]
+                        .as_str()
+                        .unwrap_or("No objective retained");
+                    let label = if value["source"] == "assignment" {
+                        "Current assignment"
+                    } else if value["historical"] == true {
+                        "Objective · historical"
+                    } else {
+                        "Objective"
+                    };
+                    self.confirm(format!(
+                        "{label}: {}",
+                        super::panels::plain(objective, 1024)
+                    ));
+                }
+                (ClearObjective, NavigationTarget::Pane(id)) => {
+                    let result = self.call("pane.objective.clear", json!({"pane":id}));
+                    if result.get("error").is_none() {
+                        self.confirm("Objective cleared");
+                    } else {
+                        self.note_action_result("pane.objective.clear", &result);
+                    }
+                }
+                (HandoffAgent, NavigationTarget::Pane(id)) => {
+                    if let Some(agent) = self
+                        .panels
+                        .pane_metadata(&id)
+                        .and_then(|row| row.agent.as_ref().map(|a| a.name.clone()))
+                    {
+                        self.open_cross_folder_handoff(&agent, &id);
+                    }
+                }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
                     if let Some(key) = self
@@ -420,12 +477,18 @@ impl App {
         if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
-            match right_hit(&layout, point) {
-                Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
-                Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
+            match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
+                Some(RightHit::Tab(RightMode::Changes)) => {
+                    self.clear_run_detail_for_context_change();
+                    self.set_panel("changes", true, true);
+                }
+                Some(RightHit::Tab(RightMode::Files)) => {
+                    self.clear_run_detail_for_context_change();
+                    self.set_panel("files", true, true);
+                }
                 Some(RightHit::Tab(RightMode::Activity)) => self.set_panel("activity", true, true),
                 Some(RightHit::Activity) => {
                     let items = self.panels.act_items();
@@ -452,11 +515,19 @@ impl App {
 
     /// Takes the person to the pane of the selected Activity row.
     fn open_selected_activity(&mut self) {
-        let place = self
-            .panels
-            .act_rows()
-            .get(self.panels.act_sel)
-            .and_then(|row| row.place.clone());
+        let selected = self.panels.act_rows().get(self.panels.act_sel).cloned();
+        if selected
+            .as_ref()
+            .is_some_and(|row| row.key.as_deref() == Some("activity:more-runs"))
+        {
+            self.load_more_activity_runs();
+            return;
+        }
+        if let Some(run_id) = selected.as_ref().and_then(|row| row.run_id.as_deref()) {
+            self.open_run_changes(run_id);
+            return;
+        }
+        let place = selected.and_then(|row| row.place);
         if let Some(place) = place {
             self.goto_place(&place);
         }
@@ -464,7 +535,27 @@ impl App {
 
     /// A click on a list row selects it; a second click on the selected row opens it.
     fn click_row(&mut self, row: usize) {
-        match self.panels.mode {
+        if let Some(run) = &self.panels.run_evidence
+            && (run.view != panels::RunView::Changes || !run.git_loaded)
+        {
+            let index = self.panels.first + row;
+            if index >= self.panels.changes_rows() {
+                return;
+            }
+            let current_target = run.target_key_at(index);
+            if run.view == panels::RunView::Tasks
+                && !run.selection_disarmed
+                && run.selected_target == current_target
+                && self.panels.selected == index
+            {
+                self.inspect_selected_run_target();
+            } else {
+                self.panels.selected = index;
+                self.remember_selected_run_target();
+            }
+            return;
+        }
+        match self.panels.content_mode() {
             RightMode::Changes => {
                 let index = self.panels.first + row;
                 if index >= self.panels.changes_rows() {
@@ -522,19 +613,27 @@ impl App {
         } else if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
-            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
                 let lines = self.panels.selected_file().map_or(0, |f| {
                     super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
                 });
                 self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
-            } else if self.panels.mode == RightMode::Activity {
-                let items = self.panels.act_items();
-                self.panels.act_first = step(self.panels.act_first, items.len(), 1);
-            } else if self.panels.mode == RightMode::Changes {
+            } else if self.panels.run_evidence.is_some()
+                && self.panels.content_mode() == RightMode::Activity
+            {
                 self.panels.first = step(
                     self.panels.first,
-                    self.panels.changes.files.len(),
+                    self.panels.changes_rows(),
+                    layout.list_rows(),
+                );
+            } else if self.panels.content_mode() == RightMode::Activity {
+                let items = self.panels.act_items();
+                self.panels.act_first = step(self.panels.act_first, items.len(), 1);
+            } else if self.panels.content_mode() == RightMode::Changes {
+                self.panels.first = step(
+                    self.panels.first,
+                    self.panels.changes_rows(),
                     layout.list_rows(),
                 );
             } else {
@@ -564,7 +663,7 @@ impl App {
                 self.panels.sidebar_sel = within(self.panels.sidebar_sel, first, shown);
             }
             (Some(PanelFocus::Right), _, Some(rect)) => {
-                let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+                let layout = panel_layout(rect, &self.panels);
                 match self.panels.mode {
                     RightMode::Changes => {
                         let lit =
@@ -620,12 +719,138 @@ impl App {
         if self.overlay != Overlay::None {
             return false;
         }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("e")
+        {
+            self.export_selected_run();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("t")
+        {
+            let view = if self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Timeline)
+            {
+                panels::RunView::Changes
+            } else {
+                panels::RunView::Timeline
+            };
+            self.show_run_view(view);
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+        {
+            if character.eq_ignore_ascii_case("v") {
+                let view = if self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .is_some_and(|run| run.view == panels::RunView::Reply)
+                {
+                    panels::RunView::Now
+                } else {
+                    panels::RunView::Reply
+                };
+                self.show_run_view(view);
+                return true;
+            }
+            let view = match character.to_ascii_lowercase().as_str() {
+                "n" => Some(panels::RunView::Now),
+                "c" => Some(panels::RunView::Changes),
+                "k" => Some(panels::RunView::Tasks),
+                _ => None,
+            };
+            if let Some(view) = view {
+                self.show_run_view(view);
+                return true;
+            }
+        }
+        if focus == PanelFocus::Right
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Tasks)
+            && *key == WinitKey::Named(NamedKey::Enter)
+        {
+            self.inspect_selected_run_target();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Character(character) = key
+            && character.eq_ignore_ascii_case("r")
+        {
+            self.refresh_run_evidence();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Timeline && run.timeline_more)
+            && *key == WinitKey::Named(NamedKey::PageDown)
+        {
+            self.load_more_run_timeline();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Reply)
+            && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
+        {
+            let delta = if *key == WinitKey::Named(NamedKey::ArrowRight) {
+                1
+            } else {
+                -1
+            };
+            self.select_run_reply_turn(delta);
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Changes)
+            && let WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) = key
+        {
+            let delta = if *key == WinitKey::Named(NamedKey::ArrowRight) {
+                1
+            } else {
+                -1
+            };
+            self.switch_run_worktree(delta);
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.is_some()
+            && self.panels.content_mode() == RightMode::Activity
+            && *key == WinitKey::Named(NamedKey::Enter)
+        {
+            return true;
+        }
         let WinitKey::Named(named) = key else {
             return false;
         };
         let (rows, page) = match focus {
             PanelFocus::Sidebar => (self.panels.navigator_len(), 4),
-            PanelFocus::Right => match self.panels.mode {
+            PanelFocus::Right => match self.panels.content_mode() {
                 RightMode::Changes => (self.panels.changes_rows(), 4),
                 RightMode::Files => (self.panels.files.row_count(), 8),
                 RightMode::Activity => (self.panels.list_len(), 4),
@@ -634,6 +859,14 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
+            NamedKey::Space if focus == PanelFocus::Right && self.panels.run_evidence.is_some() => {
+                self.toggle_selected_run_pin();
+            }
+            NamedKey::Delete
+                if focus == PanelFocus::Right && self.panels.run_evidence.is_some() =>
+            {
+                self.preview_selected_run_prune();
+            }
             NamedKey::ContextMenu | NamedKey::F10
                 if focus == PanelFocus::Sidebar
                     && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
@@ -667,7 +900,7 @@ impl App {
                 }
             }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
-                if self.panels.mode == RightMode::Changes {
+                if self.panels.content_mode() == RightMode::Changes {
                     let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
                     let n = self.panels.diff_first as i64 + sign * 10;
                     self.panels.diff_first = n.max(0) as usize;
@@ -711,7 +944,7 @@ impl App {
                         self.activate_sidebar_row(at);
                     }
                 }
-                PanelFocus::Right => match self.panels.mode {
+                PanelFocus::Right => match self.panels.content_mode() {
                     RightMode::Changes => self.open_selected_diff(),
                     RightMode::Files => self.open_selected_entry(),
                     RightMode::Activity => self.open_selected_activity(),
@@ -746,13 +979,20 @@ impl App {
                     .saturating_add(delta)
                     .clamp(0, rows as i64 - 1) as usize
             };
-            match (focus, self.panels.mode) {
+            match (focus, self.panels.content_mode()) {
                 (PanelFocus::Sidebar, _) => {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
                     self.panels.selected = move_to(self.panels.selected);
                     self.panels.diff_first = 0;
+                    if self.panels.run_evidence.is_some() {
+                        self.remember_selected_run_target();
+                    }
+                }
+                (_, RightMode::Activity) if self.panels.run_evidence.is_some() => {
+                    self.panels.selected = move_to(self.panels.selected);
+                    self.remember_selected_run_target();
                 }
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)

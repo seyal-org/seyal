@@ -74,6 +74,31 @@ impl Runtime {
         self.call_core("session.resize", p)
     }
 
+    /// A live assignment is never copied into a pane. Resolve it only for a local
+    /// person's explicit read/search, after the caller has checked for a manual pin.
+    pub(crate) fn pane_assignment(&self, pane: &str, session: &str) -> Option<(String, String)> {
+        use crate::access;
+        if !access::acts_for_person(&access::current())
+            || access::ambient().is_some_and(|a| !access::acts_for_person(&a))
+            || !access::objective_allowed("pane.objective.get", pane)
+            || self.pack_state("teamwork") != crate::packs::PackState::On
+        {
+            return None;
+        }
+        let (id, label) = {
+            let registry = self.agents.locked();
+            let ag = registry
+                .values()
+                .find(|a| a.session == session && a.pane.as_deref() == Some(pane))?;
+            if self.x_per_of(&ag.name, session, |p| p.private) != Some(false) {
+                return None;
+            }
+            self.packs.assigned_objective(self, ag)?
+        };
+        let label = self.scrub_text(&label);
+        (!label.is_empty()).then_some((id, label))
+    }
+
     pub(crate) fn mux_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "session.resize_owner" => {
@@ -135,6 +160,9 @@ impl Runtime {
                 struct A {
                     query: String,
                     limit: Option<usize>,
+                    /// Omit terminal snapshots so callers can search retained pane metadata
+                    /// without reading output that may contain unrelated private text.
+                    metadata_only: Option<bool>,
                 }
                 let a: A = params(p)?;
                 let q = a.query.trim().to_lowercase();
@@ -142,6 +170,8 @@ impl Runtime {
                     return Err(err("invalid_params", "query must be 1..128 characters"));
                 }
                 let limit = a.limit.unwrap_or(25).clamp(1, MAX_RESULTS);
+                let metadata_only = a.metadata_only.unwrap_or(false);
+                let personal = crate::access::acts_for_person(&crate::access::current());
                 let hit = |s: &str| s.to_lowercase().contains(&q);
                 let sessions = self.sessions.locked();
                 let live_sessions = sessions.clone();
@@ -167,46 +197,50 @@ impl Runtime {
                             let name = model.session_names.get(&pane.session);
                             let title = pane.title_override.as_deref().unwrap_or(&pane.title);
                             // What is on the pane now and where its shell says it is.
-                            let (preview, cwd) = live_sessions
-                                .get(&pane.session)
-                                .cloned()
-                                .map(|s| {
-                                    let screen = s.snapshot().screen;
-                                    let lines: Vec<String> = screen
-                                        .rows
-                                        .iter()
-                                        .map(|r| {
-                                            r.iter()
-                                                .map(|c| {
-                                                    if c.text.is_empty() {
-                                                        " "
-                                                    } else {
-                                                        c.text.as_str()
-                                                    }
-                                                })
-                                                .collect::<String>()
-                                                .trim_end()
-                                                .to_string()
-                                        })
-                                        .filter(|l| !l.is_empty())
-                                        .collect();
-                                    let tail = lines
-                                        .iter()
-                                        .rev()
-                                        .take(3)
-                                        .rev()
-                                        .cloned()
-                                        .collect::<Vec<_>>()
-                                        .join(" | ");
-                                    (
-                                        tail.chars()
-                                            .map(|c| if c.is_control() { ' ' } else { c })
-                                            .take(160)
-                                            .collect::<String>(),
-                                        screen.cwd.clone(),
-                                    )
-                                })
-                                .unwrap_or_default();
+                            let (preview, cwd) = if metadata_only {
+                                (String::new(), None)
+                            } else {
+                                live_sessions
+                                    .get(&pane.session)
+                                    .cloned()
+                                    .map(|s| {
+                                        let screen = s.snapshot().screen;
+                                        let lines: Vec<String> = screen
+                                            .rows
+                                            .iter()
+                                            .map(|r| {
+                                                r.iter()
+                                                    .map(|c| {
+                                                        if c.text.is_empty() {
+                                                            " "
+                                                        } else {
+                                                            c.text.as_str()
+                                                        }
+                                                    })
+                                                    .collect::<String>()
+                                                    .trim_end()
+                                                    .to_string()
+                                            })
+                                            .filter(|l| !l.is_empty())
+                                            .collect();
+                                        let tail = lines
+                                            .iter()
+                                            .rev()
+                                            .take(3)
+                                            .rev()
+                                            .cloned()
+                                            .collect::<Vec<_>>()
+                                            .join(" | ");
+                                        (
+                                            tail.chars()
+                                                .map(|c| if c.is_control() { ' ' } else { c })
+                                                .take(160)
+                                                .collect::<String>(),
+                                            screen.cwd.clone(),
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            };
                             // Where it runs; "unknown" when that is not known, never "local" (#431).
                             let host = meta.get(&pane.session).map_or_else(
                                 || "unknown".to_owned(),
@@ -216,10 +250,21 @@ impl Runtime {
                                     (None, false) => "local".to_owned(),
                                 },
                             );
+                            // Gate before matching, so the response count cannot disclose a private note.
+                            let pinned = pane.objective.as_deref().filter(|_| personal);
+                            let assignment =
+                                (personal && pinned.is_none() && live.contains(&pane.session))
+                                    .then(|| self.pane_assignment(&pane.id, &pane.session))
+                                    .flatten();
+                            let objective = pinned
+                                .map(|t| self.scrub_text(t))
+                                .or_else(|| assignment.as_ref().map(|(_, text)| text.clone()));
+                            let matched = objective.as_deref().filter(|text| hit(text));
                             let fields = [
                                 pane.id.as_str(),
                                 pane.session.as_str(),
                                 title,
+                                objective.as_deref().unwrap_or(""),
                                 name.map_or("", |s| s.as_str()),
                                 w.name.as_str(),
                                 t.name.as_str(),
@@ -228,11 +273,21 @@ impl Runtime {
                             ];
                             if fields.iter().any(|f| hit(f)) {
                                 seen_sessions.insert(pane.session.clone());
-                                out.push(json!({"kind": "pane", "pane": pane.id, "session": pane.session,
+                                let mut row = json!({"kind": "pane", "pane": pane.id, "session": pane.session,
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
-                                    "host": host}));
+                                    "objective_match": matched.map(objective_snippet),
+                                    "objective_source": matched.map(|_|if assignment.is_some() { "assignment" } else { "manual" }),
+                                    "objective_historical": assignment.is_none() && (!live.contains(&pane.session)
+                                        || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored"))),
+                                    "host": host});
+                                if metadata_only && let Some(fields) = row.as_object_mut() {
+                                    fields.remove("preview");
+                                    fields.remove("cwd");
+                                    fields.remove("note");
+                                }
+                                out.push(row);
                             }
                         }
                     }
@@ -275,6 +330,17 @@ impl Runtime {
     }
 }
 
+/// A short, inert display excerpt for Jump. Full objective text is available only through the
+/// explicitly targeted pane.objective.get action.
+fn objective_snippet(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(96)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_stale;
@@ -311,5 +377,122 @@ mod tests {
         assert!(is_stale(None, 100, 60));
         assert!(!is_stale(Some(90), 100, 60));
         assert!(is_stale(Some(40), 100, 60));
+    }
+
+    #[test]
+    fn pane_objective_is_targeted_retained_context_and_searchable() {
+        use super::*;
+        let rt = Runtime::new();
+        let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let text = "Review the parser contract before editing the wire format.";
+        rt.call("pane.objective.set", json!({"pane":pane,"objective":text}))
+            .unwrap();
+        assert_eq!(
+            rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"],
+            text
+        );
+        let public_layout = rt.call("layout.get", json!({})).unwrap();
+        assert!(
+            public_layout["model"]["panes"][0]
+                .get("objective")
+                .is_none()
+        );
+
+        let results = rt
+            .call("session.search", json!({"query":"wire format"}))
+            .unwrap();
+        let result = results["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane)
+            .unwrap();
+        assert_eq!(result["objective_match"], text);
+
+        let metadata = rt
+            .call(
+                "session.search",
+                json!({"query":"wire format", "metadata_only":true}),
+            )
+            .unwrap();
+        let metadata_row = metadata["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane)
+            .unwrap();
+        assert_eq!(metadata_row["objective_match"], text);
+        assert!(metadata_row.get("preview").is_none());
+        assert!(metadata_row.get("cwd").is_none());
+        assert!(metadata_row.get("note").is_none());
+
+        rt.call("pane.objective.clear", json!({"pane":pane}))
+            .unwrap();
+        assert_eq!(
+            rt.call("pane.objective.get", json!({"pane":pane})).unwrap()["objective"],
+            Value::Null
+        );
+        let results = rt
+            .call("session.search", json!({"query":"wire format"}))
+            .unwrap();
+        assert!(
+            !results["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["pane"] == pane)
+        );
+    }
+
+    #[test]
+    fn pane_objective_rejects_oversize_and_terminal_control_text() {
+        use super::*;
+        let rt = Runtime::new();
+        let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap()["pane"].clone();
+        let long = "x".repeat(crate::layout::MAX_OBJECTIVE + 1);
+        assert_eq!(
+            rt.call("pane.objective.set", json!({"pane":pane,"objective":long}))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+        assert_eq!(
+            rt.call(
+                "pane.objective.set",
+                json!({"pane":pane,"objective":"safe\u{001b}[31mred"})
+            )
+            .unwrap_err()
+            .code,
+            "invalid_params"
+        );
+    }
+
+    #[test]
+    fn pane_objective_survives_cold_restore_as_historical_context() {
+        use super::*;
+        let path = crate::test_support::unique_dir("pane-objective").join("layout.json");
+        let pane = {
+            let rt = Runtime::with_state(Some(path.clone()));
+            let pane = rt.call("pane.new", json!({})).unwrap()["pane"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            rt.call(
+                "pane.objective.set",
+                json!({"pane":pane,"objective":"Check the migration path."}),
+            )
+            .unwrap();
+            rt.shutdown(std::time::Duration::from_secs(5));
+            pane
+        };
+        let rt = Runtime::with_state(Some(path));
+        let objective = rt.call("pane.objective.get", json!({"pane":pane})).unwrap();
+        assert_eq!(objective["objective"], "Check the migration path.");
+        assert_eq!(objective["historical"], true);
+        rt.shutdown(std::time::Duration::from_secs(5));
     }
 }

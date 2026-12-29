@@ -3,7 +3,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
@@ -21,10 +21,12 @@ use crate::{
 };
 
 mod actions;
+mod adoption;
 mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod discovery;
 pub(crate) mod embedder;
 #[cfg(test)]
 mod f19_state_tests;
@@ -156,6 +158,14 @@ pub struct Runtime {
     /// The work store's writer is owned by the Review pack (`packs::review`).
     pub(crate) settings_w: crate::store_writer::Writer,
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
+    /// Core run history outlives its agent. No pack owns the process lifecycle or this archive.
+    pub(crate) runs: Mutex<crate::agents::runs::Book>,
+    /// Core-owned ACP child processes, separate from the packed agent-domain state.
+    pub(crate) acp: Mutex<crate::agents::acp::managed::Registry>,
+    /// Volatile, one-use provider hook joins for managed task replies.
+    pub(crate) hook_joins: Mutex<crate::agents::hook_join::HookJoin>,
+    /// Volatile, one-use cooperative screen reply challenges; never persisted or projected.
+    pub(crate) screen_replies: Mutex<crate::agents::screen_reply::Registry>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
     pub(crate) sx: crate::runtime::scripting::State,
@@ -168,6 +178,13 @@ pub struct Runtime {
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
     pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
+    /// Constructor-time intent: claimed runtimes promise durable task admission even if they
+    /// later lose their claim. Explicitly unclaimed embedders remain in-memory task runtimes.
+    pub(crate) task_store_required: bool,
+    pub(crate) teamwork_epoch: std::sync::atomic::AtomicU64,
+    /// Monotonic wake-only generation for Core run projection changes. Run events are materialized
+    /// by the owner event poller after the run and agent domain locks have been released.
+    pub(crate) run_update_epoch: std::sync::atomic::AtomicU64,
     pub(crate) history: crate::persistence::restore::History,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
@@ -193,18 +210,30 @@ pub struct Runtime {
     save_hold: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     save_entered: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) agent_start_after_place: Mutex<Option<idle_tests::AgentStartAfterPlace>>,
+    #[cfg(test)]
+    pub(crate) agent_detect_after_insert: Mutex<Option<idle_tests::AgentDetectAfterInsert>>,
+    #[cfg(test)]
+    pub(crate) pane_report_after_identity: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Core-owned signal for state waiters; does not depend on the Teamwork pack.
+    pub(crate) agent_wait: Arc<crate::agent_wait::AgentWaitRegistry>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
     pub(crate) packs: crate::packs::hooks::PackRegistry,
     /// The administrator device policy, read once at construction (`device_policy`).
     pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
     last_auto_detect: Mutex<Instant>,
+    /// Sessions an explicit agent start has placed but not yet published as an agent.
+    pub(crate) agent_starting_sessions: Mutex<HashSet<String>>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     pub(crate) observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
+    /// A tentative successor must not run background state passes before takeover commits.
+    pub(crate) adoption_pending: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -243,6 +272,7 @@ pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionStartCheckpoint {
     ProcessStarted,
+    PaneTokenGatesAcquired,
     ConsentChecked,
 }
 
@@ -407,6 +437,8 @@ impl Runtime {
             state_file,
             None,
             crate::device_policy::PolicySources::system(),
+            false,
+            None,
         )
     }
 
@@ -417,31 +449,17 @@ impl Runtime {
         state_file: Option<std::path::PathBuf>,
         policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
-        Self::build_with_state(state_file, None, policy)
+        Self::build_with_state(state_file, None, policy, false, None)
     }
 
-    /// A runtime on `state_file`'s directory. One writer per directory: if another live Seyal
-    /// process holds `state.lock` there, the result is a typed `busy` error and nothing is read
-    /// or written. The OS drops the lock when its owner exits, so a crash leaves nothing stale.
-    pub fn try_with_state(
-        state_file: Option<std::path::PathBuf>,
-    ) -> Result<Arc<Runtime>, ErrorBody> {
-        let claim = match state_file.as_ref().and_then(|f| f.parent()) {
-            Some(dir) => Some(crate::statelock::acquire(dir)?),
-            None => None,
-        };
-        Ok(Self::build_with_state(
-            state_file,
-            claim,
-            crate::device_policy::PolicySources::system(),
-        ))
-    }
-
-    fn build_with_state(
+    pub(crate) fn build_with_state(
         state_file: Option<std::path::PathBuf>,
         claim: Option<crate::statelock::Claim>,
         policy: crate::device_policy::PolicySources,
+        defer_handoff_cleanup: bool,
+        adoption_tokens: Option<crate::security::token::Tokens>,
     ) -> Arc<Runtime> {
+        let task_store_required = state_file.is_some() && claim.is_some();
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
         // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
@@ -538,6 +556,7 @@ impl Runtime {
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,
                 status,
+                adoption_tokens,
             ),
             state_file,
             sessions: crate::lockrank::Ranked::new(
@@ -579,6 +598,10 @@ impl Runtime {
                 s.store.frozen.get_or_insert_with(|| POISONED.into());
             }),
             agents: Mutex::new(HashMap::new()),
+            screen_replies: Mutex::new(Default::default()),
+            runs: Mutex::default(),
+            acp: Mutex::new(Default::default()),
+            hook_joins: Mutex::new(Default::default()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
@@ -591,6 +614,9 @@ impl Runtime {
             }),
             ids_blocked,
             state_lock: Mutex::new(claim),
+            task_store_required,
+            teamwork_epoch: std::sync::atomic::AtomicU64::new(0),
+            run_update_epoch: std::sync::atomic::AtomicU64::new(0),
             history: Default::default(),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),
@@ -608,14 +634,23 @@ impl Runtime {
             save_hold: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             save_entered: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            agent_start_after_place: Mutex::new(None),
+            #[cfg(test)]
+            agent_detect_after_insert: Mutex::new(None),
+            #[cfg(test)]
+            pane_report_after_identity: Mutex::new(None),
             session_wake: Mutex::new(None),
+            agent_wait: Arc::new(crate::agent_wait::AgentWaitRegistry::default()),
             screens: Default::default(),
             packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
             device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
+            agent_starting_sessions: Mutex::new(HashSet::new()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
             timeline: Mutex::default(),
+            adoption_pending: std::sync::atomic::AtomicBool::new(defer_handoff_cleanup),
         });
         rt.limit_layout_ids();
         {
@@ -630,16 +665,19 @@ impl Runtime {
         rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
             // Only the directory's one writer may remove files an earlier run left.
-            if claimed {
+            if claimed && !defer_handoff_cleanup {
                 crate::agents::sweep_report_dir(d);
             }
             rt.sweep_expired_copies();
             // Only the owner of the directory reads the log back as its own (and later writes it).
             if claimed {
                 rt.restore_approvals();
+                rt.restore_runs(defer_handoff_cleanup);
             }
         }
-        rt.drop_stale_pane_tokens();
+        if !defer_handoff_cleanup {
+            rt.drop_stale_pane_tokens();
+        }
         rt.reap_stale_forwards();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
@@ -668,9 +706,16 @@ impl Runtime {
     /// One supervisor tick. Every pass runs under its own panic guard: a panic in one is
     /// recorded as a fault (`core.health`) and the others still run, now and on later ticks.
     pub(crate) fn supervisor_tick(self: &Arc<Self>, tick: u32) {
+        if self
+            .adoption_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
         let runtime = self;
         if tick.is_multiple_of(5) {
             runtime.supervisor_pass("agent states", || runtime.track_agent_states());
+            runtime.supervisor_pass("run history", || runtime.flush_runs());
             runtime.supervisor_pass("approval routing", || runtime.route_child_blocks());
             runtime.supervisor_pass("alert release", || {
                 crate::events::alerts::release_due(runtime)
@@ -693,6 +738,7 @@ impl Runtime {
         // Every 5 s, core's own sweep of the work a grant started. Teamwork's automatic dispatch
         // is the Teamwork pack's tick.
         if tick.is_multiple_of(50) {
+            runtime.supervisor_pass("run evidence", || runtime.scan_due_run());
             runtime.supervisor_pass("grant work", || {
                 if let Ok(admission) = runtime.life.admit() {
                     let _scope = admission.enter();
@@ -851,6 +897,7 @@ impl Runtime {
     pub(crate) fn release_state_lock(&self) {
         // What a failed save left unwritten goes to disk first: the successor reads the files.
         self.flush_stores();
+        self.flush_runs();
         self.tokens().retry_save();
         self.more.retry_saves();
         self.packs.retry_saves(self);
@@ -1099,6 +1146,44 @@ impl Runtime {
         l.events.iter().filter(|e| e.seq > after).cloned().collect()
     }
 
+    /// Wait without copying the retained event log. The wake generation is sampled by the owner
+    /// poller before draining pending run ids, closing the drain-to-wait race.
+    pub(crate) fn wait_for_event_or_run_update(
+        &self,
+        after: u64,
+        timeout: Duration,
+        observed_run_epoch: u64,
+    ) {
+        drop(lifecycle::wait_timeout_while(
+            &self.log,
+            &self.log_cv,
+            timeout,
+            |l| {
+                l.seq == after
+                    && self
+                        .run_update_epoch
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == observed_run_epoch
+                    && !self.life.stopping()
+            },
+        ));
+    }
+
+    /// Read a single event window, optionally omitting the event clone when its bounds already
+    /// prove that the caller must receive a gap response.
+    pub(crate) fn event_window_if(
+        &self,
+        after: u64,
+        skip_events: impl FnOnce(u64, u64) -> bool,
+    ) -> (Option<Vec<Event>>, u64, u64) {
+        let l = self.log.locked();
+        let oldest = l.events.front().map_or(l.seq + 1, |e| e.seq);
+        let last = l.seq;
+        let events = (!skip_events(oldest, last))
+            .then(|| l.events.iter().filter(|e| e.seq > after).cloned().collect());
+        (events, oldest, last)
+    }
+
     /// Like `events_after`, plus the oldest retained seq and the newest, read together.
     pub(crate) fn event_window(&self, after: u64, timeout: Duration) -> (Vec<Event>, u64, u64) {
         // A cursor ahead of the service (`seq < after`) has nothing to wait for: the gap is
@@ -1116,6 +1201,11 @@ impl Runtime {
 
     pub fn last_seq(&self) -> u64 {
         self.log.locked().seq
+    }
+
+    pub(crate) fn signal_run_event_waiters(&self) {
+        let _log = self.log.locked();
+        self.log_cv.notify_all();
     }
 
     /// Saves the layout when a shell has moved to another directory since it was last saved, so
@@ -1236,214 +1326,6 @@ impl Runtime {
             {
                 p.cwd = Some(c);
             }
-        }
-    }
-
-    /// The name the session's foreground process runs under (`ps comm`), read through a cache.
-    fn foreground_name(&self, sid: &str, fg: i32) -> Option<String> {
-        let pid = u32::try_from(fg).ok()?;
-        let exe = crate::platform::process::foreground_executable(pid, pid)?;
-        if let Some((cached_fg, cached_exe, name)) = self.detect_names.locked().get(sid)
-            && *cached_fg == fg
-            && *cached_exe == exe
-        {
-            return Some(name.clone());
-        }
-        let name = crate::agents::discover::process_comm(fg)?;
-        self.detect_names
-            .locked()
-            .insert(sid.to_string(), (fg, exe, name.clone()));
-        Some(name)
-    }
-
-    /// Supervisor tick: auto-detect agents from foreground processes and create records.
-    pub(crate) fn sweep_auto_detect(&self) {
-        let enabled = self
-            .settings
-            .locked()
-            .get("agents.autodetect")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        if !enabled {
-            return;
-        }
-        let interval_ms = self.setting_u64("agents.detect_interval_ms", 1000);
-        if interval_ms == 0 {
-            return;
-        }
-        let mut last = self.last_auto_detect.locked();
-        if last.elapsed() < Duration::from_millis(interval_ms) {
-            return;
-        }
-        *last = Instant::now();
-        drop(last);
-
-        let manifest = self.x_inner(|i| i.manifest.active.clone());
-        let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
-        let mut detected: HashMap<String, String> = HashMap::new();
-        let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
-        // Records this sweep itself made earlier (not a person's or an agent's own start). Read
-        // here, before `agents` is locked below, so the two locks keep one order.
-        let auto_names: std::collections::HashSet<String> =
-            self.observed_agents.locked().values().cloned().collect();
-
-        // A session an agent was started or registered on already has its agent: a record seen
-        // from the foreground program would be a second one for the same pane, with its own
-        // (unknown) state. The registered agent is the one; detection only fills the gaps.
-        let registered: std::collections::HashSet<String> = {
-            let observed: std::collections::HashSet<String> =
-                self.observed_agents.locked().values().cloned().collect();
-            self.agents
-                .locked()
-                .values()
-                .filter(|a| !observed.contains(&a.name))
-                .map(|a| a.session.clone())
-                .collect()
-        };
-
-        for sid in sessions {
-            if registered.contains(&sid) {
-                continue;
-            }
-            if let Ok(s) = self.get(&sid) {
-                let (_, fg_pid) = s.pids();
-                // The foreground group's leader. The kernel names its executable without a fork; the
-                // name it runs under (a launcher link's name, which `ps` reports) costs one targeted
-                // `ps`, asked only when the leader or its executable changed since the last sweep:
-                // an idle shell at its prompt never forks anything.
-                if let Some(fg) = fg_pid
-                    && let Some(comm) = self.foreground_name(&sid, fg)
-                {
-                    // The one identification service: the executable, and for an interpreter or
-                    // launcher its command line.
-                    let found = crate::agents::identify::kind_of(
-                        &manifest.manifest,
-                        &comm,
-                        || crate::agents::discover::process_args(fg),
-                        None,
-                    )
-                    .map(|i| i.kind);
-                    for kind in manifest.manifest.kinds.keys() {
-                        if found.as_deref() == Some(kind.as_str()) {
-                            let agent_name = format!("{}-{:x}", kind, fg as u32);
-                            let mut agents = self.agents.locked();
-                            // One record per occupant: a session that already holds an agent (a
-                            // manual start, a hook's registration) is that agent. A second record
-                            // from the process name alone would show the same program twice.
-                            if agents.values().any(|a| {
-                                a.session == sid
-                                    && a.name != agent_name
-                                    && !auto_names.contains(&a.name)
-                            }) {
-                                break;
-                            }
-                            detected.insert(sid.clone(), agent_name.clone());
-                            if !agents.contains_key(&agent_name) {
-                                let now = Instant::now();
-                                let pane = self
-                                    .model
-                                    .locked()
-                                    .panes
-                                    .iter()
-                                    .find(|p| p.session == sid)
-                                    .map(|p| p.id.clone());
-                                agents.insert(
-                                    agent_name.clone(),
-                                    crate::agent::Agent {
-                                        name: agent_name.clone(),
-                                        kind: kind.clone(),
-                                        pane,
-                                        session: sid.clone(),
-                                        parent: None,
-                                        role: None,
-                                        lifetime: crate::agent::Lifetime::Persistent,
-                                        report: None,
-                                        submission_generation: 0,
-                                        report_generation: 0,
-                                        submission_report: None,
-                                        submission_seq: 0,
-                                        awaiting_reported_idle: false,
-                                        reported_work: None,
-                                        completion_emitted: false,
-                                        provider_session: None,
-                                        transcript: None,
-                                        created: now,
-                                        state_since: now,
-                                        observed_work_ended: None,
-                                        last_state: crate::agent::State::Unknown,
-                                        last_display_state: crate::agent::State::Unknown,
-                                        last_wait: None,
-                                        wait_since: now,
-                                        turn_record: Default::default(),
-                                        conversation: Default::default(),
-                                    },
-                                );
-                                drop(agents);
-                                self.emit(
-                                    "agent.detected",
-                                    json!({
-                                        "agent": agent_name,
-                                        "kind": kind,
-                                        "session": sid,
-                                        "source": "observed",
-                                        // The program's name matched; nothing on screen was
-                                        // checked and nothing was reported. Not authority.
-                                        "evidence": "process_name",
-                                    }),
-                                );
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        self.detect_names
-            .locked()
-            .retain(|sid, _| live.contains(sid));
-        // Ending a record deletes its mail and delegations, so missing the program once is not
-        // enough: while its process lives (suspended, or a lookup that failed) the record stays.
-        // The name ends in the process id it was detected with.
-        for (sid, name) in self.observed_agents.locked().iter() {
-            let alive = name
-                .rsplit_once('-')
-                .and_then(|(_, hex)| u32::from_str_radix(hex, 16).ok())
-                .is_some_and(|pid| crate::platform::sys::exists(pid as i32));
-            if alive
-                && live.contains(sid)
-                && !detected.contains_key(sid)
-                && self
-                    .agents
-                    .locked()
-                    .get(name)
-                    .is_some_and(|a| a.session == *sid)
-            {
-                detected.insert(sid.clone(), name.clone());
-            }
-        }
-        let gone: Vec<(String, String)> = {
-            let mut observed = self.observed_agents.locked();
-            let gone = observed
-                .iter()
-                .filter(|(_, name)| !detected.values().any(|n| n == *name))
-                .map(|(sid, name)| (sid.clone(), name.clone()))
-                .collect();
-            *observed = detected;
-            gone
-        };
-        for (sid, agent_name) in gone {
-            // The same cleanup as any other ending, so its mail and tasks do not pass to a later
-            // agent of this name. An error means the record is already closed, or the name is now
-            // another session's agent: neither is ours to remove.
-            let _ = self.finish_agent(&agent_name, &sid, "process_ended");
-            self.emit(
-                "agent.removed",
-                json!({
-                    "agent": agent_name,
-                    "source": "observed",
-                }),
-            );
         }
     }
 }

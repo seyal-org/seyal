@@ -140,6 +140,7 @@ fn control_height(field: &Field, room: f32) -> f32 {
             OPTION * list_window(field, room).1.max(1).min(options.len().max(1)) as f32
         }
         Control::Repository(_) => INPUT + OPTION * list_window(field, room).1 as f32,
+        Control::Multiline { rows, .. } => ((*rows).max(2) as f32 * 20.0 + 10.0).min(room),
         Control::Toggle => 28.0,
         _ => INPUT,
     }
@@ -279,7 +280,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 aux2 = Some([x + 164.0 + INPUT + 4.0, control_y, INPUT, INPUT]);
             }
             Control::Toggle => control[2] = 48.0,
-            Control::Text | Control::Value => {}
+            Control::Text | Control::Multiline { .. } | Control::Value => {}
         }
         fields.push(FieldBox {
             index,
@@ -427,6 +428,98 @@ fn input_box(
     }
 }
 
+fn multiline_box(
+    scene: &mut UiScene,
+    rect: UiRect,
+    field: &Field,
+    focused: bool,
+    preedit: &str,
+    rows: usize,
+    colors: &Colors,
+) {
+    let border = if field.error.is_some() {
+        colors.chrome.danger
+    } else if focused {
+        colors.chrome.accent
+    } else {
+        colors.border
+    };
+    shape(scene, rect, colors.inset, border, 8.0, 0.0);
+    let inner = inset(rect, GUTTER, 4.0);
+    let rows = rows.min(((rect[3] - 8.0) / 20.0).floor().max(1.0) as usize);
+    let lines: Vec<&str> = field.text.split('\n').collect();
+    let at = field.caret();
+    let line_index = field.text[..at]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    let mut first = field.window.get().min(lines.len().saturating_sub(1));
+    if focused {
+        if line_index < first {
+            first = line_index;
+        } else if line_index >= first + rows {
+            first = line_index + 1 - rows;
+        }
+        field.window.set(first);
+    }
+    for row in 0..rows {
+        let index = first + row;
+        if index >= lines.len() {
+            break;
+        }
+        let line = lines[index];
+        let (line_caret, start_col) = if focused && index == line_index {
+            let before = &field.text[..at];
+            let column = before.rsplit('\n').next().unwrap_or("").chars().count();
+            let chars: Vec<char> = line.chars().collect();
+            let mut start = 0;
+            let mut cursor_x: f32 = chars[..column.min(chars.len())]
+                .iter()
+                .map(|character| crate::app::approval::char_px(*character, 14.0))
+                .sum();
+            while cursor_x > inner[2].max(1.0) && start < column {
+                cursor_x -= crate::app::approval::char_px(chars[start], 14.0);
+                start += 1;
+            }
+            (Some(column), start)
+        } else {
+            (None, 0)
+        };
+        let mut text: String = line.chars().skip(start_col).collect();
+        let caret_index = line_caret.map(|column| {
+            let local = column.saturating_sub(start_col);
+            let byte_at = text
+                .char_indices()
+                .nth(local)
+                .map_or(text.len(), |(byte, _)| byte);
+            if focused && index == line_index && !preedit.is_empty() {
+                text.insert_str(byte_at, preedit);
+                byte_at + preedit.len()
+            } else {
+                byte_at
+            }
+        });
+        paint_text(
+            scene,
+            UiText {
+                rect: [inner[0], inner[1] + row as f32 * 20.0, inner[2], 20.0],
+                text,
+                color: colors.primary,
+                size: 14.0,
+                caret: focused && index == line_index,
+                caret_index,
+                clip: Some(rect),
+                ..Default::default()
+            },
+        );
+    }
+    if field.text.is_empty()
+        && let Some(hint) = field.placeholder.as_deref()
+    {
+        text(scene, inner, hint, colors.muted, 14.0, false);
+    }
+}
+
 fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {
     super::button(
         scene,
@@ -508,6 +601,15 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
             Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Multiline { rows, .. } => multiline_box(
+                scene,
+                f.control,
+                field,
+                focused,
+                &app.preedit,
+                (*rows).max(2),
+                colors,
+            ),
             Control::Value => {
                 let shown = if field.key == "path" {
                     fit_path(&field.text, f.control[2])

@@ -7,6 +7,7 @@
 //! is readable.
 
 use std::{
+    cell::RefCell,
     ffi::OsStr,
     fs::File,
     os::{
@@ -15,6 +16,52 @@ use std::{
     },
     path::{Component, Path, PathBuf},
 };
+
+thread_local! {
+    /// A single task approval may authorize its exact selected folder for the synchronous nested
+    /// launch. The inode check prevents a replacement at that path from inheriting the approval.
+    static TASK_APPROVED_REPO: RefCell<Option<(PathBuf, u64, u64)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_task_approved_repo<T>(
+    path: &Path,
+    expected_identity: Option<(u64, u64)>,
+    f: impl FnOnce() -> T,
+) -> Option<T> {
+    use std::os::unix::fs::MetadataExt;
+    let canonical = path.canonicalize().ok()?;
+    let metadata = std::fs::symlink_metadata(&canonical).ok()?;
+    if !metadata.is_dir()
+        || expected_identity.is_some_and(|expected| expected != (metadata.dev(), metadata.ino()))
+    {
+        return None;
+    }
+    let prior = TASK_APPROVED_REPO
+        .with(|slot| slot.replace(Some((canonical, metadata.dev(), metadata.ino()))));
+    struct Restore(Option<(PathBuf, u64, u64)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TASK_APPROVED_REPO.with(|slot| {
+                slot.replace(self.0.take());
+            });
+        }
+    }
+    let _restore = Restore(prior);
+    Some(f())
+}
+
+fn task_approved_repo(canonical: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    TASK_APPROVED_REPO.with(|slot| {
+        let current = slot.borrow();
+        let Some((approved, dev, ino)) = current.as_ref() else {
+            return false;
+        };
+        approved == canonical
+            && std::fs::symlink_metadata(canonical)
+                .is_ok_and(|meta| meta.is_dir() && meta.dev() == *dev && meta.ino() == *ino)
+    })
+}
 
 use crate::{
     proto::ErrorBody,
@@ -173,6 +220,7 @@ const STORES: &[&str] = &[
     "hook-ownership",
     // Agent report and control files: a token and claimed states for each running agent.
     "agent-reports",
+    "runs",
     ".seyal-state-version",
     "history",
     "keybindings.json",
@@ -548,6 +596,9 @@ impl Runtime {
         let canon =
             std::fs::canonicalize(path).map_err(|_| err("not_found", "path does not exist"))?;
         self.refuse_state(&canon)?;
+        if task_approved_repo(&canon) {
+            return Ok(canon);
+        }
         if self.read_roots().iter().any(|r| canon.starts_with(r)) {
             return Ok(canon);
         }
@@ -838,7 +889,7 @@ impl Runtime {
 
 #[cfg(test)]
 mod fs_confinement_tests {
-    use super::open_absolute_dir;
+    use super::{open_absolute_dir, task_approved_repo, with_task_approved_repo};
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
@@ -853,6 +904,32 @@ mod fs_confinement_tests {
         assert!(open_absolute_dir(&actual).is_ok());
         assert!(open_absolute_dir(&alias.join("child")).is_err());
 
+        crate::test_support::remove_own(&base).unwrap();
+    }
+
+    #[test]
+    fn task_folder_approval_is_exact_scoped_and_bound_to_inode() {
+        let base = crate::test_support::unique_dir("task-approved-root");
+        let approved = base.join("approved");
+        let sibling = base.join("sibling");
+        fs::create_dir_all(&approved).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        use std::os::unix::fs::MetadataExt;
+        let original = fs::symlink_metadata(&approved).unwrap();
+        let original_identity = (original.dev(), original.ino());
+        assert!(
+            with_task_approved_repo(&approved, None, || {
+                assert!(task_approved_repo(&approved.canonicalize().unwrap()));
+                assert!(!task_approved_repo(&sibling.canonicalize().unwrap()));
+                let old = base.join("old-approved");
+                fs::rename(&approved, &old).unwrap();
+                fs::create_dir(&approved).unwrap();
+                assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
+            })
+            .is_some()
+        );
+        assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
+        assert!(with_task_approved_repo(&approved, Some(original_identity), || ()).is_none());
         crate::test_support::remove_own(&base).unwrap();
     }
 }

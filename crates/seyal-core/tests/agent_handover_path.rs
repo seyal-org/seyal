@@ -90,7 +90,7 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
     let t = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "line one\nline two"}),
+        json!({"from": "boss", "to": "worker", "access": "read", "task": "line one\nline two"}),
     );
     let view = until("delivered", || {
         let v = ok(
@@ -106,7 +106,7 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
     let h = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "busy", "task": "x", "delivery_timeout_secs": 1}),
+        json!({"from": "boss", "to": "busy", "access": "read", "task": "x", "delivery_timeout_secs": 1}),
     );
     let row = until("timed out", || {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
@@ -168,10 +168,10 @@ fn a_turn_that_settles_without_a_report_returns_an_inferred_result() {
     assert_eq!(row["result"], Value::Null, "nothing was reported: {row}");
     let inferred = &row["inferred"];
     assert_eq!(inferred["inferred"], true, "{row}");
-    assert_eq!(inferred["source"], "screen");
-    assert!(
-        inferred["text"].as_str().unwrap().contains("got: Task"),
-        "{row}"
+    assert_eq!(inferred["source"], "unavailable");
+    assert_eq!(
+        inferred["text"], "",
+        "unbounded screen tails are not replies"
     );
     assert_ne!(
         row["status"], "done",
@@ -231,7 +231,7 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
 }
 
 #[test]
-fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
+fn an_unbound_hook_reply_is_not_inferred_as_a_task_reply() {
     let r = Runtime::new();
     ok(&r, "agent.start", tab("boss", STANDIN));
     ok(&r, "agent.start", generic("worker"));
@@ -246,14 +246,14 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
     delivered(&r, &t["task"]);
     end_turn(&r, "worker", Some("the hook's own words"));
     let row = await_first(&r, &t["task"]);
-    // The agent's own reply outranks the screen, which also shows text.
-    assert_eq!(row["inferred"]["source"], "hook", "{row}");
-    assert_eq!(row["inferred"]["text"], "the hook's own words");
+    // A generic hook reply is not tied to a provider session/turn key.
+    assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
+    assert_eq!(row["inferred"]["text"], "");
     // Another prompt typed afterwards starts a new turn: it is not this task's answer.
     let t2 = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "second job"}),
+        json!({"from": "boss", "to": "worker", "task": "second job", "share": true}),
     );
     delivered(&r, &t2["task"]);
     let v = ok(&r, "agent.get", json!({"agent": "worker"}));
@@ -264,7 +264,7 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
         json!({"tasks": [t["task"]], "timeout_ms": 100}),
     );
     let still = &again["done"][0];
-    assert_eq!(still["inferred"]["text"], "the hook's own words", "{again}");
+    assert_eq!(still["inferred"], row["inferred"], "{again}");
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn the_reply_says_what_evidence_ended_the_wait_for_readiness() {
     let ok_task = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "hello"}),
+        json!({"from": "boss", "to": "worker", "access": "read", "task": "hello"}),
     );
     let row = until("delivered", || {
         let w = ok(
@@ -305,7 +305,7 @@ fn the_reply_says_what_evidence_ended_the_wait_for_readiness() {
     let stuck = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "odd", "task": "hello odd", "delivery_timeout_secs": 2}),
+        json!({"from": "boss", "to": "odd", "access": "read", "task": "hello odd", "delivery_timeout_secs": 2}),
     );
     let row = until("the wait ended", || {
         let w = ok(
@@ -338,12 +338,12 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
     let ask = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "asker", "task": "needs an answer"}),
+        json!({"from": "boss", "to": "asker", "access": "read", "task": "needs an answer"}),
     );
     let lim = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "limited", "task": "will hit a limit"}),
+        json!({"from": "boss", "to": "limited", "access": "read", "task": "will hit a limit"}),
     );
     delivered(&r, &ask["task"]);
     until("handover delivered", || {
@@ -383,7 +383,7 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
     let t2 = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "limited2", "task": "limit me"}),
+        json!({"from": "boss", "to": "limited2", "access": "read", "task": "limit me"}),
     );
     delivered(&r, &t2["task"]);
     common::report_ok(

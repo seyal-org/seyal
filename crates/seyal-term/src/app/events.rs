@@ -120,6 +120,8 @@ impl ApplicationHandler<UserEvent> for App {
         // A development build never registers itself. Explicit setup still works on request.
         if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
+            // Core owns both automatic-registration gates and the active manifest preflight.
+            // Keep the window responsive while registration checks run off-thread.
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let launch = std::env::current_exe()
@@ -380,8 +382,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
             UserEvent::ServiceStopped => el.exit(),
-            UserEvent::PanelChanges(repo, value) => {
-                self.apply_changes(repo, value);
+            UserEvent::PanelChanges(ticket, repo, value) => {
+                self.apply_changes_response(ticket, repo, value);
                 self.sync();
             }
             UserEvent::InputError(epoch, message) => {
@@ -481,6 +483,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::PanelState(state) => {
                 self.panel_state_finished(state);
+                self.sync();
+            }
+            UserEvent::RunIo(reply) => {
+                self.run_io_finished(reply);
+                self.sync();
+            }
+            UserEvent::ActivityRuns(reply) => {
+                self.activity_runs_finished(reply);
                 self.sync();
             }
             UserEvent::SettingsReady => {
@@ -988,14 +998,14 @@ fn agent_announcement(event: &serde_json::Value) -> String {
     let data = &event["data"];
     match event["kind"].as_str() {
         Some("agent.mail") => {
-            let who = data["to"].as_str().filter(|n| !n.is_empty());
+            let who = data["to"].as_str().filter(|name| !name.is_empty());
             return who.map_or_else(
                 || "New agent mail arrived.".to_owned(),
                 |who| format!("New agent mail for {who}."),
             );
         }
         Some("agent.mail_ack") => {
-            let who = data["agent"].as_str().filter(|n| !n.is_empty());
+            let who = data["agent"].as_str().filter(|name| !name.is_empty());
             return who.map_or_else(
                 || "Agent mail was acknowledged.".to_owned(),
                 |who| format!("Mail acknowledged for {who}."),

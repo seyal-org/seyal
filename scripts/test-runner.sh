@@ -77,6 +77,10 @@ trap 'stop_ours; stop_ssh_fixture; exit 130' INT TERM
 rc=0
 # Run from a pane of a Seyal app, the pane's identity and token must not reach the tests.
 unset SEYAL_SESSION SEYAL_PANE SEYAL_PANE_TOKEN SEYAL_PANE_ROUTE SEYAL_PANE_CHANNEL SEYAL_CLI SEYAL_TOKEN
+# A test pane must observe its own integration and pane_env choices, even when
+# the runner itself was launched from an integrated terminal.
+unset SEYAL_RUN SEYAL_AGENT SEYAL_AGENT_TOKEN SEYAL_SHELL_INTEGRATION
+unset TERM_PROGRAM TERM_PROGRAM_VERSION CLAUDE_CODE_FORCE_TERMINAL_IMAGES
 # ZDOTDIR is where zsh looks for its startup files instead of HOME, so an inherited one would
 # make a shell started by a test read the caller's real configuration. It follows HOME here.
 HOME="$root/h" ZDOTDIR="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \

@@ -6,7 +6,6 @@
 //! fail-closed: an executable must be allowlisted by a client with `approve`, flags are checked
 //! against that allowlist, records expire, and nothing is taken from terminal output.
 
-use crate::platform::on_path;
 use crate::sync::LockExt;
 use std::{
     path::{Path, PathBuf},
@@ -391,17 +390,12 @@ pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
 
 /// Development builds used row positions in place of cell owners. A stored position cannot
 /// distinguish an adopted cell from output that repaints it, so it requires a cold restart.
-pub(super) fn supports_handoff_history(message: &Value, extended: bool) -> bool {
+pub(super) fn supports_handoff_history(message: &Value) -> bool {
     let Some(wire) = message.get("history") else {
-        return !extended;
-    };
-    if wire.get("cleared_ranges").is_some() != extended {
         return false;
-    }
+    };
     Handed::deserialize(wire).is_ok_and(|handed| {
-        handed.cleared_ranges.is_some() == extended
-            && handed.clearance().is_some()
-            && handed.others.values().all(empty_legacy_blocks)
+        handed.clearance().is_some() && handed.others.values().all(empty_legacy_blocks)
     })
 }
 
@@ -1073,12 +1067,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     ),
                 ));
             };
-            if !on_path(&argv[0]) {
-                return Err(err(
-                    "not_found",
-                    format!("{} is not installed on this host's PATH", argv[0]),
-                ));
-            }
+            rt.resolve_program(&argv[0], crate::agents::launch::Origin::Resume)
+                .map_err(|error| err("not_found", error.message))?;
             match rt.call(
                 "agent.start",
                 json!({"name": name, "kind": kind, "resume": id}),

@@ -36,7 +36,7 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     let done = first
         .call(
             "agent.task",
-            json!({"from":"boss","new": tab("w1"), "task": "one"}),
+            json!({"from":"boss","new": tab("w1"), "task": "one", "access":"read"}),
         )
         .unwrap()["task"]
         .as_str()
@@ -45,7 +45,7 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     let flying = first
         .call(
             "agent.task",
-            json!({"from":"boss","new": tab("w2"), "task": "two"}),
+            json!({"from":"boss","new": tab("w2"), "task": "two", "access":"read"}),
         )
         .unwrap()["task"]
         .as_str()
@@ -127,6 +127,154 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
         n > 90,
         "ids continue after the highest one on disk: {fresh}"
     );
+}
+
+#[test]
+fn active_agent_task_erasure_is_refused_and_request_retry_keeps_original_id() {
+    let dir = common::root().join("request-tombstone-erase");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state.json");
+    let request = json!({
+        "new": tab("once-only-child"),
+        "task":"opaque private task text",
+        "request_id":"privacy-erase-key-1"
+    });
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let created = first.call("agent.task", request.clone()).unwrap();
+    let original = created["task"].as_str().unwrap().to_owned();
+    let erased = first
+        .call(
+            "privacy.delete",
+            json!({"what":[],"confirm":"delete","agent_tasks":true}),
+        )
+        .unwrap();
+    assert_eq!(erased["complete"], false);
+    assert_eq!(erased["failed"][0]["what"], "agent_tasks");
+    first
+        .call(
+            "agent.close",
+            json!({"agent":"once-only-child","confirm":true}),
+        )
+        .unwrap();
+    until("task to settle after close", || {
+        let result = first
+            .call("agent.await", json!({"tasks":[original],"timeout_ms":100}))
+            .ok()?;
+        (result["done"]
+            .as_array()?
+            .iter()
+            .any(|row| row["task"] == original))
+        .then_some(())
+    });
+    let file = dir.join("runs/tasks.jsonl");
+    let stored = std::fs::read_to_string(&file).unwrap();
+    assert!(stored.contains("opaque private task text"));
+    let _ = first.shutdown(Duration::from_secs(2));
+    drop(first);
+
+    let second = Runtime::try_with_state(Some(state)).unwrap();
+    let replay = second.call("agent.task", request).unwrap();
+    assert_eq!(replay["task"], original);
+    assert_eq!(replay["status"], "existing");
+    assert_eq!(replay["replayed"], true);
+    assert!(
+        second
+            .call("agent.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["agent"] != "once-only-child")
+    );
+    let _ = second.shutdown(Duration::from_secs(2));
+}
+
+#[test]
+fn erased_task_ids_stay_reserved_across_restart_and_keyed_replay_is_archived() {
+    let dir = common::root().join("erased-task-id-watermark");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state.json");
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    first.call("agent.start", tab("boss")).unwrap();
+    let keyed = json!({
+        "from":"boss", "new":tab("keyed-child"), "task":"keyed first task",
+        "access":"read", "request_id":"erased-id-watermark-key"
+    });
+    let first_id = first.call("agent.task", keyed.clone()).unwrap()["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(first_id, "t1");
+    let mut old_ids = vec![first_id.clone()];
+    for index in 2..=4 {
+        let child = format!("unkeyed-child-{index}");
+        let id = first.call("agent.task", json!({
+            "from":"boss", "new":tab(&child), "task":format!("unkeyed task {index}"), "access":"read"
+        })).unwrap()["task"].as_str().unwrap().to_owned();
+        old_ids.push(id);
+        first
+            .call("agent.close", json!({"agent":child,"confirm":true}))
+            .unwrap();
+    }
+    first
+        .call("agent.close", json!({"agent":"keyed-child","confirm":true}))
+        .unwrap();
+    until("all original tasks to settle", || {
+        let settled = first
+            .call("agent.await", json!({"tasks":old_ids,"timeout_ms":200}))
+            .ok()?;
+        (settled["done"].as_array()?.len() == old_ids.len()).then_some(())
+    });
+    let erased = first
+        .call(
+            "privacy.delete",
+            json!({
+                "what":[], "confirm":"delete", "agent_tasks":true
+            }),
+        )
+        .unwrap();
+    assert_eq!(erased["complete"], true, "{erased}");
+    let _ = first.shutdown(Duration::from_secs(2));
+    drop(first);
+
+    let second = Runtime::try_with_state(Some(state.clone())).unwrap();
+    second.call("agent.start", tab("boss")).unwrap();
+    let fresh = second.call("agent.task", json!({
+        "from":"boss", "new":tab("fresh-child"), "task":"new task after erase", "access":"read"
+    })).unwrap()["task"].as_str().unwrap().to_owned();
+    let fresh_number: u64 = fresh.strip_prefix('t').unwrap().parse().unwrap();
+    let old_max = old_ids
+        .iter()
+        .map(|id| id[1..].parse::<u64>().unwrap())
+        .max()
+        .unwrap();
+    assert!(
+        fresh_number > old_max,
+        "fresh {fresh} reused an erased identity from {old_ids:?}"
+    );
+    let replay = second.call("agent.task", keyed).unwrap();
+    assert_eq!(replay["task"], first_id);
+    assert_eq!(replay["status"], "archived");
+    assert_eq!(replay["replayed"], true);
+    for old_id in &old_ids {
+        let unresolved = second
+            .call("agent.await", json!({"tasks":[old_id],"timeout_ms":100}))
+            .unwrap_err();
+        assert_eq!(
+            unresolved.code, "not_found",
+            "erased ID resolved after restart: {old_id}"
+        );
+    }
+    assert!(
+        second
+            .call("agent.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["agent"] != "keyed-child")
+    );
+    let _ = second.shutdown(Duration::from_secs(2));
 }
 
 #[test]

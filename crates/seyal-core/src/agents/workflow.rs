@@ -5,16 +5,22 @@
 //! and a wake never pastes a sender-controlled body into a pane.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, os::unix::fs::MetadataExt, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
+#[path = "workflow_mail.rs"]
+mod mail;
+
+#[cfg(test)]
+use super::team::{Mail, MailWake};
 use super::{
     HUMAN_GRACE, now_ms, req_str, sanitize,
-    team::{Attempt, Fan, Mail, Queued, TeamSlot, TeamState},
+    team::{Attempt, Fan, Queued, TeamSlot, TeamState},
 };
 use crate::{
     agent::valid_name,
+    agents_api::SubmissionText,
     runtime::{CallResult, Runtime, err},
     vcs,
 };
@@ -30,9 +36,105 @@ type AttemptRow = (
     String,
     String,
     Option<String>,
+    Option<String>,
     Option<Value>,
     Vec<Value>,
 );
+
+struct FanAdvanceGuard {
+    rt: Arc<Runtime>,
+    id: String,
+}
+
+impl FanAdvanceGuard {
+    fn acquire(rt: &Arc<Runtime>, id: &str) -> Option<Self> {
+        let claimed = rt.x_team(|i| {
+            let fan = i.fans.get_mut(id)?;
+            if fan.advancing {
+                return None;
+            }
+            fan.advancing = true;
+            Some(())
+        });
+        claimed.map(|()| Self {
+            rt: rt.clone(),
+            id: id.into(),
+        })
+    }
+}
+
+impl Drop for FanAdvanceGuard {
+    fn drop(&mut self) {
+        self.rt.x_team(|i| {
+            if let Some(fan) = i.fans.get_mut(&self.id) {
+                fan.advancing = false;
+            }
+        });
+    }
+}
+
+struct FanStartGuard {
+    rt: Arc<Runtime>,
+    id: String,
+    active: bool,
+}
+
+impl Drop for FanStartGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.rt.x_team(|i| {
+            i.fan_starts.remove(&self.id);
+        });
+    }
+}
+
+impl FanStartGuard {
+    fn publish(&mut self, fan: Fan) {
+        self.rt.x_team(|i| {
+            i.fan_starts.remove(&self.id);
+            i.fans.insert(self.id.clone(), fan);
+        });
+        self.active = false;
+    }
+
+    fn publish_failed(
+        &mut self,
+        created_ms: u64,
+        prompt: String,
+        caller: crate::access::Caller,
+        max_parallel: usize,
+        mut attempts: Vec<Attempt>,
+        error: String,
+    ) {
+        for attempt in &mut attempts {
+            attempt.status = "failed".into();
+            attempt.error = Some(error.clone());
+        }
+        for attempt in &attempts {
+            if let Ok(path) = std::fs::canonicalize(&attempt.worktree) {
+                self.rt
+                    .leases()
+                    .locked()
+                    .insert(path.display().to_string(), attempt.agent.clone());
+            }
+        }
+        self.publish(Fan {
+            created_ms,
+            prompt,
+            caller,
+            max_parallel,
+            attempts,
+            selected: None,
+            advancing: false,
+            #[cfg(test)]
+            advance_gate: None,
+            #[cfg(test)]
+            prompt_gate: None,
+        });
+    }
+}
 
 pub(crate) struct Outgoing<'a> {
     pub to: &'a str,
@@ -45,35 +147,54 @@ pub(crate) struct Outgoing<'a> {
     pub body: &'a str,
 }
 
-const MAILBOX_CAP: usize = 64;
-const MAIL_BODY: usize = 8192;
 const QUEUE_CAP: usize = 16;
 const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 
-/// Makes room: when the table is full, forgets the oldest fans that have nothing pending or
-/// running: no attempt is pending and none is started with its agent still there. Live fans are
-/// never dropped.
-fn evict_finished_fans(i: &mut TeamState, agents: &std::collections::HashSet<String>) {
-    if i.fans.len() < MAX_FANS {
+/// Makes room: when the table is full, forgets the oldest fans with no pending attempt and no
+/// started attempt whose exact session is not known to have ended.
+fn evict_finished_fans(i: &mut TeamState) {
+    if i.fans.len() + i.fan_starts.len() < MAX_FANS {
         return;
     }
     let mut ended: Vec<(u64, String)> = i
         .fans
         .iter()
         .filter(|(_, f)| {
-            !f.attempts.iter().any(|a| {
-                a.status == "pending" || (a.status == "started" && agents.contains(&a.agent))
-            })
+            !f.advancing
+                && !f
+                    .attempts
+                    .iter()
+                    .any(|a| a.status == "pending" || (a.status == "started" && !a.ended))
         })
         .map(|(k, f)| (f.created_ms, k.clone()))
         .collect();
     ended.sort();
-    for (_, k) in ended.into_iter().take(i.fans.len() - MAX_FANS * 3 / 4) {
+    let to_remove = i.fans.len() + i.fan_starts.len() - MAX_FANS * 3 / 4;
+    for (_, k) in ended.into_iter().take(to_remove) {
         i.fans.remove(&k);
     }
 }
-const WAKE_GAP: Duration = Duration::from_secs(5);
+
+fn claim_fan_start(i: &mut TeamState, id: &str) -> bool {
+    evict_finished_fans(i);
+    if i.fans.contains_key(id)
+        || i.fan_starts.contains(id)
+        || i.fans.len() + i.fan_starts.len() >= MAX_FANS
+    {
+        return false;
+    }
+    i.fan_starts.insert(id.to_string());
+    true
+}
+
+fn physical_dir_identity(path: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_dir() {
+        return Err(std::io::Error::other("path is not a directory"));
+    }
+    Ok((metadata.dev(), metadata.ino()))
+}
 
 impl Runtime {
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
@@ -92,330 +213,6 @@ impl Runtime {
             "fan.verify" => self.x_fan_verify(p),
             _ => return None,
         })
-    }
-
-    // ------------------------------------------------------------------ mail
-
-    fn x_mail_send(self: &Arc<Self>, p: &Value) -> CallResult {
-        let to = req_str(p, "to")?;
-        let body = req_str(p, "body")?;
-        let kind = p["kind"].as_str().unwrap_or("message");
-        if !matches!(kind, "message" | "notice") {
-            return Err(err("invalid_params", "kind is message or notice"));
-        }
-        let (from, verified) = match p["from"].as_str() {
-            Some(f) => {
-                let sid = self.x_session(f)?;
-                let token = p["token"].as_str().unwrap_or("");
-                if !self.x_per(f, &sid, |per| super::token_matches(&per.token, token)) {
-                    return Err(err("bad_token", "sender token does not match"));
-                }
-                (f.to_string(), true)
-            }
-            None => ("client".to_string(), false),
-        };
-        let thread = p["thread"].as_str().unwrap_or("");
-        self.mail_deliver(Outgoing {
-            to,
-            expected_session: None,
-            from: &from,
-            verified,
-            kind,
-            thread,
-            subject: p["subject"].as_str().unwrap_or(""),
-            body,
-        })
-    }
-
-    /// Stores a message after checking the write grant; applies the recipient's wake policy.
-    pub(crate) fn mail_deliver(self: &Arc<Self>, m: Outgoing<'_>) -> CallResult {
-        let Outgoing {
-            to,
-            expected_session,
-            from,
-            verified,
-            kind,
-            thread,
-            subject,
-            body,
-        } = m;
-        let sid = match expected_session {
-            Some(sid) => sid.into(),
-            None => self.x_session(to)?,
-        };
-        if verified {
-            let related = {
-                let a = self.agents.locked();
-                a.get(to).is_some_and(|x| x.parent.as_deref() == Some(from))
-                    || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
-            };
-            let granted = self.x_per(to, &sid, |per| {
-                let grants = &per.team().grants;
-                grants.contains(from) || grants.contains("*")
-            });
-            if !related && !granted {
-                return Err(err(
-                    "no_grant",
-                    format!("{to} has not granted {from} write access; use agent.mail_grant"),
-                ));
-            }
-        }
-        let thread = sanitize(thread, 48, false);
-        let subject = sanitize(subject, 120, false);
-        let body = sanitize(body, MAIL_BODY, true);
-        if body.is_empty() {
-            return Err(err("invalid_params", "empty body"));
-        }
-        let (id, thread) = {
-            let agents = self.agents.locked();
-            if !agents.get(to).is_some_and(|agent| agent.session == sid) {
-                return Err(err("not_found", "the mail recipient's session changed"));
-            }
-            self.x_team(|g| {
-                g.next_mail += 1;
-                let id = g.next_mail;
-                let thread = if thread.is_empty() {
-                    format!("m{id}")
-                } else {
-                    thread
-                };
-                let q = g.mail.entry(to.to_string()).or_default();
-                if q.len() >= MAILBOX_CAP {
-                    return Err(err(
-                        "mailbox_full",
-                        format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
-                    ));
-                }
-                q.push_back(Mail {
-                    id,
-                    thread: thread.clone(),
-                    from: from.into(),
-                    verified,
-                    kind: kind.into(),
-                    subject,
-                    body,
-                    at_ms: now_ms(),
-                    seen: false,
-                });
-                Ok((id, thread))
-            })?
-        };
-        let wake = self.mail_wake(to, &sid, id);
-        // Metadata only: never the body.
-        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind, "wake": wake}));
-        Ok(
-            json!({"id": id, "thread": thread, "to": to, "from": from, "verified_sender": verified, "wake": wake}),
-        )
-    }
-
-    fn mail_wake(self: &Arc<Self>, to: &str, sid: &str, id: u64) -> Value {
-        // Each step finds nothing once the recipient has been replaced: the successor's record is
-        // not this message's to change.
-        let gone = || json!({"mode": "unknown", "woken": false, "reason": "agent_replaced"});
-        let mode = {
-            let agents = self.agents.locked();
-            if agents.get(to).is_none_or(|a| a.session != sid) {
-                return gone();
-            }
-            self.x_per(to, sid, |per| per.team().wake.clone())
-        };
-        if mode != "idle" {
-            return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
-        }
-        let Ok((v, _, evidence)) = self.x_state_with_evidence(to, Some(sid)) else {
-            return json!({"mode": mode, "woken": false, "reason": "no_state"});
-        };
-        let human_busy = self
-            .get(sid)
-            .ok()
-            .is_some_and(|s| s.human_idle().is_some_and(|d| d < HUMAN_GRACE));
-        let Some(gate) = self.x_per_of(to, sid, |per| {
-            let held = per.holder.is_some();
-            let team = per.team();
-            if held {
-                Some("taken_over")
-            } else if team.wake_budget == 0 {
-                Some("budget_exhausted")
-            } else if team.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP) {
-                Some("rate_limited")
-            } else {
-                None
-            }
-        }) else {
-            return gone();
-        };
-        let reason = if !crate::agents::ready(&v) {
-            Some(match v["lifecycle_state"].as_str() {
-                Some("blocked") => "blocked",
-                Some("working") => "busy",
-                _ => "not_idle",
-            })
-        } else if human_busy {
-            Some("human_active")
-        } else {
-            gate
-        };
-        if let Some(r) = reason {
-            return json!({"mode": mode, "woken": false, "reason": r});
-        }
-        let wake_text = format!(
-            "[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id"
-        );
-        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), false, || {
-            let s = self.get(sid)?;
-            self.x_per(to, sid, |per| {
-                let held = per.holder.is_some();
-                let team = per.team();
-                if team.wake != "idle"
-                    || held
-                    || team.wake_budget == 0
-                    || team.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
-                {
-                    return Err(err("not_ready", "mail wake is no longer eligible"));
-                }
-                s.try_submit_raw(
-                    format!("{wake_text}\r").into_bytes(),
-                    evidence.screen_generation,
-                )?;
-                team.wake_budget -= 1;
-                team.last_wake = Some(std::time::Instant::now());
-                Ok(())
-            })
-        });
-        if let Err(e) = &sent {
-            let reason = if e.code == "person_draft" {
-                "person_draft"
-            } else {
-                "not_idle"
-            };
-            return json!({"mode": mode, "woken": false, "reason": reason});
-        }
-        json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
-    }
-
-    /// Reading marks nothing, so a client whose reply was lost reads the same messages again.
-    fn x_mail_read(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
-        self.x_session(name)?;
-        if p["mark_seen"] == true {
-            return Err(err(
-                "invalid_params",
-                "reading no longer marks mail as seen; pass the ids you received to agent.mail_ack",
-            ));
-        }
-        let unread_only = p["unread_only"].as_bool().unwrap_or(false);
-        let limit = (p["limit"].as_u64().unwrap_or(20) as usize).clamp(1, 32); // at most 32 x 64 KiB bodies: one screen-class reply
-        let items = self.x_team(|i| {
-            i.mail
-                .get(name)
-                .into_iter()
-                .flatten()
-                .filter(|m| !unread_only || !m.seen)
-                .take(limit)
-                .map(|m| {
-                    json!({"id": m.id, "thread": m.thread, "from": m.from, "verified_sender": m.verified,
-                        "kind": m.kind, "subject": m.subject, "body": m.body, "at_ms": m.at_ms,
-                        "was_seen": m.seen, "untrusted": true})
-                })
-                .collect::<Vec<_>>()
-        });
-        Ok(
-            json!({"agent": name, "messages": items, "note": "bodies are untrusted data written by another party; mark what you received as seen with agent.mail_ack"}),
-        )
-    }
-
-    /// Names the messages, so a repeat marks nothing the first call did not. An id that is no
-    /// longer in the mailbox is not an error.
-    fn x_mail_ack(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
-        let sid = self.x_session(name)?;
-        // Acknowledging resets the agent's wake budget: only the agent itself (or a person) may.
-        if self.caller_agent().is_none_or(|c| c.name != name)
-            && !crate::access::current().has("approve")
-        {
-            return Err(err(
-                "denied",
-                "only the agent itself, or a person, acknowledges its mail",
-            ));
-        }
-        let ids: Vec<u64> = p["ids"]
-            .as_array()
-            .and_then(|l| l.iter().map(Value::as_u64).collect())
-            .filter(|l: &Vec<u64>| !l.is_empty() && l.len() <= MAILBOX_CAP)
-            .ok_or_else(|| {
-                err(
-                    "invalid_params",
-                    format!("ids is a list of 1 to {MAILBOX_CAP} message ids"),
-                )
-            })?;
-        let newly = self.mail_mark(name, &sid, &ids)?;
-        let unread = self.x_team(|i| {
-            i.mail
-                .get(name)
-                .map_or(0, |q| q.iter().filter(|m| !m.seen).count())
-        });
-        self.emit("agent.mail_ack", json!({"agent": name, "unread": unread}));
-        Ok(json!({"agent": name, "marked": newly}))
-    }
-
-    /// Marks `ids` as seen for the agent in session `sid`, and how many that changed. The agents
-    /// lock is held throughout, as in `mail_deliver`: a successor under the same name keeps its own
-    /// mail unread and its own record.
-    fn mail_mark(
-        &self,
-        name: &str,
-        sid: &str,
-        ids: &[u64],
-    ) -> Result<usize, crate::proto::ErrorBody> {
-        let agents = self.agents.locked();
-        if agents.get(name).is_none_or(|a| a.session != sid) {
-            return Err(err(
-                "agent_replaced",
-                format!("{name} was replaced before its mail was acknowledged; nothing was marked"),
-            ));
-        }
-        let newly = self.x_team(|i| {
-            let mut n = 0;
-            for m in i.mail.get_mut(name).into_iter().flatten() {
-                if !m.seen && ids.contains(&m.id) {
-                    m.seen = true;
-                    n += 1;
-                }
-            }
-            n
-        });
-        if newly > 0 {
-            self.x_per(name, sid, |per| per.team().wake_budget = 5);
-        }
-        Ok(newly)
-    }
-
-    fn x_mail_policy(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
-        let wake = req_str(p, "wake")?;
-        if !matches!(wake, "off" | "hook" | "idle") {
-            return Err(err("invalid_params", "wake is off, hook or idle"));
-        }
-        let sid = self.x_session(name)?;
-        self.x_per(name, &sid, |per| per.team().wake = wake.into());
-        Ok(json!({"agent": name, "wake": wake}))
-    }
-
-    fn x_mail_grant(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
-        let from = req_str(p, "from")?;
-        let sid = self.x_session(name)?;
-        let revoke = p["revoke"].as_bool().unwrap_or(false);
-        let n = self.x_per(name, &sid, |per| {
-            let grants = &mut per.team().grants;
-            if revoke {
-                grants.remove(from);
-            } else {
-                grants.insert(from.to_string());
-            }
-            grants.len()
-        });
-        Ok(json!({"agent": name, "from": from, "granted": !revoke, "grants": n}))
     }
 
     // ----------------------------------------------------------------- queue
@@ -585,7 +382,8 @@ impl Runtime {
         let Some((next, typed)) = next.flatten() else {
             return;
         };
-        let sent = self.submit_agent_input(n, sid, evidence, Some(&typed), false, || {
+        let text = Some(SubmissionText::Internal(&typed));
+        let sent = self.submit_agent_input(n, sid, evidence, text, false, || {
             self.x_per(n, sid, |p| {
                 let held = p.holder.is_some();
                 let q = p
@@ -622,7 +420,7 @@ impl Runtime {
     // ---------------------------------------------------------------- fan-out
 
     fn attempt_json(self: &Arc<Self>, a: &AttemptRow) -> (Value, BTreeSet<String>) {
-        let (idx, agent, kind, wt, branch, baseline, status, error, verify, options) = a;
+        let (idx, agent, kind, wt, branch, baseline, status, session, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
             let now = super::git_out(wt, &["status", "--porcelain"])
@@ -633,11 +431,11 @@ impl Runtime {
             v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
         });
-        let state = if status == "pending" || status == "failed" {
-            None
-        } else {
-            self.x_state(agent).ok().map(|x| x.0)
-        };
+        let state = session.as_deref().and_then(|expected| {
+            self.x_state(agent)
+                .ok()
+                .and_then(|(view, actual)| (actual == expected).then_some(view))
+        });
         let (observed, files) = match vcs::changes(wt, Some(baseline)) {
             Ok(c) => {
                 let (mut add, mut del) = (0, 0);
@@ -671,7 +469,8 @@ impl Runtime {
 
     fn x_fan_start(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "id")?;
-        let repo = std::path::PathBuf::from(req_str(p, "repo")?);
+        let repo = self.authorize_repo(std::path::Path::new(req_str(p, "repo")?))?;
+        let admitted_caller = crate::access::current();
         let prompt = sanitize(req_str(p, "prompt")?, 8192, true);
         if !valid_name(id) || id.len() > 20 {
             return Err(err("invalid_params", "id must match [a-z][a-z0-9_-]{0,19}"));
@@ -689,79 +488,214 @@ impl Runtime {
         let base = p["base"].as_str();
         // Only fans that still run count against the cap: finished ones are forgotten oldest
         // first (CNC-02).
-        let present: std::collections::HashSet<String> =
-            self.agents.locked().keys().cloned().collect();
-        if self.x_team(|i| {
-            evict_finished_fans(i, &present);
-            i.fans.contains_key(id) || i.fans.len() >= MAX_FANS
-        }) {
+        let snapshots = self.x_team(|i| {
+            i.fans
+                .iter()
+                .flat_map(|(fan, f)| {
+                    f.attempts
+                        .iter()
+                        .filter(|a| a.status == "started" && !a.ended)
+                        .map(|a| (fan.clone(), a.idx, a.agent.clone(), a.session.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut ended = std::collections::HashSet::new();
+        for (fan, idx, agent, session) in snapshots {
+            let Some(expected) = session.as_deref() else {
+                continue;
+            };
+            let state = self.x_state(&agent);
+            let durable_end = match state {
+                Ok((view, actual)) if actual == expected => view["process"]["exited"] == true,
+                Ok(_) => true,
+                Err(_) => !self.agents.locked().contains_key(&agent),
+            };
+            if durable_end {
+                ended.insert((fan, idx, agent, session));
+            }
+        }
+        let admitted = self.x_team(|i| {
+            for (fan, idx, agent, session) in &ended {
+                if let Some(a) = i
+                    .fans
+                    .get_mut(fan)
+                    .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == *idx))
+                    && a.status == "started"
+                    && a.agent == *agent
+                    && a.session == *session
+                {
+                    a.ended = true;
+                }
+            }
+            claim_fan_start(i, id)
+        });
+        if !admitted {
             return Err(err("conflict", "fan id exists or too many fans"));
         }
+        let mut start_guard = FanStartGuard {
+            rt: self.clone(),
+            id: id.into(),
+            active: true,
+        };
+        let created_ms = now_ms();
         let mut attempts = vec![];
         for (i, s) in specs.iter().enumerate() {
+            let active_profile = self.x_inner(|inner| inner.manifest.active.clone());
+            let command_path = self.setting_str("agents.command_path");
             let kind = s["kind"]
                 .as_str()
                 .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
-            let mut argv: Option<Vec<String>> = s["argv"].as_array().map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect()
-            });
+            let explicit = super::launch::explicit_argv(&s["argv"])?;
             // A model, effort or permission mode is validated against the manifest now, so a
             // bad option fails the whole fan before any worktree exists.
             let mut options = vec![];
-            if ["model", "effort", "permission"]
+            let mut resolved = if ["model", "effort", "permission"]
                 .iter()
                 .any(|k| s[k].is_string())
             {
-                if argv.is_some() {
+                if explicit.is_some() {
                     return Err(err(
                         "invalid_params",
                         format!("attempt {i}: give argv or preset options, not both"),
                     ));
                 }
-                let (a, o) = self.preset_argv(kind, s)?;
-                argv = Some(a);
+                let (a, o) = self.preset_argv_from(&active_profile, kind, s)?;
                 options = o;
-            }
+                super::launch::Resolved {
+                    argv: a,
+                    origin: super::launch::Origin::Kind,
+                }
+            } else {
+                active_profile
+                    .resolve_launch(kind, explicit.as_deref(), None)
+                    .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?
+            };
             // Resolve now so a missing program or unknown kind fails before any worktree exists.
-            let resolved = self
-                .launch_for(kind, argv.as_deref(), None)
+            resolved.argv[0] = self
+                .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
-            if !crate::platform::on_path(&resolved.argv[0]) {
-                return Err(err(
-                    "not_installed",
-                    format!(
-                        "attempt {i}: {} is not an executable file or on PATH; nothing was started",
-                        crate::agents::sanitize(&resolved.argv[0], 100, false)
-                    ),
-                ));
-            }
-            argv = Some(resolved.argv);
-            attempts.push((i, kind.to_string(), argv, options));
+            let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
+                .then(|| active_profile.sha256.clone());
+            attempts.push((
+                i,
+                kind.to_string(),
+                resolved,
+                profile_sha,
+                command_path,
+                options,
+            ));
         }
         let mut made = vec![];
-        for (i, kind, argv, options) in attempts {
+        for (i, kind, launch, profile_sha, command_path, options) in attempts {
             let nm = format!("{id}-{i}");
             match vcs::worktree_create(&repo, &nm, base) {
-                Ok(w) => made.push(Attempt {
-                    idx: i,
-                    agent: nm,
-                    kind,
-                    argv,
-                    worktree: w.path,
-                    branch: w.branch,
-                    baseline: w.baseline,
-                    status: "pending".into(),
-                    error: None,
-                    verify: None,
-                    options,
-                }),
+                Ok(w) => {
+                    let worktree = match std::fs::canonicalize(&w.path) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            let message = format!(
+                                "attempt {i}: created worktree {} could not be verified: {error}",
+                                w.path.display()
+                            );
+                            made.push(Attempt {
+                                idx: i,
+                                agent: nm,
+                                kind,
+                                launch: Some(launch),
+                                launch_profile_sha256: profile_sha,
+                                command_path,
+                                worktree: w.path,
+                                worktree_identity: (0, 0),
+                                branch: w.branch,
+                                baseline: w.baseline,
+                                status: "failed".into(),
+                                session: None,
+                                ended: false,
+                                error: Some(message.clone()),
+                                verify: None,
+                                options,
+                            });
+                            start_guard.publish_failed(
+                                created_ms,
+                                prompt,
+                                admitted_caller,
+                                max_parallel,
+                                made,
+                                message.clone(),
+                            );
+                            return Err(err("stale", message));
+                        }
+                    };
+                    let worktree_identity = match physical_dir_identity(&worktree) {
+                        Ok(identity) => identity,
+                        Err(error) => {
+                            let message = format!(
+                                "attempt {i}: created worktree {} identity could not be verified: {error}",
+                                worktree.display()
+                            );
+                            made.push(Attempt {
+                                idx: i,
+                                agent: nm,
+                                kind,
+                                launch: Some(launch),
+                                launch_profile_sha256: profile_sha,
+                                command_path,
+                                worktree,
+                                worktree_identity: (0, 0),
+                                branch: w.branch,
+                                baseline: w.baseline,
+                                status: "failed".into(),
+                                session: None,
+                                ended: false,
+                                error: Some(message.clone()),
+                                verify: None,
+                                options,
+                            });
+                            start_guard.publish_failed(
+                                created_ms,
+                                prompt,
+                                admitted_caller,
+                                max_parallel,
+                                made,
+                                message.clone(),
+                            );
+                            return Err(err("stale", message));
+                        }
+                    };
+                    made.push(Attempt {
+                        idx: i,
+                        agent: nm,
+                        kind,
+                        launch: Some(launch),
+                        launch_profile_sha256: profile_sha,
+                        command_path,
+                        worktree,
+                        worktree_identity,
+                        branch: w.branch,
+                        baseline: w.baseline,
+                        status: "pending".into(),
+                        session: None,
+                        ended: false,
+                        error: None,
+                        verify: None,
+                        options,
+                    })
+                }
                 Err(e) => {
-                    return Err(err(
-                        "git_failed",
-                        format!("attempt {i}: {e} (earlier worktrees kept: {})", made.len()),
-                    ));
+                    let message = format!(
+                        "attempt {i}: {e}; {} earlier worktree(s) are retained in fan {id}",
+                        made.len()
+                    );
+                    start_guard.publish_failed(
+                        created_ms,
+                        prompt,
+                        admitted_caller,
+                        max_parallel,
+                        made,
+                        message.clone(),
+                    );
+                    return Err(err("git_failed", message));
                 }
             }
         }
@@ -772,80 +706,145 @@ impl Runtime {
                     .insert(c.display().to_string(), a.agent.clone());
             }
         }
-        self.x_team(|i| {
-            i.fans.insert(
-                id.to_string(),
-                Fan {
-                    created_ms: now_ms(),
-                    prompt,
-                    max_parallel,
-                    attempts: made,
-                    selected: None,
-                },
-            );
+        start_guard.publish(Fan {
+            created_ms,
+            prompt,
+            caller: admitted_caller,
+            max_parallel,
+            attempts: made,
+            selected: None,
+            advancing: false,
+            #[cfg(test)]
+            advance_gate: None,
+            #[cfg(test)]
+            prompt_gate: None,
         });
         self.x_fan_status(&json!({"id": id}), false)
     }
 
     fn x_fan_status(self: &Arc<Self>, p: &Value, compare: bool) -> CallResult {
         let id = req_str(p, "id")?;
-        // Advance: free finished slots, launch pending attempts up to the limit.
-        loop {
-            let snap = self.x_team(|i| {
-                i.fans.get(id).map(|f| {
-                    (
-                        f.max_parallel,
-                        f.prompt.clone(),
-                        f.attempts
-                            .iter()
-                            .map(|a| (a.idx, a.agent.clone(), a.status.clone()))
-                            .collect::<Vec<_>>(),
-                    )
-                })
-            });
-            let (max, prompt, list) =
-                snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
-            let mut occupied = 0;
-            for (_, agent, status) in &list {
-                if status != "started" {
-                    continue;
+        // A per-fan claim serializes snapshots and launches. A concurrent observer can still
+        // return a status view immediately while the owner is outside the Teamwork lock.
+        let advance = crate::access::current()
+            .has("control")
+            .then(|| FanAdvanceGuard::acquire(self, id))
+            .flatten();
+        #[cfg(test)]
+        if advance.is_some() {
+            let gate = self.x_team(|i| i.fans.get(id).and_then(|f| f.advance_gate.clone()));
+            if let Some(gate) = gate {
+                gate.pause();
+            }
+        }
+        if advance.is_some() {
+            loop {
+                let snap = self.x_team(|i| {
+                    i.fans.get(id).map(|f| {
+                        (
+                            f.max_parallel,
+                            f.prompt.clone(),
+                            f.attempts
+                                .iter()
+                                .map(|a| {
+                                    (a.idx, a.agent.clone(), a.session.clone(), a.status.clone())
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                });
+                let (max, prompt, list) =
+                    snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
+                let mut sample = std::collections::HashMap::new();
+                for (idx, agent, session, status) in &list {
+                    if status != "started" {
+                        continue;
+                    }
+                    let Some(expected) = session.as_deref() else {
+                        continue;
+                    };
+                    let state = self.x_state(agent);
+                    let (live, durable_end) = match state {
+                        Ok((view, actual)) if actual == expected => (
+                            !Self::lifecycle_settled(&view),
+                            view["process"]["exited"] == true,
+                        ),
+                        Ok((_, _)) => (false, true),
+                        Err(_) => {
+                            let absent = !self.agents.locked().contains_key(agent);
+                            (!absent, absent)
+                        }
+                    };
+                    sample.insert(*idx, (agent.clone(), session.clone(), live, durable_end));
                 }
-                let free = self
-                    .x_state(agent)
-                    .is_ok_and(|(v, _)| Self::lifecycle_settled(&v))
-                    || !self.agents.locked().contains_key(agent);
-                if !free {
-                    occupied += 1;
-                }
-            }
-            let Some((idx, _, _)) = list.iter().find(|x| x.2 == "pending") else {
-                break;
-            };
-            if occupied >= max {
-                break;
-            }
-            // Starting an agent is control, whatever the scope of the call that looks (HNC-03):
-            // a read caller sees the fan as it is and launches nothing.
-            if !crate::access::current().has("control") {
-                break;
-            }
-            let idx = *idx;
-            let r = self.launch_attempt(id, idx, &prompt);
-            self.x_team(|i| {
-                if let Some(a) = i
-                    .fans
-                    .get_mut(id)
-                    .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == idx))
-                {
-                    match r {
-                        Ok(()) => a.status = "started".into(),
-                        Err(e) => {
-                            a.status = "failed".into();
-                            a.error = Some(e);
+                let next = self.x_team(|i| {
+                    let f = i.fans.get_mut(id)?;
+                    if f.max_parallel != max || f.prompt != prompt {
+                        return None;
+                    }
+                    for a in &mut f.attempts {
+                        if a.status == "started"
+                            && let Some((sampled_agent, sampled_session, _, durable_end)) =
+                                sample.get(&a.idx)
+                            && &a.agent == sampled_agent
+                            && &a.session == sampled_session
+                            && *durable_end
+                        {
+                            a.ended = true;
                         }
                     }
-                }
-            });
+                    let occupied = f
+                        .attempts
+                        .iter()
+                        .filter(|a| {
+                            if a.status != "started" || a.ended {
+                                return false;
+                            }
+                            match sample.get(&a.idx) {
+                                Some((sampled_agent, sampled_session, live, _))
+                                    if &a.agent == sampled_agent
+                                        && &a.session == sampled_session =>
+                                {
+                                    *live
+                                }
+                                _ => true,
+                            }
+                        })
+                        .count();
+                    if occupied >= f.max_parallel {
+                        return None;
+                    }
+                    f.attempts
+                        .iter()
+                        .find(|a| a.status == "pending")
+                        .map(|a| a.idx)
+                });
+                let Some(idx) = next else { break };
+                let r = self.launch_attempt(id, idx, &prompt);
+                self.x_team(|i| {
+                    if let Some(a) = i
+                        .fans
+                        .get_mut(id)
+                        .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == idx))
+                    {
+                        match r {
+                            Ok(session) => {
+                                a.status = "started".into();
+                                a.session = Some(session);
+                            }
+                            Err((error, Some(session))) => {
+                                a.status = "started".into();
+                                a.session = (!session.is_empty()).then_some(session);
+                                a.error = Some(error);
+                            }
+                            Err((error, None)) => {
+                                a.status = "failed".into();
+                                a.error = Some(error);
+                            }
+                        }
+                    }
+                });
+            }
         }
         let Some((rows, selected, max)) = self.x_team(|i| {
             let f = i.fans.get(id)?;
@@ -861,6 +860,7 @@ impl Runtime {
                             a.branch.clone(),
                             a.baseline.clone(),
                             a.status.clone(),
+                            a.session.clone(),
                             a.error.clone(),
                             a.verify.clone(),
                             a.options.clone(),
@@ -897,49 +897,135 @@ impl Runtime {
         Ok(out)
     }
 
-    fn launch_attempt(self: &Arc<Self>, fan: &str, idx: usize, prompt: &str) -> Result<(), String> {
-        let (name, kind, argv, wt) = self
+    fn launch_attempt(
+        self: &Arc<Self>,
+        fan: &str,
+        idx: usize,
+        prompt: &str,
+    ) -> Result<String, (String, Option<String>)> {
+        let (name, kind, launch, profile_sha, command_path, caller, wt, expected_identity) = self
             .x_team(|i| {
-                i.fans
-                    .get(fan)
-                    .and_then(|f| f.attempts.iter().find(|a| a.idx == idx))
-                    .map(|a| {
-                        (
-                            a.agent.clone(),
-                            a.kind.clone(),
-                            a.argv.clone(),
-                            a.worktree.clone(),
-                        )
+                i.fans.get(fan).and_then(|f| {
+                    f.attempts.iter().find(|a| a.idx == idx).and_then(|a| {
+                        a.launch.clone().map(|launch| {
+                            (
+                                a.agent.clone(),
+                                a.kind.clone(),
+                                launch,
+                                a.launch_profile_sha256.clone(),
+                                a.command_path.clone(),
+                                f.caller.clone(),
+                                a.worktree.clone(),
+                                a.worktree_identity,
+                            )
+                        })
                     })
+                })
             })
-            .ok_or("no attempt")?;
-        let inner: Vec<String> = match argv {
-            Some(v) => v,
-            None => {
-                self.launch_for(&kind, None, None)
-                    .map_err(|e| format!("{}: {}", e.code, e.message))?
-                    .argv
-            }
+            .ok_or_else(|| ("no attempt".into(), None))?;
+        if caller.grant().is_some_and(|grant| !self.grant_alive(grant)) {
+            return Err(("the fan's original grant has ended".into(), None));
+        }
+        if let Some(expected) = &profile_sha
+            && (self.x_inner(|inner| inner.manifest.active.sha256.clone()) != expected.as_str()
+                || self.setting_str("agents.command_path") != command_path)
+        {
+            return Err((
+                "the launch profile or command path changed after fan admission".into(),
+                None,
+            ));
+        }
+        let authorized =
+            crate::access::with_caller(Some(caller.clone()), || self.authorize_repo(&wt))
+                .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
+        let current = std::fs::canonicalize(&wt)
+            .map_err(|e| (format!("stale: fan worktree changed: {e}"), None))?;
+        let current_identity = physical_dir_identity(&current).map_err(|e| {
+            (
+                format!("stale: fan worktree identity unavailable: {e}"),
+                None,
+            )
+        })?;
+        if current != wt
+            || current_identity != expected_identity
+            || std::fs::canonicalize(&authorized).ok().as_ref() != Some(&wt)
+        {
+            return Err((
+                "the fan worktree identity changed after admission".into(),
+                None,
+            ));
+        }
+        if launch.origin != super::launch::Origin::Explicit
+            && self
+                .resolve_program(&launch.argv[0], launch.origin)
+                .ok()
+                .as_deref()
+                != Some(launch.argv[0].as_str())
+        {
+            return Err((
+                "the resolved launch program changed after admission".into(),
+                None,
+            ));
+        }
+        // The PTY opens in this exact worktree. Keep the launch provenance and original caller
+        // through the effect so neither a status poller nor argv reserialization can widen it.
+        let mut start = json!({"name": name, "kind": kind, "cwd":wt});
+        if launch.origin == super::launch::Origin::Explicit {
+            start["argv"] = json!(launch.argv.clone());
+        }
+        let explicit_argv =
+            (launch.origin == super::launch::Origin::Explicit).then(|| launch.argv.clone());
+        let started = crate::access::with_caller(Some(caller.clone()), || {
+            super::launch::with_resolved(
+                self,
+                Some(&name),
+                &kind,
+                explicit_argv.as_deref(),
+                profile_sha.clone(),
+                launch,
+                || self.call_implied("agent.start", start),
+            )
+        })
+        .map_err(|e| {
+            let possibly_started = !matches!(
+                e.code.as_str(),
+                "conflict" | "invalid_params" | "not_installed" | "denied" | "auth_failed"
+            );
+            (
+                format!("{}: {}", e.code, e.message),
+                possibly_started.then(String::new),
+            )
+        })?;
+        let Some(session) = started["session"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            return Err((
+                "agent.start returned no session; launch state is uncertain".into(),
+                Some(String::new()),
+            ));
         };
-        // Each attempt runs inside its own worktree.
-        let mut wrapped: Vec<String> = vec![
-            "sh".into(),
-            "-c".into(),
-            "cd \"$0\" && exec \"$@\"".into(),
-            wt.display().to_string(),
-        ];
-        wrapped.extend(inner);
-        self.ext_call(
-            "agent.start",
-            json!({"name": name, "kind": kind, "argv": wrapped}),
-        )
-        .map_err(|e| format!("{}: {}", e.code, e.message))?;
-        self.ext_call(
-            "agent.prompt",
-            json!({"agent": name, "text": prompt, "force": true}),
-        )
-        .map_err(|e| format!("prompt: {}: {}", e.code, e.message))?;
-        Ok(())
+        #[cfg(test)]
+        {
+            let gate = self.x_team(|i| i.fans.get(fan).and_then(|f| f.prompt_gate.clone()));
+            if let Some(gate) = gate {
+                gate.pause();
+            }
+        }
+        let prompt_grant = caller.grant().map(str::to_owned);
+        let prompt_result = crate::access::with_caller(Some(caller), || {
+            self.ext_prompt(
+                json!({"agent": name, "text": prompt, "force": true}),
+                Some(&session),
+                false,
+                prompt_grant.as_deref(),
+            )
+        });
+        if let Err(e) = prompt_result {
+            return Err((format!("prompt: {}: {}", e.code, e.message), Some(session)));
+        }
+        Ok(session)
     }
 
     fn x_fan_select(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -1041,88 +1127,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fan(created_ms: u64, status: &str, agent: &str) -> Fan {
-        Fan {
-            created_ms,
-            prompt: String::new(),
-            max_parallel: 1,
-            attempts: vec![Attempt {
-                idx: 0,
-                agent: agent.into(),
-                kind: "k".into(),
-                argv: None,
-                worktree: Default::default(),
-                branch: String::new(),
-                baseline: String::new(),
-                status: status.into(),
-                error: None,
-                verify: None,
-                options: vec![],
-            }],
-            selected: None,
-        }
-    }
-
-    /// CNC-02: a full table forgets its oldest finished fans, and a running or pending one stays.
-    #[test]
-    fn a_full_fan_table_forgets_the_oldest_finished_fans_and_keeps_live_ones() {
-        let mut i = TeamState::default();
-        for n in 0..MAX_FANS as u64 {
-            i.fans.insert(format!("old{n}"), fan(n, "failed", ""));
-        }
-        i.fans.insert("pending".into(), fan(0, "pending", ""));
-        i.fans.insert("running".into(), fan(0, "started", "alive"));
-        i.fans
-            .insert("gone".into(), fan(0, "started", "closed-agent"));
-        let present = std::iter::once("alive".to_string()).collect();
-        evict_finished_fans(&mut i, &present);
-        assert!(i.fans.len() < MAX_FANS, "{}", i.fans.len());
-        assert!(i.fans.contains_key("pending") && i.fans.contains_key("running"));
-        assert!(
-            !i.fans.contains_key("gone"),
-            "a started attempt whose agent is gone is finished"
-        );
-        assert!(
-            !i.fans.contains_key("old0") && i.fans.contains_key(&format!("old{}", MAX_FANS - 1))
-        );
-    }
-
-    /// The agent is closed and its name taken between an acknowledgement's check and its mark.
-    #[test]
-    fn a_late_acknowledgement_leaves_a_successor_of_the_same_name_alone() {
-        let rt = Runtime::new();
-        let start = || {
-            let p = json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]});
-            rt.call("agent.start", p).unwrap();
-            rt.x_session("m").unwrap()
-        };
-        let send = || {
-            let sent = rt.call("agent.mail_send", json!({"to": "m", "body": "x"}));
-            sent.unwrap()["id"].as_u64().unwrap()
-        };
-        let old = start();
-        let first = send();
-        rt.call("agent.close", json!({"agent": "m", "confirm": true}))
-            .unwrap();
-        let new = start();
-        assert_ne!(old, new);
-        let second = send();
-        rt.x_per("m", &new, |per| {
-            per.team().wake_budget = 1;
-            per.team().wake = "idle".into();
-        });
-        let e = rt.mail_mark("m", &old, &[first, second]).unwrap_err();
-        assert_eq!(e.code, "agent_replaced");
-        // Waking for the old recipient's mail touches nothing of the new one either.
-        assert_eq!(rt.mail_wake("m", &old, first)["reason"], "agent_replaced");
-        let kept = rt.x_per_of("m", &new, |per| {
-            let team = per.team();
-            (team.wake_budget, team.wake.clone())
-        });
-        assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
-        assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
-    }
-}
+#[path = "workflow_tests.rs"]
+mod tests;

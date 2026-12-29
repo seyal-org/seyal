@@ -787,12 +787,30 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                 String::new(),
                 Some(
                     [
-                        field(item, "tab_name", ""),
-                        field(item, "workspace_name", ""),
+                        Some(field(item, "objective_match", ""))
+                            .filter(|text| !text.is_empty())
+                            .map(|text| {
+                                let label = if item["objective_source"] == "assignment" {
+                                    "Assignment"
+                                } else if item["objective_historical"] == true {
+                                    "Historical objective"
+                                } else {
+                                    "Objective"
+                                };
+                                format!("{label}: {text}")
+                            }),
+                        [
+                            field(item, "tab_name", ""),
+                            field(item, "workspace_name", ""),
+                        ]
+                        .iter()
+                        .filter(|text| !text.is_empty())
+                        .copied()
+                        .map(str::to_owned)
+                        .reduce(|a, b| format!("{a} \u{b7} {b}")),
                     ]
-                    .iter()
-                    .filter(|t| !t.is_empty())
-                    .copied()
+                    .into_iter()
+                    .flatten()
                     .collect::<Vec<_>>()
                     .join(" \u{b7} "),
                 )

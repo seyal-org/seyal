@@ -49,10 +49,16 @@ impl Runtime {
         rule: &ScreenRule,
         lines: &[String],
     ) -> Result<String, crate::proto::ErrorBody> {
-        let pane = self.agents.locked().get(name).and_then(|a| a.pane.clone());
+        let pane = self
+            .agents
+            .locked()
+            .get(name)
+            .filter(|a| a.session == session)
+            .and_then(|a| a.pane.clone());
         let review = json!({
-            "kind": "agent_prompt", "churning": true,
+            "kind": "agent_prompt", "version": 1, "churning": true,
             "agent": name, "agent_kind": kind, "session": session, "digest": digest,
+            "pane": pane,
             "rule": rule.id, "rule_digest": rule.digest(),
             "can_approve": false, "can_deny": false, "prompt": lines,
             "effect": "Nothing is typed. This prompt keeps changing, so an answer cannot be bound to what you saw (the prompt shown is from when it started changing): answer it in the agent's own pane.",
@@ -79,10 +85,16 @@ impl Runtime {
         ancestors: &[(String, Option<String>)],
     ) -> Result<String, crate::proto::ErrorBody> {
         let detail = lines.join("\n");
-        let pane = self.agents.locked().get(name).and_then(|a| a.pane.clone());
+        let pane = self
+            .agents
+            .locked()
+            .get(name)
+            .filter(|a| a.session == session)
+            .and_then(|a| a.pane.clone());
         let review = json!({
-            "kind": "agent_prompt",
+            "kind": "agent_prompt", "version": 1, "churning": false,
             "agent": name, "agent_kind": kind, "session": session, "digest": digest,
+            "pane": pane,
             "rule": rule.id, "rule_digest": rule.digest(),
             "can_approve": !rule.approve_keys.is_empty(), "can_deny": !rule.deny_keys.is_empty(),
             "below": ancestors.iter().filter_map(|a| a.1.clone()).collect::<Vec<_>>(),

@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agent rows carry stable run and lineage IDs and, when Core has an unambiguous current managed assignment, its task link and reported attention. An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -72,6 +72,8 @@ pub(crate) struct Obs {
     pub generation: u64,
     pub report_at: Option<Instant>,
     pub report_expired: bool,
+    /// The active approval and whether its screen evidence can now be considered.
+    approval: Option<(u64, bool)>,
     pub exited: bool,
     /// The screen has stood still for the settle window, so an unrecognised screen now reads
     /// idle: crossing it is a change worth one more look (a finished agent goes quiet).
@@ -296,6 +298,23 @@ impl<'a> Tree<'a> {
         Tree { kids }
     }
 
+    /// Live descendants in process-table order, bounded for callers that inspect OS metadata.
+    pub(crate) fn descendants(&self, root: i32, limit: usize) -> Vec<Row> {
+        let (mut seen, mut stack, mut out) = (HashSet::from([root]), vec![root], Vec::new());
+        while let Some(pid) = stack.pop() {
+            for row in self.kids.get(&pid).into_iter().flatten() {
+                if !seen.insert(row.pid) {
+                    continue;
+                }
+                stack.push(row.pid);
+                if !row.stat.starts_with('Z') && out.len() < limit {
+                    out.push((*row).clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The program holding the terminal in front of `shell`: the leader of the foreground process
     /// group when it is a live descendant that is neither the shell nor ignored. None at a
     /// prompt, or when the group's leader is not in the table.
@@ -444,16 +463,15 @@ impl Runtime {
     }
 
     /// One look per changed agent: reports waiting in files and in-band are applied, then each
-    /// agent whose screen generation, report age class or exit changed is sampled, so a turn
+    /// agent whose screen, report age, approval grace or exit changed is sampled, so a turn
     /// that ends is noticed even if nobody asked in that moment. Claims of sessions that no
     /// longer exist are dropped.
     pub(crate) fn track_agent_states(self: &Arc<Self>) {
         self.poll_reports();
         let lim = self.report_limits();
-        /// (when the agent's report was made, whether it no longer counts)
-        type Aged = Option<(Instant, bool)>;
+        let observed_at = Instant::now();
         let settle = self.settle_window();
-        let live: Vec<(String, String, Aged)> = self
+        let live: Vec<_> = self
             .agents
             .locked()
             .values()
@@ -463,17 +481,25 @@ impl Runtime {
                     a.session.clone(),
                     a.report
                         .as_ref()
-                        .map(|r| (r.at, !r.is_fresh(Instant::now(), lim))),
+                        .map(|r| (r.at, !r.is_fresh(observed_at, lim))),
+                    a.approval_guard.map(|guard| {
+                        (
+                            guard.report_id,
+                            observed_at.saturating_duration_since(guard.at)
+                                >= crate::agent::WAIT_GRACE,
+                        )
+                    }),
                 )
             })
             .collect();
-        for (name, session, report) in &live {
+        for (name, session, report, approval) in &live {
             let Ok(s) = self.get(session) else { continue };
             let now = Obs {
                 session: session.clone(),
                 generation: s.generation(),
                 report_at: report.map(|r| r.0),
                 report_expired: report.is_some_and(|r| r.1),
+                approval: *approval,
                 exited: s.has_exited(),
                 settled: s.quiet_for().is_none_or(|q| q >= settle),
             };
@@ -542,6 +568,9 @@ impl Runtime {
                 }
                 (applied, n)
             });
+            if applied {
+                self.run_subagent(&agent, &session, &a.id, kind.as_deref(), false);
+            }
             return Ok(json!({"agent": agent, "subagents": count, "applied": applied}));
         }
         let agent = match self.agent_of_session(&session) {
@@ -555,7 +584,7 @@ impl Runtime {
                 subs.insert(
                     a.id.clone(),
                     Sub {
-                        kind,
+                        kind: kind.clone(),
                         since: Instant::now(),
                     },
                 );
@@ -570,6 +599,9 @@ impl Runtime {
                 }
             });
             return Err(err("conflict", "the pane's session changed; claim dropped"));
+        }
+        if applied {
+            self.run_subagent(&agent, &session, &a.id, kind.as_deref(), true);
         }
         Ok(json!({"agent": agent, "subagents": count, "applied": applied}))
     }
@@ -691,6 +723,9 @@ impl Runtime {
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
                     "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
+                    "run_id": x["run_id"], "parent_run_id": x["parent_run_id"],
+                    "root_run_id": x["root_run_id"], "driver": x["driver"],
+                    "current_task": x["current_task"],
                     "state_secs": x["state_secs"], "subagents": sub,
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)})
@@ -698,15 +733,22 @@ impl Runtime {
             .collect();
         // Needs the person first, then finished-unseen, then working, then the rest; ranked
         // before the cap so the cap never hides what needs attention.
-        items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true) {
-            (Some("blocked"), _) => 0,
-            (Some("failed"), _) | (_, true) => 1,
-            (Some("working"), _) => 2,
-            _ => 3,
+        items.sort_by_key(|x| {
+            match (
+                x["state"].as_str(),
+                x["unseen"] == true,
+                x["current_task"]["needs_attention"].is_object(),
+            ) {
+                (Some("blocked"), _, _) | (_, _, true) => 0,
+                (Some("failed"), _, _) | (_, true, _) => 1,
+                (Some("working"), _, _) => 2,
+                _ => 3,
+            }
         });
         let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|x| f(x)).count();
         let agent_total = items.len();
-        let blocked = count(&|x| x["state"] == "blocked");
+        let blocked =
+            count(&|x| x["state"] == "blocked" || x["current_task"]["needs_attention"].is_object());
         let unseen = count(&|x| x["unseen"] == true);
         let subagent_total: usize = items
             .iter()
@@ -1083,6 +1125,16 @@ mod tests {
             (elapsed("00:09"), elapsed("01:02:03"), elapsed("2-00:00:05")),
             (9, 3723, 172_805)
         );
+    }
+
+    #[test]
+    fn descendants_are_bounded_and_skip_zombies() {
+        let rows = parse_rows(TABLE);
+        let got = Tree::new(&rows).descendants(100, 8);
+        let pids = got.iter().map(|r| r.pid).collect::<Vec<_>>();
+        assert!(pids.contains(&200));
+        assert!(!pids.contains(&400));
+        assert!(Tree::new(&rows).descendants(100, 1).len() <= 1);
     }
 
     #[test]

@@ -14,6 +14,38 @@ use crate::{
 
 const MAX_KEYS: usize = 64;
 
+pub(super) fn cancel_finished(view: &Value) -> bool {
+    view["process"]["exited"] == true
+        || matches!(
+            view["lifecycle_state"].as_str(),
+            Some("idle" | "done" | "failed")
+        )
+}
+
+fn open_cancel_channel(path: &std::path::Path) -> Result<std::fs::File, crate::proto::ErrorBody> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // Never through a link, never blocking on a FIFO, and only into a private file.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .and_then(|file| {
+            let m = file.metadata()?;
+            if m.is_file()
+                && m.nlink() == 1
+                && m.uid() == crate::platform::sys::uid()
+                && m.mode() & 0o077 == 0
+            {
+                Ok(file)
+            } else {
+                Err(std::io::Error::other("not a private regular file"))
+            }
+        })
+        .map_err(|e| err("io", format!("control channel: {e}")))
+}
+
 /// "Enter", "a", "ctrl+c", "C-c", "alt+x", "shift+Tab", "F5" ...
 pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
     let mut mods = Mods::default();
@@ -133,6 +165,7 @@ impl Runtime {
                 })
                 .map(|()| {
                     self.emit("agent.manifest", json!({"rolled_back": true}));
+                    self.agent_wait.publish_all();
                     self.x_inner(|i| i.manifest.active_info())
                 }),
             _ => return None,
@@ -389,6 +422,17 @@ impl Runtime {
     /// Focus exact pane; marking seen is tied to the focus actually succeeding, never to settling.
     fn x_focus(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
+        for key in ["session", "pane"] {
+            if p.get(key).is_some_and(|value| !value.is_string()) {
+                return Err(err("invalid_params", format!("{key} must be a string")));
+            }
+        }
+        if p["session"].is_string() != p["pane"].is_string() {
+            return Err(err(
+                "invalid_params",
+                "session and pane must be supplied together",
+            ));
+        }
         let panel = match p["panel"].as_str() {
             None => None,
             Some(v @ ("changes" | "files" | "activity")) => Some(v),
@@ -400,17 +444,52 @@ impl Runtime {
             }
         };
         let (view, sid) = self.x_state(name)?;
-        let Some(pane) = view["pane"].as_str() else {
-            return Ok(
-                json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
-            );
-        };
+        if let Some(expected) = p["session"].as_str()
+            && expected != sid
+        {
+            return Err(err(
+                "conflict",
+                "the agent session changed; reopen the request",
+            ));
+        }
         // The agent was named by an authorized agent.focus; showing its pane is that action. A
         // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
         // one that is showing is only focused, which a repeat does not announce again.
-        let shown = self.model.locked().pane_is_shown(pane);
-        let method = if shown { "pane.focus" } else { "pane.reveal" };
-        crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
+        let pane = if let (Some(expected_session), Some(expected_pane)) =
+            (p["session"].as_str(), p["pane"].as_str())
+        {
+            let agents = self.agents.locked();
+            let current = agents
+                .get(name)
+                .ok_or_else(|| err("conflict", "the agent is no longer available"))?;
+            if current.session != expected_session || current.pane.as_deref() != Some(expected_pane)
+            {
+                return Err(err(
+                    "conflict",
+                    "the agent session or pane changed; reopen the request",
+                ));
+            }
+            drop(agents);
+            let shown = self.model.locked().pane_is_shown(expected_pane);
+            let method = if shown { "pane.focus" } else { "pane.reveal" };
+            crate::access::as_embedding(|| {
+                self.call(
+                    method,
+                    json!({"pane": expected_pane, "expected_session": expected_session}),
+                )
+            })?;
+            expected_pane
+        } else {
+            let Some(pane) = view["pane"].as_str() else {
+                return Ok(
+                    json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
+                );
+            };
+            let shown = self.model.locked().pane_is_shown(pane);
+            let method = if shown { "pane.focus" } else { "pane.reveal" };
+            crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
+            pane
+        };
         // The right panel follows the focused pane, so the view shown is the agent's own.
         if let Some(panel) = panel {
             crate::access::as_embedding(|| {
@@ -418,20 +497,64 @@ impl Runtime {
             })?;
         }
         let by = p["client"].as_str().unwrap_or("client").to_string();
-        let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
-        if unread {
+        let previous_unread = self.x_per_of(name, &sid, |per| std::mem::take(&mut per.unread));
+        let marked_seen = previous_unread.is_some();
+        if previous_unread == Some(true) {
             self.emit("agent.seen", json!({"agent": name, "by": by}));
         }
         Ok(
-            json!({"agent": name, "focused": true, "pane": pane, "marked_seen": true, "by": by,
+            json!({"agent": name, "focused": true, "pane": pane, "marked_seen": marked_seen, "by": by,
             "policy": "focus marks the agent seen (clears unread); it never settles it"}),
         )
     }
 
     fn x_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
+        self.x_cancel_in_session(p, None, None, None)
+    }
+
+    /// A task interrupt must use its recorded session and hold the approval safety gate at
+    /// dispatch. Interactive cancellation retains the normal direct-action access checks.
+    pub(super) fn x_cancel_in_session(
+        self: &Arc<Self>,
+        p: &Value,
+        task_session: Option<&str>,
+        task_run: Option<&str>,
+        task_generation: Option<u64>,
+    ) -> CallResult {
         let name = req_str(p, "agent")?;
-        let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let was_working = v["state"] == "working";
+        let holder = p["holder"].as_str();
+        if let (Some(session), Some(run_id)) = (task_session, task_run) {
+            let agents = self.agents.locked();
+            if !agents
+                .get(name)
+                .is_some_and(|agent| agent.session == session && agent.run.id == run_id)
+            {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
+            }
+        }
+        if self.is_acp(name) {
+            return self.structured_cancel(name, p, task_session, task_run, task_generation);
+        }
+        let (v, sid, evidence) = self.x_guard_with_evidence(name, holder, task_session)?;
+        if task_generation.is_some_and(|generation| generation != evidence.generation) {
+            return Err(err(
+                "turn_replaced",
+                "the worker has a different submission now",
+            ));
+        }
+        let hard = p["hard"] == true;
+        let was_working = v["lifecycle_state"] == "working";
+        let caller = crate::access::current();
+        let protected = task_session.is_some() || !caller.unlimited();
+        if protected
+            && (evidence.approval_guard.is_some()
+                || (v["lifecycle_state"] == "blocked" && v["wait"]["kind"] != "input"))
+        {
+            return Err(err(
+                "blocked",
+                "the agent is waiting for a person's approval",
+            ));
+        }
         // An agent that negotiated `cancel` is asked through its control file and is not sent a
         // signal; any other agent is interrupted from the terminal.
         let adapter_cancel = self.more.live.locked().adapters.get(name).is_some_and(|a| {
@@ -439,71 +562,136 @@ impl Runtime {
                 .as_array()
                 .is_some_and(|l| l.iter().any(|c| c["capability"] == "cancel"))
         });
-        let control = adapter_cancel
+        let path = adapter_cancel
             .then(|| {
                 self.x_inner(|i| {
-                    let per = i.per.get_mut(name).filter(|per| per.session == sid)?;
-                    per.cancel_acked = false;
-                    per.control_seq += 1;
-                    per.control_path
+                    i.per
+                        .get(name)
+                        .filter(|per| per.session == sid)?
+                        .control_path
                         .clone()
-                        .map(|c| (c, per.control_seq, per.turn.clone()))
                 })
             })
             .flatten();
-        let method = if let Some((path, seq, turn)) = control {
-            use std::io::Write;
-            let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-            // Never through a link, never blocking on a FIFO, and only into a private file.
-            std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-                .open(&path)
-                .and_then(|f| {
-                    let m = f.metadata()?;
-                    if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid() {
-                        Ok(f)
-                    } else {
-                        Err(std::io::Error::other("not a private regular file"))
-                    }
-                })
-                .and_then(|mut f| writeln!(f, "{line}"))
-                .map_err(|e| err("io", format!("control channel: {e}")))?;
-            "adapter"
-        } else {
-            self.interrupt_session(&sid, p["hard"] == true)?;
-            "interrupt"
+        // Opening and checking a private file may involve filesystem work. Do that before
+        // taking the guards, then perform the single bounded append under them.
+        let mut control = path.as_deref().map(open_cancel_channel).transpose()?;
+        let session = protected.then(|| self.get(&sid)).transpose()?;
+        let mut adapter_turn = None;
+        let mut send_control = || -> Result<bool, crate::proto::ErrorBody> {
+            let Some(file) = control.as_mut() else {
+                return Ok(false);
+            };
+            self.x_inner(|i| {
+                let per = i
+                    .per
+                    .get_mut(name)
+                    .filter(|per| per.session == sid && per.control_path == path)
+                    .ok_or_else(|| err("agent_replaced", "agent control channel changed"))?;
+                let seq = per.control_seq + 1;
+                let line = json!({"op": "cancel", "id": seq, "turn": per.turn}).to_string();
+                use std::io::Write;
+                let mut send = || {
+                    file.write_all(format!("{line}\n").as_bytes())
+                        .map_err(|e| err("io", format!("control channel: {e}")))
+                };
+                match &session {
+                    Some(session) => session.with_current_screen(evidence.screen_generation, send),
+                    None => send(),
+                }?;
+                per.cancel_acked = false;
+                per.control_seq = seq;
+                adapter_turn.clone_from(&per.turn);
+                Ok(true)
+            })
         };
+        let via_adapter = if let Some(session) = &session {
+            let agents = self.agents.locked();
+            let agent = agents
+                .get(name)
+                .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+            self.check_agent_session(name, &agent.session, Some(&sid))?;
+            if task_run.is_some_and(|run_id| run_id != agent.run.id) {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
+            }
+            self.x_check_holder(name, &sid, holder)?;
+            evidence.check_agent(agent)?;
+            if evidence
+                .discovered_pgid
+                .is_some_and(|pgid| session.pids().1 != Some(pgid))
+            {
+                return Err(err("foreground_changed", "discovered foreground changed"));
+            }
+            if path.is_some() {
+                send_control()?
+            } else {
+                session.try_submit_interrupt(
+                    KeyPress {
+                        key: if hard { Key::Char('c') } else { Key::Escape },
+                        mods: Mods {
+                            ctrl: hard,
+                            ..Default::default()
+                        },
+                        text: None,
+                    },
+                    evidence.screen_generation,
+                )?;
+                false
+            }
+        } else {
+            let sent = send_control()?;
+            if !sent {
+                self.interrupt_session(&sid, hard)?;
+            }
+            sent
+        };
+        let method = if via_adapter { "adapter" } else { "interrupt" };
         let wait = p["wait_ms"].as_u64().unwrap_or(2000).min(10_000);
         let end = std::time::Instant::now() + Duration::from_millis(wait);
         let (mut state, mut source) = (v["state"].clone(), v["source"].clone());
+        let mut confirmed = false;
+        let adapter_ack = || {
+            via_adapter
+                && self.x_inner(|i| {
+                    i.per.get(name).is_some_and(|per| {
+                        per.session == sid && per.cancel_acked && per.turn == adapter_turn
+                    })
+                })
+        };
         while was_working && std::time::Instant::now() < end {
             self.poll_reports();
-            let (n, _) = self.x_state_in_session(name, Some(&sid))?;
-            state = n["state"].clone();
-            source = n["source"].clone();
-            if state != "working" {
-                break;
+            match self.x_state_with_evidence(name, Some(&sid)) {
+                Ok((n, _, after)) => {
+                    if n["submission"] != v["submission"] {
+                        break;
+                    }
+                    state = n["state"].clone();
+                    source = n["source"].clone();
+                    let adapter_stopped = adapter_turn.is_some()
+                        && after.approval_guard.is_none()
+                        && n["lifecycle_state"] != "blocked"
+                        && source == "reported"
+                        && matches!(state.as_str(), Some("idle" | "done" | "failed"))
+                        && adapter_ack();
+                    if cancel_finished(&n) || adapter_stopped {
+                        confirmed = true;
+                        break;
+                    }
+                }
+                Err(e) if super::transient_state_error(&e) => {}
+                Err(_) => break,
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         self.poll_reports();
-        let acked = self.x_inner(|i| {
-            i.per
-                .get(name)
-                .is_some_and(|per| per.session == sid && per.cancel_acked)
-        });
-        let confirmed = was_working && state != "working";
+        let acked = adapter_ack();
         if let Some(t) = p["task"].as_str() {
             self.packs.on_agent_cancel(self, &sid, t, confirmed);
         }
         Ok(
             json!({"agent": name, "requested": true, "method": method, "adapter_ack": acked, "confirmed": confirmed, "was_working": was_working,
-            "state": state, "source": source,
-            "note": "confirmed means the screen no longer shows work; a request alone is not a cancellation"}),
+            "state": state, "source": source, "submission": v["submission"],
+            "note": "confirmed means the same agent is idle or has ended after working"}),
         )
     }
 
@@ -607,6 +795,7 @@ impl Runtime {
             Ok(())
         })?;
         self.emit("agent.manifest", json!({"loaded": source}));
+        self.agent_wait.publish_all();
         Ok(self.x_inner(|i| i.manifest.active_info()))
     }
 }

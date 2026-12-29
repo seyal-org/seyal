@@ -8,6 +8,7 @@ impl App {
     }
     pub(super) fn with_backend(proxy: Option<EventLoopProxy<UserEvent>>, rt: Backend) -> Self {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
+        let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
         let key_bindings = rt
             .call("keys.list", json!({}))
@@ -117,7 +118,6 @@ impl App {
             agents_pending: false,
             agents_dirty: false,
             agent_status: HashMap::new(),
-            unread_mail_agents: 0,
             handovers: Value::Null,
             appearance: Appearance::default(),
             os_dark: true,
@@ -212,6 +212,12 @@ impl App {
             palette_tx,
             palette_rx,
             palette_dispatch: None,
+            pane_search_seq: 0,
+            pane_search_latest: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pane_search_pending: false,
+            pane_search_tx,
+            pane_search_rx,
+            pane_search_dispatch: None,
             palette_hook: None,
             palette_agents: Vec::new(),
             palette_presets: Vec::new(),

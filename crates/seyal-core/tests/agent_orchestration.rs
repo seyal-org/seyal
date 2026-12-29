@@ -4,6 +4,9 @@
 //! runtime's orchestration rules; they say nothing about a real CLI.
 mod common;
 
+#[path = "agent_orchestration/redaction.rs"]
+mod redaction;
+
 use std::{
     sync::Arc,
     thread,
@@ -68,7 +71,7 @@ fn hand(r: &Arc<Runtime>, to: &str, task: &str) -> String {
     let h = ok(
         r,
         "agent.handover",
-        json!({"from": "lead", "to": to, "task": task}),
+        json!({"from": "lead", "to": to, "task": task, "access": "read"}),
     );
     let id = h["task"].as_str().unwrap().to_string();
     until("delivered", || {
@@ -78,6 +81,41 @@ fn hand(r: &Arc<Runtime>, to: &str, task: &str) -> String {
 }
 fn row<'a>(v: &'a Value, list: &str, task: &str) -> Option<&'a Value> {
     v[list].as_array()?.iter().find(|x| x["task"] == task)
+}
+
+#[test]
+fn a_handover_claim_stays_provisional_until_its_own_worker_turn_ends() {
+    let r = Runtime::new();
+    worker(&r, "lead", "echo \"got: $l\"");
+    let token = worker(&r, "early", "echo \"got: $l\"");
+    let task = hand(&r, "early", "submit findings");
+    let stamp = ok(&r, "agent.get", json!({"agent":"early"}))["submission"].clone();
+    common::report_ok(
+        &r,
+        json!({"agent":"early","state":"working","submission":stamp,"seq":1}),
+    );
+    ok(
+        &r,
+        "agent.result",
+        json!({"task":task,"result":"provisional","token": token}),
+    );
+    let pending = ok(&r, "agent.await", json!({"tasks":[task],"timeout_ms":500}));
+    assert_eq!(
+        pending["pending"][0]["result_pending_settlement"], true,
+        "{pending}"
+    );
+    assert!(pending["pending"][0]["result"].is_null());
+    assert_eq!(pending["done"], json!([]));
+    common::report_ok(
+        &r,
+        json!({"agent":"early","state":"idle","submission":stamp,"seq":2}),
+    );
+    let finished = ok(&r, "agent.await", json!({"tasks":[task],"timeout_ms":5000}));
+    assert_eq!(
+        finished["done"][0]["result"]["text"], "provisional",
+        "{finished}"
+    );
+    assert_eq!(finished["done"][0]["status"], "done");
 }
 
 #[test]
@@ -139,6 +177,53 @@ fn concurrent_tasks_are_correlated_and_a_result_belongs_to_its_own_task() {
     );
     assert_eq!(v["done"].as_array().unwrap().len(), 2, "{v}");
     assert_eq!(row(&v, "done", &b).unwrap()["result"]["text"], "w2-finding");
+}
+
+#[test]
+fn writer_admission_blocks_second_writer_and_reports_explicit_sharing() {
+    let r = Runtime::new();
+    worker(&r, "lead", "echo \"got: $l\"");
+    worker(&r, "writer-one", "echo \"got: $l\"");
+    worker(&r, "writer-two", "echo \"got: $l\"");
+    worker(&r, "writer-three", "echo \"got: $l\"");
+
+    let first = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-one", "task":"inspect changes"}),
+    );
+    let denied = r
+        .call(
+            "agent.task",
+            json!({"from":"lead", "to":"writer-two", "task":"inspect changes"}),
+        )
+        .unwrap_err();
+    assert_eq!(denied.code, "shared_writer");
+    assert!(denied.message.contains("worktree:true"));
+
+    let reader = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-two", "task":"read the changes", "access":"read"}),
+    );
+    assert_ne!(reader["task"], first["task"]);
+    assert_eq!(
+        r.call(
+            "agent.task",
+            json!({"from":"lead", "to":"writer-three", "task":"inspect changes"})
+        )
+        .unwrap_err()
+        .code,
+        "shared_writer"
+    );
+
+    let shared = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead", "to":"writer-three", "task":"inspect changes", "share":true}),
+    );
+    assert_eq!(shared["mixed_changes"], true);
+    assert!(shared["warning"].as_str().unwrap().contains("mixed"));
 }
 
 #[test]
@@ -247,6 +332,11 @@ fn the_worst_case_await_reply_fits_one_control_frame() {
     let r = Runtime::new();
     worker(&r, "lead", "echo \"got: $l\"");
     let tok = worker(&r, "w1", "echo \"got: $l\"");
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 245}),
+    );
     let big = "x".repeat(10 * 1024);
     let mut tasks = vec![];
     for i in 0..16 {
@@ -264,9 +354,11 @@ fn the_worst_case_await_reply_fits_one_control_frame() {
         json!({"tasks": tasks, "timeout_ms": 5000}),
     );
     assert_eq!(v["done"].as_array().unwrap().len(), 16);
-    let first = &v["done"][0]["result"];
-    assert_eq!(first["truncated"], true);
-    assert!(first["text"].as_str().unwrap().len() <= 2048);
+    for row in v["done"].as_array().unwrap() {
+        assert_eq!(row["status"], "done", "settled result missing: {row}");
+        assert_eq!(row["result"]["truncated"], true, "{row}");
+        assert!(row["result"]["text"].as_str().unwrap().len() <= 2048);
+    }
     assert!(
         v.to_string().len() < 64 * 1024,
         "the reply must fit a control frame: {} bytes",

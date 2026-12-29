@@ -52,6 +52,10 @@ pub struct Pane {
     pub title: String,
     #[serde(default)]
     pub title_override: Option<String>,
+    /// Explicitly retained, user-provided objective/context. It is private pane state: broad
+    /// layout projections, templates and exports intentionally omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
     #[serde(default)]
     pub selected: bool,
     /// Set when the pane was brought back after a daemon restart (the original process ended).
@@ -282,6 +286,20 @@ fn clamp(s: &mut String, max: usize) {
 }
 
 impl Model {
+    /// Public topology and broad exports exclude the private objective of every pane, even
+    /// when their reader could request individual notes with a more specific action.
+    pub(crate) fn public_layout(&self) -> serde_json::Value {
+        let mut model = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
+        if let Some(panes) = model["panes"].as_array_mut() {
+            for pane in panes {
+                if let Some(object) = pane.as_object_mut() {
+                    object.remove("objective");
+                }
+            }
+        }
+        model
+    }
+
     /// Shortens names and titles that are over their limits (a layout written before the limits
     /// existed, or edited by hand): one over-long name could make the layout too large to list,
     /// and a window that cannot read the layout cannot be used to fix it.
@@ -297,9 +315,24 @@ impl Model {
             if let Some(t) = &mut p.title_override {
                 clamp(t, MAX_TITLE);
             }
+            if let Some(text) = &mut p.objective {
+                clamp(text, MAX_OBJECTIVE);
+                *text = text
+                    .chars()
+                    .map(|ch| if unsafe_objective_char(ch) { ' ' } else { ch })
+                    .collect();
+            }
         }
     }
 }
+
+fn unsafe_objective_char(ch: char) -> bool {
+    (ch.is_control() && ch != '\n' && ch != '\t')
+        || matches!(ch,'\u{200B}'..='\u{200F}'|'\u{202A}'..='\u{202E}'|'\u{2066}'..='\u{2069}'|'\u{FEFF}')
+}
+
+/// Longest explicitly retained pane objective, in UTF-8 bytes.
+pub const MAX_OBJECTIVE: usize = 1024;
 
 /// A tab or workspace name: 1..=128 bytes, no control characters.
 pub(crate) fn check_name(name: &str) -> R<()> {

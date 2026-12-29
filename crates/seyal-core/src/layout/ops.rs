@@ -29,6 +29,7 @@ impl Model {
             session: session.into(),
             title: String::new(),
             title_override: None,
+            objective: None,
             note: None,
             icon: None,
             cwd: None,
@@ -512,6 +513,23 @@ impl Model {
         self.tab_of_pane(pane)?;
         if let Some(p) = self.panes.iter_mut().find(|p| p.id == pane) {
             p.title_override = title;
+        }
+        Ok(())
+    }
+
+    pub fn set_objective(&mut self, pane: &str, objective: Option<String>) -> R<()> {
+        if objective.as_deref().is_some_and(|text| {
+            text.trim().is_empty()
+                || text.len() > MAX_OBJECTIVE
+                || text.chars().any(unsafe_objective_char)
+        }) {
+            return Err(LayoutError::Invalid(format!(
+                "objective is 1..={MAX_OBJECTIVE} bytes without control characters (newlines and tabs are allowed)"
+            )));
+        }
+        self.tab_of_pane(pane)?;
+        if let Some(p) = self.panes.iter_mut().find(|p| p.id == pane) {
+            p.objective = objective;
         }
         Ok(())
     }

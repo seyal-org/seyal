@@ -9,6 +9,18 @@
 use super::*;
 use crate::access::{Caller, Trust};
 
+pub(super) fn screen_draft_present(
+    draft: crate::agents::manifest::Draft,
+    input: &str,
+    unsent: bool,
+) -> bool {
+    match draft {
+        crate::agents::manifest::Draft::Present => true,
+        crate::agents::manifest::Draft::Absent => unsent && !input.trim().is_empty(),
+        crate::agents::manifest::Draft::Unknown => unsent,
+    }
+}
+
 impl Runtime {
     /// Refuses `method` when `caller` is a managed caller and an agent in a session the call types
     /// into is blocked on approval. Holds no lock across the state sample.
@@ -51,7 +63,7 @@ impl Runtime {
                 .map(str::to_string)
                 .into_iter()
                 .collect(),
-            "agent.keys" => p["agent"]
+            "agent.keys" | "agent.interrupt" | "agent.cancel" => p["agent"]
                 .as_str()
                 .and_then(|name| self.x_session(name).ok())
                 .into_iter()
@@ -78,12 +90,13 @@ impl Runtime {
         };
         match self.agent_state(&name, Some(sid)) {
             Ok(view) => {
-                view.lifecycle.0 == State::Blocked
-                    && view
-                        .wait
-                        .as_ref()
-                        .and_then(|w| w["kind"].as_str())
-                        .is_none_or(|k| k != "input")
+                view.approval_guarded
+                    || (view.lifecycle.0 == State::Blocked
+                        && view
+                            .wait
+                            .as_ref()
+                            .and_then(|w| w["kind"].as_str())
+                            .is_none_or(|k| k != "input"))
             }
             // Any sample that cannot be taken is treated as blocked: input must not slip past a
             // dialog because the state check failed.

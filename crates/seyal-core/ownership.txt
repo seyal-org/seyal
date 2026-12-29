@@ -74,6 +74,7 @@ runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
+agent_wait.rs kernel
 agent.rs agents
 agent agents
 agents_api.rs agents
@@ -99,6 +100,7 @@ vcs work
 vcs_api.rs work
 worktree_repos.rs work
 gitsafe.rs work
+gitsafe work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets
 security security
@@ -125,6 +127,8 @@ remote remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
+runtime/adoption.rs kernel
+runtime/discovery.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel

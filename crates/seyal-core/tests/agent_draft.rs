@@ -52,6 +52,7 @@ fn start(r: &Arc<Runtime>, name: &str, kind: &str, prompt: &str) {
                 l.trim_end().ends_with(['>', '❯', '»', '%'])
                     || l.contains("Open the PR")
                     || l.contains("Try \"how")
+                    || l.contains("Try\"how")
             })
             .then_some(())
     });
@@ -163,6 +164,27 @@ fn a_dimmed_placeholder_or_suggestion_in_an_empty_box_is_not_a_draft() {
 }
 
 #[test]
+fn a_blank_cell_inside_a_plain_suggestion_is_not_a_draft() {
+    let r = Runtime::new();
+    // CSI cursor-forward leaves a real blank cell between `Try` and the quote. A plain cursor
+    // placement then puts the visible cursor at the start of this suggested text.
+    start(
+        &r,
+        "gap",
+        "claude",
+        "printf '❯ Try\\033[1C\"how do I log\"\\033[1;1H'",
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "gap"}))["person_draft"],
+        false
+    );
+    prompt(&r, "gap", "AUTOMATED").expect("a spaced suggestion is a placeholder");
+    until("delivered", || {
+        screen(&r, "gap").contains("got: AUTOMATED").then_some(())
+    });
+}
+
+#[test]
 fn a_pane_with_no_input_rule_is_judged_conservatively() {
     let r = Runtime::new();
     // No mark this kind (or the shared rules) knows: the screen cannot say, so what the person
@@ -254,8 +276,12 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
     prompt(&r, "esc", "AUTOMATED").expect("keys that type nothing leave no draft");
     // A draft that merely contains the placeholder words is a draft.
     start(&r, "tryq", "claude", "printf '> '");
-    person_types(&r, "tryq", "fix it, try \"cargo test -p x\"");
+    person_types(&r, "tryq", "Try \"cargo test -p x\"");
     past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "tryq"}))["person_draft"],
+        true
+    );
     assert_eq!(prompt(&r, "tryq", "AUTOMATED").unwrap_err(), "person_draft");
     // A hidden cursor: the input line is still read from its text.
     start(&r, "hidden", "gemini", "printf '\\033[?25l> '");
@@ -420,6 +446,42 @@ fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
         )
         .unwrap_err();
     assert_eq!(e.code, "person_draft", "{}", e.message);
+}
+
+#[test]
+fn an_answer_preserves_unsent_placeholder_text_when_the_cursor_is_home() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "gapped-dlg",
+        "claude",
+        "stty -echo; printf 'Do you want to proceed?\\n> Try\\033[1C\"how do I log\"\\r'",
+    );
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["state"] == "blocked").then_some(())
+    });
+    let sid = session(&r, "gapped-dlg");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": sid, "text": "Try \"how do I log\""}),
+    );
+    past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["person_draft"],
+        true
+    );
+    let fp = ok(&r, "agent.blocked", json!({"agent": "gapped-dlg"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let error = r
+        .call(
+            "agent.answer",
+            json!({"agent":"gapped-dlg", "fingerprint":fp, "choice":"deny"}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "person_draft", "{error:?}");
 }
 
 /// The approval route's input gate and the draft guard stand side by side: an open prompt is

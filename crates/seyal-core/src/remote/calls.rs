@@ -820,6 +820,14 @@ impl Runtime {
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
                 let (again, persisted) = {
+                    let gate = if crate::security::held::is_remote(id) {
+                        None
+                    } else {
+                        Some(self.tokens().effect_gate(id))
+                    };
+                    let _gate = gate
+                        .as_ref()
+                        .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()));
                     let mut t = self.tokens();
                     let again = if crate::security::held::is_remote(id) {
                         !t.remote.end(id)

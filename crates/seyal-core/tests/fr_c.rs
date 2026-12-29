@@ -433,58 +433,89 @@ fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_kee
 }
 
 #[test]
+fn queued_startup_prompt_blocks_handoff_before_the_worker_changes_owners() {
+    let dir = tmp("startup-prompt");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    c.call(
+        "agent.start",
+        json!({
+            "name":"queued-startup", "kind":"standin", "placement":"tab", "prompt":"queued prompt",
+            "argv":["/bin/sh","-c","echo 'esc to interrupt'; exec sleep 60"]
+        }),
+    )
+    .unwrap();
+    let failure = c.call("handoff.live", json!({})).unwrap_err().to_string();
+    assert!(
+        failure.contains("busy") && failure.contains("Teamwork"),
+        "{failure}"
+    );
+    assert!(
+        Client::connect(&sock).is_ok(),
+        "the incumbent is still listening"
+    );
+    let _ = c.call("core.stop", json!({}));
+    let _ = old.wait();
+}
+
+#[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    let ok = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": 0}});
+    let old = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":0}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(
         check_compat(&old)
             .unwrap_err()
             .contains("protocol mismatch")
     );
-    let owned = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
-    assert!(check_compat(&owned).is_ok());
-    let mut exact = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": seyal_core::proto::VERSION}});
-    assert!(check_compat(&exact).unwrap_err().contains("history format"));
-    exact["history"] = json!({"cleared": [], "cleared_through": 0,
-        "cleared_ranges": [[2, 4098]], "others": {}});
+    for incompatible in [
+        "seyal.handoff.live/1",
+        "seyal.handoff.live/2",
+        "seyal.handoff.live/3",
+        "seyal.handoff.live/5",
+    ] {
+        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+        assert!(check_compat(&msg).unwrap_err().contains("schema"));
+    }
+    let exact = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&exact).is_ok());
-    let future = json!({"schema": "seyal.handoff.live/4", "daemon": {"protocol": seyal_core::proto::VERSION}});
-    assert!(check_compat(&future).unwrap_err().contains("schema"));
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }
 
 #[test]
 fn handoff_refuses_legacy_position_based_history_before_adoption() {
     use seyal_core::persistence::live::check_compat;
-
-    for schema in ["seyal.handoff.live/1", "seyal.handoff.live/2"] {
-        let mut offer =
-            json!({"schema": schema, "daemon": {"protocol": seyal_core::proto::VERSION}});
-        assert!(check_compat(&offer).is_ok());
-        offer["history"] = json!({"cleared": [], "cleared_through": 0, "others": {}});
-        assert!(check_compat(&offer).is_ok());
-        offer["history"]["others"] = json!({"s2": []});
-        assert!(check_compat(&offer).is_ok());
-        // This format has no cell owner for a program's later repaint of a restored row.
-        offer["history"]["others"] = json!({"s2": [{
-            "from": ["s1"], "mark": {"Restored": "legacy"}, "count": 1, "lines": [],
-        }]});
-        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
-        offer["history"]["others"] = json!(7);
-        assert!(check_compat(&offer).unwrap_err().contains("cold restart"));
+    for schema in [
+        "seyal.handoff.live/1",
+        "seyal.handoff.live/2",
+        "seyal.handoff.live/3",
+    ] {
+        let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":{}}});
+        assert!(check_compat(&offer).unwrap_err().contains("schema"));
+    }
+    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[3,2]],"others":{}}});
+    assert!(
+        check_compat(&malformed)
+            .unwrap_err()
+            .contains("history format")
+    );
+    for others in [
+        json!({"s2":[{"from":["s1"],"mark":{"Restored":"legacy"},"count":1,"lines":[]}]}),
+        json!(7),
+    ] {
+        let offer = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":others}});
+        assert!(check_compat(&offer).unwrap_err().contains("history format"));
     }
 }
 
-// ---- STATE-014: descendants reparented to init are still found and ended ------------------
-
 fn ppid_of(pid: i64) -> Option<i64> {
-    let o = Command::new("ps")
+    let output = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[test]

@@ -31,7 +31,7 @@ pub(crate) mod typed_ssh;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -296,9 +296,17 @@ impl Runtime {
             {
                 self.note_agent_dir(a, sid, dir);
             }
+            if pane_agent.is_some()
+                && let Some(reported) = t["cwd"].as_str()
+                && Some(reported) != verified_dir.as_deref()
+            {
+                self.record_pane_reported_path(pane.as_str(), sid, "osc", reported);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
-                    "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
+                    "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"],
+                    "run_id": a["run_id"], "parent_run_id": a["parent_run_id"], "root_run_id": a["root_run_id"],
+                    "driver": a["driver"], "current_task": a["current_task"]})
             });
             let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
                 "tab": tab_id, "tab_name": tab_name,

@@ -167,6 +167,113 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
 }
 
 #[test]
+fn bob_hook_snippet_and_dry_run_are_global_bounded_and_do_not_enable_approval() {
+    let r = Runtime::new();
+    let target = home().join(".bob/settings/settings.json");
+    assert!(!target.exists(), "test home is isolated");
+
+    let snippet = ok(&r, "integration.hook_snippet", json!({"kind": "bob"}));
+    assert_eq!(snippet["target_hint"], "~/.bob/settings/settings.json");
+    assert_eq!(snippet["verified"], false);
+    for event in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PreCompact",
+        "PostCompact",
+        "Stop",
+        "SessionEnd",
+    ] {
+        assert!(snippet["content"]["hooks"].get(event).is_some(), "{event}");
+    }
+    let commands = snippet["content"].to_string();
+    assert!(!commands.contains("--trust"));
+    assert!(!commands.contains("--auto-approve"));
+    assert!(!commands.contains("--accept-license"));
+
+    let plan = ok(&r, "hooks.install", json!({"agent": "bob"}));
+    assert_eq!(plan["would_change"], true, "{plan}");
+    assert_eq!(plan["applied"], false, "{plan}");
+    assert!(!target.exists(), "a dry run writes no Bob settings");
+}
+
+#[test]
+fn bob_shaped_session_hooks_cannot_admit_a_prompt_or_end_a_turn() {
+    let (rt, sock) = start();
+    let target = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"setup", "kind":"bob", "placement":"tab",
+               "argv":["/bin/sh","-c","printf 'Setup pending\\n'; while IFS= read -r line; do echo received; done"]}),
+    );
+    let pane = target["pane"].as_str().unwrap();
+    let state = || ok(&rt, "agent.get", json!({"agent":"setup"}));
+    let send = |event: &str| {
+        let payload = json!({"hook_event_name":event,"session_id":"fixture-session",
+            "cwd":"/untrusted","last_assistant_message":"not a turn reply",
+            "tool_input":{"path":"/untrusted/receipt.rs","command":"never-retain-command"},
+            "private":"never-retain-value"});
+        let (status, out) = hook(&sock, pane, "bob", event, payload.to_string().as_bytes());
+        assert_eq!(status, 0, "{out}");
+    };
+    for event in ["SessionStart", "PreCompact", "PostCompact", "SessionEnd"] {
+        send(event);
+        let snapshot = state();
+        assert_eq!(snapshot["lifecycle_state"], "unknown", "{snapshot}");
+        assert_ne!(snapshot["submission_settled"], true);
+    }
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"to":"setup", "task":"never type this",
+        "access":"read", "delivery_timeout_secs":1}),
+    );
+    let wait = ok(
+        &rt,
+        "agent.await",
+        json!({"tasks":[task["task"]], "timeout_ms":10_000}),
+    );
+    assert_eq!(wait["done"][0]["status"], "undelivered", "{wait}");
+    let screen = ok(&rt, "agent.read", json!({"agent":"setup"}));
+    assert!(!screen["text"].as_str().unwrap().contains("received"));
+    send("PostToolUse");
+    assert_eq!(state()["lifecycle_state"], "working");
+    send("SessionEnd");
+    assert_eq!(state()["lifecycle_state"], "working");
+    assert_ne!(state()["submission_settled"], true);
+    send("Undeclared");
+    let timeline = ok(
+        &rt,
+        "run.timeline",
+        json!({"run_id":target["run_id"],"limit":128}),
+    );
+    let receipts = timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "path_receipt" && row["source"] == "reported")
+        .collect::<Vec<_>>();
+    for name in ["SessionStart", "PostToolUse", "SessionEnd"] {
+        let claim = receipts
+            .iter()
+            .find(|row| row["data"]["event"] == name)
+            .unwrap_or_else(|| panic!("missing {name} in {receipts:?}"));
+        assert!(claim["data"]["generation"].is_null(), "{claim}");
+        assert_eq!(claim["data"]["paths"][0]["path"], "/untrusted");
+        assert_eq!(claim["data"]["paths"][1]["path"], "/untrusted/receipt.rs");
+    }
+    for absent in [
+        "Undeclared",
+        "never-retain-command",
+        "never-retain-value",
+        "not a turn reply",
+    ] {
+        assert!(!timeline.to_string().contains(absent), "{timeline}");
+    }
+}
+
+#[test]
 fn two_kinds_sharing_a_settings_file_keep_each_others_hooks() {
     let r = Runtime::new();
     let dir = settings_dir("shared");
@@ -563,6 +670,8 @@ fn hook(sock: &PathBuf, pane: &str, kind: &str, event: &str, stdin: &[u8]) -> (i
     let mut child = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .env("SEYAL_SOCKET", sock)
         .env("SEYAL_PANE", pane)
+        .env("SEYAL_PANE_CHANNEL", seyal_client::channel::DIR)
+        .env_remove("SEYAL_SESSION")
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_TOKEN")
         .args(["agent", "hook", kind, event])

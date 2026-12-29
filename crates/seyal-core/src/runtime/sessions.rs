@@ -494,6 +494,7 @@ impl Runtime {
         })?;
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
+        self.remember_launch(id, &env);
         // Core decides the colours, so a program that asks for them right away gets the answer
         // (a client that draws re-applies the same theme).
         let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);
@@ -530,6 +531,8 @@ impl Runtime {
         let session_cap = self.max_sessions();
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
+        let agent_wait = Arc::clone(&self.agent_wait);
+        let agent_wait_session = id.to_owned();
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
         let rebind = replacing.map(|r| (r.old, r.pane, r.environment, r.saved_host));
@@ -553,6 +556,7 @@ impl Runtime {
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");
+                agent_wait.publish_session(&agent_wait_session);
                 bell.ring();
                 if let Some(wake) = &wake {
                     wake();
@@ -572,6 +576,29 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
+        let mut credential_sessions = vec![id.to_owned()];
+        if let Some((old, ..)) = rebind.as_ref() {
+            credential_sessions.push((*old).to_owned());
+        }
+        credential_sessions.sort();
+        credential_sessions.dedup();
+        let pane_token_ids = self
+            .pane_token_ids(&credential_sessions)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let pane_effect_gates = pane_token_ids
+            .iter()
+            .map(|token_id| self.tokens().effect_gate(token_id))
+            .collect::<Vec<_>>();
+        let _pane_effect_guards = pane_effect_gates
+            .iter()
+            .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect::<Vec<_>>();
+        #[cfg(test)]
+        self.checkpoint_session_start(
+            crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
+            s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
+        );
         let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
         let layout_gate = edits_layout.then(|| {
             self.st
@@ -581,6 +608,7 @@ impl Runtime {
         });
         if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(error);
@@ -602,6 +630,7 @@ impl Runtime {
         {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             if incumbent.is_none() {
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
             }
@@ -618,18 +647,42 @@ impl Runtime {
         if occupied - usize::from(freed) >= session_cap && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(err("busy", "too many sessions"));
         }
         let live: std::collections::HashSet<String> = m.keys().cloned().collect();
         let mut tokens = self.tokens();
+        let current_pane_token_ids = tokens
+            .items
+            .iter()
+            .filter(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
+            })
+            .map(|grant| grant.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        if current_pane_token_ids != pane_token_ids {
+            drop(tokens);
+            drop(m);
+            drop(layout_gate);
+            drop(_pane_effect_guards);
+            if incumbent.is_none() {
+                self.cleanup_unpublished_session(id, pane_token.as_deref());
+            }
+            rejected_permit.dispose(s);
+            return Err(err(
+                "conflict",
+                "pane credentials changed while the session was being published",
+            ));
+        }
         let newly_reserved = match self.admit_session_publication(&mut tokens, &live, id) {
             Ok(newly_reserved) => newly_reserved,
             Err(error) => {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -647,6 +700,7 @@ impl Runtime {
                 drop(rollback_tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -654,6 +708,29 @@ impl Runtime {
                 return Err(error);
             }
             tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                self.rollback_session_publication(&mut tokens, id, newly_reserved);
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                drop(_pane_effect_guards);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(err(
+                    "conflict",
+                    "pane credentials changed during consent revalidation",
+                ));
+            }
             let reserved = tokens.owned.get(&opt_in).is_some_and(|entries| {
                 entries
                     .iter()
@@ -663,6 +740,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -728,6 +806,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
                 rejected_permit.dispose(s);
                 return Err(error);
@@ -747,6 +826,10 @@ impl Runtime {
         }
         let mut retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        if let Some((old, ..)) = rebind.as_ref() {
+            retired_credentials += tokens.remove_pane_sessions_in_memory(&[(*old).to_owned()]);
+        }
+        drop(_pane_effect_guards);
         // The pane moves to the new session and the old one leaves the table in this same step.
         let mut retired_session = None;
         if let Some((old, pane, environment, saved_host)) = rebind {
@@ -765,7 +848,6 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(ended));
             }
-            retired_credentials += tokens.remove_pane_sessions_in_memory(&[old.to_string()]);
             retired_session = Some((old.to_string(), ended));
         }
         // The metadata table is unranked and never takes the session lock. Publish metadata in
@@ -787,9 +869,6 @@ impl Runtime {
             old.terminate();
             drop(old);
         }
-        if retired_credentials > 0 {
-            self.tokens().save_current();
-        }
         if edits_layout {
             self.st
                 .revision
@@ -803,8 +882,13 @@ impl Runtime {
         }
         drop(layout_gate);
         if let Some((old, ended)) = retired_session {
+            if retired_credentials > 0 {
+                self.tokens().save_current();
+            }
             self.packs.on_session_end(self, &old);
             self.finish_ended_session(&old, ended);
+        } else if retired_credentials > 0 {
+            self.tokens().save_current();
         }
         Ok(placement_result)
     }
@@ -884,8 +968,37 @@ impl Runtime {
 
     pub(crate) fn end_session(&self, id: &str) {
         self.packs.on_session_end(self, id);
-        let (ended, retired_credentials) = {
+        let (ended, retired_credentials) = loop {
+            let credential_sessions = vec![id.to_owned()];
+            let pane_token_ids = self
+                .pane_token_ids(&credential_sessions)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            let pane_effect_gates = pane_token_ids
+                .iter()
+                .map(|token_id| self.tokens().effect_gate(token_id))
+                .collect::<Vec<_>>();
+            let pane_effect_guards = pane_effect_gates
+                .iter()
+                .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                .collect::<Vec<_>>();
             let mut sessions = self.sessions.locked();
+            let mut tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                drop(tokens);
+                drop(sessions);
+                drop(pane_effect_guards);
+                continue;
+            }
+            let retired = tokens.remove_pane_sessions_in_memory(&credential_sessions);
             let ended = sessions.remove(id);
             if let Some(session) = &ended {
                 // Publish the process identity before it leaves the table read by peer
@@ -896,10 +1009,10 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(session));
             }
-            let retired = self
-                .tokens()
-                .remove_pane_sessions_in_memory(&[id.to_string()]);
-            (ended, retired)
+            drop(tokens);
+            drop(sessions);
+            drop(pane_effect_guards);
+            break (ended, retired);
         };
         if retired_credentials > 0 {
             self.tokens().save_current();

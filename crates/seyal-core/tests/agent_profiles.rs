@@ -115,8 +115,9 @@ fn flat(m: &Manifest) -> Value {
     v
 }
 
-/// The registry built from the bundled TOML equals the manifest Seyal shipped before profiles
-/// existed, kind by kind and field by field (the golden file was recorded from that manifest).
+/// Bundled profiles retain the recorded manifest fields, plus the explicit Bob additions in the
+/// fixture. The fixture was refreshed from `flat(&profile::bundled())`; only Bob was intentionally
+/// changed for this qualification.
 #[test]
 fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     let golden: Value =
@@ -133,6 +134,87 @@ fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     assert_eq!(got["wrappers"], golden["wrappers"]);
     assert_eq!(got["version"], golden["version"]);
     assert!(got["kinds"][GENERIC]["rules"].as_array().unwrap().len() > 40);
+}
+
+#[test]
+fn bob_profile_contains_only_documented_launch_acp_and_hook_facts() {
+    let manifest = profile::bundled();
+    let bob = manifest.kinds.get("bob").expect("bundled Bob profile");
+    assert_eq!(bob.process_names, ["bob"]);
+    assert!(bob.identify.is_empty(), "no recorded screen fixture");
+    assert!(bob.rules.is_empty(), "no recorded TUI state fixture");
+    assert!(manifest.interpreters.contains(&"node".to_string()));
+    assert_eq!(bob.command, ["bob", "chat"]);
+    // The profile parser keeps `{session}` as the final runtime argument, so the manifest stores
+    // the argv prefix and appends the provider task ID when it launches.
+    assert_eq!(bob.resume, ["bob", "chat", "--resume"]);
+    assert!(
+        !bob.hide_presets,
+        "the shipped launch-only profile is discoverable"
+    );
+    assert!(bob.permissions.is_empty(), "never select Bob permissions");
+
+    let profile = bob.profile.as_ref().expect("profile provenance");
+    let acp = profile.acp.as_ref().expect("documented ACP command");
+    assert_eq!(acp.command, ["bob", "acp"]);
+    assert!(
+        acp.takeover.is_none(),
+        "ACP task identity is not correlated"
+    );
+    assert!(acp.permissions.is_empty(), "do not set ACP permissions");
+
+    let integration = profile
+        .integration
+        .as_ref()
+        .expect("documented hook mappings");
+    let documented_events: Vec<_> = integration["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["event"].as_str().unwrap(), e["report"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        documented_events,
+        [
+            ("SessionStart", "session"),
+            ("UserPromptSubmit", "working"),
+            ("PreToolUse", "tool_start"),
+            ("PostToolUse", "tool_end"),
+            ("PreCompact", "compaction"),
+            ("PostCompact", "compaction"),
+            ("Stop", "turn_end"),
+            ("SessionEnd", "session_end"),
+        ]
+    );
+    assert_eq!(integration["fields"]["file"], json!(["tool_input.path"]));
+    assert_eq!(
+        integration["fields"]["reply"],
+        json!(["last_assistant_message"])
+    );
+
+    let hooks = bob.hooks.as_ref().expect("global lifecycle hooks");
+    assert_eq!(hooks.settings, [".bob", "settings", "settings.json"]);
+    let events: Vec<_> = hooks
+        .events
+        .iter()
+        .map(|e| (e.event.as_str(), e.report.as_str()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("SessionStart", "hook"),
+            ("UserPromptSubmit", "working"),
+            ("PreToolUse", "hook"),
+            ("PostToolUse", "hook"),
+            ("PreCompact", "hook"),
+            ("PostCompact", "hook"),
+            ("Stop", "hook"),
+            ("SessionEnd", "hook"),
+        ]
+    );
+    assert_eq!(hooks.rules.len(), 2);
+    assert_eq!(hooks.rules[0].event, "PostToolUse");
+    assert_eq!(hooks.rules[1].event, "Stop");
 }
 
 // ------------------------------------------------------------------ schema errors
@@ -207,6 +289,16 @@ fn unknown_keys_and_bad_values_are_typed_errors_naming_the_key_and_line() {
     assert_eq!(
         invalid(minimal("[capabilities]\nreply = \"telepathy\"\n")),
         "capabilities.reply"
+    );
+    assert_eq!(
+        invalid(minimal("[drivers.acp]\ncommand = []\n")),
+        "drivers.acp"
+    );
+    assert_eq!(
+        invalid(minimal(
+            "[drivers.acp]\ncommand = [\"eta\", \"acp\"]\ntakeover = [\"eta\", \"--resume\"]\n"
+        )),
+        "drivers.acp"
     );
     assert!(matches!(
         profile::parse("id = \"eta\"\nversion = \"1\"\nengine = 2\n"),
@@ -376,16 +468,28 @@ fn script(path: &Path, body: &str) {
 
 /// `zeta` exists only as `<config>/agents/zeta.toml` and a stand-in executable: it is listed,
 /// launched with its presets and its resume form, detected by process name, reports state through
-/// the report channel and gets a hook install plan for its declared mechanism.
+/// a declared hook, previews MCP registration and accepts delegation and handover.
 #[test]
 fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     let work = common::unique_dir("zeta-profile");
     let argv_log = work.join("argv");
     let stand_in = work.join("zeta-stand-in");
+    let registration = work.join("registration");
     script(
         &stand_in,
         &format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\nprintf 'zeta agent ready\\n'\nexec sleep 120\n",
+            r#"#!/bin/sh
+case "$1" in
+    servers) exit 0 ;;
+    attach) touch '{}'; exit 0 ;;
+esac
+printf 'argv:%s\n' "$*" >> '{}'
+printf 'zeta agent ready\n> '
+while IFS= read -r line; do
+    printf 'got: %s\n> ' "$line"
+done
+"#,
+            registration.display(),
             argv_log.display()
         ),
     );
@@ -399,10 +503,18 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(
         agents.join("zeta.toml"),
-        profile_for("zeta", &stand_in, &hooks_dir),
+        format!(
+            r#"{}
+[mcp]
+register = ["{program}", "attach", "{{name}}", "--", "{{launch...}}"]
+list = ["{program}", "servers"]
+"#,
+            profile_for("zeta", &stand_in, &hooks_dir),
+            program = stand_in.display()
+        ),
     )
     .unwrap();
-    let r = Runtime::with_state(Some(state_file("zeta-profile")));
+    let r = Runtime::try_with_state(Some(state_file("zeta-profile"))).unwrap();
 
     // Listed: presets carry its models and permissions, inventory knows it resumes.
     let zeta = presets(&r)
@@ -420,23 +532,32 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
         .unwrap();
     assert_eq!(row["resume"], true);
 
-    // Launched with a preset (model and permission become its argv) and with resume.
-    ok(
+    // The configured default, an explicit preset, and a resume are three distinct launches.
+    let preset = ok(
         &r,
         "agent.start_preset",
-        json!({"name": "z1", "kind": "zeta", "model": "m1", "permission": "open", "confirm_weaken": true}),
+        json!({"name": "z1", "kind": "zeta", "model": "m1", "permission": "open", "confirm_weaken": true, "placement": "tab"}),
     );
     ok(
         &r,
         "agent.start",
         json!({"name": "z2", "kind": "zeta", "resume": "abc-123"}),
     );
-    let seen = until("stand-in recorded both launches", || {
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"z4","kind":"zeta","placement":"tab"}),
+    );
+    let seen = until("stand-in recorded all launch arguments", || {
         let t = std::fs::read_to_string(&argv_log).unwrap_or_default();
-        (t.lines().count() >= 2).then_some(t)
+        (t.lines().count() >= 3).then_some(t)
     });
-    assert!(seen.lines().any(|l| l == "--model m1 --open"), "{seen}");
-    assert!(seen.lines().any(|l| l == "--resume abc-123"), "{seen}");
+    assert!(
+        seen.lines().any(|l| l == "argv:--model m1 --open"),
+        "{seen}"
+    );
+    assert!(seen.lines().any(|l| l == "argv:--resume abc-123"), "{seen}");
+    assert!(seen.lines().any(|l| l == "argv:"), "{seen}");
     let screen = until("first screen", || {
         let t = ok(&r, "agent.read", json!({"agent": "z1", "redact": false}));
         let t = t["text"].as_str().unwrap_or("").to_string();
@@ -456,12 +577,6 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     });
     assert_eq!(found["classification"], "process_name_only");
 
-    // State arrives through the report channel and is labelled as a claim.
-    common::report_ok(&r, json!({"agent": "z1", "state": "working"}));
-    let got = ok(&r, "agent.get", json!({"agent": "z1"}));
-    assert_eq!(got["kind"], "zeta");
-    assert_eq!(got["state"], "working", "{got}");
-
     // The declared mechanism produces a hook install plan; a dry run writes nothing.
     let plan = ok(&r, "hooks.install", json!({"agent": "zeta"}));
     assert_eq!(
@@ -478,7 +593,61 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
         "{plan}"
     );
 
-    for n in ["z1", "z2", "z3"] {
+    let guide = ok(&r, "agent.guide", json!({"kind":"zeta"}));
+    let command = guide["mcp"]["command"]
+        .as_array()
+        .expect("MCP registration preview");
+    assert_eq!(command[0], json!(stand_in));
+    assert_eq!(command[1], "attach");
+    assert_eq!(command[2], seyal_client::channel::DIR);
+    assert_eq!(command[3], "--");
+    assert!(
+        !registration.exists(),
+        "the preview never runs the registration"
+    );
+
+    let delegated = ok(
+        &r,
+        "agent.delegate",
+        json!({"parent":"z4","name":"z5",
+        "kind":"zeta","prompt":"delegated fixture"}),
+    );
+    assert_eq!(delegated["prompt_submitted"], true, "{delegated}");
+    let handover = ok(
+        &r,
+        "agent.handover",
+        json!({"from":"z4","to":"z1","access":"read","task":"selected fixture finding"}),
+    );
+    for (name, text) in [
+        ("z5", "got: delegated fixture"),
+        ("z1", "got: selected fixture finding"),
+    ] {
+        until(text, || {
+            let v = ok(&r, "agent.read", json!({"agent":name}));
+            v["text"]
+                .as_str()
+                .is_some_and(|t| t.contains(text))
+                .then_some(())
+        });
+    }
+    let delivered = ok(&r, "agent.handovers", json!({"task":handover["task"]}));
+    assert_eq!(delivered["delivery"], "delivered", "{delivered}");
+
+    // The normalized hook event updates the same named, visible worker that took the handover.
+    let report = ok(
+        &r,
+        "pane.report",
+        json!({"pane":preset["pane"],
+        "hook":{"kind":"zeta","event":"Done","fields":{}}}),
+    );
+    assert_eq!(report["applied"], true, "{report}");
+    assert_eq!(report["agent"], "z1", "{report}");
+    let got = ok(&r, "agent.get", json!({"agent":"z1"}));
+    assert_eq!(got["kind"], "zeta", "{got}");
+    assert_eq!(got["state"], "idle", "{got}");
+    assert_eq!(got["source"], "reported", "{got}");
+
+    for n in ["z5", "z4", "z1", "z2", "z3"] {
         ok(&r, "agent.close", json!({"agent": n}));
     }
     let _ = std::fs::remove_file(agents.join("zeta.toml"));

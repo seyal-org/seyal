@@ -4,6 +4,8 @@
   python3 -I scripts/agent-recorder.py plan     [--agent K ...] [--scenario S ...] [--seyal-bin DIR]
   python3 -I scripts/agent-recorder.py run      [--agent K ...] [--scenario S ...] [--out DIR]
                                                 [--seyal-bin DIR] [--install-hooks] [--yes]
+  python3 -I scripts/agent-recorder.py acp --agent K --manifest FILE --scenario tasks|resume|decline
+                                            [--seyal-bin DIR] --yes
   python3 -I scripts/agent-recorder.py mask     RUN_DIR|recording.jsonl [--out DIR] [--mask-regex RE ...]
   python3 -I scripts/agent-recorder.py validate FILE...
   python3 -I scripts/agent-recorder.py selftest          (pure: no daemon, no network, no agent)
@@ -12,7 +14,7 @@ Records, per scenario and agent, hook events, screen states, process state and t
 into one JSON Lines file written by a single writer that assigns `seq`. Agent differences are data
 (scripts/agent-recorder/agents/*.json); scenarios are data (scripts/agent-recorder/scenarios/*.json).
 This file contains no agent names. Recordings stay on this computer, outside any git checkout.
-Nothing is sent anywhere. Environment values and tokens are never recorded.
+Live runs send synthetic prompts to the selected provider. Recordings stay local.
 """
 import argparse, base64, contextlib, datetime, getpass, io, json, os, platform, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
@@ -893,6 +895,8 @@ class Runner:
             self.rec.emit("input", verb, {"text": text, "prompt_id": st["prompt"]})
             rc, r = self.d.ctl(action, {"agent": self.name, "text": text, **({"force": True} if verb == "prompt" else {})})
             self.rec.emit("daemon", action + ".result", {"exit": rc, "result": redact_secrets(r)})
+            if rc:
+                raise Blocked(f"{action} was refused (exit {rc})")
         elif verb == "paste":
             text = self.a["prompts"][st["prompt"]]
             self.rec.emit("input", "paste", {"text": text, "prompt_id": st["prompt"]})
@@ -912,12 +916,12 @@ class Runner:
                 cur["s"] = g.get("state") if rc == 0 and isinstance(g, dict) else None
                 return cur["s"] in states
             if not self.wait_for(ok, self.seconds(st.get("timeout", "state")), every=1.0):
-                self.notes.append(f"step {i}: wait_state {states} timed out (last state {cur.get('s')})")
+                raise Blocked(f"step {i}: wait_state {states} timed out (last state {cur.get('s')})")
         elif verb == "wait_text":
             pat = st["field"] if "field" in st else st["regex"]
-            if not self.wait_for(lambda: self.matches(pat), self.seconds(st.get("timeout", "turn"))) and not st.get("optional"):
-                self.notes.append(f"step {i}: wait_text {pat!r} timed out")
-            elif not self.matches(pat):
+            if not self.wait_for(lambda: self.matches(pat), self.seconds(st.get("timeout", "turn"))):
+                if not st.get("optional"):
+                    raise Blocked(f"step {i}: wait_text {pat!r} timed out")
                 self.notes.append(f"step {i}: {pat!r} never appeared (optional)")
         elif verb == "wait_quiet":
             secs, cap = self.seconds(st.get("secs", "settle")), self.seconds(st.get("max", 120))
@@ -928,7 +932,7 @@ class Runner:
                 elif time.monotonic() - quiet_since >= secs:
                     return
                 time.sleep(0.25)
-            self.notes.append(f"step {i}: screen never went quiet for {secs}s within {cap}s")
+            raise Blocked(f"step {i}: screen never went quiet for {secs}s within {cap}s")
         elif verb == "answer":
             rc, b = self.d.ctl("agent.blocked", {"agent": self.name})
             fp = b.get("fingerprint") if isinstance(b, dict) else None
@@ -1223,7 +1227,15 @@ def cmd_run(args):
     print(f"\nRecordings are in {run_dir}\nNext: python3 -I scripts/agent-recorder.py mask {run_dir}   (then read REVIEW.md before sharing anything)")
     if error:
         raise error
-    return 130 if interrupted else (3 if warnings else 0)
+    return run_exit_code(interrupted, warnings, summary)
+
+
+def run_exit_code(interrupted, warnings, summary):
+    if interrupted:
+        return 130
+    if warnings:
+        return 3
+    return 0 if summary and all(row[2] == "completed" for row in summary) else 1
 
 
 def cmd_mask(args):
@@ -1282,7 +1294,26 @@ def sample_recording(path, synthetic=False, label="", text="hello"):
     return path
 
 
+def acp_checks():
+    import runpy
+    return runpy.run_path(os.path.join(DATA, "acp.py"))
+
+
 def _selftest(tmp, check):
+    acp = acp_checks()
+    marker = acp["final_marker"]
+    check(marker("ok-123", "ok-123") and marker("progress.ok-123", "ok-123", verified_write=True),
+          "a unique final marker identifies a response")
+    for text in ("yes-ok-123", "ok-123\ncontinued", "ok-123\nok-123", ""):
+        check(not marker(text, "ok-123"), "ambiguous or missing ACP result rejected")
+    check(not marker("ok-123\nok-123", "ok-123", verified_write=True),
+          "duplicate marker in an otherwise verified result rejected")
+    args = build_parser().parse_args(["acp", "--agent", "fixture", "--manifest", "absent", "--scenario", "resume"])
+    try:
+        acp["run"](args, sys.modules[__name__])
+        check(False, "ACP requires explicit opt-in")
+    except Aborted as error:
+        check("--yes" in str(error), "opt-in checked before reading profile or starting provider")
     agents, scenarios = load_agents(), load_scenarios()
     errs = validate_data(agents, scenarios)
     check(not errs, f"shipped data invalid: {errs[:3]}")
@@ -1436,6 +1467,48 @@ def _selftest(tmp, check):
     check(redact_secrets({"ctx": {"token": "abc", "client": "c1"}}) == {"ctx": {"token": "<redacted>", "client": "c1"}}, "token fields must be redacted at record time")
 
     check(abs(rows[3]["data"].get("shim_ms", -99) - 15) <= 1 and rows[3]["mono_ms"] >= rows[3]["data"].get("shim_ms", 0), f"the shim's true time must be kept as data.shim_ms: {rows[3]}")
+
+    # A rejected prompt must not turn a later idle screen into a completed scenario.
+    refused_path = os.path.join(tmp, "refused-prompt.jsonl")
+    refused = Recording(refused_path, make_header("short", "kind-a", "1", "c"))
+    fake_prompt_daemon = argparse.Namespace(spool=spool, ctl=lambda *_: (4, {"error": "blocked"}))
+    runner = Runner(
+        fake_prompt_daemon, agents["standin"], {"steps": [
+            {"verb": "prompt", "prompt": "short"},
+            {"verb": "marker", "label": "unreachable"},
+        ]}, refused, tmp, "standin", False,
+    )
+    result, why = runner.run()
+    refused.close(result, [why])
+    with open(refused_path, encoding="utf-8") as f:
+        recorded = f.read()
+    check(result == "blocked" and "exit 4" in why and "unreachable" not in recorded,
+          "a refused prompt must stop the scenario after recording the refusal")
+
+    # A required wait gates the *next* input. Only optional observations may be missed.
+    stalled = argparse.Namespace(spool=spool, ctl=lambda *a, **kw: (0, {"state": "working"}))
+    for index, wait in enumerate([
+        {"verb": "wait_text", "regex": "absent", "timeout": 0},
+        {"verb": "wait_state", "states": ["idle"], "timeout": 0},
+        {"verb": "wait_quiet", "secs": 1, "max": 0},
+        {"verb": "wait_text", "regex": "absent", "optional": True, "timeout": 0},
+    ]):
+        p = os.path.join(tmp, f"wait-{index}.jsonl")
+        recording = Recording(p, make_header("short", "kind-a", "1", "c"))
+        runner = Runner(stalled, agents["standin"], {"steps": [
+            wait, {"verb": "marker", "label": "next step"},
+        ]}, recording, tmp, "standin", False)
+        result, why = runner.run()
+        recording.close(result, runner.notes + ([why] if why else []))
+        with open(p, encoding="utf-8") as f:
+            recorded = f.read()
+        optional = bool(wait.get("optional"))
+        check(result == ("completed" if optional else "blocked") and ("next step" in recorded) == optional,
+              f"only an optional wait can continue without a match: {wait}")
+        rows = [("s", "k", result)]
+        check(run_exit_code(False, [], rows) == (0 if optional else 1), "unmet required waits fail the run")
+        check(run_exit_code(True, ["w"], rows) == 130 and run_exit_code(False, ["w"], rows) == 3,
+              "interrupt and cleanup codes take precedence")
 
     # masking additions (S4)
     mk = Masker([], [], ["Jane Q Public"])
@@ -1592,6 +1665,12 @@ def build_parser():
         if name == "run":
             p.add_argument("--out")
             p.add_argument("--yes", action="store_true", help="skip typing the confirmation; the plan is still printed")
+    p = sub.add_parser("acp", help="qualify an authenticated local ACP profile in a throwaway repository")
+    p.add_argument("--agent", required=True, help="kind declared in the profile")
+    p.add_argument("--manifest", required=True, help="local ACP profile without credentials")
+    p.add_argument("--scenario", choices=("tasks", "resume", "decline"), required=True)
+    p.add_argument("--seyal-bin")
+    p.add_argument("--yes", action="store_true", help="confirm live model usage and synthetic worktree checks")
     p = sub.add_parser("mask")
     p.add_argument("path")
     p.add_argument("--out")
@@ -1609,6 +1688,8 @@ def main(argv=None):
         return shim_main(argv[1:])
     args = build_parser().parse_args(argv)
     try:
+        if args.cmd == "acp":
+            return acp_checks()["run"](args, sys.modules[__name__])
         return {"plan": cmd_plan, "run": cmd_run, "mask": cmd_mask, "validate": cmd_validate, "selftest": lambda _a: selftest()}[args.cmd](args)
     except Aborted as e:
         print(f"error: {e}", file=sys.stderr)

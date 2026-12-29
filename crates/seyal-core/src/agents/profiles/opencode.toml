@@ -1,7 +1,7 @@
 # Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
 
 id = "opencode"
-version = "2026.12.23.1"
+version = "2026.12.28.1"
 engine = 1
 display = "OpenCode"
 
@@ -18,8 +18,25 @@ contains = ["esc interrupt"]
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"
-contains = ["ctrl+p commands", "╹▀▀▀"]
+contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
 command = ["opencode"]
-hide_presets = true
+
+[input]
+marks = ["┃"]
+borders = ["│", "|"]
+
+[input.styled]
+mark = "┃"
+gap = 2
+prefix = 'Ask anything… "'
+suffix = '"'
+quote = '"'
+mode_label = "Build"
+rule = "╹"
+rule_fill = "▀"
+rule_fill_cells = 74
+footer_key = "ctrl+p"
+footer_caption = "commands"
+footer_right = 17

@@ -410,8 +410,9 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             "access.rs",
             "agents/lifecycle.rs",
             "agents/ops.rs",
-            // AGT-060: a task's own verify, close and cancel steps run as the runtime.
+            // AGT-060: task verification and exact session-bound close/cancel steps run as runtime.
             "agents/task.rs",
+            "agents/task_close.rs",
             // F09: cancelling the work of a revoked grant is the runtime acting for itself.
             "events/sched.rs",
             "grant_work.rs",

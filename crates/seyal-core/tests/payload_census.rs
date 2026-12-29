@@ -109,6 +109,33 @@ fn payload_census_stays_within_budgets() {
         sample(&rt, "plugin.list", json!({}), 5),
     );
 
+    // `agent.handover.preview` returns a scrubbed reply clipped to 4096 bytes plus bounded
+    // identity metadata. The later review request carries the brief and selected notes, each
+    // independently limited to 4096 UTF-8 bytes. Measure both encoded shapes at their declared
+    // maxima; the focused handover preview tests exercise those limits at the action boundary.
+    let preview_reply = json!({
+        "preview_id":"a".repeat(32), "agent":"a".repeat(64),
+        "pane":"p".repeat(32), "session":"s".repeat(32), "run_id":"r".repeat(64),
+        "submission_generation":u64::MAX, "reply":"x".repeat(4096),
+        "reply_source":"transcript", "reply_task":"t".repeat(32),
+        "availability":"qualified", "expires_in_ms":120_000
+    });
+    record(
+        "agent.handover.preview max reply shape",
+        "agent.handover.preview",
+        vec![size(&preview_reply)],
+    );
+    let reviewed_request = json!({
+        "preview_id":"a".repeat(32), "from":"a".repeat(64),
+        "new":{"cwd":"/".to_owned()+&"d".repeat(510)},
+        "task":"b".repeat(4096), "context":{"notes":"n".repeat(4096)}
+    });
+    assert!(
+        size(&reviewed_request) <= FrameClass::Control.limit(),
+        "max reviewed brief and selected notes exceed a control frame: {} bytes",
+        size(&reviewed_request)
+    );
+
     // UI state: layout and session list with 1, 12 and 50 panes.
     let ws = rt
         .call("workspace.create", json!({"name": "census"}))
@@ -270,6 +297,15 @@ fn every_argumentless_read_action_reply_fits_its_class() {
 /// are not covered: they are bounded only by the reply class of their name, `control`, and a typed
 /// `too_large` when they pass it.)
 const CONTENT_ACTIONS: &[(&str, &str)] = &[
+    ("agent.reply", "bounded task or run reply text"),
+    (
+        "run.reply",
+        "bounded live reply or one retained reply excerpt",
+    ),
+    (
+        "agent.handover.preview",
+        "scrubbed qualified reply is clipped to 4096 UTF-8 bytes; destination and hand-off fields are bounded by the control frame",
+    ),
     // The request carries the content: bounded by the 64 KiB control frame (and, for the input
     // methods, by the 16 KiB message limit with `bulk.transfer` above it).
     ("session.send_text", "input message 16 KiB"),
@@ -310,6 +346,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "activity.remote_export",
         "48 KiB page of JSON Lines measured as escaped in the reply (EXPORT_PAGE, const-checked under the control frame); `next` pages the rest",
     ),
+    (
+        "session.search",
+        "control frame, up to 100 matches, 96-character objective excerpts and optional 160-character previews",
+    ),
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),
@@ -323,7 +363,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ),
     (
         "agent.guide",
-        "fixed guide text under 8 KiB plus a path and one command",
+        "fixed guide text under 8 KiB plus a path and one command, or at most 64 worker capability entries",
     ),
     ("request.create", "control frame"),
     ("task.draft_save", "control frame"),
@@ -555,6 +595,7 @@ const FITS_CONTROL: &[&str] = &[
     "agent.delegation",
     "agent.children",
     "agent.inbox",
+    "pane.objective.get",
     "task.draft_get",
     "task.get",
     "task.next",
@@ -737,6 +778,10 @@ fn a_new_action_that_describes_returning_content_is_not_missed_by_its_parameters
 /// setting, not how long the call blocks).
 const NOT_WAITING: &[(&str, &str)] = &[
     (
+        "handoff.live",
+        "exclusive daemon cutover refuses new admissions while the terminal fence and successor handshake advance",
+    ),
+    (
         "request.create",
         "timeout is the request's lifetime; the call returns at once",
     ),
@@ -750,7 +795,11 @@ const NOT_WAITING: &[(&str, &str)] = &[
     ),
     (
         "agent.start",
-        "waits only with wait_ready: true (at most 60 s, inside the 120 s base reply deadline), and then takes a waiting slot by its parameters (`request_waits`)",
+        "structured negotiation and wait_ready take a waiting slot through request_waits",
+    ),
+    (
+        "agent.task",
+        "a new structured child negotiates in a waiting slot through request_waits. Turn delivery itself is asynchronous",
     ),
     (
         "agent.report",
@@ -810,18 +859,47 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
-    (
-        "agents_api.rs",
-        &["agent.prompt", "agent.wait", "agent.cancel"],
-    ),
+    ("agents_api.rs", &["agent.prompt", "agent.cancel"]),
+    // A bounded target-indexed subscription holds the Core wait action.
+    ("agent_wait.rs", &["agent.wait"]),
+    ("agents_api/wait.rs", &["agent.wait"]),
     // The prompt path split out of agents_api.rs: waits for the answer to settle (`pool::wait`).
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // Test-only ACP peers use bounded channels to coordinate simulated adapter messages.
+    ("agents/acp/tests.rs", &[]),
+    // ACP initialize and session/new negotiate in the launch wait slot. The turn and
+    // permission exchange run off the connection thread. Only a waiting prompt may await it.
+    (
+        "agents/acp/mod.rs",
+        &[
+            "agent.start",
+            "agent.task",
+            "agent.prompt",
+            "agent.close",
+            "run.resume",
+            "run.takeover",
+        ],
+    ),
+    // Admission waits for the exact adapter generation. Turn events and permissions
+    // run on the driver thread. Control-only zero-wait cancellation remains available.
+    (
+        "agents/acp/managed.rs",
+        &[
+            "agent.start",
+            "agent.task",
+            "agent.prompt",
+            "agent.close",
+            "run.resume",
+            "run.takeover",
+        ],
+    ),
+    ("agents/drivers.rs", &["agent.prompt", "agent.cancel"]),
+    // The Teamwork-owned condition variable wakes agent.await after task publications.
+    ("agents/team.rs", &["agent.await"]),
     // Test-only file: it waits for a restored pane's program.
     ("runtime/restore_no_shell_tests.rs", &[]),
-    // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
-    ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
@@ -832,11 +910,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // routine request to finish before it takes its own connection.
     ("mcp.rs", &["agent.wait"]),
     // The bounded config scan (5 s): a read waits for it, no action is a waiting method for it.
-    ("gitsafe.rs", &[]),
+    ("gitsafe/runner.rs", &[]),
     ("jobs.rs", &["job.wait"]),
     // A bounded (3 s) read of one process when a socket client connects; no action waits on it.
     ("pane_peer.rs", &[]),
-    ("persistence/live.rs", &[]),
+    ("persistence/live.rs", &["handoff.live"]),
+    ("pty_input.rs", &["handoff.live"]),
     ("events/notify.rs", &[]),
     // Reaps the child it just killed; never waits on anything else.
     ("power.rs", &[]),
@@ -875,7 +954,11 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
     ("runtime/f19_state_tests.rs", &[]),
+    // Test-only idle fixtures also wait for their own threads at publication boundaries.
+    ("runtime/idle_tests.rs", &[]),
     ("runtime/mod.rs", &["events.poll"]),
+    // Compiled only in tests, where it coordinates a rejected restore and shutdown.
+    ("runtime/restore_no_shell_tests.rs", &[]),
     ("screen_sync.rs", &["screen.sync"]),
     ("terminal/capture_calls.rs", &["session.run"]),
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
@@ -884,6 +967,7 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // The engine thread's loop, split out of session.rs: waits on its own queue with a timeout; no
     // action runs on it.
     ("session/engine_loop.rs", &[]),
+    ("session/handoff.rs", &["handoff.live"]),
     // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
     ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
@@ -1230,6 +1314,11 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
                 .map(|i| s[i + 8..].split('"').next().unwrap().to_string())
         })
         .unwrap_or_default();
+    call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":"x".repeat(1024)}),
+    )
+    .unwrap();
     let allagents: Vec<Value> = agents.iter().map(|a| json!(a)).collect();
     let cases: Vec<(&str, Value)> = vec![
         ("core.info", json!({})),
@@ -1263,6 +1352,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("agent.delegation", json!({"task": task0})),
         ("agent.children", json!({"agent": a0})),
         ("agent.inbox", json!({})),
+        ("pane.objective.get", json!({"pane": pane})),
         ("task.draft_get", json!({"key": "d0"})),
         ("task.get", json!({"id": task0})),
         ("task.next", json!({})),

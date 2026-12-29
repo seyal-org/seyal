@@ -7,7 +7,7 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 ## Register the server
 
-At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
+At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, matching `seyalctl setup`; if that manifest is unavailable or invalid, it stops without using bundled profiles. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
 
 For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
@@ -88,6 +88,10 @@ If a direct pane or tab creation call is denied, ask the operator to preview a t
 Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. **Not in release 2026.12.16:** that includes `thread.transcript`, which an agent in a pane can use to read its descendants' newest assistant messages, or its own newest messages ([coordinate agents](/agents/coordination/#read-an-agents-transcript)). Each call is checked against the grant.
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
+
+**Unreleased.** With a pane token that can delegate, use `seyal_agent_guide` with `{"workers":true}` to discover eligible profiles. Use `seyal_agent_task` to assign work in that pane’s own tree or start an authorized child. Wait with `seyal_agent_await`, then read the [reply for the assignment](/agents/coordination/#read-an-agents-reply) with `seyal_agent_reply`. Worker discovery requires a live lead or the local owner. An external client with access to `agent.presets` can use `seyal_call` with `{"action":"agent.presets","params":{}}` to get the same profiles as **New Agent Task**.
+
+The older `seyal_agent_handover` name still accepts calls subject to the same permissions. Choose the full profile to see its schema in `tools/list`.
 
 ## Long waits and concurrent calls
 

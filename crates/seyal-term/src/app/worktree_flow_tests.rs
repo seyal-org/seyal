@@ -397,7 +397,31 @@ fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_an
     form.fields[1].index = at;
     form.fields[1].unset = false;
     key(&mut app, WinitKey::Named(NamedKey::Enter));
-    assert!(app.form.is_none());
+    let form_diagnostic = app.form.as_ref().map(|form| {
+        format!(
+            "action={} kind={:?} busy={} focus={} fields={:?}",
+            form.action,
+            form.kind,
+            form.busy,
+            form.focus,
+            form.fields
+                .iter()
+                .map(|field| (
+                    field.key.as_str(),
+                    field.text.as_str(),
+                    field.index,
+                    field.unset,
+                    field.error.as_deref()
+                ))
+                .collect::<Vec<_>>()
+        )
+    });
+    assert!(
+        app.form.is_none(),
+        "remove stayed open: {}; feat exists={}",
+        form_diagnostic.as_deref().unwrap_or("closed"),
+        scratch.0.join("feat").exists()
+    );
     assert!(!scratch.0.join("feat").exists());
 }
 

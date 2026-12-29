@@ -34,6 +34,98 @@ fn issue_verify_revoke_and_no_escalation() {
 }
 
 #[test]
+fn handoff_receipts_bind_pane_grants_to_their_durable_session_and_pane() {
+    let file = tmp_state().with_file_name("tokens.json");
+    let mut incumbent = Tokens::load(Some(file.clone()));
+    let (pane_id, pane_secret) = incumbent
+        .issue_pane(
+            "pane p7",
+            "pane-session:s7",
+            vec!["read".into(), "input".into(), "spawn".into()],
+            (Some(vec!["s7".into()]), Some(vec!["p7".into()]), None),
+            600,
+            "s7",
+        )
+        .unwrap();
+    let (_, detached_secret) = incumbent
+        .issue_pane(
+            "session s8",
+            "pane-session:s8",
+            vec!["read".into(), "input".into()],
+            (Some(vec!["s8".into()]), None, None),
+            600,
+            "s8",
+        )
+        .unwrap();
+    let (user_id, _) = incumbent
+        .issue(
+            "Other",
+            "agent",
+            "pane-session:s7",
+            vec!["read".into()],
+            Some(vec!["s7".into()]),
+            600,
+        )
+        .unwrap();
+    let bindings = [("s7".into(), Some("p7".into())), ("s8".into(), None)];
+    let manifest = incumbent.snapshot_pane_handoff(&bindings).unwrap();
+    let json = serde_json::to_string(&manifest).unwrap();
+    assert_eq!(manifest.0.len(), 2);
+    assert!(json.contains(&pane_id));
+    assert!(!json.contains(&pane_secret) && !json.contains(&detached_secret));
+    assert!(!json.contains(&incumbent.verify(&pane_secret).unwrap().hash));
+    assert!(!manifest.0.iter().any(|receipt| receipt.id == user_id));
+
+    let successor = Tokens::load_tentative(Some(file.clone())).unwrap();
+    successor
+        .validate_pane_handoff(&manifest, &bindings)
+        .unwrap();
+    for (session, pane, secret) in [
+        ("s7", Some("p7"), &pane_secret),
+        ("s8", None, &detached_secret),
+    ] {
+        let grant = successor.verify(secret).unwrap();
+        assert_eq!(
+            grant.sessions.as_deref(),
+            Some([session.to_string()].as_slice())
+        );
+        assert_eq!(
+            grant
+                .panes
+                .as_ref()
+                .and_then(|ids| ids.first())
+                .map(String::as_str),
+            pane
+        );
+        assert_eq!(grant.scopes.contains(&"spawn".into()), pane.is_some());
+    }
+    let wrong_bindings = [("s7".into(), Some("p9".into())), ("s8".into(), None)];
+    assert!(
+        successor
+            .validate_pane_handoff(&manifest, &wrong_bindings)
+            .is_err()
+    );
+    let duplicate = [bindings[0].clone(), bindings[0].clone()];
+    assert!(
+        successor
+            .validate_pane_handoff(&manifest, &duplicate)
+            .is_err()
+    );
+
+    assert!(incumbent.revoke(&pane_id));
+    assert!(
+        successor
+            .validate_pane_handoff(&manifest, &bindings)
+            .is_err(),
+        "an already loaded table cannot preserve a newer revoked credential"
+    );
+    let revoked = Tokens::load_tentative(Some(file)).unwrap();
+    assert!(revoked.validate_pane_handoff(&manifest, &bindings).is_err());
+    assert!(revoked.verify(&pane_secret).is_err());
+    assert!(revoked.verify(&detached_secret).is_ok());
+}
+
+#[test]
 fn frozen_fileless_token_store_refuses_writes() {
     let mut tokens = Tokens::default();
     tokens.commit().unwrap(); // A healthy in-memory store remains writable.
@@ -51,6 +143,21 @@ fn frozen_fileless_token_store_refuses_writes() {
         "store_frozen"
     );
     assert!(tokens.items.is_empty(), "the refused grant is rolled back");
+}
+
+#[test]
+fn tentative_token_loading_leaves_damaged_and_older_stores_in_place() {
+    let dir = tmp_state().parent().unwrap().to_path_buf();
+    let file = dir.join("tokens.json");
+    for original in [
+        b"not json".as_slice(),
+        br#"{"store_schema":2,"data":{"items":[],"next":0}}"#,
+    ] {
+        std::fs::write(&file, original).unwrap();
+        assert!(Tokens::load_tentative(Some(file.clone())).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
 }
 
 #[test]

@@ -543,7 +543,29 @@ impl Runtime {
                 }
                 let a: A = params(p)?;
                 let timeout = Duration::from_millis(a.timeout_ms.unwrap_or(0).min(1_000));
-                let ev = self.events_after(a.after.unwrap_or(0), timeout);
+                let caller = crate::access::current();
+                let run_owner = crate::access::acts_for_person(&caller)
+                    && crate::access::ambient()
+                        .is_none_or(|ambient| crate::access::acts_for_person(&ambient));
+                let after = a.after.unwrap_or(0);
+                let epoch = run_owner.then(|| {
+                    self.run_update_epoch
+                        .load(std::sync::atomic::Ordering::Acquire)
+                });
+                if run_owner {
+                    self.publish_pending_run_updates();
+                }
+                let ev = if let Some(epoch) = epoch {
+                    self.wait_for_event_or_run_update(after, timeout, epoch);
+                    self.publish_pending_run_updates();
+                    self.event_window(after, Duration::ZERO).0
+                } else {
+                    self.event_window(after, timeout).0
+                };
+                let ev = ev
+                    .into_iter()
+                    .filter(|event| crate::events::poll::event_visible_to(&caller, event))
+                    .collect();
                 Ok(json!(crate::events::poll::bound_batch(
                     ev,
                     a.limit.map(|l| l as u64)

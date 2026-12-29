@@ -650,6 +650,7 @@ fn card(app: &mut App, title: &str, detail: String, action: &str, params: Value,
             rows: Vec::new(),
             note: None,
             typed: None,
+            review: None,
         }),
     });
     app.set_overlay(Overlay::Confirm);

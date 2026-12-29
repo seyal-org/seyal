@@ -1,11 +1,13 @@
 # ACP driver (AGT-065, AGT-067, ADR-0008)
 
-The `run.takeover` and `drivers.acp.takeover` calls below are proposed interfaces. (**Not in release 2026.12.16**)
+**Development build.** `run.resume` and `run.takeover` are owner actions. The selected profile must support the requested continuation. Takeover also requires a confirmed stop of the earlier writer. The optional `takeover` argument vector in `[drivers.acp]` must include exactly one standalone `{session}` argument. See [the configured adapter workflow](../../website/src/content/docs/agents/integrations.md#use-an-acp-adapter-from-a-profile) and [qualification evidence](agent-recording.md). Release 2026.12.16 predates this driver.
 
 **Goal.** Run any ACP-speaking agent headless under Seyal with exact lifecycle, replies, tool calls,
 plans, usage and structured approvals; let a person take it over in its real TUI.
 
-## Verified facts (Dec 2026)
+The implementation pins [ACP v1.39.1](../../crates/seyal-core/src/agents/acp/SCHEMA.md). The client advertises an empty capability object. A structured resume creates a linked run. Terminal takeover preserves the original ID. Limits, optional protocol extensions and capability examples below describe the original design unless backed by the [recorded checks](agent-recording.md).
+
+## Protocol and adapter notes (Dec 2026)
 - ACP schema (`@agentclientprotocol/sdk` 2.15.0, Apache-2.0): v1 latest, v2 preview, plus extensions; pin the official v1 schema/revision and verify advertised capabilities. v1 stable methods: `initialize`, `authenticate`, `session/new|prompt|cancel|load|
   resume|close|list|set_mode|set_config_option|set_title`, agent→client `session/request_permission`,
   `session/update`, optional client `fs/*`, `terminal/*`. v1 stable updates include
@@ -58,11 +60,11 @@ ancestor run → a person. The response goes back exactly once; expiry or run en
 ## Process and I/O
 Pipes, no PTY. Reader thread per run: newline-delimited JSON, 8 MiB per message, invalid JSON or
 oversize → `adapter_error`, process ended. Writer serialized per run. Message chunks coalesce into
-the timeline at most every 250 ms. stderr to a 256 KiB redacted ring (`run.diagnostics`). Request
+the timeline at most every 250 ms. The live agent view exposes a redacted stderr tail capped at 4 KiB in `diagnostics`. Request
 ids are per run; pending requests fail with the run. No async runtime.
 
 ## Takeover (AGT-067)
-`run.takeover {run, placement}`: only between turns; `session/close` if supported, end and confirm termination of the owning process, then start
+`run.takeover {run_id, agent?}`: only between turns; `session/close` if supported, end and confirm termination of the owning process, then start
 `drivers.acp.takeover` with `{session}` in a pane as a `pty` continuation of the same run (driver
 change recorded). Offered only when the kind's fixture proves the session resumes in the TUI.
 

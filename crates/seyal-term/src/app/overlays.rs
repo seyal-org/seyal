@@ -8,6 +8,12 @@ impl App {
         if next == self.overlay {
             return;
         }
+        if self.overlay == Overlay::Search && next != Overlay::Search {
+            self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+            self.pane_search_latest
+                .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
+            self.pane_search_pending = false;
+        }
         // Whatever opens over a chip's menu closes it for good, by whichever route.
         if next != Overlay::None {
             self.cancel_recovery_key_picker();
@@ -197,7 +203,13 @@ impl App {
             .unwrap_or("")
             .to_owned()
     }
-    fn ask_sidebar_name(&mut self, action: &str, field: &str, preset: Value, initial: String) {
+    pub(super) fn ask_sidebar_name(
+        &mut self,
+        action: &str,
+        field: &str,
+        preset: Value,
+        initial: String,
+    ) {
         self.set_overlay(Overlay::Palette);
         self.param_fields = parse_param_fields(&format!("{{{field}:string}}"));
         self.param_index = 0;
@@ -507,10 +519,10 @@ impl App {
             return;
         };
         // These byte bounds mirror Core's workspace name and pane title limits.
-        let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
-            256
-        } else {
-            128
+        let limit: usize = match self.pending_action.as_deref() {
+            Some("pane.title") => 256,
+            Some("pane.objective.set") => 1024,
+            _ => 128,
         };
         // A selected name is replaced. Return saves it: the whole text goes in, or none.
         let held = if self.workspace_name_selected {
@@ -626,8 +638,20 @@ impl App {
         {
             return;
         }
+        let layout = self.confirm_layout();
+        let (review_width, review_visible) = layout.as_ref().map_or((560.0 - 96.0, 12), |layout| {
+            (
+                (layout.review_body[2] - 24.0).max(0.0),
+                layout.review_visible_lines,
+            )
+        });
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
-            c.key(key, self.modifiers.shift_key())
+            c.key_with_review_metrics(
+                key,
+                self.modifiers.shift_key(),
+                review_width,
+                review_visible,
+            )
         });
         match outcome {
             confirm::Outcome::Pending => self.force_dirty = true,
@@ -779,20 +803,52 @@ impl App {
     pub(super) fn refresh_search_results(&mut self) {
         // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
         if super::form::trim_spaces(&self.query).is_empty() {
+            self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+            self.pane_search_latest
+                .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
+            self.pane_search_pending = false;
             self.search_results = super::overlay_rows::all_pane_results(&self.last_layout);
             self.selected = self
                 .selected
                 .min(self.search_results.len().saturating_sub(1));
             return;
         }
-        let response = self.call("session.search", json!({"query":self.query,"limit":100}));
-        self.search_results = pane_search_results(response);
-        let query = self.query.clone();
-        self.search_results
-            .retain(|row| super::form::also_found(row, &query));
-        self.selected = self
-            .selected
-            .min(self.search_results.len().saturating_sub(1));
+        let query = super::palette_input::bounded_pane_query(super::form::trim_spaces(&self.query));
+        if query.is_empty() {
+            return;
+        }
+        self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+        let seq = self.pane_search_seq;
+        self.pane_search_latest
+            .store(seq, std::sync::atomic::Ordering::Release);
+        self.pane_search_pending = true;
+        if self.pane_search_dispatch.is_none() {
+            self.pane_search_dispatch = Dispatch::start(self.rt.clone(), "pane-search");
+        }
+        let latest = self.pane_search_latest.clone();
+        let tx = self.pane_search_tx.clone();
+        let proxy = self.proxy.clone();
+        let submitted = self.pane_search_dispatch.as_ref().is_some_and(|queue| {
+            queue.submit(move |worker| {
+                if latest.load(std::sync::atomic::Ordering::Acquire) != seq {
+                    return;
+                }
+                let response = worker
+                    .call(
+                        "session.search",
+                        json!({"query":query,"limit":32,"metadata_only":true}),
+                    )
+                    .unwrap_or(Value::Null);
+                let _ = tx.send((seq, query, response));
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::PaletteReady);
+                }
+            })
+        });
+        if !submitted {
+            self.pane_search_pending = false;
+        }
+        self.force_dirty = true;
     }
     pub(super) fn refresh_hint_results(&mut self) {
         let mut results = Vec::new();

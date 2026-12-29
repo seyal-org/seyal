@@ -27,7 +27,12 @@ pub(super) fn run(
     writer: &mut Box<dyn Write + Send>,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
+    (stop, interest, pty, input_control): (
+        &std::sync::atomic::AtomicBool,
+        &Interest,
+        &Mutex<Pty>,
+        &crate::pty_input::InputControl,
+    ),
     (cols, rows, login_shell, shell_pid): (
         u16,
         u16,
@@ -70,6 +75,8 @@ pub(super) fn run(
         let mut dirty = false;
         let mut input_echo = false;
         let mut eof = false;
+        let mut force_publish = false;
+        let mut handoff_reply = None;
         let mut msg = Some(first);
         let mut batch = 0;
         // Bound the batch so continuous output still publishes scrolling updates.
@@ -98,7 +105,6 @@ pub(super) fn run(
                 }
                 Msg::LoginShell => {
                     if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
-                        processed_screen_updates += 1;
                         viewport_changed = true;
                         dirty = true;
                     }
@@ -256,6 +262,14 @@ pub(super) fn run(
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }
+                Msg::HandoffBarrier(reply) => {
+                    input_echo = true;
+                    force_publish = true;
+                    let barrier = input_control
+                        .barrier(std::time::Instant::now() + std::time::Duration::from_secs(5))
+                        .map_err(|e| e.to_string());
+                    handoff_reply = Some((reply, barrier));
+                }
                 Msg::Shown(reply) => {
                     let captured = (|| {
                         let owned = engine.owned_history().ok()?;
@@ -278,7 +292,6 @@ pub(super) fn run(
             && !login_shell_seen
             && recover_local_shell_modes(engine, &login_shell, shell_pid, pty)
         {
-            processed_screen_updates += 1;
             viewport_changed = true;
             dirty = true;
         }
@@ -314,7 +327,8 @@ pub(super) fn run(
         } else if repaint_since.is_none() {
             repaint_since = Some(std::time::Instant::now());
         }
-        let forced = repainting && repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX);
+        let forced =
+            repainting && (force_publish || repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX));
         if dirty && repainting && !forced {
             carried = true;
         }
@@ -369,6 +383,7 @@ pub(super) fn run(
             s.exited = s.eof && s.exit.is_some();
             drop(s);
             shared.1.notify_all();
+            wake();
         } else if !dirty && processed_screen_updates != 0 {
             // A no-op request may finish without a frame. Retire it without
             // replacing the viewport baseline.
@@ -377,6 +392,9 @@ pub(super) fn run(
                 .0
                 .locked()
                 .retire_screen_updates(std::mem::take(&mut processed_screen_updates));
+        }
+        if let Some((reply, result)) = handoff_reply {
+            let _ = reply.send(result);
         }
     }
 }

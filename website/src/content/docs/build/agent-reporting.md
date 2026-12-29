@@ -22,6 +22,12 @@ Seyal accepts a state only from the agent itself or from you. A script, MCP clie
 
 Seyal shows what it observes as well as what you report. A question still visible on screen keeps the pane marked as needing the user until the screen changes.
 
+## Correlate a report with a run
+
+**Development builds.** Core assigns a new `run_id` when an agent starts. The child receives it in `SEYAL_RUN`. The ID stays with the agent through a rename or a successful live handoff. A new agent with the same name gets a different ID. Use `parent_run_id` and `root_run_id` to follow its original delegation tree after a parent closes.
+
+Include `run_id` with a file report or an `agent.report` call to reject a delayed report for a replaced agent. The ID grants no permissions. Keep using your private reporting channel and include the exact submission session and generation for a turn result.
+
 ## Add an agent with a profile file
 
 **Not in release 2026.12.16.** On the development branch a new agent is a data file, not a code change. Save one TOML file per agent as `agents/<id>.toml` in your Seyal config folder (next to `config.toml`; it follows `$SEYAL_CONFIG` and `$XDG_CONFIG_HOME`). The file name must match `id`. Seyal reads the folder at startup.

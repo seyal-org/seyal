@@ -62,6 +62,11 @@ fn words(s: &str) -> BTreeSet<String> {
 const SPAWNS_KNOWN: &[&str] = &[
     "tool.discover",
     "notify.test",
+    "run.resume",
+    "run.changes",
+    "run.scan",
+    "run.prune",
+    "privacy.delete",
     "diff.view",
     "agent.handover",
     "workspace.activate_slot",
@@ -202,6 +207,26 @@ fn names(table: &[(&'static str, &[&'static str])]) -> BTreeMap<&'static str, &'
 /// (PR notes) whether any should require `control`. None takes a program from the caller.
 const OBSERVE_REVIEWED: Reviewed = &[
     (
+        "run names an occupancy. These actions read stored state only. Export returns a redacted value to the caller without writing a file",
+        &["run.list", "run.get", "run.export"],
+    ),
+    (
+        "agent.reply reads only the settled task result under the same exact task-giver authorization as agent.await; run.reply is owner-only and reads one exact successful live or retained turn",
+        &["agent.reply", "run.reply"],
+    ),
+    (
+        "agent.guide previews declared launch metadata and worker eligibility without starting a worker or consuming an approval",
+        &["agent.guide"],
+    ),
+    (
+        "reads local Git objects using fixed read-only commands against the recorded repository and private refs",
+        &["run.changes"],
+    ),
+    (
+        "panel and activity views read the current state of agents, background jobs and their runs",
+        &["panel.state", "activity.state"],
+    ),
+    (
         "fixed system probe (ps, ss, lsof, tailscale, sandbox-exec); no caller argv, nothing written",
         &[
             "integration.inventory",
@@ -338,6 +363,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
 /// agent the caller may already type into) or `task` (the caller's own jobs, schedules and claims).
 const LOW_SCOPE_REVIEWED: Reviewed = &[
     (
+        "input scope: this one-use secret challenge is returned only to the directly launched process proven by the local socket peer and records no public state",
+        &["agent.screen_reply_challenge"],
+    ),
+    (
         "input scope: terminal view, selection, copy mode, buffers and recording of a session the caller may type into; clipboard.write, clipboard.request and pane.multi_copy also write the OS clipboard (policy-gated), the one effect outside the session",
         &[
             "session.select",
@@ -460,6 +489,14 @@ const AUTHORITY_AT_CONTROL: Reviewed = &[
 /// Rule 3. An action that starts a process but is not `Execute` or `Authority`: reviewed.
 const SPAWN_NOT_EXECUTE: Reviewed = &[
     (
+        "pin only changes retention metadata for a stored run",
+        &["run.pin"],
+    ),
+    (
+        "fixed local Git operations for private run snapshots and refs. A scan can add evidence, while pruning and privacy deletion need the reviewed removal digest",
+        &["run.scan", "run.prune", "privacy.delete"],
+    ),
+    (
         "host.copy_cancel: sets the stop flag of a running copy in this process; it runs no process and contacts no host (the copy call it stops is the one that does)",
         &["host.copy_cancel"],
     ),
@@ -524,6 +561,7 @@ const CREDENTIAL_NOT_SECRET: Reviewed = &[
 /// Rule 6: every action whose result or argument is a credential, exactly.
 const SECRET_ACTIONS: &[&str] = &[
     "approval.request",
+    "agent.screen_reply_challenge",
     "connection.list",
     "core.auth",
     "privacy.export",
@@ -697,13 +735,31 @@ struct Site {
 }
 
 const SITES: &[Site] = &[
-    // session.rs declares this file only under #[cfg(test)]; its spawn is a synthetic loopback
-    // child used by the unit tests, so it contributes no production action.
     Site {
-        file: "session/tests.rs",
+        file: "session/tests/ssh_recovery.rs",
         spawns: &[],
-        complete: None,
-        why: "test-only synthetic loopback session",
+        complete: Some(&[]),
+        why: "loopback-only SSH recovery tests spawn fixture processes; no production action reaches them",
+    },
+    Site {
+        file: "runtime/sessions_tests.rs",
+        spawns: &["pane.new", "session.create"],
+        complete: Some(&[
+            "pane.close",
+            "pane.detach",
+            "pane.reopen",
+            "session.close",
+            "session.list",
+            "session.resume",
+            "session.screen",
+            "session.send_text",
+            "session.wait",
+            "settings.set",
+            "token.issue",
+            "token.list",
+            "workspace.close",
+        ]),
+        why: "unit tests exercise the session lifecycle entry points and direct replacement helper; runtime authority is reviewed at the production callers",
     },
     // Not listed because the spawn is outside this crate: browser.open (Execute) starts the
     // browser through the seyal-browser crate (`launch.rs` there), reached only from `browser.rs`.
@@ -764,10 +820,24 @@ const SITES: &[Site] = &[
         why: "a new tab, or an empty quick slot (create:true), starts a shell; the others do not",
     },
     Site {
+        file: "agents/acp/managed.rs",
+        spawns: &["agent.start", "agent.task", "agent.handover", "run.resume"],
+        complete: None,
+        why: "start or resume the profile's configured local ACP adapter, including for a new task recipient",
+    },
+    Site {
+        file: "agents/acp/mod.rs",
+        spawns: &["agent.start", "agent.task", "agent.handover", "run.resume"],
+        complete: None,
+        why: "the managed ACP driver starts the configured adapter process for these actions",
+    },
+    Site {
         file: "agents/lifecycle.rs",
         spawns: &[
             "agent.start",
             "agent.start_preset",
+            "agent.task",
+            "run.takeover",
             "agent.delegate",
             "agent.handover",
             "fan.start",
@@ -856,7 +926,7 @@ const SITES: &[Site] = &[
         why: "reads one process with a fixed `ps` when a socket client connects; no action reaches it",
     },
     Site {
-        file: "gitsafe.rs",
+        file: "gitsafe/runner.rs",
         spawns: &[],
         complete: None,
         why: "fixed git invocations (the helper the checkpoint, ship and publish actions use)",
@@ -904,12 +974,31 @@ fn spawn_tokens(body: &str) -> bool {
 }
 
 fn production_source(path: &std::path::Path) -> String {
-    let t = std::fs::read_to_string(path).unwrap();
-    // Everything from the first test module on is test code.
-    match t.find("#[cfg(test)]") {
-        Some(i) => t[..i].to_string(),
-        None => t,
+    if path.file_name().is_some_and(|name| name == "tests.rs") {
+        return String::new();
     }
+    let t = std::fs::read_to_string(path).unwrap();
+    // Inline test-only imports/helpers can appear before the actual test module. Exclude only
+    // that module so production calls (for example a spawn after a cfg(test) helper) stay audited.
+    let lines: Vec<_> = t.split_inclusive('\n').collect();
+    let mut offset = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim() != "#[cfg(test)]" {
+            offset += line.len();
+            continue;
+        }
+        let mut next = index + 1;
+        while next < lines.len()
+            && (lines[next].trim().is_empty() || lines[next].trim_start().starts_with("#["))
+        {
+            next += 1;
+        }
+        if next < lines.len() && lines[next].trim_start().starts_with("mod ") {
+            return t[..offset].to_string();
+        }
+        offset += line.len();
+    }
+    t
 }
 
 fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

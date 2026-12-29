@@ -301,22 +301,43 @@ fn build(view: &View, refusal: bool) -> Laid {
     if refusal {
         let text = match &c.kind {
             Kind::Approve(_) => "This request is too long to review in this window.",
-            Kind::AgentPrompt { .. } => "This prompt is too long to review in this window.",
-            Kind::Unknown(kind) if kind == "agent_prompt" => {
-                "This agent prompt cannot be checked here. Open its pane to review it."
+            Kind::AgentPrompt(_) => {
+                "This prompt is too long to review in this window. Open its pane to answer it."
             }
             Kind::Unknown(_) => "Answer this in another client.",
             _ => "This question is too long to show in this window.",
         };
         b.wrapped(text, 15.0, true, Tone::Primary, TITLE_ROW);
         b.y += 6.0;
-        b.wrapped(
-            "Make the window taller, or read it with `seyal --ctl request.list` and answer it there. It can still be set aside or denied.",
-            approval::SIZE,
-            false,
-            Tone::Muted,
-            ROW,
-        );
+        let note = match &c.kind {
+            Kind::AgentPrompt(prompt) if prompt.pane.is_some() && prompt.can_deny => {
+                "Open pane shows the current prompt. Grant permission there, or choose Don't allow to deny this stable prompt."
+            }
+            Kind::AgentPrompt(prompt) if prompt.pane.is_some() => {
+                "Open pane shows the current prompt. Grant permission by answering there."
+            }
+            Kind::AgentPrompt(prompt) if prompt.can_deny => {
+                "No exact pane is available to open. You can deny this stable prompt or review it in another client."
+            }
+            Kind::AgentPrompt(_) => {
+                "No exact pane is available to open. Set this request aside or review it in another client."
+            }
+            _ => {
+                "Make the window taller, or read it with `seyal --ctl request.list` and answer it there. It can still be set aside or denied."
+            }
+        };
+        b.wrapped(note, approval::SIZE, false, Tone::Muted, ROW);
+        if let Kind::AgentPrompt(prompt) = &c.kind
+            && prompt.churning
+        {
+            b.wrapped(
+                "The preview is stale because the prompt kept changing.",
+                approval::SIZE,
+                true,
+                Tone::Danger,
+                ROW,
+            );
+        }
     } else {
         match &c.kind {
             Kind::Approve(Some(f)) => {
@@ -418,64 +439,56 @@ fn build(view: &View, refusal: bool) -> Laid {
                 );
                 said(&mut b, c);
             }
-            Kind::AgentPrompt { churning, .. } => {
+            Kind::AgentPrompt(prompt) => {
+                b.y += 2.0;
+                b.field("Agent", &prompt.agent, Tone::Primary);
                 b.wrapped(
-                    "Agent permission prompt",
+                    if prompt.pane.is_some() {
+                        "Open pane to review the current prompt. Grant permission there."
+                    } else {
+                        "No exact pane is available to open. Set this request aside or review it in another client."
+                    },
+                    approval::SIZE,
+                    false,
+                    Tone::Muted,
+                    ROW,
+                );
+                if prompt.churning {
+                    b.wrapped(
+                        "The preview is stale because the prompt kept changing.",
+                        approval::SIZE,
+                        true,
+                        Tone::Danger,
+                        ROW,
+                    );
+                }
+                if prompt.can_deny {
+                    b.wrapped(
+                        "Don't allow sends a denial bound to this stable prompt.",
+                        approval::SIZE,
+                        false,
+                        Tone::Muted,
+                        ROW,
+                    );
+                }
+                if !c.detail.is_empty() {
+                    b.field("Prompt preview", &c.detail, Tone::Primary);
+                }
+            }
+            Kind::Unknown(kind) => {
+                b.wrapped(
+                    "Answer this in another client",
                     15.0,
                     true,
                     Tone::Primary,
                     TITLE_ROW,
                 );
                 b.y += 4.0;
-                let next = if *churning {
-                    "This prompt keeps changing. Review the current prompt and answer in the agent's pane."
-                } else {
-                    "To allow this request, review the current prompt and answer in the agent's pane."
-                };
-                b.wrapped(next, approval::SIZE, false, Tone::Muted, ROW);
-                if !c.detail.is_empty() {
-                    b.y += 6.0;
-                    b.label("Prompt shown by the agent (not checked by Seyal)");
-                    b.wrapped(&c.detail, approval::SIZE, false, Tone::Primary, ROW);
-                }
-            }
-            Kind::Unknown(kind) => {
-                if kind == "agent_prompt" {
-                    b.wrapped(
-                        "Agent permission prompt",
-                        15.0,
-                        true,
-                        Tone::Primary,
-                        TITLE_ROW,
-                    );
-                    b.y += 4.0;
-                    b.wrapped(
-                        "Seyal cannot verify this prompt here. Open the pane to review the current request and decide there.",
-                        approval::SIZE,
-                        false,
-                        Tone::Muted,
-                        ROW,
-                    );
-                    if !c.detail.is_empty() {
-                        b.y += 6.0;
-                        b.label("Prompt text from the request (not checked by Seyal)");
-                        b.wrapped(&c.detail, approval::SIZE, false, Tone::Primary, ROW);
-                    }
-                } else {
-                    b.wrapped(
-                        "Answer this in another client",
-                        15.0,
-                        true,
-                        Tone::Primary,
-                        TITLE_ROW,
-                    );
-                    b.y += 4.0;
-                    let note = format!(
-                        "Seyal cannot show requests of kind \"{kind}\". It can be set aside here and answered elsewhere."
-                    );
-                    b.wrapped(&note, approval::SIZE, false, Tone::Muted, ROW);
-                    said(&mut b, c);
-                }
+                let note = format!(
+                    "Seyal cannot show requests of kind \"{kind}\". It can be set aside here and answered elsewhere."
+                );
+                b.wrapped(&note, approval::SIZE, false, Tone::Muted, ROW);
+                said(&mut b, c);
             }
             Kind::Pick | Kind::Multi { .. } | Kind::Prompt(_) => {
                 b.wrapped(&c.title, 15.0, true, Tone::Primary, TITLE_ROW);
@@ -568,10 +581,10 @@ fn build(view: &View, refusal: bool) -> Laid {
     }
 
     // Buttons and the keyboard hint.
-    let pane = match &c.kind {
-        Kind::AgentPrompt { .. } => c.pane(),
-        Kind::Unknown(kind) if kind == "agent_prompt" => c.pane(),
-        _ => (!refusal).then(|| c.pane()).flatten(),
+    let pane = if !refusal || matches!(c.kind, Kind::AgentPrompt(_)) {
+        c.pane()
+    } else {
+        None
     };
     match &c.kind {
         Kind::Approve(_) => {
@@ -608,29 +621,17 @@ fn build(view: &View, refusal: bool) -> Laid {
                 hint = "Keyboard focus is in the terminal. Click this card to take focus.".into();
             }
         }
-        Kind::AgentPrompt { can_deny, .. } => {
+        Kind::AgentPrompt(prompt) => {
             if pane.is_some() {
                 buttons.push(("Open pane".into(), Target::OpenPane, true, true));
             }
-            if *can_deny {
+            if prompt.can_deny {
                 buttons.push(("Don't allow".into(), Target::Deny, false, true));
             } else {
                 buttons.push(("Not now".into(), Target::NotNow, false, true));
             }
             hint = if view.has_focus {
-                "Open the agent's pane to review and answer. Esc sets this aside without answering."
-            } else {
-                "Keyboard focus is in the terminal. Click this card to take focus."
-            }
-            .into();
-        }
-        Kind::Unknown(kind) if kind == "agent_prompt" => {
-            if pane.is_some() {
-                buttons.push(("Open pane".into(), Target::OpenPane, true, true));
-            }
-            buttons.push(("Not now".into(), Target::NotNow, false, true));
-            hint = if view.has_focus {
-                "Open the agent's pane to review and answer. Esc sets this aside without answering."
+                "Open pane changes focus. Esc sets this aside."
             } else {
                 "Keyboard focus is in the terminal. Click this card to take focus."
             }

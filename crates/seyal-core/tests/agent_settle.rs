@@ -122,9 +122,20 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
     );
     let historical = until("scrollback to show the old prompt", || {
         let view = get();
-        (view["state"] == "idle").then_some(view)
+        view["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('>'))
+            .then_some(view)
     });
-    assert_eq!(historical["lifecycle_state"], "working");
+    assert!(
+        historical["text"]
+            .as_str()
+            .is_some_and(|text| text.contains('>'))
+    );
+    assert_ne!(
+        historical["state"], "idle",
+        "historical prompt is not live readiness"
+    );
     common::report_ok(
         &r,
         json!({
@@ -203,7 +214,7 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
 fn a_direct_prompt_delivers_once_or_refuses_a_new_approval() {
     let script = "
         stty -echo
-        echo '>'
+        printf '> '
         read trigger
         printf '%s\n' \"$1\"
         while IFS= read -r line; do printf 'received:%s\n' \"$line\"; done
@@ -429,10 +440,9 @@ fn a_prompt_redrawn_without_work_still_cannot_settle_the_turn() {
         json!({"agents": ["stale"], "until": ["idle"], "timeout_ms": 1500}),
     );
     assert_eq!(wait["satisfied"], false, "{wait}");
-    assert_eq!(
-        ok(&r, "agent.get", json!({"agent": "stale"}))["lifecycle_state"],
-        "working"
-    );
+    let pending = ok(&r, "agent.get", json!({"agent": "stale"}));
+    assert_eq!(pending["lifecycle_state"], "working", "{pending}");
+    assert_eq!(pending["submission_settled"], false, "{pending}");
     assert!(finished_turns(&r, after).is_empty());
 }
 
@@ -561,6 +571,7 @@ fn a_resize_that_hides_seen_work_needs_new_output_to_finish_the_turn() {
         .as_str()
         .unwrap()
         .to_owned();
+    let run_id = ok(&r, "agent.get", json!({"agent": "resized"}))["run_id"].clone();
     let session = r.session(&sid).unwrap();
     let cols = until("the terminal to report its size", || {
         let cols = ok(&r, "session.read", json!({"session": sid}))["cols"].as_u64()?;
@@ -612,6 +623,36 @@ fn a_resize_that_hides_seen_work_needs_new_output_to_finish_the_turn() {
     let finished = finished_turns(&r, after);
     assert_eq!(finished.len(), 1, "{finished:?}");
     assert_eq!(finished[0]["data"]["submission"], stamp);
+    // A viewport-only resize after independently observed completion keeps the receipt. A
+    // follow-up still starts a new generation and must show fresh work before it is accepted.
+    session.resize(cols, 20).unwrap();
+    let receipt = ok(&r, "agent.get", json!({"agent": "resized"}));
+    assert!(
+        matches!(
+            receipt["lifecycle_state"].as_str(),
+            Some("idle" | "unknown")
+        ),
+        "{receipt}"
+    );
+    assert_eq!(receipt["submission_settled"], true, "{receipt}");
+    assert_eq!(
+        finished_turns(&r, after).len(),
+        1,
+        "resize emitted another end"
+    );
+    session.resize(cols, 4).unwrap();
+    let follow_up = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "resized", "text": "go"}),
+    );
+    assert_ne!(follow_up["submission"]["generation"], stamp["generation"]);
+    session.write_raw(b"work\n".to_vec());
+    let new_work = until("the follow-up work to start fresh", || {
+        let v = ok(&r, "agent.get", json!({"agent": "resized"}));
+        (v["lifecycle_state"] == "working" && v["submission_settled"] == false).then_some(v)
+    });
+    assert_eq!(new_work["run_id"], run_id);
 }
 
 #[test]
@@ -667,10 +708,9 @@ fn assert_echo_was_not_work(r: &Arc<Runtime>, name: &str, after: u64) {
         json!({"agents": [name], "until": ["idle"], "timeout_ms": 1500}),
     );
     assert_eq!(wait["satisfied"], false, "{wait}");
-    assert_eq!(
-        ok(r, "agent.get", json!({"agent": name}))["lifecycle_state"],
-        "working"
-    );
+    let pending = ok(r, "agent.get", json!({"agent": name}));
+    assert_eq!(pending["lifecycle_state"], "working", "{pending}");
+    assert_eq!(pending["submission_settled"], false, "{pending}");
     let finished = finished_turns(r, after);
     assert!(finished.is_empty(), "{finished:?}");
 }

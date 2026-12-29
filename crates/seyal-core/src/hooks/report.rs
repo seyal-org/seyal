@@ -47,11 +47,38 @@ fn fits(report: &Value) -> bool {
     seyal_protocol::frame::check_request("pane.report", report).is_ok()
 }
 
+const RECEIPT_FIELDS: &[&str] = &[
+    "cwd",
+    "file",
+    "tool_name",
+    "tool_use_id",
+    "tool_input.path",
+    "push_remote",
+    "push_branch",
+    "push_old",
+    "push_new",
+];
+
 /// The payload fields the rules of `event` read under `profile`, and the transcript path field:
 /// what a report has to carry for the event to mean something.
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     use super::HookOut::{Blocked, Failed, Idle, Working};
     let mut names: Vec<String> = profile.transcript_field.iter().cloned().collect();
+    if let Some(c) = &profile.correlation {
+        if event == c.submit_event {
+            names.extend([
+                c.session_field.clone(),
+                c.submit_key_field.clone(),
+                c.prompt_field.clone(),
+            ]);
+        } else if event == c.stop_event {
+            names.extend([
+                c.session_field.clone(),
+                c.submit_key_field.clone(),
+                c.reply_field.clone(),
+            ]);
+        }
+    }
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         names.extend(rule.when.iter().map(|w| w.field.clone()));
         match &rule.out {
@@ -63,6 +90,16 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
                 names.extend(reply.clone());
             }
         }
+    }
+    // For a metadata-only event these fields are the receipt itself. For a mapped event
+    // state takes priority and the sender includes optional claims only when they fit.
+    if profile
+        .events
+        .iter()
+        .any(|declared| declared.event == event)
+        && !profile.rules.iter().any(|rule| rule.event == event)
+    {
+        names.extend(RECEIPT_FIELDS.iter().copied().map(str::to_owned));
     }
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| seen.insert(n.clone()));
@@ -86,6 +123,12 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "needs": fields_read(profile, event),
         "match": matched,
         "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
+        "digest": profile.correlation.as_ref()
+            .filter(|c| c.submit_event == event)
+            .map(|c| c.prompt_field.as_str()),
+        "digest_envelope": profile.correlation.as_ref()
+            .filter(|c| c.submit_event == event)
+            .and_then(|c| c.prompt_envelope.as_deref()),
     })
 }
 
@@ -106,6 +149,12 @@ pub struct Needs {
     /// Seyal can refuse it if the profile changed before it arrived. `None` from an older daemon.
     #[serde(default)]
     pub revision: Option<String>,
+    /// Optional profile-declared field that must be SHA-256 digested before forwarding.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// Optional strict wrapper parser for the digest field.
+    #[serde(default)]
+    pub digest_envelope: Option<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -177,7 +226,12 @@ fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
         Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
             Cut::Keep
         }
-        _ if compared || needs.exact.iter().any(|f| f == name) => Cut::Whole,
+        _ if compared
+            || RECEIPT_FIELDS.contains(&name)
+            || needs.exact.iter().any(|f| f == name) =>
+        {
+            Cut::Whole
+        }
         _ => Cut::Text,
     }
 }
@@ -329,18 +383,67 @@ pub fn send_hook_report(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let report = hook_report(pane, kind, event, payload, || {
+        let answer =
             call(json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}}))
-                .ok()
-                .and_then(|v| serde_json::from_value(v).ok())
-        })
-        .map_err(SendFailure::NotReported)?;
+                .map_err(SendFailure::Call)?;
+        let needs: Needs = serde_json::from_value(answer)
+            .map_err(|_| SendFailure::NotReported(NotReported::NeedsUnknown))?;
+        let revision = needs.revision.clone();
+        let mut safe_payload = payload.clone();
+        if let Some(fields) = safe_payload.as_object_mut() {
+            // A declared correlation field is replaced before it crosses the hook boundary.
+            let digest_field = needs.digest.as_deref();
+            if let Some(field) = digest_field {
+                if let Some(Value::String(prompt)) = fields.get(field) {
+                    if let Some(prompt) = digest_prompt(prompt, needs.digest_envelope.as_deref()) {
+                        let digest = crate::work::sha256_hex(prompt.as_bytes());
+                        fields.insert(field.to_owned(), Value::String(digest));
+                    } else {
+                        // Keep the lifecycle event but refuse the join. The raw prompt never
+                        // crosses the hook boundary when its declared envelope is ambiguous.
+                        fields.remove(field);
+                    }
+                } else {
+                    fields.remove(field);
+                }
+            }
+        }
+        let mut report = hook_report(pane, kind, event, &safe_payload, || Some(needs))
+            .map_err(SendFailure::NotReported)?;
+        if let Some(revision) = revision.filter(|r| r.len() <= 64) {
+            report["hook"]["revision"] = Value::String(revision);
+        }
         match call(report) {
             Err(ClientError::Service(e))
                 if e.code == PROFILE_CHANGED && attempt < PROFILE_ATTEMPTS && more_time() => {}
             Err(e) => return Err(SendFailure::Call(e)),
             Ok(v) => return Ok(v),
         }
+    }
+}
+
+/// Extract exact task bytes from one declared provider wrapper. A bare single-line prompt is
+/// preserved for the provider's unwrapped short-input form; multi-line wrappers must match once.
+fn digest_prompt<'a>(prompt: &'a str, envelope: Option<&str>) -> Option<&'a str> {
+    match envelope {
+        None => Some(prompt),
+        Some("pasted_content_v1") => {
+            if !prompt.contains('\n') && !prompt.contains('\r') {
+                return Some(prompt);
+            }
+            let rest = prompt.strip_prefix("\n\n<pasted_content id=\"")?;
+            let (id, rest) = rest.split_once("\">\n")?;
+            if id.len() != 4 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let closing = format!("\n</pasted_content id=\"{id}\">\n");
+            let body = rest.strip_suffix(&closing)?;
+            if body.contains("<pasted_content id=\"") || body.contains("</pasted_content id=\"") {
+                return None;
+            }
+            Some(body)
+        }
+        Some(_) => None,
     }
 }
 

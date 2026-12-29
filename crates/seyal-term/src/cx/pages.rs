@@ -1225,6 +1225,7 @@ fn ask_stop(app: &mut App, token: &str, label: &str) {
             rows: Vec::new(),
             note: Some(note),
             typed: None,
+            review: None,
         }),
     });
     app.set_overlay(Overlay::Confirm);

@@ -149,6 +149,7 @@ fn entry(
     Some(match row["type"].as_str() {
         Some("request") => {
             let approval = row["kind"] == "Approval";
+            let agent_prompt = row["kind"] == "Agent permission prompt";
             let aside = row["aside"] == true;
             let mut detail = plain(row["headline"].as_str().unwrap_or(""), 120);
             if aside {
@@ -156,10 +157,16 @@ fn entry(
             }
             let mut acts = if approval {
                 vec![Act::Review, Act::Reject]
+            } else if agent_prompt {
+                let mut acts = vec![Act::Review];
+                if row["can_reject"] == true {
+                    acts.push(Act::Reject);
+                }
+                acts
             } else {
                 vec![Act::Answer]
             };
-            if row["pane"].is_string() {
+            if row["pane"].is_string() && !agent_prompt {
                 acts.push(Act::Show);
             }
             InboxEntry {
@@ -201,6 +208,35 @@ fn entry(
                 primary: Act::Show,
             }
         }
+        Some("mail") => {
+            let mail = super::mail_summary(&row["mail"])?;
+            let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
+            let title = match row["workspace"].as_str().and_then(|id| workspaces.get(id)) {
+                Some(ws) if !ws.is_empty() => format!("{name} · {}", plain(ws, 32)),
+                _ => name,
+            };
+            InboxEntry {
+                group: if mail.unwoken > 0 {
+                    Group::NeedsYou
+                } else {
+                    Group::Working
+                },
+                source,
+                title,
+                detail: mail.detail,
+                age: age("age_secs"),
+                state: if mail.unwoken > 0 {
+                    "blocked"
+                } else {
+                    "working"
+                },
+                program: plain(row["kind"].as_str().unwrap_or(""), 48),
+                tile: Tile::Program,
+                evidence: "mail metadata".to_owned(),
+                acts: vec![Act::Show],
+                primary: Act::Show,
+            }
+        }
         Some("notice") => {
             let error = row["error"] == true;
             let (acts, primary) = if row["agent_settings"] == true {
@@ -220,22 +256,6 @@ fn entry(
                 evidence: String::new(),
                 acts,
                 primary,
-            }
-        }
-        Some("mail") => {
-            let agent = plain(row["agent"].as_str().unwrap_or("agent"), 48);
-            InboxEntry {
-                group: Group::NeedsYou,
-                source,
-                title: format!("Mail for {agent}"),
-                detail: plain(row["headline"].as_str().unwrap_or("Unread agent mail"), 120),
-                age: String::new(),
-                state: "blocked",
-                program: String::new(),
-                tile: Tile::Notice,
-                evidence: "Unread message metadata; message text stays in the mailbox".to_owned(),
-                acts: vec![Act::Show],
-                primary: Act::Show,
             }
         }
         Some("background") => {
@@ -299,6 +319,11 @@ fn entry(
                     None => state_text(state).to_owned(),
                 },
             };
+            let mail = super::mail_summary(&row["mail"]);
+            let detail = mail
+                .as_ref()
+                .map(|mail| format!("{detail} · {}", mail.detail))
+                .unwrap_or(detail);
             let blocked = state == "blocked";
             // An outcome Core lets a person clear (its pane's attention key) can be snoozed or
             // cleared from here; waiting for a person never can.
@@ -308,6 +333,7 @@ fn entry(
             InboxEntry {
                 group: match state {
                     "blocked" => Group::NeedsYou,
+                    _ if mail.as_ref().is_some_and(|mail| mail.unwoken > 0) => Group::NeedsYou,
                     "working" => Group::Working,
                     _ => Group::Done,
                 },

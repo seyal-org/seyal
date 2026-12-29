@@ -189,6 +189,29 @@ pub fn open_as<T: DeserializeOwned>(
     }
 }
 
+/// Reads a versioned store without migrating, sweeping temporary files, making backups, or
+/// quarantining malformed data. Schema 0 is passed through the same migration function so callers
+/// can preview legacy data while leaving the original files untouched.
+pub fn read_only_as<T: DeserializeOwned>(
+    file: &Path,
+    current: u32,
+    migrate: &dyn Fn(u32, Value) -> Option<Value>,
+) -> Option<T> {
+    let bytes = private::read_bounded(file, MAX_STATE_BYTES).ok()?;
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    let found = value
+        .get(KEY)
+        .and_then(Value::as_u64)
+        .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    let payload = match found {
+        Some(n) if n == current => value.get("data")?.clone(),
+        Some(n) if n < current => migrate(n, value.get("data").cloned().unwrap_or(Value::Null))?,
+        Some(_) => return None,
+        None => migrate(0, value)?,
+    };
+    serde_json::from_value(payload).ok()
+}
+
 /// Atomic, durable, owner-only write of the enveloped payload.
 pub fn write(file: &Path, current: u32, payload: &Value) -> std::io::Result<()> {
     write_with(file, current, payload, &Healthy)

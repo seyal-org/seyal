@@ -15,7 +15,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
     GENERIC, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
-    Rule, TranscriptProfile,
+    Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -187,6 +187,7 @@ const TOP: &[(&str, N)] = &[
             ("config", Leaf),
             ("shape", Leaf),
             ("authority", Leaf),
+            ("screen_reply", T(&[("protocol", Leaf)])),
             ("min_version", Leaf),
             ("events", A(EVENT)),
             ("fields", T(FIELDS)),
@@ -198,6 +199,18 @@ const TOP: &[(&str, N)] = &[
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
                     ("opt_in_events", Leaf),
+                    (
+                        "correlation",
+                        T(&[
+                            ("submit_event", Leaf),
+                            ("stop_event", Leaf),
+                            ("session_field", Leaf),
+                            ("submit_key_field", Leaf),
+                            ("prompt_field", Leaf),
+                            ("reply_field", Leaf),
+                            ("prompt_envelope", Leaf),
+                        ]),
+                    ),
                 ]),
             ),
             (
@@ -212,7 +225,28 @@ const TOP: &[(&str, N)] = &[
     ),
     (
         "input",
-        T(&[("marks", Leaf), ("borders", Leaf), ("placeholders", Leaf)]),
+        T(&[
+            ("marks", Leaf),
+            ("borders", Leaf),
+            ("placeholders", Leaf),
+            (
+                "styled",
+                T(&[
+                    ("mark", Leaf),
+                    ("gap", Leaf),
+                    ("prefix", Leaf),
+                    ("suffix", Leaf),
+                    ("quote", Leaf),
+                    ("mode_label", Leaf),
+                    ("rule", Leaf),
+                    ("rule_fill", Leaf),
+                    ("rule_fill_cells", Leaf),
+                    ("footer_key", Leaf),
+                    ("footer_caption", Leaf),
+                    ("footer_right", Leaf),
+                ]),
+            ),
+        ]),
     ),
     (
         "mcp",
@@ -382,7 +416,7 @@ struct Launch {
 
 #[derive(Deserialize, Default)]
 struct Drivers {
-    acp: Option<Value>,
+    acp: Option<super::acp::Profile>,
 }
 
 #[derive(Deserialize, Default)]
@@ -397,6 +431,7 @@ struct Integration {
     fields: Option<Value>,
     hooks: Option<HookProfile>,
     legacy: Option<LegacyHooks>,
+    screen_reply: Option<ScreenReplyProfile>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -450,7 +485,7 @@ pub struct ProfileMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acp: Option<Value>,
+    pub acp: Option<super::acp::Profile>,
     /// The ADR-0006 keys of `[integration]` as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<Value>,
@@ -470,6 +505,7 @@ pub struct Named {
     pub hooks: bool,
     pub legacy_hooks: bool,
     pub transcript: bool,
+    pub screen_reply: bool,
 }
 
 /// One accepted profile.
@@ -549,6 +585,10 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         input,
         ..
     } = doc;
+    if let Some(acp) = &drivers.acp {
+        acp.validate()
+            .map_err(|why| invalid("drivers.acp", why.to_string()))?;
+    }
     let instructions = doc
         .instructions
         .as_ref()
@@ -666,6 +706,16 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             wait: r.wait,
         })
         .collect();
+    let screen_reply = integration.as_ref().and_then(|i| i.screen_reply.clone());
+    if screen_reply
+        .as_ref()
+        .is_some_and(|p| p.protocol != "seyal-frame-v1")
+    {
+        return Err(invalid(
+            "integration.screen_reply.protocol",
+            "must be seyal-frame-v1",
+        ));
+    }
     let (mut hooks, mut legacy, mut declared) = (None, None, None);
     if let Some(i) = integration {
         one_of("integration.mechanism", &i.mechanism, MECHANISMS)?;
@@ -690,7 +740,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         declared = Some(serde_json::json!({
             "mechanism": i.mechanism, "config": i.config, "shape": i.shape,
             "authority": i.authority, "min_version": i.min_version,
-            "events": i.events, "fields": i.fields,
+            "events": i.events, "fields": i.fields, "screen_reply": i.screen_reply,
         }));
         hooks = i.hooks;
         legacy = i.legacy;
@@ -702,6 +752,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         hooks: hooks.is_some(),
         legacy_hooks: legacy.is_some(),
         transcript: transcript.is_some(),
+        screen_reply: screen_reply.is_some(),
     };
     let kind = KindManifest {
         process_names: detect.process_names,
@@ -724,6 +775,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         default_permission: launch.default_permission,
         hooks,
         legacy_hooks: legacy,
+        screen_reply,
         transcript,
         instructions,
         input,

@@ -10,7 +10,7 @@ use super::{
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
         RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, panel_layout, parent_of,
         parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
@@ -19,6 +19,17 @@ use super::{
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use winit::keyboard::{Key as WinitKey, NamedKey};
+
+#[derive(Clone, Debug)]
+pub(super) struct ActivityRunsReply {
+    ticket: u64,
+    connection_epoch: u64,
+    tab: String,
+    pane: String,
+    cursor: Option<Value>,
+    as_of: Option<Value>,
+    result: Value,
+}
 
 /// How often the panels look again while the window is in use (a hidden right panel waits
 /// longer: it only needs to notice that there is something to show).
@@ -50,6 +61,15 @@ pub(super) struct SidebarDrag {
 mod agent_changes;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
+#[path = "panel_ctl/run_io.rs"]
+mod run_io;
+#[path = "panel_ctl/run_reply.rs"]
+mod run_reply;
+#[path = "panel_ctl/run_tasks.rs"]
+mod run_tasks;
+#[path = "panel_ctl/run_updates.rs"]
+mod run_updates;
+pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/right_resize.rs"]
@@ -341,10 +361,39 @@ impl App {
         }
         self.panels.refreshing = true;
         let rt = self.rt.clone();
+        let activity_epoch = rt.restarts();
+        if self.panels.activity_runs_epoch != activity_epoch {
+            self.panels.activity_runs_epoch = activity_epoch;
+            self.panels.activity_runs_supported = None;
+            self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+            self.panels.activity.runs_loading = false;
+            self.panels.activity.runs_notice =
+                Some("Run history refreshing after reconnect".into());
+        }
+        let load_runs = self.panels.mode == RightMode::Activity
+            && self.panels.right_shown()
+            && self.panels.activity_runs_supported != Some(false);
+        let runs_ticket = if load_runs {
+            self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+            self.panels.activity.runs_loading = false;
+            self.panels.activity_runs_ticket
+        } else {
+            0
+        };
         std::thread::spawn(move || {
-            let state = rt
-                .call_background("panel.state", json!({}))
+            let mut conn = None;
+            let mut state = rt
+                .call_background_with(&mut conn, "panel.state", json!({}))
                 .unwrap_or_default();
+            if load_runs {
+                let runs = rt.call_background_with(&mut conn, "run.list", json!({"limit":20}));
+                state["_activity_runs"] = match runs {
+                    Ok(value) => json!({"ok":value}),
+                    Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
+                };
+                state["_activity_ticket"] = json!(runs_ticket);
+                state["_activity_epoch"] = json!(activity_epoch);
+            }
             let _ = proxy.send_event(UserEvent::PanelState(state));
         });
     }
@@ -367,14 +416,197 @@ impl App {
         }
     }
 
+    pub(super) fn load_more_activity_runs(&mut self) {
+        if self.panels.mode != RightMode::Activity || self.panels.activity.runs_loading {
+            return;
+        }
+        let Some(cursor) = self.panels.activity.runs_cursor.clone() else {
+            return;
+        };
+        let Some(as_of) = self.panels.activity.runs_as_of.clone() else {
+            return;
+        };
+        self.panels.activity.runs_loading = true;
+        self.panels.activity_runs_ticket = self.panels.activity_runs_ticket.wrapping_add(1);
+        let ticket = self.panels.activity_runs_ticket;
+        let connection_epoch = self.rt.restarts();
+        let tab = self.tab.clone();
+        let pane = self.focused.clone();
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let mut conn = None;
+                let result = rt
+                    .call_background_with(
+                        &mut conn,
+                        "run.list",
+                        json!({"limit":20,"cursor":cursor,"as_of":as_of}),
+                    )
+                    .unwrap_or_else(
+                        |error| json!({"error":{"code":error.code,"message":error.message}}),
+                    );
+                let _ = proxy.send_event(UserEvent::ActivityRuns(ActivityRunsReply {
+                    ticket,
+                    connection_epoch,
+                    tab,
+                    pane,
+                    cursor: Some(cursor),
+                    as_of: Some(as_of),
+                    result,
+                }));
+            });
+        } else {
+            let result = self.call(
+                "run.list",
+                json!({"limit":20,"cursor":cursor,"as_of":as_of}),
+            );
+            self.activity_runs_finished(ActivityRunsReply {
+                ticket,
+                connection_epoch,
+                tab,
+                pane,
+                cursor: Some(cursor),
+                as_of: Some(as_of),
+                result,
+            });
+        }
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn activity_runs_finished(&mut self, reply: ActivityRunsReply) {
+        if reply.ticket != self.panels.activity_runs_ticket
+            || reply.connection_epoch != self.rt.restarts()
+            || reply.tab != self.tab
+            || reply.pane != self.focused
+            || self.panels.mode != RightMode::Activity
+            || self.panels.activity.runs_cursor != reply.cursor
+            || self.panels.activity.runs_as_of != reply.as_of
+        {
+            return;
+        }
+        self.panels.activity.runs_loading = false;
+        if reply.result.get("error").is_some() {
+            let code = reply.result["error"]["code"].as_str().unwrap_or("");
+            self.panels.activity_runs_supported = (code == "unknown_method").then_some(false);
+            self.panels.activity.runs_notice = Some(if code == "unknown_method" {
+                "Run history is unavailable on this service".into()
+            } else {
+                "Run history unavailable · select More run history to retry".into()
+            });
+            self.force_dirty = true;
+            return;
+        }
+        let selected_run = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone());
+        let existing = self
+            .panels
+            .activity
+            .runs
+            .iter()
+            .map(|run| run.run_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let mut page = super::panels::parse_runs(&reply.result);
+        page.retain(|run| !existing.contains(&run.run_id));
+        self.panels.activity.runs.extend(page);
+        super::panels::order_run_tree(&mut self.panels.activity.runs);
+        self.panels.activity.runs_cursor = reply
+            .result
+            .get("cursor")
+            .filter(|value| !value.is_null())
+            .cloned();
+        self.panels.activity.runs_as_of = reply
+            .result
+            .get("as_of")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .or(reply.as_of);
+        self.panels.activity.runs_more = reply.result["more"] == true;
+        self.panels.activity.runs_notice = None;
+        if let Some(run_id) = selected_run.as_deref()
+            && let Some(index) = self
+                .panels
+                .act_rows()
+                .iter()
+                .position(|row| row.run_id.as_deref() == Some(run_id))
+        {
+            self.panels.act_sel = index;
+        }
+        self.force_dirty = true;
+    }
+
     pub(super) fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
+        let selected_run = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.run_id.clone());
         if state["rows"].is_array() {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
-            let activity = parse_activity(&state);
+            let mut activity = parse_activity(&state);
+            activity.runs.clone_from(&self.panels.activity.runs);
+            activity
+                .runs_cursor
+                .clone_from(&self.panels.activity.runs_cursor);
+            activity
+                .runs_as_of
+                .clone_from(&self.panels.activity.runs_as_of);
+            activity.runs_more = self.panels.activity.runs_more;
+            activity
+                .runs_notice
+                .clone_from(&self.panels.activity.runs_notice);
+            if let Some(reply) = state.get("_activity_runs")
+                && self.panels.mode == RightMode::Activity
+                && state["_activity_ticket"].as_u64() == Some(self.panels.activity_runs_ticket)
+                && state["_activity_epoch"].as_u64() == Some(self.rt.restarts())
+            {
+                if let Some(value) = reply.get("ok") {
+                    activity.runs = super::panels::parse_runs(value);
+                    activity.runs_cursor = value
+                        .get("cursor")
+                        .filter(|cursor| !cursor.is_null())
+                        .cloned();
+                    activity.runs_as_of =
+                        value.get("as_of").filter(|as_of| !as_of.is_null()).cloned();
+                    activity.runs_more = value["more"] == true;
+                    activity.runs_loading = false;
+                    activity.runs_notice = None;
+                    self.panels.activity_runs_supported = Some(true);
+                } else {
+                    let code = reply["error"]["code"].as_str().unwrap_or("");
+                    self.panels.activity_runs_supported =
+                        (code == "unknown_method").then_some(false);
+                    activity.runs_notice = Some(if code == "unknown_method" {
+                        "Run history is unavailable on this service".into()
+                    } else {
+                        "Run history unavailable · retry by reopening Activity".into()
+                    });
+                }
+                self.panels.activity_run_at = Some(Instant::now());
+            } else if state.get("_activity_runs").is_none()
+                && self.proxy.is_none()
+                && self.panels.mode == RightMode::Activity
+            {
+                // Deterministic in-process scenes have no event loop worker. Keep their local
+                // fallback while real windows always use the asynchronous panel worker above.
+                let value = self.call("run.list", json!({"limit":20}));
+                activity.runs = super::panels::parse_runs(&value);
+            }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
+                if let Some(run_id) = selected_run.as_deref()
+                    && let Some(index) = self
+                        .panels
+                        .act_rows()
+                        .iter()
+                        .position(|row| row.run_id.as_deref() == Some(run_id))
+                {
+                    self.panels.act_sel = index;
+                }
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
@@ -397,6 +629,16 @@ impl App {
             .as_ref()
             .and_then(|r| r.repo.clone())
             .unwrap_or_default();
+        let focused_pane = self.panels.focused_row().map(|row| row.pane.as_str());
+        if self.panels.loading.is_some()
+            && self.panels.changes_request_pane.as_deref() != focused_pane
+        {
+            // Let the newly focused pane start its own request immediately. Any response from
+            // the previous selection carries the old ticket and cannot replace this view.
+            self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
+            self.panels.loading = None;
+            self.panels.changes_request_pane = None;
+        }
         if repo.is_empty() {
             if !self.panels.changes.repo.is_empty() || !self.panels.changes.files.is_empty() {
                 self.panels.changes = Default::default();
@@ -605,29 +847,48 @@ impl App {
     }
 
     fn request_changes(&mut self, repo: String) {
+        if self.panels.changes.repo != repo {
+            // The panel belongs to the selected worktree. Clear the previous checkout as soon
+            // as the selection changes; the new repository name and its files land together.
+            self.panels.changes = Default::default();
+            self.panels.selected = 0;
+            self.panels.first = 0;
+            self.force_dirty = true;
+        }
         self.panels.loading = Some(repo.clone());
         self.request_changes_with(repo.clone(), json!({"path":repo}));
     }
 
     /// Asks Core for changes (`params`); the answer comes back under `repo`.
     fn request_changes_with(&mut self, repo: String, params: Value) {
+        self.panels.changes_request_id = self.panels.changes_request_id.wrapping_add(1);
+        let ticket = self.panels.changes_request_id;
+        self.panels.changes_request_pane = self.panels.focused_row().map(|row| row.pane.clone());
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let value = rt
                     .call_background("changes.get", params)
                     .unwrap_or_else(|e| json!({"error":{"message":e.message}}));
-                let _ = proxy.send_event(UserEvent::PanelChanges(repo, value));
+                let _ = proxy.send_event(UserEvent::PanelChanges(ticket, repo, value));
             });
         } else {
             let value = self.call("changes.get", params);
-            self.apply_changes(repo, value);
+            self.apply_changes_response(ticket, repo, value);
         }
     }
 
     /// A reading of the repository's changes arrived.
-    pub(super) fn apply_changes(&mut self, repo: String, value: Value) {
+    pub(super) fn apply_changes_response(&mut self, ticket: u64, repo: String, value: Value) {
+        if ticket != self.panels.changes_request_id {
+            return;
+        }
         self.panels.loading = None;
+        if self.panels.changes_request_pane.as_deref()
+            != self.panels.focused_row().map(|row| row.pane.as_str())
+        {
+            return;
+        }
         if self.panels.agent_changes.is_some() {
             self.apply_agent_changes(&repo, &value);
             return;
@@ -742,7 +1003,7 @@ impl App {
         let Some(rect) = rect else {
             return;
         };
-        let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+        let layout = panel_layout(rect, &self.panels);
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
@@ -832,7 +1093,10 @@ impl App {
     }
 
     pub(super) fn activate_accessible_activity(&mut self, node: accesskit::NodeId) -> bool {
-        if self.panels.mode != RightMode::Activity || self.geometry().right_panel.is_none() {
+        if self.panels.mode != RightMode::Activity
+            || self.panels.run_evidence.is_some()
+            || self.geometry().right_panel.is_none()
+        {
             return false;
         }
         let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {
@@ -1001,6 +1265,14 @@ impl App {
 
     /// Opens the selected changed file's diff in a new pane that pages it.
     fn open_selected_diff(&mut self) {
+        if self
+            .panels
+            .run_evidence
+            .as_ref()
+            .is_some_and(|run| run.view == super::panels::RunView::Timeline)
+        {
+            return;
+        }
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
@@ -1134,363 +1406,10 @@ impl App {
         self.cx.quick.moved.by_person();
         self.refilter();
     }
-
-    // ------------------------------------------------------------- bell
-
-    /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
-    /// The badge on the bell and the inbox's Needs-you group count the same things.
-    pub(super) fn attention_count(&self) -> usize {
-        super::panels::needs_you_count(
-            self.agent_status
-                .values()
-                .filter(|(_, state, _)| state == "blocked")
-                .count(),
-            self.pending_total.max(self.pending_requests.len()),
-            self.notices.open_errors(),
-        ) + self.unread_mail_agents
-    }
-
-    /// Opens the inbox, or closes it when it is open.
-    pub(super) fn show_notifications(&mut self) {
-        if self.overlay == Overlay::Bell {
-            self.set_overlay(Overlay::None);
-            return;
-        }
-        // The inbox: everything that needs a person, set-aside requests included, then what is
-        // working and what finished. A request opens from its row.
-        self.reload_pending(false);
-        self.open_bell();
-        self.force_dirty = true;
-    }
-
-    pub(super) fn open_bell(&mut self) {
-        self.read_inbox();
-        self.notices.mark_all_seen();
-        self.selected = 0;
-        self.inbox_first = 0;
-        self.inbox_act = 0;
-        self.menu_lens = false;
-        self.set_overlay(Overlay::Bell);
-    }
-
-    /// Reads the rows the inbox groups: requests and notices, then agents.
-    fn read_inbox(&mut self) {
-        self.panels.bell = self.centre_rows();
-        let agents = self.bell_items();
-        let agents = self.with_attention_keys(agents);
-        self.panels.bell.extend(agents);
-        // Background work (processes and jobs an agent or a tab started) is working too.
-        let background: Vec<Value> = self
-            .panels
-            .activity
-            .background
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                json!({"type":"background","bg":i,"label":b.label,"program":b.program,
-                    "foreground":b.foreground,"agent":b.owner,"secs":b.secs})
-            })
-            .collect();
-        self.panels.bell.extend(background);
-        let finished = self.finished_turn_rows();
-        self.panels.bell.extend(finished);
-    }
-
-    /// The inbox's entries in the order they are drawn and walked with the keys.
-    pub(super) fn inbox_entries(&self) -> Vec<super::panels::InboxEntry> {
-        let mut entries =
-            super::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names);
-        // An agent's tile is the one its sidebar row shows (its pane's tile token), not a generic
-        // run glyph from the kind of agent.
-        for entry in &mut entries {
-            if let Some(tile) = self
-                .panels
-                .bell
-                .get(entry.source)
-                .and_then(|row| row["pane"].as_str())
-                .and_then(|pane| self.panels.pane_tile(pane))
-            {
-                entry.retile(tile);
-            }
-        }
-        entries
-    }
-
-    /// Does what button `act` of entry `index` says.
-    pub(super) fn inbox_act(&mut self, index: usize, act: super::panels::Act) {
-        use super::panels::Act;
-        let entries = self.inbox_entries();
-        let Some(entry) = entries.get(index) else {
-            return;
-        };
-        let Some(row) = self.panels.bell.get(entry.source).cloned() else {
-            return;
-        };
-        if matches!(act, Act::Clear | Act::Snooze) && self.motion_allowed() {
-            // The row slides out while the list closes up (the design's 200 ms exit).
-            let g = self.geometry().viewport;
-            let layout = super::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
-            if let Some(laid) = layout.rows.iter().find(|r| r.entry == index) {
-                self.inbox_leaving = Some((entry.clone(), laid.rect, Instant::now()));
-            }
-        }
-        match act {
-            Act::Review | Act::Answer => {
-                // Reaching a request puts it first in line again, on the card that shows all of
-                // it: Allow is answered there, never from a row that shows only a headline.
-                let id = row["request_id"].as_str().unwrap_or("").to_owned();
-                self.set_overlay(Overlay::None);
-                self.replace_pending(|app| {
-                    app.dismissed_approvals.remove(&id);
-                    if let Some(at) = app
-                        .pending_requests
-                        .iter()
-                        .position(|r| r["id"] == id.as_str())
-                    {
-                        let request = app.pending_requests.remove(at);
-                        app.pending_requests.insert(0, request);
-                    }
-                });
-                self.attention_shown_at = Some(Instant::now());
-                self.open_attention(true);
-                self.sync();
-            }
-            Act::Reject => {
-                let id = row["request_id"].as_str().unwrap_or("").to_owned();
-                let Some(request) = self
-                    .pending_requests
-                    .iter()
-                    .find(|r| r["id"] == id.as_str())
-                    .cloned()
-                else {
-                    return;
-                };
-                let (method, params) =
-                    super::request_card::Card::from_request(&request).deny_call();
-                self.answer_with(&id, &method, params);
-                self.refresh_inbox_after_answer();
-                self.sync();
-            }
-            Act::Show => {
-                let pane = row["pane"].as_str().map(str::to_owned);
-                self.set_overlay(Overlay::None);
-                match row["type"].as_str() {
-                    Some("background") => {
-                        let place = row["bg"]
-                            .as_u64()
-                            .and_then(|i| self.panels.activity.background.get(i as usize))
-                            .and_then(|b| b.place.clone());
-                        if let Some(place) = place {
-                            self.goto_place(&place);
-                        }
-                    }
-                    Some("request") => {
-                        if let Some(pane) = pane {
-                            self.reveal_pane(pane);
-                        }
-                    }
-                    _ => {
-                        let agent = row["agent"].clone();
-                        self.action("agent.focus", json!({"agent": agent}));
-                        // Its tab (and workspace) come to the front too.
-                        if let Some(pane) = pane {
-                            self.reveal_pane(pane);
-                        }
-                    }
-                }
-                self.sync();
-            }
-            Act::Snooze | Act::Clear if row["attention_key"].is_string() => {
-                let pane = row["pane"].as_str().unwrap_or("").to_owned();
-                let key = row["attention_key"].as_str().unwrap_or("").to_owned();
-                self.hide_attention(&pane, &key, act == Act::Snooze);
-                self.refresh_inbox_after_answer();
-                self.sync();
-            }
-            Act::Snooze => {}
-            Act::AgentSettings => {
-                if let Some(id) = row["notice_id"]
-                    .as_u64()
-                    .filter(|_| row["agent_settings"] == true)
-                {
-                    self.open_agent_settings_from_notice(id);
-                }
-            }
-            Act::Clear => {
-                if let Some(id) = row["notice_id"].as_u64() {
-                    self.notices.clear(id);
-                }
-                if let Some(id) = row["alert_id"].as_str() {
-                    // Seen: Core keeps the alert, no longer unread.
-                    self.action("alert.ack", json!({"id": id}));
-                }
-                self.refresh_inbox_after_answer();
-                self.sync();
-            }
-        }
-    }
-
-    /// Reads the list again after an entry went away and keeps the selection on a real row.
-    fn refresh_inbox_after_answer(&mut self) {
-        self.read_inbox();
-        let last = self.inbox_entries().len().saturating_sub(1);
-        self.selected = self.selected.min(last);
-        self.inbox_act = 0;
-        self.force_dirty = true;
-    }
-
-    /// A press while the inbox is open. True when it was used.
-    pub(super) fn bell_click(&mut self, toolbar_hit: bool) -> bool {
-        let point = self.logical_pointer();
-        let [_, _, width, height] = self.geometry().viewport;
-        let entries = self.inbox_entries();
-        let layout = super::panels::inbox_layout(width, height, &entries, self.inbox_first);
-        for row in &layout.rows {
-            if let Some((_, act)) = row.acts.iter().find(|(r, _)| contains(*r, point)) {
-                self.selected = row.entry;
-                self.inbox_act(row.entry, *act);
-                return true;
-            }
-            if contains(row.rect, point) {
-                self.selected = row.entry;
-                self.inbox_act(row.entry, entries[row.entry].primary);
-                return true;
-            }
-        }
-        if contains(layout.frame, point) {
-            return true;
-        }
-        if !toolbar_hit {
-            self.set_overlay(Overlay::None);
-            self.sync();
-            return true;
-        }
-        false
-    }
-
-    /// Keys in the inbox: Up and Down walk the entries, Left and Right (or Tab) the buttons of
-    /// the one selected, Enter presses the focused button, Escape closes.
-    pub(super) fn bell_key(&mut self, key: &WinitKey) {
-        let entries = self.inbox_entries();
-        let count = entries.len().min(super::panels::BELL_MAX_ROWS);
-        let height = self.geometry().viewport[3];
-        let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
-        self.menu_lens = true;
-        match key {
-            WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
-            WinitKey::Named(NamedKey::ArrowDown) => {
-                self.selected = (self.selected + 1).min(count.saturating_sub(1));
-                self.inbox_act = 0;
-            }
-            WinitKey::Named(NamedKey::ArrowUp) => {
-                self.selected = self.selected.saturating_sub(1);
-                self.inbox_act = 0;
-            }
-            WinitKey::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
-                if buttons > 0 {
-                    self.inbox_act = (self.inbox_act + 1) % buttons;
-                }
-            }
-            WinitKey::Named(NamedKey::ArrowLeft) => {
-                if buttons > 0 {
-                    self.inbox_act = (self.inbox_act + buttons - 1) % buttons;
-                }
-            }
-            WinitKey::Named(NamedKey::Enter) => {
-                if let Some(entry) = entries.get(self.selected) {
-                    let act = entry
-                        .acts
-                        .get(self.inbox_act)
-                        .copied()
-                        .unwrap_or(entry.primary);
-                    self.inbox_act(self.selected, act);
-                }
-            }
-            _ => {}
-        }
-        // The selected entry stays in view.
-        self.inbox_first =
-            super::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
-        self.force_dirty = true;
-        self.sync();
-    }
-
-    /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the
-    /// entry's main action, and the row says what that is) and one row per extra button.
-    pub(super) fn accessible_inbox(&self) -> super::panels::AccessiblePanel {
-        let entries = self.inbox_entries();
-        let mut rows = Vec::new();
-        for (i, entry) in entries
-            .iter()
-            .enumerate()
-            .take(super::panels::BELL_MAX_ROWS)
-        {
-            let base = super::accessibility::A11Y_INBOX + 1 + 4 * i as u64;
-            let age = if entry.age.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", entry.age)
-            };
-            rows.push((
-                base,
-                format!(
-                    "{}: {}. {}{age}. Press to {}.",
-                    entry.group.title(),
-                    entry.title,
-                    if entry.evidence.is_empty() {
-                        entry.detail.clone()
-                    } else {
-                        format!("{} ({})", entry.detail, entry.evidence)
-                    },
-                    entry.primary.label().to_lowercase()
-                ),
-                i == self.selected,
-            ));
-            // The first button is the row's own action; the others get their own rows.
-            for (j, act) in entry.acts.iter().enumerate().skip(1).take(2) {
-                rows.push((
-                    base + j as u64,
-                    format!("{}: {}", act.label(), entry.title),
-                    i == self.selected && j == self.inbox_act,
-                ));
-            }
-        }
-        super::panels::AccessiblePanel {
-            id: super::accessibility::A11Y_INBOX,
-            label: format!("Notifications, {} need you", self.attention_count()),
-            rows,
-        }
-    }
-
-    /// An assistive technology pressing button `act` (0 = the row's own action) of entry `index`.
-    pub(super) fn accessible_inbox_click(&mut self, index: usize, act: usize) {
-        let entries = self.inbox_entries();
-        let Some(entry) = entries.get(index) else {
-            return;
-        };
-        let act = if act == 0 {
-            entry.primary
-        } else {
-            match entry.acts.get(act) {
-                Some(a) => *a,
-                None => return,
-            }
-        };
-        self.selected = index;
-        self.inbox_act(index, act);
-    }
 }
 
-#[cfg(test)]
-impl App {
-    /// Presses the main button of the inbox entry made from source row `source`.
-    pub(super) fn bell_activate(&mut self, source: usize) {
-        let entries = self.inbox_entries();
-        if let Some(i) = entries.iter().position(|e| e.source == source) {
-            self.inbox_act(i, entries[i].primary);
-        }
-    }
-}
+#[path = "panel_ctl/inbox.rs"]
+mod inbox;
 
 #[cfg(test)]
 #[path = "panel_ctl/tests.rs"]

@@ -73,16 +73,12 @@ impl App {
         (card, laid)
     }
 
-    /// The button focus a fresh card starts on: Open pane for an agent prompt, Don't allow for an
-    /// approval, and Send for a question.
+    /// The button focus a fresh card starts on: Don't allow for an approval, Send for a question.
     pub(super) fn default_card_focus(request: &Value) -> Target {
         let card = Card::from_request(request);
         match &card.kind {
-            Kind::AgentPrompt { .. } if card.pane().is_some() => Target::OpenPane,
-            Kind::AgentPrompt { .. } => Target::NotNow,
-            Kind::Unknown(kind) if kind == "agent_prompt" && card.pane().is_some() => {
-                Target::OpenPane
-            }
+            Kind::AgentPrompt(_) if card.pane().is_some() => Target::OpenPane,
+            Kind::AgentPrompt(_) => Target::NotNow,
             Kind::Unknown(kind) if kind == "agent_prompt" => Target::NotNow,
             Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
             _ => Target::Send,
@@ -159,6 +155,24 @@ impl App {
         self.announce(said);
     }
 
+    /// Opens the exact pending request selected from a run's pane-scoped approval projection.
+    pub(super) fn open_exact_request(&mut self, request: Value) -> bool {
+        if request["status"] != "pending" || request["id"].as_str().is_none() {
+            return false;
+        }
+        let id = request["id"].as_str().unwrap_or_default().to_owned();
+        self.replace_pending(|app| {
+            app.dismissed_approvals.remove(&id);
+            app.pending_requests.retain(|existing| existing["id"] != id);
+            app.pending_requests.insert(0, request);
+            app.pending_total = app.pending_total.max(app.pending_requests.len());
+        });
+        self.attention_shown_at = Some(Instant::now());
+        self.open_attention(true);
+        self.force_dirty = true;
+        true
+    }
+
     /// Sets the request aside without answering. It stays pending: the notification centre and
     /// the needs-you mark still reach it, and it is not shown again by itself.
     pub(super) fn set_aside(&mut self, id: &str) {
@@ -221,9 +235,17 @@ impl App {
             }
             Target::OpenPane => {
                 if let Some(pane) = card.pane() {
-                    self.set_aside(&id);
-                    self.reveal_pane(pane);
-                    self.sync();
+                    let focused = match &card.kind {
+                        Kind::AgentPrompt(prompt) => self.action_checked(
+                            "agent.focus",
+                            json!({"agent": prompt.agent, "session": prompt.session, "pane": pane}),
+                        ),
+                        _ => self.action_checked("pane.focus", json!({"pane": pane})),
+                    };
+                    if focused {
+                        self.set_aside(&id);
+                        self.sync();
+                    }
                 }
             }
             Target::NotNow => self.set_aside(&id),
@@ -296,12 +318,12 @@ impl App {
             WinitKey::Named(NamedKey::PageDown) => self.scroll_card(laid.panel[3] * 0.6),
             WinitKey::Named(NamedKey::PageUp) => self.scroll_card(-laid.panel[3] * 0.6),
             WinitKey::Named(NamedKey::ArrowDown)
-                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
             {
                 self.scroll_card(40.0);
             }
             WinitKey::Named(NamedKey::ArrowUp)
-                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
             {
                 self.scroll_card(-40.0);
             }
@@ -318,6 +340,8 @@ impl App {
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
                     self.card_focus
+                } else if matches!(card.kind, Kind::AgentPrompt(_)) {
+                    card.pane().map_or(Target::NotNow, |_| Target::OpenPane)
                 } else {
                     Target::Deny
                 };
@@ -330,9 +354,7 @@ impl App {
             WinitKey::Character(text) if typing && !leader => {
                 self.answer_text(text);
             }
-            WinitKey::Character(text)
-                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
-            {
+            WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
                 // Y and N answer only a card that was drawn whole for the half second.
                 let reviewable = laid.reviewable && self.drawn_long_enough(&id, now);
                 if !repeat
@@ -547,7 +569,8 @@ impl App {
                 json!({
                     "type": "request",
                     "request_id": card.id,
-                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::AgentPrompt { .. } => "Agent permission prompt", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::AgentPrompt(_) => "Agent permission prompt", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "can_reject": matches!(&card.kind, Kind::AgentPrompt(prompt) if prompt.can_deny),
                     "headline": card.headline(),
                     "pane": card.pane(),
                     "aside": self.dismissed_approvals.contains(&card.id),

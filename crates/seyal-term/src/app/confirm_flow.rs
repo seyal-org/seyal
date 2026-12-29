@@ -32,6 +32,9 @@ impl App {
         }
         self.settings_action_done(name, &reply);
         self.task_answered(name, &reply);
+        if matches!(name, "agent.start" | "agent.start_preset") && reply.get("error").is_none() {
+            self.after_action(name, &reply);
+        }
     }
 
     /// This action's typed schema (parameters and declared types) with the registry's
@@ -165,6 +168,7 @@ impl App {
                 rows,
                 note: Some("Broadcast stays on until you turn it off.".to_owned()),
                 typed: None,
+                review: None,
             }),
         });
         self.announce(format!(
@@ -233,6 +237,7 @@ impl App {
             rows: vec![],
             note: None,
             typed: None,
+            review: None,
         });
         // The pane is shown by the name its header has, never by its id.
         let cwd = self

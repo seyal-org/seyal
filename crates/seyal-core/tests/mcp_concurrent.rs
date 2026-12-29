@@ -1316,6 +1316,16 @@ fn an_input_only_in_band_token_can_run_a_command_on_a_wait_lane() {
 /// The adapter and the service use one rule, so a cancel that waits for its effect needs a lane.
 #[test]
 fn a_list_and_an_immediate_cancel_are_answered_while_agent_waits_hold_every_lane() {
+    exercise_quick_calls(1);
+}
+
+#[test]
+#[ignore = "measures real MCP stdio round trips with every wait lane held"]
+fn quick_call_latency_with_all_wait_lanes_occupied() {
+    exercise_quick_calls(100);
+}
+
+fn exercise_quick_calls(samples: usize) {
     use seyal_core::{limits::Gauges, mcp::MAX_IN_FLIGHT, runtime::Runtime, server};
 
     let rt = Runtime::new();
@@ -1353,8 +1363,27 @@ fn a_list_and_an_immediate_cancel_are_answered_while_agent_waits_hold_every_lane
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let list = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
-    assert!(!is_error(&list), "{list}");
+    let mut latencies = Vec::with_capacity(samples);
+    for i in 0..samples {
+        let at = Instant::now();
+        let list = call_action(
+            &mut input,
+            &mut output,
+            1_000 + i as u64,
+            "agent.list",
+            json!({}),
+        );
+        latencies.push(at.elapsed());
+        assert!(!is_error(&list), "{list}");
+        assert_eq!(gauges.in_flight().1, MAX_IN_FLIGHT, "a wait ended early");
+    }
+    if samples == 100 {
+        latencies.sort();
+        eprintln!(
+            "MCP agent.list: {samples} samples, {MAX_IN_FLIGHT} active waits, p50 {:?}, p99 {:?}, max {:?}",
+            latencies[49], latencies[98], latencies[99]
+        );
+    }
     // Waiting to see the cancel take effect is a wait: every lane is taken.
     let waiting = call_action(
         &mut input,

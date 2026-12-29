@@ -117,33 +117,37 @@ impl App {
     /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the
     /// ones working, then the ones that finished or failed.
     pub(in crate::app) fn bell_items(&self) -> Vec<Value> {
-        let all: Vec<Value> = self
+        let mut items: Vec<Value> = self
             .call("agent.list", json!({}))
             .as_array()
             .into_iter()
             .flatten()
-            .cloned()
-            .collect();
-        let mut items: Vec<Value> = all
-            .iter()
-            .filter(|a| {
-                matches!(
-                    a["state"].as_str(),
+            .filter_map(|agent| {
+                if matches!(
+                    agent["state"].as_str(),
                     Some("blocked" | "working" | "done" | "failed")
-                )
+                ) {
+                    return Some(agent.clone());
+                }
+                let mail = crate::app::panels::mail_summary(&agent["mail"])?;
+                let name = agent["agent"].as_str()?;
+                let session = agent["session"].as_str().filter(|s| !s.is_empty())?;
+                let run_id = agent["run_id"].as_str().filter(|s| !s.is_empty())?;
+                let pane = agent["pane"].as_str().filter(|s| !s.is_empty())?;
+                Some(json!({
+                    "type":"mail", "agent":name, "pane":pane,
+                    "session":session, "run_id":run_id,
+                    "kind":agent["kind"], "workspace":agent["workspace"],
+                    "mail":agent["mail"], "source":"mail",
+                    "state":if mail.unwoken > 0 { "blocked" } else { "working" }
+                }))
             })
-            .cloned()
             .collect();
         items.sort_by_key(|a| match a["state"].as_str() {
             Some("blocked") => 0,
             Some("working") => 1,
             _ => 2,
         });
-        let mail = all.iter().filter(|agent| agent["mail_unread"].as_u64().unwrap_or(0) > 0)
-            .map(|agent| json!({"type":"mail", "agent":agent["agent"], "pane":agent["pane"],
-                "headline":format!("{} unread message(s) for agent {}", agent["mail_unread"].as_u64().unwrap_or(0), agent["agent"].as_str().unwrap_or("agent")), "age_secs":0}))
-            .collect::<Vec<_>>();
-        items.extend(mail);
         items
     }
 }

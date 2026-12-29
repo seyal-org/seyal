@@ -16,6 +16,8 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+#[path = "right/run_evidence.rs"]
+mod run_evidence;
 
 /// A list row in Changes and Files (the design's file row).
 pub(crate) const LIST_ROW: f32 = 30.0;
@@ -147,6 +149,29 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
     }
 }
 
+/// The right panel layout after applying state-owned Run Detail geometry. Run Detail uses the
+/// Activity surface even when the user's underlying panel mode is Changes.
+pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayout {
+    let mut layout = right_layout(rect, state.content_mode(), state.list_len());
+    if let Some(run) = state
+        .run_evidence
+        .as_ref()
+        .filter(|_| layout.mode == RightMode::Activity)
+    {
+        let context_height = run_evidence::context_height(run, (layout.list[2] - 16.0).max(0.0));
+        let reserve = kit::GROUP_HEIGHT - PAD + context_height;
+        layout.title = [
+            layout.list[0],
+            layout.list[1] - PAD,
+            layout.list[2],
+            kit::GROUP_HEIGHT,
+        ];
+        layout.list[1] += reserve;
+        layout.list[3] = (layout.list[3] - reserve).max(0.0);
+    }
+    layout
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RightHit {
     Tab(RightMode),
@@ -158,7 +183,11 @@ pub(in crate::app) enum RightHit {
     Body,
 }
 
-pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<RightHit> {
+pub(in crate::app) fn right_hit(
+    layout: &RightLayout,
+    point: Point,
+    run_detail: bool,
+) -> Option<RightHit> {
     if let Some((_, mode)) = layout.tabs.iter().find(|(r, _)| contains(*r, point)) {
         return Some(RightHit::Tab(*mode));
     }
@@ -166,6 +195,11 @@ pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<Ri
         return Some(RightHit::Close);
     }
     if contains(layout.list, point) {
+        if run_detail {
+            return Some(RightHit::Row(
+                ((point[1] - layout.list[1]) / LIST_ROW) as usize,
+            ));
+        }
         if layout.mode == RightMode::Activity {
             return Some(RightHit::Activity);
         }
@@ -193,6 +227,7 @@ pub(in crate::app) enum ChipTone {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ActRow {
     pub key: Option<String>,
+    pub run_id: Option<String>,
     pub name: String,
     /// The program the tile stands for.
     pub tile: Option<String>,
@@ -252,6 +287,9 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
             } else {
                 detail
             };
+            let sub = super::mail_summary(&item["mail"])
+                .map(|mail| format!("{sub} · {}", mail.detail))
+                .unwrap_or(sub);
             let host = item["host"]
                 .as_str()
                 .or_else(|| item["host_id"].as_str())
@@ -276,6 +314,7 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
             };
             rows.push(ActRow {
                 key: Some(format!("agent:{name}")),
+                run_id: None,
                 tile: opt(&item["kind"], 48).or_else(|| Some(name.clone())),
                 chip,
                 // A row with a chip still shows how long the state has lasted in its subtitle.
@@ -288,6 +327,34 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                 name,
             });
         }
+    }
+    for item in items.iter().filter(|item| {
+        !matches!(
+            item["state"].as_str(),
+            Some("blocked" | "working" | "done" | "failed")
+        )
+    }) {
+        let Some(mail) = super::mail_summary(&item["mail"]) else {
+            continue;
+        };
+        let name = opt(&item["agent"], 48).unwrap_or_else(|| "Agent".into());
+        rows.push(ActRow {
+            key: Some(format!("agent:{name}")),
+            run_id: None,
+            name,
+            tile: opt(&item["kind"], 48),
+            chip: Some((
+                "Mail".to_owned(),
+                if mail.unwoken > 0 {
+                    ChipTone::Need
+                } else {
+                    ChipTone::Work
+                },
+            )),
+            age: None,
+            sub: mail.detail,
+            place: place(item),
+        });
     }
     rows
 }
@@ -315,6 +382,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
         let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
         ActRow {
             key: job.id.as_ref().map(|id| format!("background:{id}")),
+            run_id: None,
             tile: Some(job.program.clone())
                 .filter(|p| !p.is_empty())
                 .or_else(|| label.split_whitespace().next().map(str::to_owned)),
@@ -339,7 +407,7 @@ pub(in crate::app) enum ActItem {
 }
 
 /// The Activity list top to bottom: a caption, then its rows, for each group that has rows.
-pub(in crate::app) fn act_items(agents: usize, background: usize) -> Vec<ActItem> {
+pub(in crate::app) fn act_items(agents: usize, background: usize, runs: usize) -> Vec<ActItem> {
     let mut items = Vec::new();
     if agents > 0 {
         items.push(ActItem::Caption("Agents"));
@@ -348,6 +416,10 @@ pub(in crate::app) fn act_items(agents: usize, background: usize) -> Vec<ActItem
     if background > 0 {
         items.push(ActItem::Caption("Processes & jobs"));
         items.extend((agents..agents + background).map(ActItem::Row));
+    }
+    if runs > 0 {
+        items.push(ActItem::Caption("Recent runs · E exports"));
+        items.extend((agents + background..agents + background + runs).map(ActItem::Row));
     }
     items
 }
@@ -446,11 +518,113 @@ impl PanelsState {
             };
             row
         }));
+        rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
+            ActRow {
+                key: None,
+                run_id: Some(run.run_id.clone()),
+                name: format!(
+                    "{}{} · {}",
+                    "  ".repeat(run.depth),
+                    run.agent,
+                    run.disposition
+                ),
+                tile: Some("agent".into()),
+                chip: Some((
+                    if run.needs_attention {
+                        "Needs attention"
+                    } else {
+                        run.state.label()
+                    }
+                    .to_owned(),
+                    if run.needs_attention {
+                        ChipTone::Need
+                    } else if run.state == super::activity::RunState::Failed {
+                        ChipTone::Bad
+                    } else {
+                        ChipTone::Work
+                    },
+                )),
+                age: None,
+                sub: [
+                    (!run.activity.is_empty()).then(|| run.activity.clone()),
+                    run.parent_run_id.as_ref().map(|id| {
+                        let shown = id.chars().take(12).collect::<String>();
+                        if self.activity.runs.iter().any(|candidate| {
+                            &candidate.run_id == id && candidate.root_run_id == run.root_run_id
+                        }) {
+                            format!("child of {shown}")
+                        } else if self
+                            .activity
+                            .runs
+                            .iter()
+                            .any(|candidate| &candidate.run_id == id)
+                        {
+                            format!("parent in another root {shown}")
+                        } else {
+                            format!("parent not loaded {shown}")
+                        }
+                    }),
+                    run.root_run_id
+                        .as_ref()
+                        .map(|id| format!("root {}", id.chars().take(12).collect::<String>())),
+                    Some(run.source.clone()),
+                    run.pinned.then(|| "Pinned".into()),
+                    (index == 0)
+                        .then(|| self.activity.runs_notice.clone())
+                        .flatten(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+                place: None,
+            }
+        }));
+        if self.activity.runs.is_empty()
+            && let Some(notice) = &self.activity.runs_notice
+        {
+            rows.push(ActRow {
+                key: None,
+                run_id: None,
+                name: "Run history unavailable".into(),
+                tile: Some("command".into()),
+                chip: None,
+                age: None,
+                sub: notice.clone(),
+                place: None,
+            });
+        }
+        if self.activity.runs_loading || self.activity.runs_more {
+            rows.push(ActRow {
+                key: Some("activity:more-runs".into()),
+                run_id: None,
+                name: if self.activity.runs_loading {
+                    "Loading more runs…".into()
+                } else {
+                    "More run history".into()
+                },
+                tile: Some("agent".into()),
+                chip: None,
+                age: None,
+                sub: if self.activity.runs_loading {
+                    "Please wait".into()
+                } else {
+                    "Load the next stable page".into()
+                },
+                place: None,
+            });
+        }
         rows
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(self.act_agents.len(), self.activity.background.len())
+        act_items(
+            self.act_agents.len(),
+            self.activity.background.len(),
+            self.activity.runs.len()
+                + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
+                + usize::from(self.activity.runs_loading || self.activity.runs_more),
+        )
     }
 }
 
@@ -532,10 +706,10 @@ pub(in crate::app) fn draw_right(
         shadows: tokens::elevation(tokens::Elevation::Card, colors.dark),
         ..UiShape::default()
     });
-    let layout = right_layout(rect, state.mode, state.list_len());
+    let layout = panel_layout(rect, state);
     let selected = SEGMENTS
         .iter()
-        .position(|(_, mode)| *mode == state.mode)
+        .position(|(_, mode)| *mode == state.segment_mode())
         .unwrap_or(0);
     kit::segmented(
         scene,
@@ -567,7 +741,13 @@ pub(in crate::app) fn draw_right(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    match state.mode {
+    if let Some(run) = state.run_evidence.as_ref()
+        && (run.view != RunView::Changes || !run.git_loaded)
+    {
+        run_evidence::draw(scene, &layout, state, run, pointer, colors);
+        return;
+    }
+    match state.content_mode() {
         RightMode::Changes => draw_changes(scene, &layout, state, pointer, colors),
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),
         RightMode::Activity => draw_activity(scene, &layout, state, pointer, colors),
@@ -683,6 +863,12 @@ fn draw_changes(
         draw_agent_changes(scene, layout, state, view, pointer, colors);
         return;
     }
+    if let Some(run) = state.run_evidence.as_ref()
+        && (run.view != RunView::Changes || !run.git_loaded)
+    {
+        run_evidence::draw(scene, layout, state, run, pointer, colors);
+        return;
+    }
     let changes = &state.changes;
     if let Some(error) = &changes.error {
         empty(scene, layout, "Changes unavailable", error, colors);
@@ -698,7 +884,50 @@ fn draw_changes(
         );
         return;
     }
-    let branch = state.focused_row().and_then(|r| r.branch.as_deref());
+    let run_note = state.run_evidence.as_ref().map(|run| {
+        let stale = if run.stale && run.git_loaded {
+            " · stale snapshot"
+        } else {
+            ""
+        };
+        let earlier = run
+            .earlier_changes
+            .as_deref()
+            .map_or("", |what| match what {
+                "untracked" => " · earlier untracked changes included",
+                "excluded" => " · earlier excluded changes included",
+                _ => "",
+            });
+        let id = run.run_id.chars().take(12).collect::<String>();
+        let timeline = run.timeline.last().map_or_else(
+            || "no timeline events".to_owned(),
+            |event| format!("latest: {}", plain(event, 96)),
+        );
+        let worktree = if run.worktrees == 0 {
+            "no linked Git worktree".to_owned()
+        } else if run.worktrees > 1 {
+            format!(
+                "worktree {}/{} · ←/→ to switch",
+                run.worktree + 1,
+                run.worktrees
+            )
+        } else {
+            format!("worktree {}", run.worktree + 1)
+        };
+        let lineage = run.parent_run_id.as_ref().map_or_else(
+            || format!("root {}", run.root_run_id.chars().take(8).collect::<String>()),
+            |parent| format!("child of {}", parent.chars().take(8).collect::<String>()),
+        );
+        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {} {}", task.id, task.status));
+        let attention = run.attention.as_ref().map_or_else(String::new, |a| format!(" · needs attention: {a}"));
+        let wait = if run.wait.is_empty() { String::new() } else { format!(" · waiting: {}", plain(&run.wait, 48)) };
+        let pinned = if run.pinned { " · pinned" } else { "" };
+        format!("Run {id} · {worktree} · {lineage} · {} {} {} · R refresh · T timeline · writer not verified · {timeline}{task}{attention}{wait}{stale}{earlier}{pinned}",
+            run.link_kind, run.run_state, run.source)
+    });
+    let branch = run_note
+        .as_deref()
+        .or_else(|| state.focused_row().and_then(|r| r.branch.as_deref()));
     kit::section_header(
         scene,
         [
@@ -1140,12 +1369,19 @@ fn draw_activity(
     let rows = state.act_rows();
     let items = state.act_items();
     if rows.is_empty() {
+        let (title, detail) = state.activity.runs_notice.as_deref().map_or(
+            (
+                "No agent activity",
+                "Agents and background work show up here.",
+            ),
+            |notice| ("Run history unavailable", notice),
+        );
         kit::empty_state(
             scene,
             layout.list,
-            TileKind::Process(Some("claude")),
-            "No agent activity",
-            "Agents and background work show up here.",
+            TileKind::Notice,
+            title,
+            detail,
             None,
             colors,
         );

@@ -36,6 +36,40 @@ const MAX_TOTAL: usize = 64 * 1024;
 const MAX_MESSAGES: u64 = 20;
 /// The longest path a hook may name.
 const MAX_PATH: usize = 4096;
+const CURSOR_PREFIX: u64 = 64 * 1024;
+const APPEND_LIMIT: u64 = 1 << 20;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AppendCursor {
+    pub dev: u64,
+    pub ino: u64,
+    pub len: u64,
+    pub prefix_sha256: String,
+}
+
+pub(crate) fn append_cursor(
+    path: &str,
+    profile: &TranscriptProfile,
+    home: Option<&Path>,
+) -> Result<AppendCursor, Refusal> {
+    use std::os::unix::fs::MetadataExt;
+    let roots = resolve_roots(&profile.roots, home);
+    let mut file = open_confined(path, &roots)?;
+    let meta = file.metadata().map_err(|_| Refusal::Unreadable)?;
+    let from = meta.len().saturating_sub(CURSOR_PREFIX);
+    file.seek(SeekFrom::Start(from))
+        .map_err(|_| Refusal::Unreadable)?;
+    let mut prefix = Vec::new();
+    file.take(meta.len() - from)
+        .read_to_end(&mut prefix)
+        .map_err(|_| Refusal::Unreadable)?;
+    Ok(AppendCursor {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        len: meta.len(),
+        prefix_sha256: crate::work::sha256_hex(&prefix),
+    })
+}
 
 /// Why a file was not read. The caller sees only `reason`, so a refusal says nothing about what
 /// exists outside the roots.
@@ -257,6 +291,135 @@ pub(crate) fn read(
     Ok(Extract { entries, truncated })
 }
 
+/// Extracts one assistant message only when the manifest declares exact per-line provider
+/// session and turn fields that match the independently joined submission.
+#[cfg(test)]
+pub(crate) fn read_bound_reply(
+    path: &str,
+    profile: &TranscriptProfile,
+    home: Option<&Path>,
+    provider_session: &str,
+    provider_turn: &str,
+    literals: &[String],
+) -> Result<Option<String>, Refusal> {
+    let Some(boundary) = &profile.reply else {
+        return Ok(None);
+    };
+    let roots = resolve_roots(&profile.roots, home);
+    if roots.is_empty() {
+        return Err(Refusal::Outside);
+    }
+    let mut file = open_confined(path, &roots)?;
+    let bytes = tail(&mut file)?;
+    if !bytes.ends_with(b"\n") {
+        return Ok(None);
+    }
+    let mut found = None;
+    let mut matches = 0usize;
+    let records: Vec<_> = bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty() && line.len() <= MAX_LINE)
+        .collect();
+    for (index, bytes) in records.iter().enumerate() {
+        let Ok(line) = serde_json::from_slice::<Value>(bytes) else {
+            continue;
+        };
+        if at(&line, &boundary.session_path).and_then(Value::as_str) != Some(provider_session)
+            || at(&line, &boundary.turn_path).and_then(Value::as_str) != Some(provider_turn)
+        {
+            continue;
+        }
+        if let Some(text) = line_text(&line, profile) {
+            matches += 1;
+            if index + 1 != records.len() {
+                return Ok(None);
+            }
+            found = Some(crate::agents::sanitize(
+                &scrub(&text, literals),
+                MAX_ENTRY,
+                true,
+            ));
+        }
+    }
+    Ok((matches == 1).then_some(found).flatten())
+}
+
+pub(crate) fn read_bound_reply_after(
+    path: &str,
+    profile: &TranscriptProfile,
+    home: Option<&Path>,
+    cursor: &AppendCursor,
+    provider_session: &str,
+    provider_turn: &str,
+    literals: &[String],
+) -> Result<Option<String>, Refusal> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(boundary) = &profile.reply else {
+        return Ok(None);
+    };
+    let roots = resolve_roots(&profile.roots, home);
+    let mut file = open_confined(path, &roots)?;
+    let meta = file.metadata().map_err(|_| Refusal::Unreadable)?;
+    if meta.dev() != cursor.dev || meta.ino() != cursor.ino || meta.len() < cursor.len {
+        return Err(Refusal::Changed);
+    }
+    let from = cursor.len.saturating_sub(CURSOR_PREFIX);
+    file.seek(SeekFrom::Start(from))
+        .map_err(|_| Refusal::Unreadable)?;
+    let mut prefix = Vec::new();
+    (&mut file)
+        .take(cursor.len - from)
+        .read_to_end(&mut prefix)
+        .map_err(|_| Refusal::Unreadable)?;
+    if crate::work::sha256_hex(&prefix) != cursor.prefix_sha256 {
+        return Err(Refusal::Changed);
+    }
+    let appended = meta.len() - cursor.len;
+    if appended == 0 || appended > APPEND_LIMIT {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(cursor.len))
+        .map_err(|_| Refusal::Unreadable)?;
+    let mut bytes = Vec::with_capacity(appended as usize);
+    file.take(appended)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Refusal::Unreadable)?;
+    if bytes.len() as u64 != appended || !bytes.ends_with(b"\n") {
+        return Ok(None);
+    }
+    let records: Vec<_> = bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .collect();
+    let mut found = None;
+    let mut matches = 0usize;
+    for (index, record) in records.iter().enumerate() {
+        if record.len() > MAX_LINE {
+            return Ok(None);
+        }
+        let Ok(line) = serde_json::from_slice::<Value>(record) else {
+            return Ok(None);
+        };
+        if at(&line, &boundary.session_path).and_then(Value::as_str) != Some(provider_session)
+            || at(&line, &boundary.turn_path).and_then(Value::as_str) != Some(provider_turn)
+        {
+            continue;
+        }
+        if let Some(text) = line_text(&line, profile) {
+            matches += 1;
+            if index + 1 != records.len() {
+                return Ok(None);
+            }
+            found = Some(crate::agents::sanitize(
+                &scrub(&text, literals),
+                MAX_ENTRY,
+                true,
+            ));
+        }
+    }
+    Ok((matches == 1).then_some(found).flatten())
+}
+
 fn unavailable(agent: &str, reason: &str) -> CallResult {
     Ok(json!({"agent": agent, "available": false, "reason": reason}))
 }
@@ -289,13 +452,31 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         return unavailable(agent, "this agent kind has no transcript profile");
     };
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    match read(
+    let result = read(
         &named.path,
         &profile,
         home.as_deref(),
         limit,
         &rt.redactions(),
-    ) {
+    );
+    // A rename, takeover or transcript pointer replacement during file I/O must not publish a
+    // reply under the old occupant's identity.
+    let still_same = rt
+        .reachable_occupant(agent)
+        .ok()
+        .flatten()
+        .is_some_and(|current| {
+            current == occupant
+                && rt
+                    .with_occupant(agent, &current, |a| a.transcript.clone())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|again| again.kind == named.kind && again.path == named.path)
+        });
+    if !still_same {
+        return unavailable(agent, "the agent changed while its transcript was read");
+    }
+    match result {
         Ok(x) => Ok(json!({
             "agent": agent,
             "available": true,
@@ -315,6 +496,7 @@ mod tests {
     use super::*;
     use crate::agents::manifest::Manifest;
     use std::fs;
+    use std::io::Write;
     use std::os::unix::fs::symlink;
 
     /// A private directory for one test with a `.claude/projects` root inside it.
@@ -588,6 +770,126 @@ mod tests {
         ] {
             assert!(!text.contains(banned), "{banned} leaked");
         }
+    }
+
+    #[test]
+    fn qualified_reply_needs_exact_manifest_session_and_turn_fields() {
+        let h = Home::new("qualified-reply");
+        let mut profile = profile("message");
+        profile.reply = Some(crate::agents::manifest::TranscriptReplyProfile {
+            session_path: vec!["sessionId".into()],
+            turn_path: vec!["turnId".into()],
+        });
+        let path = h.file(
+            GOOD,
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"sessionId":"s","turnId":"old","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"stale"}]}}),
+                json!({"sessionId":"other","turnId":"t","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"foreign"}]}}),
+                json!({"sessionId":"s","turnId":"t","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"current"}]}}),
+            )
+            .as_bytes(),
+        );
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "t", &[]).unwrap(),
+            Some("current".into())
+        );
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "missing", &[]).unwrap(),
+            None
+        );
+        profile.reply = None;
+        assert_eq!(
+            read_bound_reply(&path, &profile, Some(&h.0), "s", "t", &[]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn append_cursor_rejects_rotation_truncation_prefix_changes_and_duplicate_replies() {
+        let h = Home::new("append-cursor");
+        let mut profile = profile("message");
+        profile.reply = Some(crate::agents::manifest::TranscriptReplyProfile {
+            session_path: vec!["sessionId".into()],
+            turn_path: vec!["turnId".into()],
+        });
+        let path = h.file(GOOD, b"{\"role\":\"user\",\"text\":\"old\"}\n");
+        let cursor = append_cursor(&path, &profile, Some(&h.0)).unwrap();
+        let reply = json!({"sessionId":"s","turnId":"t","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}).to_string();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(format!("{reply}\n").as_bytes())
+            .unwrap();
+        assert_eq!(
+            read_bound_reply_after(&path, &profile, Some(&h.0), &cursor, "s", "t", &[]).unwrap(),
+            Some("reply".into())
+        );
+
+        let replaced = append_cursor(&path, &profile, Some(&h.0)).unwrap();
+        std::fs::write(&path, b"short\n").unwrap();
+        assert_eq!(
+            read_bound_reply_after(&path, &profile, Some(&h.0), &replaced, "s", "t", &[]),
+            Err(Refusal::Changed)
+        );
+
+        let rotated_path = h.file(GOOD, b"stable prefix\n");
+        let rotated_path = std::path::PathBuf::from(rotated_path);
+        let rotated_text = rotated_path.to_str().unwrap();
+        let rotated_cursor = append_cursor(rotated_text, &profile, Some(&h.0)).unwrap();
+        let parked = rotated_path.with_extension("parked");
+        std::fs::rename(&rotated_path, &parked).unwrap();
+        std::fs::write(&rotated_path, b"stable prefix\n").unwrap();
+        assert_eq!(
+            read_bound_reply_after(
+                rotated_text,
+                &profile,
+                Some(&h.0),
+                &rotated_cursor,
+                "s",
+                "t",
+                &[]
+            ),
+            Err(Refusal::Changed)
+        );
+
+        let edited_path = h.file(GOOD, b"guarded prefix\n");
+        let edited_path = std::path::PathBuf::from(edited_path);
+        let edited_text = edited_path.to_str().unwrap();
+        let edited_cursor = append_cursor(edited_text, &profile, Some(&h.0)).unwrap();
+        let mut edit = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&edited_path)
+            .unwrap();
+        edit.write_all(b"X").unwrap();
+        edit.sync_all().unwrap();
+        assert_eq!(
+            read_bound_reply_after(
+                edited_text,
+                &profile,
+                Some(&h.0),
+                &edited_cursor,
+                "s",
+                "t",
+                &[]
+            ),
+            Err(Refusal::Changed)
+        );
+
+        let duplicate = h.file(GOOD, format!("{reply}\n{reply}\n").as_bytes());
+        let start = append_cursor(&duplicate, &profile, Some(&h.0)).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&duplicate)
+            .unwrap()
+            .write_all(format!("{reply}\n{reply}\n").as_bytes())
+            .unwrap();
+        assert_eq!(
+            read_bound_reply_after(&duplicate, &profile, Some(&h.0), &start, "s", "t", &[])
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

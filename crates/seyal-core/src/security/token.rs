@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_TOKENS: usize = 256;
 pub const MAX_TTL_SECS: u64 = 30 * 24 * 3600;
+pub(crate) const PANE_SUBJECT_PREFIX: &str = "pane-session:";
 const EXPIRY_GRACE_SECS: u64 = 86_400;
 const MAX_INACTIVE_HISTORY: usize = 256;
 const GRANTABLE: &[&str] = &["read", "input", "task", "control", "spawn"];
@@ -176,6 +177,22 @@ pub struct Tokens {
     pub(crate) remote: super::held::Held,
     /// Fault seam for the table's writes (tests only; `None` writes normally).
     pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
+    /// Per-grant effect gates are process-local and never written to the token store.
+    pub(crate) effect_gates:
+        std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<()>>>,
+}
+
+impl Tokens {
+    pub(crate) fn effect_gate(&mut self, id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+        if let Some(gate) = self.effect_gates.get(id).and_then(std::sync::Weak::upgrade) {
+            return gate;
+        }
+        self.effect_gates.retain(|_, gate| gate.strong_count() > 0);
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        self.effect_gates
+            .insert(id.to_owned(), std::sync::Arc::downgrade(&gate));
+        gate
+    }
 }
 
 /// On-disk schema of tokens.json (0 was the bare array; 3 added `kube_contexts` and `families`,
@@ -195,6 +212,25 @@ pub(super) struct StoredTokens {
 enum StoredPayload {
     Current(StoredTokens),
     Legacy(Vec<Grant>),
+}
+
+/// Match the exact durable grant rows without sending their stored hashes or scopes over the wire.
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct PaneGrantHandoff(Vec<PaneGrantReceipt>);
+
+#[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PaneGrantReceipt {
+    id: String,
+    fingerprint: String,
+}
+
+fn handoff_grants_error() -> crate::proto::ErrorBody {
+    crate::runtime::err(
+        "handoff_failed",
+        "the pane token store could not be safely transferred",
+    )
 }
 
 impl Tokens {
@@ -225,6 +261,133 @@ impl Tokens {
             store,
             ..Default::default()
         }
+    }
+
+    /// Opens the current schema for live adoption only. A tentative successor must not migrate,
+    /// sweep temporary files or quarantine malformed state before owning the public socket.
+    pub(crate) fn load_tentative(file: Option<PathBuf>) -> Result<Self, crate::proto::ErrorBody> {
+        #[derive(Deserialize)]
+        struct Envelope {
+            store_schema: u32,
+            data: StoredTokens,
+        }
+        let (stored, found) = match &file {
+            Some(path) => match crate::private::read_bounded(path, crate::private::MAX_STATE_BYTES)
+            {
+                Ok(bytes) => {
+                    let env: Envelope =
+                        serde_json::from_slice(&bytes).map_err(|_| handoff_grants_error())?;
+                    if env.store_schema != STORE_SCHEMA {
+                        return Err(handoff_grants_error());
+                    }
+                    (Some(env.data), Some(STORE_SCHEMA))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
+                Err(_) => return Err(handoff_grants_error()),
+            },
+            None => (None, None),
+        };
+        let (items, next) = stored
+            .map(|data| (data.items, data.next))
+            .unwrap_or_default();
+        let mut ids = std::collections::HashSet::new();
+        if items.iter().any(|item| {
+            !ids.insert(item.id.as_str())
+                || item
+                    .id
+                    .strip_prefix('t')
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_none_or(|id| id == 0 || id > next)
+        }) {
+            return Err(handoff_grants_error());
+        }
+        Ok(Self {
+            items,
+            next,
+            file,
+            store: crate::store_schema::StoreStatus {
+                schema: STORE_SCHEMA,
+                found,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+
+    /// Produce receipts only for exact session/pane pairs the predecessor is transferring.
+    /// The in-memory authority and independently read durable file must agree.
+    pub(crate) fn snapshot_pane_handoff(
+        &self,
+        bindings: &[(String, Option<String>)],
+    ) -> Result<PaneGrantHandoff, crate::proto::ErrorBody> {
+        if !self.durable() || self.store.quarantined.is_some() || !self.owned.is_empty() {
+            return Err(handoff_grants_error());
+        }
+        let expected = self.pane_handoff_receipts(bindings)?;
+        let disk = Self::load_tentative(self.file.clone())?;
+        if disk.pane_handoff_receipts(bindings)? != expected {
+            return Err(handoff_grants_error());
+        }
+        Ok(expected)
+    }
+
+    /// A successor accepts no pane authority until its loaded rows exactly match the incumbent
+    /// receipts, including revocations and scope. An old grant is never minted again.
+    pub(crate) fn validate_pane_handoff(
+        &self,
+        expected: &PaneGrantHandoff,
+        bindings: &[(String, Option<String>)],
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if self.snapshot_pane_handoff(bindings)? == *expected {
+            Ok(())
+        } else {
+            Err(handoff_grants_error())
+        }
+    }
+
+    fn pane_handoff_receipts(
+        &self,
+        bindings: &[(String, Option<String>)],
+    ) -> Result<PaneGrantHandoff, crate::proto::ErrorBody> {
+        let mut sessions = std::collections::HashMap::new();
+        let mut panes = std::collections::HashSet::new();
+        for (session, pane) in bindings {
+            if !numbered_id(session, 's')
+                || pane
+                    .as_ref()
+                    .is_some_and(|p| !numbered_id(p, 'p') || !panes.insert(p))
+                || sessions.insert(session, pane).is_some()
+            {
+                return Err(handoff_grants_error());
+            }
+        }
+        let mut receipts = Vec::new();
+        for grant in &self.items {
+            let Some(Origin::Pane(session)) = &grant.origin else {
+                continue;
+            };
+            let Some(pane) = sessions.get(session) else {
+                continue;
+            };
+            let matching_pane = match (&grant.panes, pane.as_deref()) {
+                (None, None) => true,
+                (Some(panes), Some(pane)) => panes.as_slice() == [pane],
+                _ => false,
+            };
+            if !matching_pane
+                || !legacy_pane_shape(grant)
+                || grant.subject.strip_prefix("pane-session:") != Some(session.as_str())
+            {
+                return Err(handoff_grants_error());
+            }
+            let encoded = serde_json::to_string(grant).map_err(|_| handoff_grants_error())?;
+            receipts.push(PaneGrantReceipt {
+                id: grant.id.clone(),
+                fingerprint: hash(&encoded),
+            });
+        }
+        receipts.sort_unstable();
+        Ok(PaneGrantHandoff(receipts))
     }
 
     /// Saves after a change that only ever narrows access (revoke, use, removal): the change

@@ -64,6 +64,7 @@ pub(super) struct Split {
 #[derive(Deserialize)]
 pub(super) struct P {
     pub(super) pane: String,
+    pub(super) expected_session: Option<String>,
 }
 #[derive(Deserialize)]
 pub(super) struct ClosePane {

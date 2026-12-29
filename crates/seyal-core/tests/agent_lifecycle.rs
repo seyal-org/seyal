@@ -106,7 +106,7 @@ fn pane_ctl(sock: &PathBuf, pane: &str, token: &str, args: &[&str]) -> (bool, Va
 }
 
 /// Speaks MCP to the real `seyal-mcp` binary with a pane's own token, as a tool in that pane would.
-fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value) -> (bool, Value) {
+fn mcp_request_in_pane(sock: &PathBuf, pane: &str, token: &str, msg: Value) -> Value {
     use std::io::{BufRead, BufReader, Write};
     let mut child = Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
         .env("SEYAL_SOCKET", sock)
@@ -121,13 +121,21 @@ fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value)
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
-    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}});
     writeln!(stdin, "{msg}").unwrap();
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
     drop(stdin);
     let _ = child.wait();
-    let r: Value = serde_json::from_str(&line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+fn mcp_in_pane(sock: &PathBuf, pane: &str, token: &str, tool: &str, args: Value) -> (bool, Value) {
+    let r = mcp_request_in_pane(
+        sock,
+        pane,
+        token,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}}),
+    );
     let text = r["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or("")
@@ -273,6 +281,24 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
     assert!(rows.iter().all(|r| r["agent"] != "a"), "{own}");
     assert_eq!(rows.len(), 1, "exactly what this pane started: {own}");
     assert_eq!(rows[0]["parent"], "a", "{own}");
+
+    let tools = mcp_request_in_pane(
+        &sock,
+        &pa,
+        &ta,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "seyal_agent_task"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "seyal_pane_zoom"));
+    let (err, v) = mcp_in_pane(
+        &sock,
+        &pb,
+        &tb,
+        "seyal_agent_task",
+        json!({"to":"a","task":"outside the worker's tree"}),
+    );
+    assert!(err && v.to_string().contains("denied"), "{v}");
 
     // The MCP tool does the same with the same pane token.
     let (err, v) = mcp_in_pane(
@@ -528,6 +554,132 @@ fn closing_a_working_agent_asks_and_detach_keeps_the_process() {
 }
 
 #[test]
+fn a_task_cancel_does_not_target_a_later_submission_in_the_same_session() {
+    let rt = Runtime::new();
+    for agent in ["lead-stale-cancel", "worker-stale-cancel"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name":agent,"kind":"standin","argv":standin(),"placement":"tab"}),
+        );
+        ready(&rt, agent);
+    }
+    let worker = "worker-stale-cancel";
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"lead-stale-cancel","to":worker,"task":"first turn"}),
+    );
+    let id = &task["task"];
+    until("the first task delivered", || {
+        let tasks = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":1}));
+        let view = &tasks["pending"][0];
+        (view["delivery"] == "delivered" && screen(&rt, worker).contains("got: first turn"))
+            .then_some(())
+    });
+    ok(
+        &rt,
+        "agent.prompt",
+        json!({"agent":worker,"text":"second turn"}),
+    );
+    until("the second turn reached the worker", || {
+        screen(&rt, worker)
+            .contains("got: second turn")
+            .then_some(())
+    });
+    until("earlier assignment was orphaned", || {
+        let view = ok(&rt, "agent.await", json!({"tasks":[id],"timeout_ms":10}));
+        (view["done"][0]["status"] == "orphaned").then_some(())
+    });
+    let cancel = ok(&rt, "agent.task_cancel", json!({"task":id}));
+    assert_eq!(cancel["changed"], false, "{cancel}");
+    assert_eq!(cancel["order"][0]["code"], "turn_replaced", "{cancel}");
+}
+
+#[test]
+fn a_scoped_caller_cannot_detach_an_unresolved_approval_then_send_input() {
+    let rt = Runtime::new();
+    let started = ok(
+        &rt,
+        "agent.start",
+        json!({"name": "approval-owner", "kind": "standin", "argv": standin(), "placement": "tab"}),
+    );
+    let pane = s(&started["pane"]);
+    let session = s(&started["session"]);
+    ready(&rt, "approval-owner");
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval"}}),
+    );
+    assert_eq!(
+        ok(
+            &rt,
+            "agent.close_impact",
+            json!({"agent": "approval-owner"})
+        )["running"],
+        true,
+        "an unresolved approval remains a live close impact"
+    );
+
+    let mut scoped = seyal_core::access::Caller::full();
+    scoped.scopes = vec!["control".into(), "input".into()];
+    scoped.actions = Some(vec![
+        "agent.close".into(),
+        "agent.prompt".into(),
+        "session.send_text".into(),
+    ]);
+    let detached = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.close",
+            json!({"agent": "approval-owner", "detach": true}),
+        )
+    })
+    .expect_err("detach cannot discard an unresolved approval guard");
+    assert_eq!(detached.code, "approval_pending");
+    let closed = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.close",
+            json!({"agent": "approval-owner", "confirm": true}),
+        )
+    })
+    .expect_err("confirming agent.close cannot remove the guard before pane teardown");
+    assert_eq!(closed.code, "approval_pending");
+
+    let submitted = seyal_core::access::with_caller(Some(scoped.clone()), || {
+        rt.call(
+            "agent.prompt",
+            json!({"agent": "approval-owner", "text": "must-not-be-sent"}),
+        )
+    })
+    .expect_err("the unresolved approval still blocks scoped managed input");
+    assert_eq!(submitted.code, "blocked");
+    let raw = seyal_core::access::with_caller(Some(scoped), || {
+        rt.call(
+            "session.send_text",
+            json!({"session": session, "text": "raw-must-not-be-sent\n"}),
+        )
+    })
+    .expect_err("the unresolved approval also blocks scoped raw PTY input");
+    assert_eq!(raw.code, "blocked");
+    assert!(
+        !screen(&rt, "approval-owner").contains("must-not-be-sent"),
+        "the rejected input never reaches the PTY"
+    );
+
+    ok(
+        &rt,
+        "pane.terminate",
+        json!({"pane": pane, "confirm": true}),
+    );
+    assert_eq!(
+        code(&rt, "agent.get", json!({"agent": "approval-owner"})),
+        "not_found",
+        "authorized real pane teardown ends the guarded agent"
+    );
+}
+
+#[test]
 fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let rt = Runtime::new();
     let ws = s(&ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]);
@@ -544,7 +696,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let h = ok(
         &rt,
         "agent.handover",
-        json!({"from": "from", "to": "slow", "task": "later", "context": {"notes": "n"}}),
+        json!({"from": "from", "to": "slow", "access": "read", "task": "later", "context": {"notes": "n"}}),
     );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(
@@ -570,7 +722,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     let h2 = ok(
         &rt,
         "agent.handover",
-        json!({"from": "from", "to": "stuck", "task": "never", "delivery_timeout_secs": 1}),
+        json!({"from": "from", "to": "stuck", "access": "read", "task": "never", "delivery_timeout_secs": 1}),
     );
     until("undelivered", || {
         (ok(&rt, "agent.handovers", json!({"task": h2["task"]}))["status"] == "undelivered")
@@ -578,7 +730,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     });
     // A bad request starts nothing.
     let e = rt
-        .call("agent.handover", json!({"from": "from", "new": {"kind": "ghost", "argv": ["/no/such/prog"]}, "task": "x"}))
+        .call("agent.handover", json!({"from": "from", "new": {"kind": "ghost", "argv": ["/no/such/prog"]}, "access": "read", "task": "x"}))
         .unwrap_err();
     assert_eq!(e.code, "not_installed", "{}", e.message);
     assert_eq!(
@@ -885,7 +1037,7 @@ fn replacing_a_child_name_does_not_transfer_a_handover() {
         .call(
             "agent.handover",
             json!({
-                "to":"recipient","task":"private handover","delivery_timeout_secs":5
+                "to":"recipient","task":"private handover","delivery_timeout_secs":5,"access":"read"
             }),
         )
         .unwrap();
@@ -903,12 +1055,11 @@ fn replacing_a_child_name_does_not_transfer_a_handover() {
     );
     ready(&rt, "recipient");
     let task = &handover["task"];
-    until("original recipient unavailable", || {
-        let value = sender
-            .call("agent.handovers", json!({"task":task}))
-            .unwrap();
-        (value["delivery"] == "agent_gone").then_some(())
-    });
+    // Once close returns, the original queued handover has a final delivery receipt.
+    let value = sender
+        .call("agent.handovers", json!({"task":task}))
+        .unwrap();
+    assert_eq!(value["delivery"], "agent_gone", "{value}");
     let result = sender
         .call("agent.delegation", json!({"task":task}))
         .unwrap();

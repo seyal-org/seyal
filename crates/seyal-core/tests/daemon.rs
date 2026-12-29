@@ -202,7 +202,7 @@ fn layout_actions_persist_and_restore_structure_only() {
 fn agent_lifecycle_prompt_protection_and_group_wait() {
     let mut c = Client::connect(&start()).unwrap();
     // A stand-in agent: echoes each prompt line, shows a working marker for a moment, then a prompt.
-    let script = r#"while IFS= read -r l; do printf 'working (esc to interrupt)\n'; sleep 0.3; printf '\033[2J\033[Hgot:%s\n> \n' "$l"; done"#;
+    let script = r#"while IFS= read -r l; do printf 'working (esc to interrupt)\n'; sleep 0.3; printf '\033[2J\033[Hgot:%s\n> ' "$l"; done"#;
     for n in ["alpha", "beta"] {
         let r = c
             .call(

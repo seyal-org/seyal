@@ -219,6 +219,37 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
 }
 
 #[test]
+fn a_missing_pane_parent_is_created_after_the_child_name_is_reserved() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (pane, mut c) = orchestrator(&rt, &sock);
+    let name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let child = call(
+        &mut c,
+        "agent.start",
+        json!({
+            "name": name,
+            "parent": name,
+            "kind": "standin",
+            "argv": standin(),
+            "placement": "tab"
+        }),
+    );
+    let child_name = child["agent"].as_str().unwrap();
+    let child = ok(&rt, "agent.get", json!({"agent": child_name}));
+    let parent = child["parent"]
+        .as_str()
+        .expect("plain pane has a parent record");
+    assert_ne!(
+        parent, child_name,
+        "the pane alias cannot become a self-parent"
+    );
+    let parent_record = ok(&rt, "agent.get", json!({"agent": parent}));
+    assert_eq!(parent_record["session"], pane["session"]);
+    assert_eq!(parent_record["pane"], pane["pane"]);
+}
+
+#[test]
 fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_looked() {
     use std::os::unix::fs::PermissionsExt;
     let rt = Runtime::new();
@@ -268,10 +299,14 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     // The foreground process is named like a known kind, so the pane gets a detected agent record.
+    let dir = common::root().join(format!("claude-launcher-{}", common::unique_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let launcher = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
     let pane = ok(
         &rt,
         "pane.new",
-        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; exec -a claude sleep 600"]}),
+        json!({"argv":[launcher,"-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
     );
     let mut c = pane_caller(&rt, &sock, &pane);
     let detected = until("the pane's agent is recorded", || {
@@ -334,6 +369,21 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         "agent.mail_send",
         json!({"to":"mailowner","body":"secret"}),
     );
+    ok(
+        &rt,
+        "agent.mail_send",
+        json!({"to":"mailother","body":"other secret"}),
+    );
+    let before_ack = ok(&rt, "agent.inbox", json!({}));
+    let before_mail = before_ack["mail"].as_array().unwrap();
+    assert_eq!(before_mail.len(), 2);
+    assert!(before_mail.iter().any(|item| item["agent"] == "mailowner"));
+    assert!(before_mail.iter().any(|item| item["agent"] == "mailother"));
+    assert!(!before_ack["mail"].to_string().contains("secret"));
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent":"mailowner"}))["mail_unread"],
+        1
+    );
     let mut owner = pane_caller(&rt, &sock, &own);
     let read = call(
         &mut owner,
@@ -358,12 +408,20 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         let error = owner.call(method, params).unwrap_err().to_string();
         assert!(error.starts_with("denied"), "{method}: {error}");
     }
-    let listing = ok(&rt, "agent.inbox", json!({}));
-    let mail_meta = &listing["mail"];
-    assert!(
-        !mail_meta.to_string().contains("secret"),
-        "metadata must not contain body: {mail_meta}"
+    let after_ack = ok(&rt, "agent.inbox", json!({}));
+    let after_mail = after_ack["mail"].as_array().unwrap();
+    assert_eq!(after_mail.len(), 1);
+    assert_eq!(after_mail[0]["agent"], "mailother");
+    assert!(!after_ack["mail"].to_string().contains("secret"));
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent":"mailowner"}))["mail_unread"],
+        0
     );
+    let scoped_error = owner
+        .call("agent.inbox", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(scoped_error.starts_with("denied"), "{scoped_error}");
     let mut invalid = Client::connect(&sock).unwrap();
     let error = invalid
         .call("core.auth", json!({"token":"syt_invalid"}))
@@ -694,6 +752,161 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
             .contains("seyal-orchestration:begin")
     );
     assert!(d["mcp"]["command"].is_array(), "{d}");
+}
+
+#[test]
+fn guide_install_binds_mcp_consent_before_writing_the_skill_file() {
+    let rt = Runtime::new();
+    let leaf = format!(".seyal-guide-consent-{}", std::process::id());
+    let kind = format!("guide-consent-{}", std::process::id());
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let target = home.join(&leaf).join("SKILL.md");
+    let _ = common::remove_own(home.join(&leaf));
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json": json!({"version":1,"kinds":{
+        kind.clone(): {"command":["guide-consent-tool"], "mcp_list":["--list"], "mcp_add":["--add","{name}"],
+            "instructions":{"mode":"skill_dir","path":[leaf.clone()],"verified":true}}
+    }}).to_string()}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"mcp.grant","value":false}),
+    );
+    let preview = ok(&rt, "skill.install", json!({"kind":kind,"mcp":true}));
+    let confirm = json!({"kind":kind,"mcp":true,"confirm":true,"digest":preview["digest"]});
+    assert_eq!(
+        rt.call("skill.install", confirm.clone()).unwrap_err().code,
+        "denied"
+    );
+    assert!(
+        !target.exists(),
+        "missing MCP consent must refuse before writing the guide"
+    );
+
+    ok(&rt, "settings.set", json!({"key":"mcp.grant","value":true}));
+    assert_eq!(rt.call("skill.install", confirm).unwrap_err().code, "stale");
+    assert!(
+        !target.exists(),
+        "consent drift invalidates the reviewed digest before writes"
+    );
+    common::remove_own(home.join(&leaf)).unwrap();
+}
+
+#[test]
+fn worker_guide_is_bounded_private_and_requires_a_live_teamwork_lead() {
+    let rt = Runtime::new();
+    let owner = ok(&rt, "agent.guide", json!({"workers":true}));
+    assert!(owner["workers"].as_array().unwrap().len() <= 64);
+    assert!(
+        owner["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["kind"] == "codex")
+    );
+    let data = owner.to_string();
+    for forbidden in ["command", "argv", "path", "permission", "model_args"] {
+        assert!(
+            !data.contains(forbidden),
+            "worker projection leaked {forbidden}"
+        );
+    }
+    let worker = &owner["workers"][0];
+    assert_eq!(worker["qualified"], false);
+    assert!(worker["negotiated"]["pty"].is_null());
+
+    let lead = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"worker-lead","kind":"generic","placement":"tab","argv":["/bin/sh","-c",STANDIN]}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"on"}),
+    );
+    let mut caller = seyal_core::access::Caller::full();
+    caller.panes = Some(vec![lead["pane"].as_str().unwrap().into()]);
+    caller.sessions = Some(vec![lead["session"].as_str().unwrap().into()]);
+    caller.actions = Some(vec!["agent.guide".into(), "agent.task".into()]);
+    caller.scopes = vec![
+        "read".into(),
+        "input".into(),
+        seyal_core::access::SPAWN_SCOPE.into(),
+    ];
+    caller.token = Some("pane-issued-test-token".into());
+    let projection = seyal_core::access::with_caller(Some(caller.clone()), || {
+        rt.call("agent.guide", json!({"workers":true}))
+    })
+    .unwrap();
+    assert_eq!(projection["workers"], owner["workers"]);
+    assert!(
+        seyal_core::access::with_caller(Some(caller.clone()), || {
+            rt.call("agent.guide", json!({}))
+        })
+        .unwrap()["text"]
+            .is_string()
+    );
+    assert_eq!(
+        seyal_core::access::with_caller(Some(caller.clone()), || {
+            rt.call("agent.guide", json!({"kind":"codex"}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+    for invalid in [
+        json!({"workers":"true"}),
+        json!({"workers":true,"kind":"codex"}),
+    ] {
+        assert_eq!(
+            rt.call("agent.guide", invalid).unwrap_err().code,
+            "invalid_params"
+        );
+    }
+
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"off"}),
+    );
+    let disabled = seyal_core::access::with_caller(Some(caller.clone()), || {
+        rt.call("agent.guide", json!({"workers":true}))
+    })
+    .unwrap_err();
+    assert_eq!(disabled.code, "disabled");
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"packs.teamwork","value":"on"}),
+    );
+
+    let mut foreign = caller.clone();
+    foreign.actions = Some(vec!["agent.guide".into()]);
+    assert_eq!(
+        seyal_core::access::with_caller(Some(foreign), || {
+            rt.call("agent.guide", json!({"workers":true}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+    ok(
+        &rt,
+        "agent.close",
+        json!({"agent":"worker-lead","confirm":true}),
+    );
+    assert_eq!(
+        seyal_core::access::with_caller(Some(caller), || {
+            rt.call("agent.guide", json!({"workers":true}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
 }
 
 #[test]

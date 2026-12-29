@@ -76,6 +76,41 @@ pub(crate) fn cwd(_pid: u32) -> Option<String> {
     None
 }
 
+/// OS start identity for comparing two observations of a live PID on this boot.
+/// A wall-clock age rounded to seconds cannot distinguish rapid PID reuse.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_identity(pid: u32) -> Option<(u64, u64)> {
+    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
+    let word = |offset: usize| {
+        Some(u64::from_ne_bytes(
+            info.get(offset..offset + 8)?.try_into().ok()?,
+        ))
+    };
+    Some((
+        word(offset_of!(libc::proc_bsdinfo, pbi_start_tvsec))?,
+        word(offset_of!(libc::proc_bsdinfo, pbi_start_tvusec))?,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn start_identity(pid: u32) -> Option<(u64, u64)> {
+    // The second field (comm) may itself contain spaces and closing parentheses.
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit(|b| *b == b')').next()?;
+    let ticks = std::str::from_utf8(rest)
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    Some((ticks, 0))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn start_identity(_pid: u32) -> Option<(u64, u64)> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
     let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
@@ -430,6 +465,16 @@ pub fn limit_allocator_arenas() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn process_start_identity_is_stable_and_not_an_elapsed_age() {
+        let pid = std::process::id();
+        let identity = start_identity(pid).unwrap();
+        assert!(identity.0 > 0);
+        assert_eq!(start_identity(pid), Some(identity));
+        assert!(start_identity(u32::MAX).is_none());
+    }
 
     #[test]
     fn a_daemon_started_from_a_pane_prefers_its_own_client() {

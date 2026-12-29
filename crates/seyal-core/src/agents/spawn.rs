@@ -24,8 +24,6 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.focus", "agent"),
     ("thread.get", "agent"),
     ("thread.transcript", "agent"),
-    ("agent.mail_read", "agent"),
-    ("agent.mail_ack", "agent"),
 ];
 
 /// The parameter of `method` that names the agent or task [`Runtime::spawn_gate`] decides about,
@@ -36,6 +34,7 @@ pub(crate) fn target_param(method: &str) -> Option<&'static str> {
         "agent.wait" => Some("agents"),
         "agent.handover" | "agent.task" => Some("to"),
         "agent.await" => Some("tasks"),
+        "agent.mail_read" | "agent.mail_ack" => Some("agent"),
         "agent.task_cancel" => Some("task"),
         _ => ON_DESCENDANT
             .iter()
@@ -52,14 +51,15 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.handover"
             | "agent.task"
             | "agent.await"
+            | "agent.reply"
+            | "agent.mail_read"
+            | "agent.mail_ack"
             | "agent.task_cancel"
             | "agent.guide"
             | "agent.handovers"
             | "agent.result"
             | "agent.delegation"
             | "agent.wait"
-            | "agent.mail_read"
-            | "agent.mail_ack"
             | "approval.request"
             | "approval.status"
             | "approval.run"
@@ -99,22 +99,21 @@ impl Runtime {
             ends.is_some_and(|(parent, _)| parent == session)
         };
         match method {
+            "agent.guide" => Some(Ok(())),
             "agent.mail_read" | "agent.mail_ack" => {
-                let target = params["agent"].as_str().unwrap_or("");
-                let owns_exact_session = target == me
-                    && self
-                        .agents
-                        .locked()
-                        .get(&me)
-                        .is_some_and(|a| a.session == session);
-                if owns_exact_session {
+                let named = params["agent"].as_str();
+                let live = self.agents.locked().get(&me).is_some_and(|agent| {
+                    agent.session == session && agent.pane.as_deref() == Some(pane)
+                });
+                if named == Some(me.as_str()) && live {
                     Some(Ok(()))
                 } else {
-                    denied(format!("{method}: a pane may access only its own mailbox"))
+                    denied(format!(
+                        "{method}: an agent pane may access only its own mailbox"
+                    ))
                 }
             }
-            "agent.guide" => Some(Ok(())),
-            "agent.await" | "agent.task_cancel" => {
+            "agent.await" | "agent.reply" | "agent.task_cancel" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]
                         .as_array()
@@ -124,6 +123,11 @@ impl Runtime {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    "agent.reply" => params["task"]
+                        .as_str()
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
                     _ => params["task"]
                         .as_str()
                         .map(String::from)
@@ -184,10 +188,11 @@ impl Runtime {
                             "{method}: a tool in a pane may hand over to its own agent's descendants only"
                         ));
                     }
-                    if params["context"]["files"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                        || !params["context"]["git"].is_null()
+                    if method != "agent.task"
+                        && (params["context"]["files"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                            || !params["context"]["git"].is_null())
                     {
                         return denied(format!(
                             "{method}: a pane token cannot attach files or repository context"

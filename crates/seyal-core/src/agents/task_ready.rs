@@ -21,6 +21,7 @@ impl Runtime {
                 view["lifecycle_source"].as_str(),
                 view["detection"]["rule"].as_str(),
             ) {
+                (Some("acp"), _) => "acp".to_string(),
                 (Some("reported"), _) => "report".to_string(),
                 (_, Some(rule)) => format!("rule:{rule}"),
                 _ => "settled".to_string(),

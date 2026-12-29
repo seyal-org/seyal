@@ -1,20 +1,18 @@
 //! Live daemon handoff (STATE-009/025, ADR-0004): the running daemon passes each terminal master
 //! descriptor to a successor process over a private socket with SCM_RIGHTS. The children never
 //! notice: same pids, same controlling terminals. The successor redraws each screen from a VT
-//! replay and takes over the public socket; any failed step leaves the old daemon serving.
+//! replay and takes over the public socket. The old daemon pauses terminal I/O before capture and
+//! resumes it on failure before socket takeover. The successor waits for release before it reads.
 //!
-//! Limits (stated, not hidden): terminal modes beyond the visible screen (mouse, bracketed paste,
-//! scrollback) are not carried; output printed in the instant between the successor starting to
-//! read and the old daemon exiting can be read by the old daemon and is lost; exit codes of
-//! adopted children are unknown; running jobs are not handed off, so a handoff is refused while
-//! any run.
+//! The handoff carries visible screens and bracketed paste mode. It cannot preserve all terminal
+//! modes or scrollback. Adopted child exit codes are unknown. Running jobs prevent handoff.
 
 use crate::sync::LockExt;
 use std::{
     io::{IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -34,16 +32,47 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
-const SCHEMA: &str = "seyal.handoff.live/1";
-// Marked cells or history clears need a successor that understands history ownership.
-const HISTORY_SCHEMA: &str = "seyal.handoff.live/2";
-// A long run of exact history clears may require the compressed range format.
-const CLEARANCE_SCHEMA: &str = "seyal.handoff.live/3";
+const SCHEMA: &str = "seyal.handoff.live/4";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
 
 static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+
+/// A compatibility-checked handoff frame held before the successor claims shared state.
+pub struct PendingAdoption {
+    conn: UnixStream,
+    msg: Value,
+    fds: Vec<OwnedFd>,
+}
+
+struct SessionFence {
+    prepared: Vec<Arc<crate::session::Session>>,
+    committed: bool,
+}
+
+impl SessionFence {
+    fn new() -> Self {
+        Self {
+            prepared: Vec::new(),
+            committed: false,
+        }
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for SessionFence {
+    fn drop(&mut self) {
+        if !self.committed {
+            for session in &self.prepared {
+                session.resume_handoff();
+            }
+        }
+    }
+}
 
 /// Records the public socket a successor must take over (set once by seyald).
 pub fn set_socket(path: &Path) {
@@ -159,6 +188,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     // Hold the current request as the sole admitted unit while fresh requests are refused. This
     // keeps the snapshot and state-lock transfer stable without changing shutdown/DRAINING.
     let mut admission_pause = rt.life.pause_for_handoff(Instant::now() + STEP)?;
+    if rt.pane_tree.locked().blocks_live_handoff() {
+        return Err(err(
+            "busy",
+            "pane spawn ancestry is active; close the spawned sessions before handing off",
+        ));
+    }
     // Keep this decision serialized with saved-host PTY startup through publication. The
     // handoff wire format cannot safely transfer a saved-host process's execution identity or
     // grant ownership to an older successor.
@@ -244,6 +279,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             ),
         ));
     }
+    if rt.has_live_acp() {
+        return Err(err(
+            "busy",
+            "a structured agent still owns its adapter connection. Stop the agent before handing off the service",
+        ));
+    }
     if let Some(why) = rt.packs.handoff_blockers(rt).first() {
         return Err(err("busy", why.clone()));
     }
@@ -255,26 +296,39 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let mut session_fence = SessionFence::new();
+    let io_deadline = Instant::now() + STEP;
+    for (_, session) in &live {
+        if !session.snapshot().exited {
+            session.prepare_handoff(io_deadline)?;
+            session_fence.prepared.push(session.clone());
+        }
+    }
     let meta = rt.st.meta.locked().clone();
     for (id, s) in &live {
+        rt.discard_screen_reply(id, None);
         let snap = s.snapshot();
         if snap.exited {
             continue;
         }
-        let Some((fd, cols, rows, pid)) = s.handoff_parts() else {
+        let Some((fd, cols, rows, pid)) = s.live_handoff_parts() else {
             continue;
         };
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": s.generation(), "login_shell": s.is_login_shell()});
-        match s
+        let replay_state = s
             .history_replay()
-            .map_err(|_| bad("could not read the history of a live session"))?
-        {
-            Some(current) if current.marked => session["history_replay"] = json!(current.text),
-            Some(current) => session["replay"] = json!(current.text),
-            None => session["replay"] = json!(replay(&snap.screen)),
+            .map_err(|_| bad("could not read the history of a live session"))?;
+        let (field, mut text) = match replay_state {
+            Some(current) if current.marked => ("history_replay", current.text),
+            Some(current) => ("replay", current.text),
+            None => ("replay", replay(&snap.screen)),
+        };
+        if snap.bracketed_paste {
+            text.push_str("\x1b[?2004h");
         }
+        session[field] = json!(text);
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -283,8 +337,32 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             "more than {MAX_FDS} sessions cannot be handed off in one step"
         )));
     }
+    let offered_ids = sessions
+        .iter()
+        .filter_map(|row| row["session"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let pane_bindings = token_bindings(rt, &offered_ids);
+    let pane_grants = rt
+        .tokens()
+        .snapshot_pane_handoff(&pane_bindings)
+        .map_err(|e| bad(e.message))?;
+    let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
+        .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
+
+    let history = super::restore::history_to_wire(rt);
+    let body = serde_json::to_vec(
+        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
+        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
+        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    if body.len() > MAX_MSG {
+        return Err(bad(format!(
+            "live handoff envelope exceeds {MAX_MSG} bytes"
+        )));
+    }
 
     let hs = dir.join(format!("handoff-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&hs);
@@ -299,18 +377,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     listener
         .set_nonblocking(true)
         .map_err(|e| bad(e.to_string()))?;
-    // The successor opens the same state directory: let go of it for the handoff, and take it
-    // back if the handoff does not happen. (On success this process exits.)
-    struct Relock<'a>(&'a Runtime, bool);
-    impl Drop for Relock<'_> {
-        fn drop(&mut self) {
-            if self.1 {
-                self.0.retake_state_lock();
-            }
-        }
-    }
-    rt.release_state_lock();
-    let mut relock = Relock(rt, true);
+    // Keep the incumbent state claim while the child performs a stateless protocol probe. A
+    // legacy successor may otherwise start its runtime, prune `.rep`, and only then reject /2.
     let mut child = crate::childenv::command(&exe)
         .arg("--adopt")
         .arg(&hs)
@@ -347,24 +415,33 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let _ = conn.set_nonblocking(false);
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
-    if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid()) {
+    if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid())
+        || crate::peer::peer_pid_of(&conn) != Some(child.id())
+    {
         return Err(abort(&mut child, "handoff peer is another user".into()));
     }
-    let history = super::restore::history_to_wire(rt);
-    let schema = handoff_schema(&sessions, &history);
-    let body = serde_json::to_vec(
-        &json!({"schema": schema, "daemon": {"version": env!("CARGO_PKG_VERSION"),
-        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
-        "history": history}),
-    )
-    .map_err(|e| bad(e.to_string()))?;
+    let hello = read_msg(&mut conn)
+        .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
+    if hello["hello"] != SCHEMA {
+        return Err(abort(
+            &mut child,
+            format!("successor does not support {SCHEMA}"),
+        ));
+    }
+    // The compatibility probe is complete while this process still owns state. Only now may a
+    // matching successor acquire it; any failure retakes it before this call returns.
+    struct Relock<'a>(&'a Runtime, bool);
+    impl Drop for Relock<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                self.0.retake_state_lock();
+            }
+        }
+    }
+    rt.release_state_lock();
+    let mut relock = Relock(rt, true);
     let go: Result<(), String> = (|| {
-        // SAFETY: each descriptor is a session's PTY master; the sessions are held in `live`,
-        // which outlives this closure, so none can be closed while it is borrowed here.
-        let borrowed: Vec<BorrowedFd<'_>> = parts
-            .iter()
-            .map(|fd| unsafe { BorrowedFd::borrow_raw(*fd) })
-            .collect();
+        let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_ref().as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
         conn.write_all(&body).map_err(|e| e.to_string())?;
@@ -406,6 +483,18 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     // The successor owns the state directory now; this process only exits.
     relock.1 = false;
     admission_pause.commit();
+    session_fence.commit();
+    if let Err(e) = write_msg(&mut conn, &json!({"release": true})) {
+        // Socket takeover already happened and all rollback is disarmed. The old process cannot
+        // continue as a service without a socket, so leave an honest error and exit promptly.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(150));
+            std::process::exit(1);
+        });
+        return Err(bad(format!(
+            "successor did not receive PTY ownership release; predecessor exits: {e}"
+        )));
+    }
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
@@ -421,31 +510,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
 }
 
-fn handoff_schema(sessions: &[Value], history: &Value) -> &'static str {
-    if history.get("cleared_ranges").is_some() {
-        CLEARANCE_SCHEMA
-    } else if history["cleared_through"].as_u64().is_some_and(|id| id > 0)
-        || history["cleared"]
-            .as_array()
-            .is_some_and(|ids| !ids.is_empty())
-        || sessions
-            .iter()
-            .any(|session| session["history_replay"].is_string())
-    {
-        HISTORY_SCHEMA
-    } else {
-        SCHEMA
-    }
-}
-
-/// A successor only takes over from a predecessor speaking a supported wire protocol; anything
-/// else is refused so the predecessor keeps serving (and a cold restart stays the fallback).
+/// Only the history-owning /4 envelope is accepted. Earlier /3 shapes cannot represent
+/// exact ownership and clearance together, so they must use a cold restart.
 pub fn check_compat(msg: &Value) -> Result<(), String> {
-    let extended = match msg["schema"].as_str() {
-        Some(SCHEMA | HISTORY_SCHEMA) => false,
-        Some(CLEARANCE_SCHEMA) => true,
-        _ => return Err(format!("unsupported handoff schema {}", msg["schema"])),
-    };
+    if msg["schema"] != SCHEMA {
+        return Err(format!("unsupported handoff schema {}", msg["schema"]));
+    }
     let theirs = msg["daemon"]["protocol"].as_u64();
     if theirs != Some(u64::from(crate::proto::VERSION)) {
         return Err(format!(
@@ -453,28 +523,47 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
             crate::proto::VERSION
         ));
     }
-    if !super::restore::supports_handoff_history(msg, extended) {
+    if !super::restore::supports_handoff_history(msg) {
         return Err("this history format needs a cold restart".into());
     }
     Ok(())
 }
 
-/// Successor: take the sessions the old daemon sends. Returns the connection to report on.
-pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
-    let mut conn = UnixStream::connect(hs).map_err(|e| format!("connect {}: {e}", hs.display()))?;
+/// Connects and rejects incompatible handoff frames before the successor claims shared state.
+pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
+    let mut conn = UnixStream::connect(hs)
+        .map_err(|error| anyhow::anyhow!("connect {}: {error}", hs.display()))?;
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
+    let fail = |conn: &mut UnixStream, why: &str| {
+        let _ = write_msg(conn, &json!({"error": why}));
+        anyhow::Error::msg(why.to_owned())
+    };
+    write_msg(&mut conn, &json!({"hello": SCHEMA}))?;
+    let mut h = [0u8; 4];
+    let (n, fds) = recv_with_fds(&conn, &mut h)?;
+    if n != 4 {
+        return Err(fail(&mut conn, "short header"));
+    }
+    let msg = read_body(&mut conn, u32::from_be_bytes(h) as usize)?;
+    if let Some(error) = msg["error"].as_str() {
+        anyhow::bail!("{error}");
+    }
+    check_compat(&msg).map_err(|why| fail(&mut conn, &why))?;
+    Ok(PendingAdoption { conn, msg, fds })
+}
+
+/// Successor: take the preflighted sessions and return the connection to report on.
+pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<UnixStream, String> {
+    let PendingAdoption {
+        mut conn,
+        msg,
+        mut fds,
+    } = pending;
     let fail = |conn: &mut UnixStream, why: String| {
         let _ = write_msg(conn, &json!({"error": why}));
         why
     };
-    let mut h = [0u8; 4];
-    let (n, mut fds) = recv_with_fds(&conn, &mut h).map_err(|e| e.to_string())?;
-    if n != 4 {
-        return Err(fail(&mut conn, "short header".into()));
-    }
-    let msg = read_body(&mut conn, u32::from_be_bytes(h) as usize).map_err(|e| e.to_string())?;
-    check_compat(&msg).map_err(|e| fail(&mut conn, e))?;
     let list = msg["sessions"].as_array().cloned().unwrap_or_default();
     if list.len() != fds.len() {
         return Err(fail(
@@ -541,6 +630,24 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
         .map_err(|e| fail(&mut conn, e.message))?;
         adopted.push(id.to_string());
     }
+    let pane_grants: crate::security::token::PaneGrantHandoff = serde_json::from_value(
+        msg.get("pane_grants")
+            .cloned()
+            .ok_or_else(|| fail(&mut conn, "pane grant receipt is missing".into()))?,
+    )
+    .map_err(|_| fail(&mut conn, "pane grant receipt is invalid".into()))?;
+    let bindings = token_bindings(rt, &adopted);
+    rt.tokens()
+        .validate_pane_handoff(&pane_grants, &bindings)
+        .map_err(|e| fail(&mut conn, e.message))?;
+    let agent_adoption: crate::agents::live_adoption::LiveAgentAdoption = serde_json::from_value(
+        msg.get("agent_adoption")
+            .cloned()
+            .ok_or_else(|| fail(&mut conn, "agent adoption receipt is missing".into()))?,
+    )
+    .map_err(|_| fail(&mut conn, "agent adoption receipt is invalid".into()))?;
+    crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
+        .map_err(|e| fail(&mut conn, e.message))?;
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
     write_msg(&mut conn, &json!({"adopted": adopted})).map_err(|e| e.to_string())?;
     let go = read_msg(&mut conn).map_err(|e| e.to_string())?;
@@ -548,6 +655,21 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
         return Err("predecessor cancelled the handoff".into());
     }
     Ok(conn)
+}
+
+fn token_bindings(rt: &Runtime, sessions: &[String]) -> Vec<(String, Option<String>)> {
+    let model = rt.model.locked();
+    sessions
+        .iter()
+        .map(|session| {
+            let pane = model
+                .panes
+                .iter()
+                .find(|pane| pane.session == session.as_str())
+                .map(|pane| pane.id.clone());
+            (session.clone(), pane)
+        })
+        .collect()
 }
 
 /// Where a handed-off session runs, for the successor (#431). A session with no launch metadata
@@ -581,9 +703,12 @@ fn endpoint_from_wire(session: &Value, mut meta: SessMeta) -> SessMeta {
     meta
 }
 
-/// Successor: tell the predecessor the public socket is ours.
-pub fn serving(conn: &mut UnixStream) {
-    let _ = write_msg(conn, &json!({"serving": true}));
+/// Successor: announce socket takeover and wait for the predecessor's positive PTY release.
+pub fn serving(conn: &mut UnixStream) -> bool {
+    if write_msg(conn, &json!({"serving": true})).is_err() {
+        return false;
+    }
+    read_msg(conn).is_ok_and(|reply| reply["release"] == true)
 }
 
 impl Runtime {
@@ -608,12 +733,20 @@ impl Runtime {
             cursor: Some(self.cursor_default()),
             ..Default::default()
         };
-        let s = crate::session::Session::adopt(fd, pid, cols, rows, replay, start, move || {
-            bell.ring();
-            if let Some(w) = &wake {
-                w();
-            }
-        })
+        let s = crate::session::Session::adopt_deferred(
+            fd,
+            pid,
+            cols,
+            rows,
+            replay,
+            start,
+            move || {
+                bell.ring();
+                if let Some(w) = &wake {
+                    w();
+                }
+            },
+        )
         .map_err(|e| err("spawn_failed", e.to_string()))?;
         // The predecessor's default shell stays one, so `exit` still closes its pane.
         let mut s = s;
@@ -630,40 +763,29 @@ mod endpoint_tests {
     use super::*;
 
     #[test]
-    fn history_clears_require_a_compatible_successor_even_without_marked_cells() {
-        let empty = json!({"cleared": [], "cleared_through": 0, "others": {}});
-        let named = json!({"cleared": [2], "cleared_through": 0, "others": {}});
-        let all = json!({"cleared": [], "cleared_through": 2, "others": {}});
-        let extended = json!({"cleared": [], "cleared_through": 0,
-            "cleared_ranges": [[2, 4098]], "others": {}});
-
-        assert_eq!(handoff_schema(&[], &empty), SCHEMA);
-        assert_eq!(handoff_schema(&[], &named), HISTORY_SCHEMA);
-        assert_eq!(handoff_schema(&[], &all), HISTORY_SCHEMA);
-        assert_eq!(handoff_schema(&[], &extended), CLEARANCE_SCHEMA);
-        assert_eq!(
-            handoff_schema(&[json!({"history_replay": ""})], &empty),
-            HISTORY_SCHEMA
-        );
-
-        for history in [empty, named, all, extended.clone()] {
-            let schema = handoff_schema(&[], &history);
-            check_compat(&json!({"schema": schema, "daemon": {"protocol": crate::proto::VERSION}, "history": history})).unwrap();
-        }
-        for (schema, history) in [
-            (HISTORY_SCHEMA, extended),
-            (
-                CLEARANCE_SCHEMA,
-                json!({"cleared": [], "cleared_through": 0, "others": {}}),
-            ),
-            (
-                CLEARANCE_SCHEMA,
-                json!({"cleared": [], "cleared_through": 0,
-                "cleared_ranges": [[2, 4098], [4098, 4099]], "others": {}}),
-            ),
+    fn only_v4_with_exact_history_clearance_is_accepted() {
+        let valid = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},
+            "history":{"cleared":[],"cleared_through":0,"others":{}}});
+        assert!(check_compat(&valid).is_ok());
+        let rt = Runtime::new();
+        let actual = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION},"history":super::super::restore::history_to_wire(&rt)});
+        assert!(check_compat(&actual).is_ok());
+        for schema in [
+            "seyal.handoff.live/1",
+            "seyal.handoff.live/2",
+            "seyal.handoff.live/3",
+            "seyal.handoff.live/5",
         ] {
-            assert!(check_compat(&json!({"schema": schema, "daemon": {"protocol": crate::proto::VERSION}, "history": history})).is_err());
+            let mut old = valid.clone();
+            old["schema"] = json!(schema);
+            assert!(check_compat(&old).unwrap_err().contains("schema"));
         }
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove("history");
+        assert!(check_compat(&missing).is_err());
+        let mut malformed = valid;
+        malformed["history"]["cleared_ranges"] = json!([[3, 2]]);
+        assert!(check_compat(&malformed).is_err());
     }
 
     fn meta(endpoint: Value, host: Option<&str>) -> SessMeta {
@@ -672,6 +794,52 @@ mod endpoint_tests {
             s["host"] = json!(h);
         }
         endpoint_from_wire(&s, SessMeta::default())
+    }
+
+    #[test]
+    fn old_predecessors_are_refused_before_runtime_adoption() {
+        let path = std::env::temp_dir().join(format!(
+            "seyal-handoff-compat-{}-{}.sock",
+            std::process::id(),
+            crate::security::token::random_hex(6).unwrap()
+        ));
+        let listener = UnixListener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            assert_eq!(read_msg(&mut conn).unwrap()["hello"], SCHEMA);
+            write_msg(
+                &mut conn,
+                &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION}, "sessions":[]}),
+            )
+            .unwrap();
+            read_msg(&mut conn).unwrap()
+        });
+        assert!(preflight(&path).is_err());
+        assert!(peer.join().unwrap()["error"].as_str().is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_successor_requires_the_predecessors_release_acknowledgment() {
+        let (mut successor, mut peer) = UnixStream::pair().unwrap();
+        let peer = std::thread::spawn(move || {
+            let frame = read_msg(&mut peer).unwrap();
+            assert_eq!(frame["serving"], true);
+            write_msg(&mut peer, &json!({"release": false})).unwrap();
+        });
+        assert!(!serving(&mut successor));
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn a_successor_accepts_only_a_positive_release_acknowledgment() {
+        let (mut successor, mut peer) = UnixStream::pair().unwrap();
+        let peer = std::thread::spawn(move || {
+            assert_eq!(read_msg(&mut peer).unwrap()["serving"], true);
+            write_msg(&mut peer, &json!({"release": true})).unwrap();
+        });
+        assert!(serving(&mut successor));
+        peer.join().unwrap();
     }
 
     /// An adopted terminal starts with the configured cursor, and a shape its program chooses
@@ -705,6 +873,11 @@ mod endpoint_tests {
             SessMeta::default(),
         )
         .unwrap();
+        rt.sessions
+            .locked()
+            .get("s1")
+            .unwrap()
+            .activate_after_handoff();
         let mut shown = |bytes: &str, marker: &str| {
             ours.write_all(bytes.as_bytes()).unwrap();
             let waited = rt

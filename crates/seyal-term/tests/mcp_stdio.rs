@@ -296,8 +296,26 @@ fn live_window_presents_saved_light_theme_on_primary_display() {
                 );
                 thread::sleep(Duration::from_millis(40));
             };
-            let layout = client.call("layout.get", json!({})).unwrap();
-            let session = layout["model"]["panes"][0]["session"].as_str().unwrap();
+            let session = loop {
+                if let Ok(layout) = client.call("layout.get", json!({}))
+                    && let Some(session) = layout["model"]["panes"]
+                        .as_array()
+                        .and_then(|panes| panes.first())
+                        .and_then(|pane| pane["session"].as_str())
+                        .filter(|session| !session.is_empty())
+                    && let Ok(sessions) = client.call("session.list", json!({"match":session}))
+                    && sessions
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["session"] == session))
+                {
+                    break session.to_owned();
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "live app model and first pane session did not become ready"
+                );
+                thread::sleep(Duration::from_millis(40));
+            };
             client
                 .call(
                     "session.type_text",

@@ -292,8 +292,19 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        if matches!(name, "agent.start" | "agent.start_preset")
+            && value["prompt"] == "queued"
+            && value["initial_prompt"]["status"] == "waiting"
+        {
+            self.confirm("Task is waiting for the agent to be ready.");
+            return;
+        }
         if name == update::ACTION {
             self.update_checked(value);
+            return;
+        }
+        if name == "agent.focus" && value.get("error").is_none() {
+            self.clear_run_detail_for_context_change();
             return;
         }
         // A new workspace starts with one terminal, like a new window would.

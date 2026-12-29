@@ -215,7 +215,7 @@ impl Runtime {
                     .unwrap_or_else(|| json!([]));
                 let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
                 let out = json!({"schema": 1, "telemetry": false,
-                    "settings": settings, "layout": *self.model.locked(),
+                    "settings": settings, "layout": self.model.locked().public_layout(),
                     "jobs": jobs, "tokens": tokens, "work": self.work().locked().export(),
                     "keybindings": self.st.keys.lock().unwrap_or_else(|e| e.into_inner()).export(&self.key_prefixes())});
                 Ok(self.redact_value(&out))
@@ -226,6 +226,9 @@ impl Runtime {
                 struct A {
                     what: Vec<String>,
                     confirm: Option<String>,
+                    run_digest: Option<String>,
+                    #[serde(default)]
+                    agent_tasks: bool,
                 }
                 let a: A = params(p)?;
                 if a.confirm.as_deref() != Some("delete") {
@@ -234,8 +237,78 @@ impl Runtime {
                         "this deletes stored data; repeat with confirm:\"delete\"",
                     ));
                 }
+                if a.agent_tasks {
+                    if !a.what.is_empty() || a.run_digest.is_some() {
+                        return Err(err(
+                            "invalid_params",
+                            "Teamwork task erasure requires what:[] and cannot be mixed with other data",
+                        ));
+                    }
+                    self.require_run_owner()?;
+                    let Some(problems) = self.packs.privacy_delete(self, "agent_tasks") else {
+                        return Err(err("unavailable", "Teamwork task erasure is unavailable"));
+                    };
+                    if !problems.is_empty() {
+                        return Ok(
+                            json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":problems}],"complete":false}),
+                        );
+                    }
+                    if let Some(dir) = &self.st.dir {
+                        let runs = dir.join("runs");
+                        match std::fs::symlink_metadata(&runs) {
+                            Ok(metadata)
+                                if metadata.is_dir() && !metadata.file_type().is_symlink() =>
+                            {
+                                if let Err(e) =
+                                    crate::private::remove_copies(&runs.join("tasks.jsonl"))
+                                {
+                                    return Ok(
+                                        json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be removed ({:?})", e.kind())]}],"complete":false}),
+                                    );
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Ok(_) => {
+                                return Ok(
+                                    json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":["task journal directory is not a private directory"]}],"complete":false}),
+                                );
+                            }
+                            Err(e) => {
+                                return Ok(
+                                    json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be checked ({:?})", e.kind())]}],"complete":false}),
+                                );
+                            }
+                        }
+                    }
+                    return Ok(
+                        json!({"deleted":["agent_tasks"],"failed":[],"complete":true,
+                        "retained":"opaque request replay receipts"}),
+                    );
+                }
                 // Refuse before deleting anything: a request that includes a step this caller may
                 // not take changes nothing, and the reply says why.
+                if a.run_digest.is_some() {
+                    if !a.what.is_empty() {
+                        return Err(err(
+                            "invalid_params",
+                            "run history deletion requires what:[] and cannot be mixed with other data",
+                        ));
+                    }
+                    self.require_run_owner()?;
+                    let digest = a.run_digest.as_deref().unwrap_or_default();
+                    let result =
+                        self.run_call("run.prune", &json!({"all":true,"digest":digest}))?;
+                    return Ok(
+                        json!({"deleted":["runs"],"failed":[],"complete":true,"pruned":result,
+                        "retained":"live and pinned runs, task and approval records, worktrees and branches"}),
+                    );
+                }
+                if a.what.iter().any(|w| w == "runs") {
+                    return Err(err(
+                        "invalid_params",
+                        "run history deletion uses what:[] with a reviewed run_digest",
+                    ));
+                }
                 if a.what.iter().any(|w| w == "timeline") {
                     self.require_person_for_timeline()?;
                 }
@@ -328,7 +401,7 @@ impl Runtime {
                                 return Err(err(
                                     "invalid_params",
                                     format!(
-                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, runs, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
                                     ),
                                 ));
                             }
@@ -408,14 +481,49 @@ impl Runtime {
                     subject: String,
                 }
                 let a: A = params(p)?;
-                let (ids, persisted) = {
+                let mut attempts = 0_u8;
+                let (ids, persisted) = loop {
+                    attempts += 1;
+                    let mut grant_ids = self
+                        .tokens()
+                        .items
+                        .iter()
+                        .filter(|grant| a.subject == "*" || grant.subject == a.subject)
+                        .map(|grant| grant.id.clone())
+                        .collect::<Vec<_>>();
+                    grant_ids.sort();
+                    let gates = grant_ids
+                        .iter()
+                        .map(|id| self.tokens().effect_gate(id))
+                        .collect::<Vec<_>>();
+                    let guards = gates
+                        .iter()
+                        .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                        .collect::<Vec<_>>();
                     let mut t = self.tokens();
                     t.refuse_if_handed_off()?;
+                    let gated = grant_ids.iter().collect::<std::collections::HashSet<_>>();
+                    let changed = t
+                        .items
+                        .iter()
+                        .filter(|grant| a.subject == "*" || grant.subject == a.subject)
+                        .any(|grant| !gated.contains(&grant.id));
+                    if changed {
+                        drop(t);
+                        drop(guards);
+                        if attempts == 32 {
+                            return Err(err(
+                                "conflict",
+                                "matching grants kept changing during revocation; retry",
+                            ));
+                        }
+                        continue;
+                    }
                     let mut ids = t.revoke_subject_ids(&a.subject);
                     if a.subject == "*" {
                         ids.extend(t.remote.end_all());
                     }
-                    (ids, t.durable())
+                    break (ids, t.durable());
                 };
                 let stopped = self.stop_work_of(&ids);
                 let n = ids.len();

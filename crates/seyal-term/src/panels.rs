@@ -21,7 +21,7 @@ mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
     ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
-    right_hit, right_layout,
+    panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
@@ -34,6 +34,7 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
+pub(super) use activity::{order_run_tree, parse_runs};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
 pub(in crate::app) use activity::*;
@@ -261,6 +262,14 @@ pub(super) struct AgentChip {
     /// `observed` (read from the screen) or `claimed` (the agent said so).
     pub source: String,
     pub message: Option<String>,
+    pub run_id: Option<String>,
+    pub parent_run_id: Option<String>,
+    pub root_run_id: Option<String>,
+    pub driver: Option<String>,
+    pub task_id: Option<String>,
+    pub task_status: Option<String>,
+    pub task_parent: Option<String>,
+    pub task_thread: Option<String>,
 }
 
 /// A foreground command line, kept out of every `Debug` print.
@@ -404,11 +413,48 @@ impl PaneRow {
             };
             Some(format!("{words} ({source})"))
         });
-        match (process, status) {
-            (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
-            (Some(process), None) => Some(format!("Process {process}")),
-            (None, status) => status,
+        let task = self.agent.as_ref().and_then(|agent| {
+            agent.task_id.as_ref().map(|id| {
+                let state = agent
+                    .task_status
+                    .as_ref()
+                    .map_or_else(String::new, |status| format!(" · {status}"));
+                let sender = agent
+                    .task_parent
+                    .as_ref()
+                    .map_or_else(String::new, |parent| format!(" · from {parent}"));
+                let thread = agent
+                    .task_thread
+                    .as_ref()
+                    .map_or_else(String::new, |thread| format!(" · follows task {thread}"));
+                format!("Task {id}{state}{sender}{thread}")
+            })
+        });
+        let run = self.agent.as_ref().and_then(|agent| {
+            agent.run_id.as_ref().map(|id| {
+                let parent = agent
+                    .parent_run_id
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · parent run {value}"));
+                let root = agent
+                    .root_run_id
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · root run {value}"));
+                let driver = agent
+                    .driver
+                    .as_ref()
+                    .map_or_else(String::new, |value| format!(" · driver {value}"));
+                format!("Run {id}{parent}{root}{driver}")
+            })
+        });
+        let mut details = Vec::new();
+        if let Some(process) = process {
+            details.push(format!("Process {process}"));
         }
+        details.extend(status);
+        details.extend(task);
+        details.extend(run);
+        (!details.is_empty()).then(|| details.join(" · "))
     }
 }
 
@@ -492,13 +538,22 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                     title.clone()
                 }
             });
-            let wait = Wait::parse(&row["agent"]["wait"]);
+            let wait = Wait::parse(&row["agent"]["wait"])
+                .or_else(|| Wait::parse(&row["agent"]["current_task"]["needs_attention"]));
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
                 kind: opt(&row["agent"]["kind"], 48),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
+                run_id: opt(&row["agent"]["run_id"], 96),
+                parent_run_id: opt(&row["agent"]["parent_run_id"], 96),
+                root_run_id: opt(&row["agent"]["root_run_id"], 96),
+                driver: opt(&row["agent"]["driver"], 64),
+                task_id: opt(&row["agent"]["current_task"]["id"], 96),
+                task_status: opt(&row["agent"]["current_task"]["status"], 32),
+                task_parent: opt(&row["agent"]["current_task"]["parent"], 96),
+                task_thread: opt(&row["agent"]["current_task"]["thread"], 96),
             });
             let id = &row["identity"];
             let identity = Identity {
@@ -567,6 +622,14 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                         {
                             Some(Status::Background(count))
                         }
+                        Some(Status::Idle)
+                            if wait
+                                .as_ref()
+                                .is_some_and(|w| w.kind != WaitKind::Background) =>
+                        {
+                            wait.as_ref().map(Wait::status)
+                        }
+                        None => wait.as_ref().map(Wait::status),
                         other => other,
                     }
                 },
@@ -600,6 +663,13 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 }
 
 // ---------------------------------------------------------------- changes
+
+#[path = "panels/run.rs"]
+mod run;
+pub(super) use run::{ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView};
+#[path = "panels/mail.rs"]
+mod mail;
+pub(super) use mail::mail_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
@@ -744,6 +814,10 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    SetObjective,
+    ViewObjective,
+    ClearObjective,
+    HandoffAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
@@ -795,6 +869,10 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::SetObjective => "Set Objective…",
+            Self::ViewObjective => "View Objective",
+            Self::ClearObjective => "Clear Objective",
+            Self::HandoffAgent => "Hand Off Work…",
             Self::ShowAgentChanges => "Show Changes",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
@@ -816,10 +894,15 @@ impl SidebarMenuAction {
             Self::CloseWorkspace => 2,
             Self::RenameTab
             | Self::RenamePane
+            | Self::SetObjective
+            | Self::ViewObjective
+            | Self::HandoffAgent
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges => 0,
-            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
+            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
+                2
+            }
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -1016,6 +1099,18 @@ pub(super) struct PanelsState {
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
+    /// Recent history loaded while the existing Activity panel is in use.
+    pub activity_run_at: Option<std::time::Instant>,
+    /// Whether this service connection advertises retained run history.
+    pub activity_runs_supported: Option<bool>,
+    pub activity_runs_ticket: u64,
+    pub activity_runs_epoch: u64,
+    /// Monotone view and request identities for run-detail replies.
+    pub run_view_generation: u64,
+    pub run_io_next_ticket: u64,
+    pub run_io_tickets: std::collections::HashSet<u64>,
+    pub run_update_inflight: bool,
+    pub run_update_pending: Option<String>,
     /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
     pub act_agents: Vec<ActRow>,
     /// First item of the Activity list shown, and the selected row (agents, then background).
@@ -1033,6 +1128,8 @@ pub(super) struct PanelsState {
     /// Changes of one agent's repositories, while the person asked for an agent's (else the
     /// focused pane's `changes` show).
     pub agent_changes: Option<AgentChanges>,
+    /// Evidence from a retained orchestration run, shown in the existing Changes panel.
+    pub run_evidence: Option<RunEvidence>,
     pub selected: usize,
     pub first: usize,
     pub diff_first: usize,
@@ -1043,6 +1140,10 @@ pub(super) struct PanelsState {
     pub keyboard_focus: bool,
     /// A changes request is on its way for this repository.
     pub loading: Option<String>,
+    /// Monotone ticket and selected pane for the in-flight Changes request. A response is applied
+    /// only while both still name the current view, including when worktree paths repeat.
+    pub changes_request_id: u64,
+    pub changes_request_pane: Option<String>,
     pub refreshed: Option<std::time::Instant>,
     pub refreshing: bool,
     pub refresh_again: bool,
@@ -1084,6 +1185,15 @@ impl PanelsState {
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
+            activity_run_at: None,
+            activity_runs_supported: None,
+            activity_runs_ticket: 0,
+            activity_runs_epoch: 0,
+            run_view_generation: 0,
+            run_io_next_ticket: 0,
+            run_io_tickets: Default::default(),
+            run_update_inflight: false,
+            run_update_pending: None,
             act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,
@@ -1094,6 +1204,7 @@ impl PanelsState {
             sidebar_first: 0,
             changes: Changes::default(),
             agent_changes: None,
+            run_evidence: None,
             selected: 0,
             first: 0,
             diff_first: 0,
@@ -1101,6 +1212,8 @@ impl PanelsState {
             focus: None,
             keyboard_focus: false,
             loading: None,
+            changes_request_id: 0,
+            changes_request_pane: None,
             refreshed: None,
             refreshing: false,
             refresh_again: false,
@@ -1274,12 +1387,29 @@ impl PanelsState {
     pub(crate) fn selected_file(&self) -> Option<&ChangedFile> {
         match self.agent_changes {
             Some(_) => None,
+            None if self
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view != RunView::Changes) =>
+            {
+                None
+            }
             None => self.changes.files.get(self.selected),
         }
     }
 
     /// How many lines the Changes list has.
     pub(crate) fn changes_rows(&self) -> usize {
+        if let Some(run) = &self.run_evidence {
+            return match run.view {
+                RunView::Now => run.now_rows(),
+                RunView::Timeline => run.timeline.len(),
+                RunView::Reply => run.reply_rows((self.right_width - 40.0).max(60.0)).len(),
+                RunView::Changes if run.git_loaded => self.changes.files.len(),
+                RunView::Changes => 0,
+                RunView::Tasks => run.tasks.len() + run.approvals.len(),
+            };
+        }
         self.agent_changes
             .as_ref()
             .map_or(self.changes.files.len(), AgentChanges::row_count)
@@ -1287,10 +1417,31 @@ impl PanelsState {
 
     /// How many rows the right panel's list wants.
     pub(crate) fn list_len(&self) -> usize {
-        match self.mode {
+        if self.run_evidence.is_some() {
+            return self.changes_rows();
+        }
+        match self.content_mode() {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
-            RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
+            RightMode::Activity => self.act_rows().len(),
+        }
+    }
+
+    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
+    /// two-column Changes geometry while the tab itself remains Activity.
+    pub(super) fn segment_mode(&self) -> RightMode {
+        if self.run_evidence.is_some() {
+            RightMode::Activity
+        } else {
+            self.mode
+        }
+    }
+
+    pub(super) fn content_mode(&self) -> RightMode {
+        match self.run_evidence.as_ref() {
+            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
+            Some(_) => RightMode::Activity,
+            None => self.mode,
         }
     }
 
@@ -1305,110 +1456,6 @@ impl PanelsState {
     }
 }
 
-// ------------------------------------------------------------ accessibility
-
-const A11Y_RIGHT: u64 = 0x7000_8000;
-
-/// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
-/// The bell's badge and the centre's header both use it.
-pub(super) fn needs_you_count(agents: usize, requests: usize, errors: usize) -> usize {
-    agents + requests + errors
-}
-
-/// A panel as a screen reader sees it: a named list of rows, one of them selected.
-pub(super) struct AccessiblePanel {
-    pub id: u64,
-    pub label: String,
-    pub rows: Vec<(u64, String, bool)>,
-}
-
-fn status_word(status: char) -> &'static str {
-    match status {
-        'A' => "Added",
-        'M' => "Modified",
-        'D' => "Deleted",
-        'R' => "Renamed",
-        'C' => "Copied",
-        'T' => "Type changed",
-        _ => "Changed",
-    }
-}
-
-/// The actions that take the person to `place`, in order: its workspace (when not the active
-/// one), its tab (when not the shown one), then the pane itself, made visible even when another
-/// pane is zoomed over it.
-pub(super) fn goto_actions(
-    place: &Place,
-    active_workspace: &str,
-    shown_tab: &str,
-) -> Vec<(&'static str, Value)> {
-    let mut out = vec![];
-    if !place.workspace.is_empty() && place.workspace != active_workspace {
-        out.push(("workspace.activate", json!({"workspace": place.workspace})));
-    }
-    if !place.tab.is_empty() && place.tab != shown_tab {
-        out.push(("tab.activate", json!({"tab": place.tab})));
-    }
-    out.push(("pane.reveal", json!({"pane": place.pane})));
-    out
-}
-
-pub(super) fn accessible_panels(
-    state: &PanelsState,
-    right: bool,
-    ids: &mut super::accessibility::AccessibilityIds,
-) -> Vec<AccessiblePanel> {
-    if right && state.mode == RightMode::Activity {
-        return vec![ids.activity_panel(state)];
-    }
-    ids.clear_activity();
-    let mut out = Vec::new();
-    if right {
-        let (label, rows) = match state.mode {
-            RightMode::Changes => (
-                "Changed files",
-                state
-                    .changes
-                    .files
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
-                        (
-                            A11Y_RIGHT + 1 + i as u64,
-                            format!("{} {}", status_word(f.status), f.path),
-                            i == state.selected,
-                        )
-                    })
-                    .collect(),
-            ),
-            RightMode::Files => {
-                let parent = usize::from(state.files.has_parent());
-                let mut rows = Vec::new();
-                if parent == 1 {
-                    rows.push((
-                        A11Y_RIGHT + 1,
-                        "Parent folder".to_owned(),
-                        state.files.selected == 0,
-                    ));
-                }
-                rows.extend(state.files.entries.iter().enumerate().map(|(i, e)| {
-                    (
-                        A11Y_RIGHT + 1 + (i + parent) as u64,
-                        format!("{} {}", if e.dir { "Folder" } else { "File" }, e.name),
-                        state.files.selected == i + parent,
-                    )
-                }));
-                ("Files", rows)
-            }
-            RightMode::Activity => unreachable!("Activity has its own accessible panel"),
-        };
-        out.push(AccessiblePanel {
-            id: A11Y_RIGHT,
-            label: label.into(),
-            rows,
-        });
-    }
-    out
-}
-
-// ---------------------------------------------------------------- drawing
+#[path = "panels/accessibility.rs"]
+mod accessible;
+pub(super) use accessible::{AccessiblePanel, accessible_panels, goto_actions, needs_you_count};

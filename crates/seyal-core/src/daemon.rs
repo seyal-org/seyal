@@ -1,5 +1,7 @@
 //! Running a runtime as a service: the lifecycle `seyald` and `seyal-term --service` share.
 
+pub use crate::persistence::live::preflight as preflight_adoption;
+
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
@@ -15,7 +17,7 @@ pub fn run(
     rt: Arc<Runtime>,
     socket: PathBuf,
     restart_args: Vec<String>,
-    adopt: Option<PathBuf>,
+    adopt: Option<crate::persistence::live::PendingAdoption>,
     others: &[PathBuf],
 ) -> Result<()> {
     // Panes and their helpers hold many descriptors: ask for more than the 256 a service starts with.
@@ -68,8 +70,8 @@ pub fn run(
             }
         }
     });
-    if let Some(hs) = adopt {
-        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+    if let Some(pending) = adopt {
+        let mut conn = match crate::persistence::live::adopt_pending(&rt, pending) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("handoff failed: {e}");
@@ -87,10 +89,19 @@ pub fn run(
             &socket,
             || {
                 eprintln!("seyald listening on {}", shown.display());
-                crate::persistence::live::serving(&mut conn)
+                if crate::persistence::live::serving(&mut conn) {
+                    Ok(())
+                } else {
+                    anyhow::bail!("predecessor did not release PTY ownership")
+                }
             },
             move |rt| {
                 crate::pane_route::publish(rt, &routed);
+                // The socket is already ours: keep serving if cleanup panics, and leave the
+                // adoption supervisor gate closed because the method clears it only at the end.
+                crate::runtime::state::contain(rt, "handoff cleanup", || {
+                    rt.finish_adoption_startup();
+                });
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
                 crate::runtime::state::contain(rt, "cold restore", || {

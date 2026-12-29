@@ -27,13 +27,15 @@ fn approval(review: Value) -> Value {
 
 fn agent_prompt(churning: bool, can_deny: bool, prompt: Vec<String>) -> Value {
     let review = json!({
-        "kind": "agent_prompt", "agent": "worker", "session": "s1",
-        "digest": "a".repeat(64), "rule": "confirm", "rule_digest": "b".repeat(64),
-        "can_approve": true, "can_deny": can_deny, "churning": churning,
-        "effect": "Types the manifest key into the agent terminal.", "prompt": prompt,
+        "kind": "agent_prompt", "version": 1, "agent": "worker", "session": "s1",
+        "pane": "p7", "digest": "a".repeat(16), "churning": churning,
+        "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
+        "effect":"input",
+        "can_approve": false, "can_deny": can_deny, "prompt": prompt,
     });
     json!({"id":"r-agent", "kind":"approve", "status":"pending", "agent":"worker",
-        "title":"worker is asking for permission", "return_pane":"p7", "review":review})
+        "title":"worker is asking", "detail":"untrusted outer detail", "return_pane":"focused-pane",
+        "review":review})
 }
 
 fn laid_for(request: &Value, w: f32, h: f32) -> (Card, layout::Laid) {
@@ -253,20 +255,13 @@ fn the_registry_description_is_only_under_the_exact_details() {
     r["summary"] = json!("Close a pane and the program running in it.");
     r["description"] = json!("Close a pane; close_empty_workspace:true also closes the workspace");
     let (_, laid) = laid_for(&approval(r), 1300.0, 820.0);
-    let all = texts(&laid);
-    let exact = all
-        .iter()
-        .position(|t| t.starts_with("Exact details"))
-        .expect("exact details");
+    let all = texts(&laid).join(" ");
+    let exact = all.find("Exact details").expect("exact details");
     let tech = all
-        .iter()
-        .position(|t| t.contains("close_empty_workspace"))
+        .find("close_empty_workspace")
         .expect("the technical text is there");
     assert!(tech > exact, "after the exact-details heading");
-    let plain = all
-        .iter()
-        .position(|t| t.contains("program running in it"))
-        .expect("plain summary");
+    let plain = all.find("program running in it").expect("plain summary");
     assert!(plain < exact);
 }
 
@@ -600,11 +595,11 @@ fn y_and_n_hints_show_only_while_the_card_has_focus() {
             window: (1300.0, 820.0),
         })
     };
-    let on = texts(&lay(true)).join("|");
-    let off = texts(&lay(false)).join("|");
+    let on = texts(&lay(true)).join(" ");
+    let off = texts(&lay(false)).join(" ");
     assert!(on.contains("Allow once  Y") && on.contains("Don't allow  N") && on.contains("2 of 3"));
     assert!(!off.contains("Allow once  Y") && !off.contains("Don't allow  N"));
-    assert!(off.contains("Click this card to take focus"));
+    assert!(off.contains("Click this card to take focus"), "{off}");
 }
 
 #[test]
@@ -734,101 +729,144 @@ fn a_request_that_is_no_longer_pending_has_no_countdown() {
 }
 
 #[test]
-fn agent_prompt_card_names_the_prompt_and_uses_open_pane_without_offering_allow() {
-    let request = agent_prompt(
-        false,
-        true,
-        vec!["Run $SEYAL_CLI agent result --id 7".into()],
+fn agent_prompt_is_not_a_generic_approval_and_only_shows_safe_navigation_or_deny() {
+    let (card, no_keys) = laid_for(
+        &agent_prompt(false, false, vec!["Continue?".into()]),
+        1300.0,
+        820.0,
     );
-    let card = Card::from_request(&request);
-    assert!(matches!(
-        card.kind,
-        Kind::AgentPrompt { can_deny: true, .. }
-    ));
-    assert_eq!(card.pane().as_deref(), Some("p7"));
-    assert!(!card.allow_offered());
-    assert!(card.deny_offered());
+    assert!(matches!(card.kind, Kind::AgentPrompt(_)));
+    assert_eq!(
+        card.pane().as_deref(),
+        Some("p7"),
+        "never use focused fallback"
+    );
+    assert!(!card.allow_offered() && card.allow_call().is_none());
+    assert!(no_keys.hits.iter().any(|h| h.target == Target::OpenPane));
+    assert!(no_keys.hits.iter().any(|h| h.target == Target::NotNow));
     assert!(
-        card.headline()
-            .contains("answer this permission prompt in its pane")
+        !no_keys
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny))
     );
-    let (_, laid) = laid_for(&request, 900.0, 620.0);
-    let all = joined(&laid);
-    assert!(all.contains("Agent permission prompt"));
-    assert!(all.contains("To allow this request"));
-    assert!(all.contains("Open pane"));
-    assert!(!all.contains("Allow once"));
+    assert!(
+        no_keys
+            .controls
+            .iter()
+            .all(|c| c.target != Target::Allow && c.target != Target::Deny)
+    );
+    assert!(joined(&no_keys).contains("Grant permission there"));
+    assert!(joined(&no_keys).contains("Agent worker"));
+    assert!(joined(&no_keys).contains("Open pane changes focus"));
+
+    let (_, stable_deny) = laid_for(
+        &agent_prompt(false, true, vec!["Continue?".into()]),
+        1300.0,
+        820.0,
+    );
+    assert!(stable_deny.hits.iter().any(|h| h.target == Target::Deny));
+    assert!(!stable_deny.hits.iter().any(|h| h.target == Target::Allow));
+
+    let (churning, stale) = laid_for(
+        &agent_prompt(true, false, vec!["Old prompt".into()]),
+        1300.0,
+        820.0,
+    );
+    assert_eq!(churning.pane().as_deref(), Some("p7"));
+    assert!(!churning.deny_offered());
+    assert!(joined(&stale).contains("preview is stale"));
+    assert!(stale.hits.iter().any(|h| h.target == Target::OpenPane));
+    assert!(
+        !stale
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny))
+    );
+
+    let mut bogus = agent_prompt(false, true, vec!["Do it".into()]);
+    bogus["review"]["version"] = json!(2);
+    let (bogus, laid) = laid_for(&bogus, 1300.0, 820.0);
+    assert!(matches!(bogus.kind, Kind::Unknown(ref k) if k == "agent_prompt"));
+    assert_eq!(
+        bogus.pane(),
+        None,
+        "malformed review cannot use return_pane"
+    );
+    assert!(
+        !laid
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny | Target::OpenPane))
+    );
+
+    let mut legacy = agent_prompt(false, true, vec!["Continue?".into()]);
+    legacy["review"].as_object_mut().unwrap().remove("version");
+    legacy["review"].as_object_mut().unwrap().remove("pane");
+    let legacy = Card::from_request(&legacy);
+    assert!(matches!(legacy.kind, Kind::AgentPrompt(_)));
+    assert_eq!(
+        legacy.pane(),
+        None,
+        "legacy shape cannot trust outer fallback"
+    );
+    assert!(
+        legacy.deny_offered(),
+        "existing stable Core reviews retain their deny key"
+    );
 }
 
 #[test]
-fn agent_prompt_display_collapses_only_whole_separator_lines_and_keeps_command_text() {
-    let divider = "╌".repeat(64);
-    let command = "Run $SEYAL_CLI agent result --id 7";
-    let request = agent_prompt(
+fn only_a_whole_repeated_separator_line_is_compressed_in_the_agent_prompt_preview() {
+    let separator = "╌".repeat(72);
+    let adjacent = format!("{separator} echo retained");
+    let hidden = format!("{separator}\u{200b}");
+    let mixed = format!("{separator}command");
+    let card = Card::from_request(&agent_prompt(
         false,
         false,
-        vec![
-            "Permission needed".into(),
-            divider.clone(),
-            command.into(),
-            "prefix ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ suffix".into(),
-        ],
-    );
-    let original = request["review"]["prompt"].clone();
-    let card = Card::from_request(&request);
+        vec![separator, adjacent.clone(), hidden.clone(), mixed.clone()],
+    ));
     assert_eq!(
         card.detail,
-        format!(
-            "Permission needed\n[separator line: 64 characters]\n{command}\nprefix ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ suffix"
-        )
+        format!("<U+254C> x 72\n{adjacent}\n{hidden}\n{mixed}")
     );
-    assert_eq!(
-        request["review"]["prompt"], original,
-        "the bound prompt stays intact"
-    );
-    assert!(!card.deny_offered());
-    let (_, laid) = laid_for(&request, 900.0, 620.0);
-    let all = joined(&laid);
-    assert!(all.contains("Run $SEYAL_CLI agent result --id 7"));
-    assert!(all.contains("prefix <U+254C>"));
+    let request = agent_prompt(false, false, vec!["╌".repeat(72), hidden]);
+    let (card, laid) = laid_for(&request, 1300.0, 820.0);
+    let shown = joined(&laid);
+    assert!(shown.contains("<U+254C> x 72"));
+    let complete_accessible_rows = wrap(&card.detail, 1200.0, approval::SIZE).join(" ");
+    assert!(complete_accessible_rows.contains("<U+200B>"));
 }
 
 #[test]
-fn changing_or_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
-    let churning = agent_prompt(true, true, vec!["current request".into()]);
-    let card = Card::from_request(&churning);
-    assert!(matches!(
-        card.kind,
-        Kind::AgentPrompt { churning: true, .. }
-    ));
-    assert!(!card.allow_offered() && !card.deny_offered());
-    assert!(card.headline().contains("keeps changing"));
-    let (_, laid) = laid_for(&churning, 900.0, 620.0);
-    assert!(laid.hits.iter().any(|hit| hit.target == Target::OpenPane));
-    assert!(!laid.hits.iter().any(|hit| hit.target == Target::Deny));
-
-    let mut no_approve_keys = agent_prompt(false, false, vec!["current request".into()]);
-    no_approve_keys["review"]["can_approve"] = json!(false);
-    let card = Card::from_request(&no_approve_keys);
-    assert!(matches!(card.kind, Kind::AgentPrompt { .. }));
-    assert!(!card.allow_offered() && !card.deny_offered());
-
-    let mut malformed = agent_prompt(false, true, vec!["request".into()]);
-    malformed["review"]["digest"] = json!("not-a-digest");
-    malformed["detail"] = json!(format!(
-        "{}\nRun $SEYAL_CLI agent result\n\u{202e}hidden",
-        "╌".repeat(64)
-    ));
-    let card = Card::from_request(&malformed);
-    assert!(matches!(card.kind, Kind::Unknown(ref kind) if kind == "agent_prompt"));
-    assert!(!card.allow_offered() && !card.deny_offered());
-    assert_eq!(card.pane().as_deref(), Some("p7"));
-    assert!(
-        card.detail
-            .starts_with("[separator line: 64 characters]\nRun $SEYAL_CLI")
+fn fourteen_core_prompt_rows_remain_a_reviewable_prompt_with_compact_open_pane() {
+    let request = agent_prompt(
+        false,
+        false,
+        (0..14).map(|line| format!("prompt line {line}")).collect(),
     );
-    let (_, laid) = laid_for(&malformed, 900.0, 620.0);
-    assert!(laid.hits.iter().any(|hit| hit.target == Target::OpenPane));
-    assert!(!laid.hits.iter().any(|hit| hit.target == Target::Deny));
-    assert!(joined(&laid).contains("<U+202E>hidden"));
+    let (card, full) = laid_for(&request, 1300.0, 820.0);
+    assert!(matches!(card.kind, Kind::AgentPrompt(_)));
+    assert_eq!(card.detail.lines().count(), 14);
+    assert!(full.hits.iter().any(|hit| hit.target == Target::OpenPane));
+    assert!(!full.hits.iter().any(|hit| hit.target == Target::Allow));
+
+    let (_, compact) = laid_for(&request, 220.0, 420.0);
+    assert!(!compact.reviewable);
+    assert!(
+        compact
+            .hits
+            .iter()
+            .any(|hit| hit.target == Target::OpenPane)
+    );
+    assert!(!compact.hits.iter().any(|hit| hit.target == Target::Allow));
+
+    let mut legacy = request;
+    legacy["review"].as_object_mut().unwrap().remove("version");
+    legacy["review"].as_object_mut().unwrap().remove("pane");
+    let (legacy, legacy_layout) = laid_for(&legacy, 1300.0, 820.0);
+    assert_eq!(legacy.pane(), None);
+    let body = joined(&legacy_layout);
+    assert!(body.contains("No exact pane is available to open"));
 }

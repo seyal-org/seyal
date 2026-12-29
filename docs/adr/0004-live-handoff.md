@@ -1,32 +1,24 @@
 # ADR-0004: Live daemon handoff
 
-Status: accepted for unix (implemented as `handoff.live`, src/persistence/live.rs). Covers STATE-009 and STATE-025.
+Status: accepted for Unix. Covers STATE-009 and STATE-025. The current development implementation lives in `src/persistence/live.rs`.
 
 ## Context
-Cold restart (state_ext) restores layout with new shells and says so; running processes end.
-Users upgrading the daemon would like sessions to survive.
 
-## Design
-1. The old daemon stops accepting work, snapshots (`handoff.snapshot`, schema `seyal.handoff/1`:
-   daemon version/protocol/pid, per session child pid, pgid, generation, screen digest, layout
-   revision) and starts the new binary with a private socketpair.
-2. It passes each PTY master descriptor to the successor with `SCM_RIGHTS`, plus the snapshot and
-   layout. The children keep their pids because they never see their controlling terminal change.
-3. The successor adopts the descriptors, rebuilds the emulators from a screen replay, and takes
-   over the listening socket; the old daemon exits only after the successor answers `core.hello`.
-4. `handoff.verify` compares the snapshot with the running state: pids alive and unchanged,
-   output generation not behind. Any mismatch, an unknown schema version, or a failed step
-   recovers by cold restart; nothing is reported as continuous without that evidence.
+Cold restart restores layout with new shells and ends running processes. An eligible local upgrade should keep the same terminal processes and one owner of each input stream.
 
-## Status
-Implemented: `handoff.live` starts a successor with `--adopt <private socket> <public socket>`,
-sends the session list, a VT replay of each screen and the master descriptors (SCM_RIGHTS, one
-`unsafe` block each way, same-user peer check), waits for the successor to adopt, then lets it take
-over the public socket and exits without running destructors (dropping a session signals its
-child). The embedded `seyal-term` service can be the successor when a window upgrades an older
-service. Zero-session handoff is supported by current builds. Any failed step, protocol mismatch
-or running job leaves the old daemon serving. Evidence: tests/fr_c.rs `live_handoff_*` (same pid,
-same screen, new daemon serves input). Not carried: scrollback, mouse/paste modes, exit codes of
-adopted children; output in the instant before the old daemon exits can be lost. Older builds that
-refuse an empty handoff stay running; callers do not cold-stop them automatically. Cold restart
-(`core.stop {restart:true}`) remains the separate, labelled fallback.
+## Decision
+
+Keep the public inspection snapshot (`seyal.handoff/1`) separate from the private transfer protocol (`seyal.handoff.live/4`). Earlier development builds used incompatible version 3 formats for terminal history and agent adoption. Both sides must agree on version 4. The successor checks the native protocol and history format before it opens shared state.
+
+1. The incumbent stops admitting work, checks blockers and pauses session I/O at a writer barrier. Active jobs, live structured adapters, unverified agents and unfinished coordination can prevent transfer.
+2. Core captures each eligible terminal's process ID, generation, size, location and visible screen. The replay preserves bracketed paste and marks cells owned by restored history. The envelope includes history clearance, pane grants and eligible idle-agent identities. The incumbent checks the 200-session and 16 MiB message limits before it starts a successor.
+3. The successor connects through a private Unix socket. The incumbent checks its user and process identity and waits for a compatible hello while holding the state claim. It then releases the claim and passes the envelope and PTY master descriptors with `SCM_RIGHTS`.
+4. The successor validates the transfer, reconstructs the sessions with I/O paused and acknowledges the exact set it adopted. After it takes over the public socket, the incumbent explicitly releases PTY ownership. Only then may the successor resume I/O. The incumbent exits without dropping sessions, which would signal their children.
+
+## Failure and evidence
+
+Before socket takeover, a refusal leaves the incumbent serving. If it released the state claim, it attempts to reacquire it before resuming. After takeover, a missing final release is an error. The incumbent exits and the successor cannot resume the PTYs without that release. Cold restart remains an explicit choice.
+
+`handoff.snapshot` records process, screen, generation and layout evidence. `handoff.verify` checks that the same live children are attached and their output generations have not moved backwards. It reports screen differences separately. This check cannot establish task success.
+
+Full scrollback, mouse mode and adopted child exit codes are outside the transfer contract. Tests in `tests/fr_c.rs` cover live input, refusal, rollback and history compatibility. `tests/agent_faults_live.rs` covers pane credentials, concurrent admission and bracketed paste in both settings.
