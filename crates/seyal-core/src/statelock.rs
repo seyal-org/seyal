@@ -102,7 +102,10 @@ fn acquire_for_channel(
     .flatten()
     .any(|parent| is_foreign_managed(dir, &parent, channel))
     {
-        return Err(channel_error(dir, "this is another channel's managed state directory"));
+        return Err(channel_error(
+            dir,
+            "this is another channel's managed state directory",
+        ));
     }
     let channel_path = dir.join(CHANNEL_FILE);
     // Even an unprotected or read-only start cannot use another channel's marked state.
@@ -154,8 +157,9 @@ fn acquire_for_channel(
             // Recheck under the lock in case another channel initialized the directory while
             // we were waiting. Old unmarked directories are claimed by the first lock holder.
             if !check_channel(&channel_path, channel)? {
-                crate::private::write_durable(&channel_path, channel.as_bytes())
-                    .map_err(|_| channel_error(&channel_path, "cannot record the channel marker"))?;
+                crate::private::write_durable(&channel_path, channel.as_bytes()).map_err(|_| {
+                    channel_error(&channel_path, "cannot record the channel marker")
+                })?;
             }
             // For the message a later refused process shows; the lock, not this text, is the truth.
             let _ = file.set_len(0);
@@ -218,10 +222,7 @@ mod tests {
             acquire_for_channel(&dir, false, "seyal").unwrap(),
             Claim::Held(_)
         ));
-        assert_eq!(
-            fs::read(dir.join(CHANNEL_FILE)).unwrap(),
-            b"seyal"
-        );
+        assert_eq!(fs::read(dir.join(CHANNEL_FILE)).unwrap(), b"seyal");
         let refused = acquire_for_channel(&dir, true, "seyal-beta").unwrap_err();
         assert_eq!(refused.code, "state_channel_mismatch");
         assert!(matches!(

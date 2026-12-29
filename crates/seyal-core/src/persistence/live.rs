@@ -430,7 +430,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         &mut conn,
         &json!({"schema": SCHEMA, "channel": seyal_client::channel::DIR}),
     )
-    .map_err(|e| abort(&mut child, format!("could not send compatibility offer: {e}")))?;
+    .map_err(|e| {
+        abort(
+            &mut child,
+            format!("could not send compatibility offer: {e}"),
+        )
+    })?;
     let ready = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility acknowledgment: {e}")))?;
     if ready["ready"] != true {
@@ -829,9 +834,20 @@ mod endpoint_tests {
         assert!(check_compat(&missing).is_err());
         let mut wrong_channel = valid.clone();
         wrong_channel["daemon"]["channel"] = json!("other");
-        assert!(check_compat(&wrong_channel).unwrap_err().contains("channel mismatch"));
-        wrong_channel["daemon"].as_object_mut().unwrap().remove("channel");
-        assert!(check_compat(&wrong_channel).unwrap_err().contains("channel mismatch"));
+        assert!(
+            check_compat(&wrong_channel)
+                .unwrap_err()
+                .contains("channel mismatch")
+        );
+        wrong_channel["daemon"]
+            .as_object_mut()
+            .unwrap()
+            .remove("channel");
+        assert!(
+            check_compat(&wrong_channel)
+                .unwrap_err()
+                .contains("channel mismatch")
+        );
         let mut malformed = valid;
         malformed["history"]["cleared_ranges"] = json!([[3, 2]]);
         assert!(check_compat(&malformed).is_err());
@@ -885,14 +901,23 @@ mod endpoint_tests {
         });
         assert!(preflight(&path).is_err());
         let refusal = peer.join().unwrap();
-        assert!(refusal["error"].as_str().unwrap().contains("channel mismatch"));
+        assert!(
+            refusal["error"]
+                .as_str()
+                .unwrap()
+                .contains("channel mismatch")
+        );
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn wrong_channel_successor_fails_the_hello() {
         let hello = json!({"hello": SCHEMA, "channel": "other"});
-        assert!(check_peer(&hello, "hello", "successor").unwrap_err().contains("channel mismatch"));
+        assert!(
+            check_peer(&hello, "hello", "successor")
+                .unwrap_err()
+                .contains("channel mismatch")
+        );
     }
 
     #[test]

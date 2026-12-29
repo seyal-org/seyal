@@ -337,10 +337,16 @@ fn serve_inner(
     if takeover.is_none() && path.exists() {
         // A live daemon answers; a stale socket file does not.
         if !fs::symlink_metadata(path)?.file_type().is_socket() {
-            bail!("refusing to replace a non-socket path at {}", path.display());
+            bail!(
+                "refusing to replace a non-socket path at {}",
+                path.display()
+            );
         }
         match UnixStream::connect(path) {
-            Ok(_) => bail!("a seyal-core daemon is already listening on {}", path.display()),
+            Ok(_) => bail!(
+                "a seyal-core daemon is already listening on {}",
+                path.display()
+            ),
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
             Err(error) => return Err(error.into()),
         }
