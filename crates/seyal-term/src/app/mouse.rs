@@ -1094,25 +1094,35 @@ impl App {
             }
             return;
         }
+        // Modal overlays own the wheel before any title-bar, CX or pane hit testing. Clear
+        // terminal fractions as well, so closing a modal cannot complete an old gesture.
+        if matches!(
+            self.overlay,
+            Overlay::Palette | Overlay::Quit | Overlay::Bell
+        ) {
+            self.wheel_remainder = WheelRemainder::default();
+            if self.overlay == Overlay::Palette {
+                self.cx_wheel(delta);
+            } else if self.overlay == Overlay::Bell {
+                // The inbox scrolls by whole entries. Outside its list, the modal still
+                // consumes the event rather than passing it through to the terminal.
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y.signum() * y.abs().ceil(),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        -(p.y / f64::from(self.scale) / 50.0).round() as f32
+                    }
+                };
+                if rows != 0.0 {
+                    self.bell_wheel(rows as isize);
+                }
+            }
+            return;
+        }
         let point = self.logical_pointer();
         if self.cx_wheel(delta) || self.scroll_title_tabs(delta) || self.scroll_overflow(delta) {
             return;
         }
         let geometry = self.geometry();
-        if self.overlay == Overlay::Bell {
-            // The inbox scrolls by whole entries.
-            self.wheel_remainder = WheelRemainder::default();
-            let rows = match delta {
-                MouseScrollDelta::LineDelta(_, y) => -y.signum() * y.abs().ceil(),
-                MouseScrollDelta::PixelDelta(p) => {
-                    -(p.y / f64::from(self.scale) / 50.0).round() as f32
-                }
-            };
-            if rows != 0.0 {
-                self.bell_wheel(rows as isize);
-            }
-            return;
-        }
         if self.overlay == Overlay::Attention && self.card_contains(point) {
             self.wheel_remainder = WheelRemainder::default();
             let dy = self.wheel_points(delta, 20.0);
