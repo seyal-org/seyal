@@ -207,12 +207,41 @@ pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(Str
     ensure_registered_in(&Manifest::builtin(), dry_run, launch)
 }
 
-/// Desktop registration using the runtime's configured agent command path.
-pub fn ensure_registered_on_path(
+/// Decode the registration recipes returned by the active runtime.
+pub(crate) fn registration_manifest(mut reply: serde_json::Value) -> serde_json::Result<Manifest> {
+    serde_json::from_value(
+        reply
+            .get_mut("registration")
+            .map_or(serde_json::Value::Null, serde_json::Value::take),
+    )
+}
+
+/// Automatic desktop registration reads its gate, recipes and path through the window's client.
+/// A disabled or unreadable gate skips registration. A runtime that cannot return the recipes
+/// never falls back to the bundled manifest.
+pub fn auto_register(
     launch: Vec<String>,
-    command_path: &str,
-) -> Vec<(String, Outcome)> {
-    ensure_registered_with(&Manifest::builtin(), false, Some(launch), command_path)
+    call: impl Fn(&str, serde_json::Value) -> crate::runtime::CallResult,
+) -> Result<Option<Vec<(String, Outcome)>>, crate::proto::ErrorBody> {
+    use serde_json::json;
+
+    for key in ["integrations.auto_register", "mcp.grant"] {
+        if !call("settings.get", json!({"key": key})).is_ok_and(|reply| reply["value"] == true) {
+            return Ok(None);
+        }
+    }
+    let manifest = registration_manifest(call("agent.manifest", json!({"registration": true}))?)
+        .map_err(|error| crate::runtime::err("invalid_reply", error.to_string()))?;
+    let path = call("settings.get", json!({"key": "agents.command_path"}))?;
+    let command_path = path["value"].as_str().ok_or_else(|| {
+        crate::runtime::err("invalid_reply", "agents.command_path is not a string")
+    })?;
+    Ok(Some(ensure_registered_with(
+        &manifest,
+        false,
+        Some(launch),
+        command_path,
+    )))
 }
 
 /// [`ensure_registered`] against a given manifest. Silent about a registration that names

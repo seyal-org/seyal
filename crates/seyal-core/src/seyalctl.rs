@@ -221,7 +221,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 Some(c) => {
                     let info =
                         c.call("agent.manifest", serde_json::json!({"registration": true}))?;
-                    serde_json::from_value(info["registration"].clone())?
+                    crate::integrations::registration_manifest(info)?
                 }
                 None => crate::agents::manifest::Manifest::builtin(),
             };
