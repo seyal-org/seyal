@@ -76,7 +76,7 @@ stop_ssh_fixture() {
 trap 'stop_ours; stop_ssh_fixture; exit 130' INT TERM
 rc=0
 # Run from a pane of a Seyal app, the pane's identity and token must not reach the tests.
-unset SEYAL_SESSION SEYAL_PANE SEYAL_PANE_TOKEN SEYAL_PANE_CHANNEL SEYAL_CLI SEYAL_TOKEN
+unset SEYAL_SESSION SEYAL_PANE SEYAL_PANE_TOKEN SEYAL_PANE_ROUTE SEYAL_PANE_CHANNEL SEYAL_CLI SEYAL_TOKEN
 # A test pane must observe its own integration and pane_env choices, even when
 # the runner itself was launched from an integrated terminal.
 unset SEYAL_RUN SEYAL_AGENT SEYAL_AGENT_TOKEN SEYAL_SHELL_INTEGRATION

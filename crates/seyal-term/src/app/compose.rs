@@ -1184,7 +1184,14 @@ impl App {
                                 false,
                             )
                         });
-                        std::iter::once(first).chain(jump)
+                        let settings = p.agent_settings.map(|_| {
+                            (
+                                accessibility::A11Y_POPUPS + 9 + i as u64,
+                                "Open Agent Settings".to_owned(),
+                                false,
+                            )
+                        });
+                        std::iter::once(first).chain(jump).chain(settings)
                     })
                     .collect(),
             });

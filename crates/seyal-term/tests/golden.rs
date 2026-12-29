@@ -75,6 +75,7 @@ fn run(
         .env_remove("SEYAL_SNAPSHOT_FONT")
         .env_remove("SEYAL_PANE")
         .env_remove("SEYAL_PANE_TOKEN")
+        .env_remove("SEYAL_PANE_ROUTE")
         .env_remove("SEYAL_SESSION")
         .env_remove("SEYAL_SHELL_INTEGRATION")
         .stdin(Stdio::null())

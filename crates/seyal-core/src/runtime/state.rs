@@ -355,6 +355,7 @@ pub struct State {
     pub conns: conn::ConnLog,
     /// The scoped access tokens (`ext/tokens.json`): a core permission store, ranked `TOKENS`.
     pub tokens: crate::lockrank::Ranked<crate::security::token::Tokens>,
+    pub(crate) pane_route: std::sync::OnceLock<PathBuf>,
     pub boot: String,
     pub dir: Option<PathBuf>,
 }
@@ -382,6 +383,7 @@ impl State {
         let (redact_loaded, redact_status) = privacy::load(dir.as_deref());
         crate::redact::set_panic_configuration(redact_loaded.clone());
         State {
+            pane_route: std::sync::OnceLock::new(),
             layout_outcome: crate::persistence::lifecycle::layout_outcome(&status),
             revision: AtomicU64::new(revision),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),

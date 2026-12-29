@@ -936,7 +936,7 @@ mod instructions_tests {
     use super::*;
 
     #[test]
-    fn initialize_tells_the_agent_to_use_seyal_not_other_multiplexers() {
+    fn initialize_guides_agents_to_the_local_cli_with_scoped_mcp_fallback() {
         let mut call = |_: &str, _: Value| -> Result<Value, String> { Ok(json!({})) };
         let r = handle(
             &json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
@@ -945,9 +945,15 @@ mod instructions_tests {
         .unwrap();
         let i = r["result"]["instructions"].as_str().unwrap();
         assert!(
-            i.contains("seyal_pane_new")
-                && i.contains("any other terminal")
-                && i.contains("seyal_agent_start with the agent's kind and placement=split"),
+            i.contains("Use the Seyal CLI or Seyal MCP tools")
+                && i.contains("even when another terminal multiplexer is available")
+                && i.contains("prefer the local shell and the CLI supplied by the pane")
+                && i.contains("error.mcp_fallback: true")
+                && i.contains("Keep that refusal in effect across routes")
+                && i.contains(
+                    "use seyal_agent_start to launch a registered agent with placement=split"
+                )
+                && i.contains("seyal_pane_new"),
             "{i}"
         );
     }

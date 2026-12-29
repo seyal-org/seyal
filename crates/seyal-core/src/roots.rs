@@ -202,6 +202,7 @@ fn denied_race() -> ErrorBody {
 const STORES: &[&str] = &[
     "layout.json",
     "terminal-runtime.json",
+    crate::pane_route::FILE,
     "settings.json",
     "privacy.json",
     "tokens.json",

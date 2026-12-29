@@ -1,14 +1,8 @@
-# Orchestrating other agents with Seyal
-
-Use this when you run in a Seyal pane and the person asks you to start, drive or watch other agents or panes. It works for any agent that can run shell commands. Nothing here depends on one agent program.
-
 Work directly on ordinary coding requests. Use your own native helpers for small subtasks in the same session if appropriate. Choose a Seyal worker for independent edits, a separate review, a different installed profile or an explicit request. Inspect `integration.inventory` for supported launch forms. Never select a provider or approve a dialog on the person's behalf.
 
 ## Where you are
 
-- `echo $SEYAL_PANE` is your pane. If it is empty you are not in a Seyal pane: stop and tell the person.
-- `$SEYAL_CLI` is the control program (`seyalctl`). Call it as `"$SEYAL_CLI" ACTION 'JSON'`. A plain `seyalctl` also works when it is on PATH.
-- Your pane token is already in the environment. It lets you act on yourself and on the panes and agents YOU started (your descendants), and on nothing else. Siblings, ancestors and the person's other panes answer `denied`. Do not look for a way around that.
+- The pane token can reach only your pane and descendants you started. Siblings, ancestors and other panes are denied; never route around that.
 - Add `--json` before the action for machine-readable output: `"$SEYAL_CLI" --json agent.list`.
 
 ## The loop
@@ -64,7 +58,3 @@ With Teamwork enabled, submit a separate assignment for each worker. For example
 - `not_installed`: the program is not on the search path; the message lists the directories. The person can add one in the `agents.command_path` setting.
 - `confirmation_required`: repeat with `confirm:true` only after you have looked at what would end.
 - Every wait has a timeout; always pass `timeout_ms`.
-
-## Manners
-
-Say which panes you opened. Keep names short and unique. Leave the person's own panes alone. When done, close your children and summarise what each did.

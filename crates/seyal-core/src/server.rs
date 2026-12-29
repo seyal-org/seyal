@@ -16,6 +16,7 @@ use serde_json::json;
 
 use crate::{
     access::Caller,
+    access_notice::{Reason, actionable},
     limits::{self, Gauges},
     proto::{ErrorBody, Frame, FrameError, Response, write_frame},
     runtime::Runtime,
@@ -594,6 +595,7 @@ fn handle_inner(
         client,
         origin,
     };
+    let pane_origin = matches!(&acc.origin, Some(crate::pane_peer::Origin::Pane { .. }));
     loop {
         let (frame, held) = match next_frame(conn, g) {
             Ok(Some(f)) => f,
@@ -628,6 +630,8 @@ fn handle_inner(
         let Frame::Request(req) = frame else { continue };
         let is_hello = req.method == "core.hello";
         let method_name = req.method.clone();
+        let wants_notice = req.params["notice_for"].as_str().is_some_and(actionable);
+        let mut access_notice = None;
         // One request at a time per connection; this is the slot all connections share.
         let slot = g.slot(limits::waits(&req.method, &req.params));
         let ended = ended_grant(rt, &acc);
@@ -641,6 +645,14 @@ fn handle_inner(
             .then(|| gone_probe(rt, conn, acc.caller.grant().map(String::from)))
             .flatten();
         let resp = if let Some((grant, why)) = ended {
+            if actionable(&method_name) {
+                access_notice = Some(match why {
+                    OPT_IN_OFF => Reason::SharedMcpOff,
+                    _ if pane_origin => Reason::PaneCredential,
+                    _ if acc.token.is_some() => Reason::ConnectionCredential,
+                    _ => Reason::OutsideGrant,
+                });
+            }
             rt.stop_work_of(&[grant]);
             failure(req.id, "auth_failed", why.into())
         } else if slot.is_none() {
@@ -655,6 +667,16 @@ fn handle_inner(
         } else if (req.method != "core.restrict" || acc.token.is_none())
             && let Err(e) = rt.gate(&acc.caller, &req.method, &req.params)
         {
+            if e.code == "denied"
+                && actionable(&method_name)
+                && (pane_origin || acc.token.is_some() || acc.mcp_opt_in)
+            {
+                access_notice = Some(if pane_origin && acc.token.is_none() {
+                    Reason::PaneCredential
+                } else {
+                    Reason::OutsideGrant
+                });
+            }
             failure(req.id, &e.code, e.message)
         } else if req.method == "events.poll" {
             // Wire form: an object with gap detection (the in-process call returns the bare list).
@@ -682,6 +704,13 @@ fn handle_inner(
                         refused = Some(("invalid_params".to_string(), format!("no profile {name}")))
                     }
                     Some(_) if name == "mcp" && acc.token.is_none() && opt_in.is_none() => {
+                        if wants_notice {
+                            access_notice = Some(if pane_origin {
+                                Reason::PaneCredential
+                            } else {
+                                Reason::SharedMcpOff
+                            });
+                        }
                         refused = Some((
                             "denied".to_string(),
                             "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
@@ -756,7 +785,7 @@ fn handle_inner(
         } else if req.method == "core.auth" {
             // Bind this connection to a token's grant. Only ever narrows.
             'bind: {
-                match rt.call("core.auth", req.params.clone()) {
+                match rt.call("core.auth", req.params) {
                     Ok(v) => {
                         // A valid token is the grant, from anywhere: inside a pane it replaces the
                         // cap that applies to a client with no token, and its scopes are exactly
@@ -777,11 +806,12 @@ fn handle_inner(
                                 .iter()
                                 .any(|a| a == owner)
                         {
+                            access_notice = Some(Reason::PaneCredential);
                             break 'bind failure(
-                            req.id,
-                            "denied",
-                            "this token belongs to another pane's session, not this pane or one that started it".into(),
-                        );
+                                req.id,
+                                "denied",
+                                "this token belongs to another pane's session, not this pane or one that started it".into(),
+                            );
                         }
                         // The token replaces the pane's cap only on a connection that still holds
                         // exactly that cap; one that already narrowed itself (`core.restrict`) is
@@ -805,7 +835,16 @@ fn handle_inner(
                             error: None,
                         }
                     }
-                    Err(ErrorBody { code, message }) => failure(req.id, &code, message),
+                    Err(ErrorBody { code, message }) => {
+                        if code == "auth_failed" {
+                            access_notice = Some(if pane_origin {
+                                Reason::PaneCredential
+                            } else {
+                                Reason::ConnectionCredential
+                            });
+                        }
+                        failure(req.id, &code, message)
+                    }
                 }
             }
         } else {
@@ -886,6 +925,9 @@ fn handle_inner(
         // The request is done: its slot and buffer budget go back before the reply is written,
         // so a peer that will not read cannot hold either.
         drop((slot, held));
+        if let Some(reason) = access_notice {
+            reason.emit(rt);
+        }
         let negotiation_failed = is_hello && !resp.ok;
         send_reply(g, conn, resp, &method_name)?;
         // A failed negotiation ends the connection: the peer must not go on as if it had agreed

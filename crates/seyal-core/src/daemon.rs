@@ -81,8 +81,9 @@ pub fn run(
         };
         eprintln!("handoff adopted");
         let shown = socket.clone();
-        // Confirm socket takeover and wait for PTY release; cleanup and restore run while clients
-        // wait in the queue.
+        let routed = socket.clone();
+        // Said once the socket is ours; the restore then runs while clients wait in the queue, so
+        // a slow restore cannot outlast the predecessor's wait after the swap.
         let served = server::serve_takeover(
             rt.clone(),
             &socket,
@@ -94,7 +95,8 @@ pub fn run(
                     anyhow::bail!("predecessor did not release PTY ownership")
                 }
             },
-            |rt| {
+            move |rt| {
+                crate::pane_route::publish(rt, &routed);
                 // The socket is already ours: keep serving if cleanup panics, and leave the
                 // adoption supervisor gate closed because the method clears it only at the end.
                 crate::runtime::state::contain(rt, "handoff cleanup", || {
@@ -118,6 +120,7 @@ pub fn run(
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
     let shown = socket.clone();
     server::serve_after_bind(rt, &socket, others, move |rt| {
+        crate::pane_route::publish(rt, &shown);
         eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
         eprintln!("restore: {restored}");

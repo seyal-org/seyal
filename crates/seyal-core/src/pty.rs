@@ -79,6 +79,7 @@ pub fn spawn(
         "SEYAL_SESSION",
         "SEYAL_CLI",
         "SEYAL_PANE_CHANNEL",
+        crate::pane_route::ENV,
     ] {
         command.env_remove(name);
     }

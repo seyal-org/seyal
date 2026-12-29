@@ -115,15 +115,28 @@ fn real_adapter(
     std::process::ChildStdin,
     std::io::BufReader<std::process::ChildStdout>,
 ) {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
-        .env("SEYAL_SOCKET", socket)
+    real_adapter_with_token(socket, None)
+}
+
+fn real_adapter_with_token(
+    socket: &std::path::Path,
+    token: Option<&str>,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"));
+    cmd.env("SEYAL_SOCKET", socket)
         .env_remove("SEYAL_TOKEN")
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_SCOPES")
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(std::process::Stdio::piped());
+    if let Some(token) = token {
+        cmd.env("SEYAL_TOKEN", token);
+    }
+    let mut child = cmd.spawn().unwrap();
     let input = child.stdin.take().unwrap();
     let output = std::io::BufReader::new(child.stdout.take().unwrap());
     (child, input, output)
@@ -149,6 +162,159 @@ fn call_action(
 
 fn is_error(reply: &Value) -> bool {
     reply["result"]["isError"] == true
+}
+
+fn access_notice_daemon(
+    name: &str,
+) -> (
+    common::Daemon,
+    std::path::PathBuf,
+    seyal_core::client::Client,
+) {
+    use std::process::{Command, Stdio};
+
+    let dir = common::unique_dir(name);
+    let socket = dir.join("core.sock");
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&socket)
+        .env("SEYAL_STATE_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let daemon = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    common::wait_ready(&socket);
+    let owner = seyal_core::client::Client::connect(&socket).unwrap();
+    (daemon, socket, owner)
+}
+
+fn access_notices(owner: &mut seyal_core::client::Client) -> Vec<Value> {
+    owner.call("events.poll", json!({"after": 0})).unwrap()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent.access_denied")
+        .map(|event| event["data"].clone())
+        .collect()
+}
+
+#[test]
+fn agent_access_notice_is_for_actions_and_is_bounded_across_mcp_connections() {
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-access-notice");
+    owner
+        .call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+    for action in ["agent.list", "agent.start", "agent.start"] {
+        let (mut adapter, mut input, mut output) = real_adapter(&socket);
+        let reply = call_action(
+            &mut input,
+            &mut output,
+            1,
+            action,
+            json!({"kind": "never-start-this-agent"}),
+        );
+        assert!(is_error(&reply));
+        assert!(text(&reply).contains("mcp profile is off"), "{reply}");
+        drop(input);
+        assert!(adapter.wait().unwrap().success());
+        if action == "agent.list" {
+            assert!(access_notices(&mut owner).is_empty());
+        }
+    }
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "shared_mcp_off"})]
+    );
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn an_external_mcp_token_refusal_offers_reconnect_once() {
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-connection-access");
+    let token = owner
+        .call(
+            "token.issue",
+            json!({
+                "kind": "agent", "label": "expired connection fixture", "subject": "external-client",
+                "ttl_secs": 60, "scopes": ["control", "read"]
+            }),
+        )
+        .unwrap();
+    owner
+        .call("token.revoke", json!({"token_id": token["token_id"]}))
+        .unwrap();
+
+    let (mut adapter, mut input, mut output) =
+        real_adapter_with_token(&socket, token["token"].as_str());
+    let inventory = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
+    assert!(is_error(&inventory), "{inventory}");
+    assert!(text(&inventory).contains("auth_failed"), "{inventory}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
+    let denied = call_action(&mut input, &mut output, 2, "agent.start", json!({}));
+    assert!(is_error(&denied), "{denied}");
+    assert!(text(&denied).contains("auth_failed"), "{denied}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn a_pane_target_refusal_does_not_disclose_target_details_in_the_access_notice() {
+    use seyal_core::client::Client;
+
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-access-target");
+    let mut pane = || {
+        owner
+            .call("pane.new", json!({"argv": ["/bin/sleep", "60"]}))
+            .unwrap()["pane"]
+            .clone()
+    };
+    let permitted = pane();
+    let unrelated = pane();
+    let grant = owner
+        .call(
+            "token.issue",
+            json!({
+                "kind": "agent", "label": "pane access test", "subject": "test-client",
+                "ttl_secs": 60, "scopes": ["control", "read"], "panes": [permitted]
+            }),
+        )
+        .unwrap();
+
+    let mut client = Client::connect(&socket).unwrap();
+    client
+        .call("core.auth", json!({"token": grant["token"]}))
+        .unwrap();
+    client
+        .call("pane.focus", json!({"pane": permitted}))
+        .unwrap();
+    let denied = client
+        .call("pane.focus", json!({"pane": unrelated}))
+        .unwrap_err();
+    assert!(denied.to_string().contains("denied"), "{denied}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "outside_grant"})]
+    );
+    assert!(
+        access_notices(&mut client).is_empty(),
+        "the notice is for the owner, not the target-restricted caller"
+    );
+    drop(client);
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
 }
 
 #[test]

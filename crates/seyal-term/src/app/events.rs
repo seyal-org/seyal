@@ -117,100 +117,35 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
-        // the tool server is registered; `integrations.auto_register` is the finer TOML control.
-        // A development build never registers itself: `seyalctl setup` still does it on request.
-        if seyal_client::channel::RELEASE
-            && auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok())
-        {
+        // A development build never registers itself. Explicit setup still works on request.
+        if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
-            let registration = self
-                .rt
-                .call("agent.manifest", json!({"registration": true}))
-                .ok()
-                .and_then(|info| info.get("registration").cloned());
-            match registration {
-                Some(registration) => match std::env::current_exe()
+            // Core owns both automatic-registration gates and the active manifest preflight.
+            // Keep the window responsive while registration checks run off-thread.
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let launch = std::env::current_exe()
                     .and_then(|exe| seyal_core::integrations::app_launch(&exe))
-                {
-                    Ok(launch) => {
-                        let command_path = self
-                            .rt
-                            .call("settings.get", json!({"key": "agents.command_path"}))
-                            .ok()
-                            .and_then(|reply| reply["value"].as_str().map(str::to_owned))
-                            .unwrap_or_default();
-                        std::thread::spawn(move || {
-                            let outcomes =
-                                seyal_core::integrations::ensure_registered_from_projection(
-                                    &registration,
-                                    launch,
-                                    &command_path,
-                                );
-                            let outcomes = match outcomes {
-                                Ok(outcomes) => outcomes,
-                                Err(error) => {
-                                    eprintln!("Seyal integration registration skipped: {error}");
-                                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                                        newly_registered: false,
-                                        status: format!("Registration unavailable: {error}"),
-                                    });
-                                    return;
-                                }
-                            };
-                            let newly_registered = outcomes.iter().any(|(_, outcome)| {
-                                *outcome == seyal_core::integrations::Outcome::Registered
-                            });
-                            let failures = outcomes
-                            .iter()
-                            .filter_map(|(agent, outcome)| match outcome {
-                                seyal_core::integrations::Outcome::Failed(error) => {
-                                    eprintln!(
-                                        "Seyal integration registration for {agent} failed: {error}"
-                                    );
-                                    Some(format!("{agent}: {error}"))
-                                }
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>();
-                            let registered = outcomes
-                                .iter()
-                                .filter(|(_, outcome)| {
-                                    *outcome == seyal_core::integrations::Outcome::Registered
-                                })
-                                .map(|(agent, _)| agent.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            let status = if !failures.is_empty() {
-                                failures.join("; ").chars().take(1000).collect()
-                            } else if newly_registered {
-                                format!("Connected {registered} to Seyal")
-                            } else {
-                                "No installed agent needed connecting".to_owned()
-                            };
-                            let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                                newly_registered,
-                                status,
-                            });
-                        });
-                    }
+                    .map_err(|error| error.to_string());
+                let result = launch.and_then(|launch| {
+                    seyal_core::integrations::auto_register(launch, |method, params| {
+                        rt.call_on_window_connection(method, params)
+                    })
+                    .map_err(|error| error.to_string())
+                });
+                let (newly_registered, status) = match result {
+                    Ok(Some(outcomes)) => registration_status(&outcomes),
+                    Ok(None) => return,
                     Err(error) => {
                         eprintln!("Seyal integration registration skipped: {error}");
-                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                            newly_registered: false,
-                            status: format!("Registration unavailable: {error}"),
-                        });
+                        (false, format!("Registration unavailable: {error}"))
                     }
-                },
-                None => {
-                    let error = "active agent registration manifest is unavailable";
-                    eprintln!("Seyal integration registration skipped: {error}");
-                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                        newly_registered: false,
-                        status: format!("Registration unavailable: {error}"),
-                    });
-                }
-            }
+                };
+                let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                    newly_registered,
+                    status,
+                });
+            });
         }
         let proxy = proxy.clone();
         let running = self.event_worker_running.clone();
@@ -423,7 +358,18 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                     })
                 });
+                let mail_changed = events.as_array().is_some_and(|items| {
+                    items.iter().any(|event| {
+                        matches!(
+                            event["kind"].as_str(),
+                            Some("agent.mail" | "agent.mail_ack")
+                        )
+                    })
+                });
                 self.apply_events(events);
+                if mail_changed {
+                    self.refresh_agent_status();
+                }
                 if requests_changed {
                     self.reload_pending(false);
                 }
@@ -1050,6 +996,23 @@ impl App {
 /// state travel in the event's `data` payload.
 fn agent_announcement(event: &serde_json::Value) -> String {
     let data = &event["data"];
+    match event["kind"].as_str() {
+        Some("agent.mail") => {
+            let who = data["to"].as_str().filter(|name| !name.is_empty());
+            return who.map_or_else(
+                || "New agent mail arrived.".to_owned(),
+                |who| format!("New agent mail for {who}."),
+            );
+        }
+        Some("agent.mail_ack") => {
+            let who = data["agent"].as_str().filter(|name| !name.is_empty());
+            return who.map_or_else(
+                || "Agent mail was acknowledged.".to_owned(),
+                |who| format!("Mail acknowledged for {who}."),
+            );
+        }
+        _ => {}
+    }
     let who = data["agent"].as_str().filter(|n| !n.is_empty());
     match (who, data["state"].as_str()) {
         (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
@@ -1058,68 +1021,30 @@ fn agent_announcement(event: &serde_json::Value) -> String {
     }
 }
 
-/// Whether the tool server may register itself with installed agents: only while both the human
-/// switch (`mcp.grant`) and the finer `integrations.auto_register` read on. A setting that cannot be
-/// read, or is not a plain `true`, means no registration, so an upgraded install that is off stays
-/// unregistered.
-#[cfg_attr(not(feature = "embedded"), allow(dead_code))]
-fn auto_register_allowed(get: impl Fn(&str) -> Option<serde_json::Value>) -> bool {
-    ["integrations.auto_register", "mcp.grant"]
-        .iter()
-        .all(|key| get(key).and_then(|value| value["value"].as_bool()) == Some(true))
-}
+#[cfg(feature = "embedded")]
+fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)]) -> (bool, String) {
+    use seyal_core::integrations::Outcome;
 
-#[cfg(test)]
-mod auto_register_tests {
-    use super::auto_register_allowed;
-    use serde_json::json;
-
-    fn reads(grant: Option<bool>, auto: Option<bool>) -> bool {
-        auto_register_allowed(|key| {
-            let value = match key {
-                "mcp.grant" => grant,
-                "integrations.auto_register" => auto,
-                _ => None,
-            };
-            value.map(|v| json!({ "value": v }))
-        })
+    let mut failures = Vec::new();
+    let mut registered = Vec::new();
+    for (agent, outcome) in outcomes {
+        match outcome {
+            Outcome::Failed(error) => {
+                eprintln!("Seyal integration registration for {agent} failed: {error}");
+                failures.push(format!("{agent}: {error}"));
+            }
+            Outcome::Registered => registered.push(agent.as_str()),
+            _ => {}
+        }
     }
-
-    #[test]
-    fn registration_follows_the_agent_switch_and_refuses_when_unsure() {
-        assert!(reads(Some(true), Some(true)));
-        assert!(
-            !reads(Some(false), Some(true)),
-            "the switch off never registers"
-        );
-        assert!(
-            !reads(Some(true), Some(false)),
-            "the finer setting off never registers"
-        );
-        assert!(
-            !reads(None, Some(true)),
-            "an unreadable switch never registers"
-        );
-        assert!(!auto_register_allowed(|_| Some(json!({ "value": "yes" }))));
-    }
-}
-
-#[cfg(test)]
-mod announcement_tests {
-    use super::agent_announcement;
-    use serde_json::json;
-
-    #[test]
-    fn agent_announcement_reads_the_data_payload() {
-        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
-        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
-        assert_eq!(
-            agent_announcement(&json!({"kind":"agent.state"})),
-            "An agent changed state."
-        );
-    }
+    let status = if !failures.is_empty() {
+        failures.join("; ").chars().take(1000).collect()
+    } else if !registered.is_empty() {
+        format!("Connected {} to Seyal", registered.join(", "))
+    } else {
+        "No installed agent needed connecting".to_owned()
+    };
+    (!registered.is_empty(), status)
 }
 
 /// One read for the restored strips and the resume offer: the sessions' continuity, and, only
@@ -1146,4 +1071,31 @@ fn restore_poll(rt: &Backend) -> Option<Value> {
     Some(
         json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
     )
+}
+
+#[cfg(test)]
+mod announcement_tests {
+    use super::agent_announcement;
+    use serde_json::json;
+
+    #[test]
+    fn agent_announcement_reads_the_data_payload() {
+        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
+        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
+        assert_eq!(
+            agent_announcement(&json!({"kind":"agent.state"})),
+            "An agent changed state."
+        );
+        let mail = json!({"kind":"agent.mail","data":{"to":"review","body":"secret"}});
+        assert_eq!(agent_announcement(&mail), "New agent mail for review.");
+        assert!(!agent_announcement(&mail).contains("secret"));
+        assert_eq!(
+            agent_announcement(
+                &json!({"kind":"agent.mail_ack","data":{"agent":"review","unread":0}})
+            ),
+            "Mail acknowledged for review."
+        );
+    }
 }

@@ -527,6 +527,118 @@ register = ["/usr/bin/touch", "legacy-attach", "{launch...}"]
     assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
 }
 
+#[test]
+fn desktop_registration_reads_the_active_manifest_and_honors_both_switches() {
+    use seyal_core::{integrations::auto_register, runtime::Runtime};
+
+    let rt = Runtime::new();
+    let root = common::unique_dir("desktop-registration");
+    let make_profile = |label: &str| {
+        let executable = root.join(label);
+        let marker = root.join(format!("{label}-registered"));
+        common::write_program(
+            &executable,
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+  list-servers) if test -f '{marker}'; then /bin/cat '{marker}'; fi;;
+  add-server) printf '%s -- %s\n' "$2" "$4" > '{marker}';;
+  *) exit 2;;
+esac
+"#,
+                marker = marker.display()
+            ),
+        );
+        (
+            json!({"command": [executable], "mcp_list": ["list-servers"],
+                   "mcp_add": ["add-server", "{name}", "--"]}),
+            marker,
+        )
+    };
+    let (custom, custom_marker) = make_profile("custom-desktop");
+    let (overridden, override_marker) = make_profile("overridden-desktop");
+    let builtins = registrable(&Manifest::builtin());
+    let mut kinds = serde_json::Map::new();
+    // Suppress every other installed tool regardless of the machine running this test.
+    for kind in &builtins {
+        kinds.insert(
+            kind.clone(),
+            json!({"command": [root.join("not-installed")]}),
+        );
+    }
+    let override_kind = &builtins[0];
+    kinds.insert(override_kind.clone(), overridden);
+    kinds.insert("custom-desktop".into(), custom);
+    let manifest = json!({"version": 1, "kinds": kinds});
+    rt.call("agent.manifest_load", json!({"json": manifest.to_string()}))
+        .unwrap();
+
+    let setting = |key: &str, value| {
+        rt.call("settings.set", json!({"key": key, "value": value}))
+            .unwrap();
+    };
+    for (auto, grant) in [(false, true), (true, false)] {
+        setting("integrations.auto_register", auto);
+        setting("mcp.grant", grant);
+        let results = auto_register(vec!["/bin/sh".into()], |method, params| {
+            assert_eq!(method, "settings.get", "registration is disabled");
+            rt.call(method, params)
+        })
+        .unwrap();
+        assert!(results.is_none());
+        assert!(!custom_marker.exists());
+        assert!(!override_marker.exists());
+    }
+
+    for unreadable in [
+        Err(seyal_core::proto::ErrorBody::new(
+            "unavailable",
+            "cannot read settings",
+        )),
+        Ok(json!({"value": "yes"})),
+    ] {
+        assert!(
+            auto_register(vec!["/bin/sh".into()], |method, _| {
+                assert_eq!(method, "settings.get", "registration is disabled");
+                unreadable.clone()
+            })
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    setting("mcp.grant", true);
+    setting("integrations.auto_register", true);
+    let register = || {
+        auto_register(vec!["/bin/sh".into()], |method, params| {
+            rt.call(method, params)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    for (expected, results) in [
+        (Outcome::Registered, register()),
+        (Outcome::AlreadyRegistered, register()),
+    ] {
+        for kind in [override_kind.as_str(), "custom-desktop"] {
+            assert_eq!(
+                results
+                    .iter()
+                    .find(|(name, _)| name == kind)
+                    .map(|(_, out)| out),
+                Some(&expected),
+                "{results:?}"
+            );
+        }
+    }
+    for path in [custom_marker, override_marker] {
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!("{} -- /bin/sh\n", seyal_client::channel::DIR)
+        );
+    }
+}
+
 const CAPABILITIES: [&str; 7] = [
     "resume",
     "mcp_list",

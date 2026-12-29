@@ -317,6 +317,14 @@ impl App {
                 self.sync();
             }
             Act::Snooze => {}
+            Act::AgentSettings => {
+                if let Some(id) = row["notice_id"]
+                    .as_u64()
+                    .filter(|_| row["agent_settings"] == true)
+                {
+                    self.open_agent_settings_from_notice(id);
+                }
+            }
             Act::Clear => {
                 if let Some(id) = row["notice_id"].as_u64() {
                     self.notices.clear(id);

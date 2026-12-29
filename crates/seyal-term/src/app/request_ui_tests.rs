@@ -123,11 +123,12 @@ fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_p
     let prompt_before = {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            if let Some((screen, _)) = app.rt.screen(&session) {
-                let text = seyal_core::runtime::screen_text(&screen);
-                if text.contains("Do you want to proceed?") {
-                    break text;
-                }
+            let text = app.call("session.read", json!({"session":session}))["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if text.contains("Do you want to proceed?") {
+                break text;
             }
             assert!(
                 Instant::now() < deadline,
@@ -164,7 +165,10 @@ fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_p
     );
     assert_ne!(app.workspace, home_workspace);
     std::thread::sleep(Duration::from_millis(50));
-    let prompt_after = seyal_core::runtime::screen_text(&app.rt.screen(&session).unwrap().0);
+    let prompt_after = app.call("session.read", json!({"session":session}))["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     assert!(prompt_after.contains("Do you want to proceed?"));
     assert!(!prompt_after.contains("Received:"));
 }

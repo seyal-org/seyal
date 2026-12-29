@@ -209,6 +209,11 @@ impl App {
             let replayed = e["replayed"] == true;
             match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,
+                Some("agent.access_denied") => {
+                    if let Some(reason) = e["data"]["reason"].as_str() {
+                        self.agent_access_denied(reason);
+                    }
+                }
                 // A program's OSC 52 request the policy refused (an agent's own write gets
                 // its error from the call).
                 Some("clipboard.denied") => {
