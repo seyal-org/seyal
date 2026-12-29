@@ -830,7 +830,6 @@ impl App {
         let proxy = self.proxy.clone();
         let submitted = self.pane_search_dispatch.as_ref().is_some_and(|queue| {
             queue.submit(move |worker| {
-                std::thread::sleep(Duration::from_millis(75));
                 if latest.load(std::sync::atomic::Ordering::Acquire) != seq {
                     return;
                 }
