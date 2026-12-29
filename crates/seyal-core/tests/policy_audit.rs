@@ -820,6 +820,12 @@ const SITES: &[Site] = &[
         why: "start or resume the profile's configured local ACP adapter, including for a new task recipient",
     },
     Site {
+        file: "agents/acp/mod.rs",
+        spawns: &["agent.start", "agent.task", "agent.handover", "run.resume"],
+        complete: None,
+        why: "the managed ACP driver starts the configured adapter process for these actions",
+    },
+    Site {
         file: "agents/lifecycle.rs",
         spawns: &[
             "agent.start",
@@ -914,7 +920,7 @@ const SITES: &[Site] = &[
         why: "reads one process with a fixed `ps` when a socket client connects; no action reaches it",
     },
     Site {
-        file: "gitsafe.rs",
+        file: "gitsafe/runner.rs",
         spawns: &[],
         complete: None,
         why: "fixed git invocations (the helper the checkpoint, ship and publish actions use)",
@@ -962,12 +968,31 @@ fn spawn_tokens(body: &str) -> bool {
 }
 
 fn production_source(path: &std::path::Path) -> String {
-    let t = std::fs::read_to_string(path).unwrap();
-    // Everything from the first test module on is test code.
-    match t.find("#[cfg(test)]") {
-        Some(i) => t[..i].to_string(),
-        None => t,
+    if path.file_name().is_some_and(|name| name == "tests.rs") {
+        return String::new();
     }
+    let t = std::fs::read_to_string(path).unwrap();
+    // Inline test-only imports/helpers can appear before the actual test module. Exclude only
+    // that module so production calls (for example a spawn after a cfg(test) helper) stay audited.
+    let lines: Vec<_> = t.split_inclusive('\n').collect();
+    let mut offset = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim() != "#[cfg(test)]" {
+            offset += line.len();
+            continue;
+        }
+        let mut next = index + 1;
+        while next < lines.len()
+            && (lines[next].trim().is_empty() || lines[next].trim_start().starts_with("#["))
+        {
+            next += 1;
+        }
+        if next < lines.len() && lines[next].trim_start().starts_with("mod ") {
+            return t[..offset].to_string();
+        }
+        offset += line.len();
+    }
+    t
 }
 
 fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
