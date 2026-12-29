@@ -110,17 +110,13 @@ fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_
             .cloned()
             .collect::<Vec<Value>>()
     };
-    let (opened, closed): (Vec<Value>, Vec<Value>) = (
-        of("forward.open")
-            .into_iter()
-            .filter(|e| e["outcome"]["ok"] == true)
-            .collect(),
-        of("forward.close")
-            .into_iter()
-            .filter(|e| e["outcome"]["ok"] == true)
-            .collect(),
-    );
+    let opened = of("forward.open")
+        .into_iter()
+        .filter(|e| e["outcome"]["ok"] == true)
+        .collect::<Vec<_>>();
+    let closed = of("forward.close");
     assert_eq!((opened.len(), closed.len()), (1, 1), "{rec}");
+    assert_eq!(closed[0]["outcome"]["ok"], true, "{rec}");
     for failed in of("forward.open")
         .into_iter()
         .filter(|e| e["outcome"]["ok"] != true)
