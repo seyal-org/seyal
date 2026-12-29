@@ -451,7 +451,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let hello = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
-    check_hello(&hello, crate::proto::VERSION).map_err(|why| abort(&mut child, why))?;
+    check_hello(&hello, crate::proto::VERSION).map_err(|error| abort(&mut child, error.message))?;
     let supervised = managed::enabled();
     if supervised && hello["managed_service"] != true {
         return Err(abort(
@@ -585,22 +585,22 @@ fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result
 }
 
 /// Earlier /4 children speak native wire protocol 1 and did not include it in their hello.
-fn check_hello(hello: &Value, expected_protocol: u32) -> Result<(), String> {
+fn check_hello(hello: &Value, expected_protocol: u32) -> Result<(), ErrorBody> {
     const LEGACY_V4_PROTOCOL: u64 = 1;
 
     if hello["hello"] != SCHEMA {
-        return Err(format!("successor does not support {SCHEMA}"));
+        return Err(bad(format!("successor does not support {SCHEMA}")));
     }
     let protocol = match hello.get("protocol") {
         Some(value) => value
             .as_u64()
-            .ok_or_else(|| "successor hello contains a malformed protocol version".to_owned())?,
+            .ok_or_else(|| bad("successor hello contains a malformed protocol version"))?,
         None => LEGACY_V4_PROTOCOL,
     };
     if protocol != u64::from(expected_protocol) {
-        return Err(format!(
+        return Err(bad(format!(
             "protocol mismatch: successor {protocol}, this build {expected_protocol}"
-        ));
+        )));
     }
     Ok(())
 }
@@ -942,14 +942,14 @@ mod endpoint_tests {
         let legacy = json!({"hello": SCHEMA});
         assert!(check_hello(&legacy, 1).is_ok());
         assert_eq!(
-            check_hello(&legacy, 2).unwrap_err(),
+            check_hello(&legacy, 2).unwrap_err().message,
             "protocol mismatch: successor 1, this build 2"
         );
         let current = json!({"hello": SCHEMA, "protocol": 2});
         assert!(check_hello(&current, 2).is_ok());
         let malformed = json!({"hello": SCHEMA, "protocol": {"unexpected": "fixture"}});
         assert_eq!(
-            check_hello(&malformed, 1).unwrap_err(),
+            check_hello(&malformed, 1).unwrap_err().message,
             "successor hello contains a malformed protocol version"
         );
     }
