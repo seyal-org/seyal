@@ -37,9 +37,6 @@ const CHANNEL: Channel = match option_env!("SEYAL_CHANNEL") {
 /// True for production and legacy alpha builds.
 pub const RELEASE: bool = matches!(CHANNEL, Channel::Release);
 
-/// True for beta builds.
-pub const BETA: bool = matches!(CHANNEL, Channel::Beta);
-
 const fn pick(release: &'static str, beta: &'static str, dev: &'static str) -> &'static str {
     match CHANNEL {
         Channel::Release => release,

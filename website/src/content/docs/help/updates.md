@@ -29,7 +29,7 @@ Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
 
-The development window checks the running service's `workspace.create` schema. If it requires an explicit name, the window requests a live handoff before connecting. Both services must support version 4 of the live handoff protocol. Earlier versions cannot transfer both agent identities and terminal history safely. A version mismatch leaves the current service running.
+The development window checks the running service's `workspace.create` schema. If it requires an explicit name, the window requests a live handoff before connecting. Both services must support version 5 of the live handoff protocol and belong to the same channel. A version or channel mismatch leaves the current service running. Plan a cold restart when upgrading from version 4 or earlier.
 
 On a compatible handoff, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Full scrollback and mouse mode do not transfer.
 

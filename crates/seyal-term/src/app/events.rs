@@ -117,11 +117,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // Published beta keeps automatic registration under its own name. Local beta and dev
-        // can use explicit setup without changing provider registrations on startup.
-        if seyal_client::channel::RELEASE
-            || (seyal_client::channel::BETA && option_env!("SEYAL_RELEASE").is_some())
-        {
+        // Preview builds can register explicitly without editing provider settings on startup.
+        if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
             // Core owns both automatic-registration gates and the active manifest preflight.
             // Keep the window responsive while registration checks run off-thread.

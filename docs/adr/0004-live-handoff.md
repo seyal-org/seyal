@@ -8,11 +8,11 @@ Cold restart restores layout with new shells and ends running processes. An elig
 
 ## Decision
 
-Keep the public inspection snapshot (`seyal.handoff/1`) separate from the private transfer protocol (`seyal.handoff.live/4`). Earlier development builds used incompatible version 3 formats for terminal history and agent adoption. Both sides must agree on version 4. The successor checks the native protocol and history format before it opens shared state.
+Keep the public inspection snapshot (`seyal.handoff/1`) separate from the private transfer protocol (`seyal.handoff.live/5`). Both sides verify the channel, native protocol and history format before the successor opens shared state or receives terminal descriptors. A service on an earlier envelope needs a cold restart to join this protocol.
 
 1. The incumbent stops admitting work, checks blockers and pauses session I/O at a writer barrier. Active jobs, live structured adapters, unverified agents and unfinished coordination can prevent transfer.
 2. Core captures each eligible terminal's process ID, generation, size, location and visible screen. The replay preserves bracketed paste and marks cells owned by restored history. The envelope includes history clearance, pane grants and eligible idle-agent identities. The incumbent checks the 200-session and 16 MiB message limits before it starts a successor.
-3. The successor connects through a private Unix socket. The incumbent checks its user and process identity and waits for a compatible hello while holding the state claim. It then releases the claim and passes the envelope and PTY master descriptors with `SCM_RIGHTS`.
+3. The successor connects through a private Unix socket. The incumbent checks its user and process identity and waits for a compatible hello while holding the state claim. It sends a descriptor-free offer and waits for the successor to confirm the predecessor channel. It then releases the claim and passes the envelope and PTY master descriptors with `SCM_RIGHTS`.
 4. The successor validates the transfer, reconstructs the sessions with I/O paused and acknowledges the exact set it adopted. After it takes over the public socket, the incumbent explicitly releases PTY ownership. Only then may the successor resume I/O. The incumbent exits without dropping sessions, which would signal their children.
 
 ## Failure and evidence
