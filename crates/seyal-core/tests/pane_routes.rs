@@ -107,7 +107,15 @@ fn start_daemon(root: &Path, custom: &Path) -> common::Daemon {
 fn resumed_session_reads_its_own_custom_service_with_the_default_also_live() {
     let root = common::unique_dir("resume-route");
     let custom = root.join("named.sock");
-    let standard = seyal_core::server::default_socket();
+    // The runner sets an explicit socket, but pane children discover the implicit candidates.
+    let explicit = seyal_core::server::default_socket();
+    let standard = seyal_client::socket::candidates()
+        .into_iter()
+        .find(|socket| *socket != explicit)
+        .unwrap();
+    let directory = standard.parent().unwrap();
+    std::fs::create_dir_all(directory).unwrap();
+    common::restrict(directory);
     let decoy = UnixListener::bind(&standard).unwrap();
     decoy.set_nonblocking(true).unwrap();
 
