@@ -23,6 +23,10 @@ use super::{
 };
 use crate::runtime::{CallResult, Runtime, err};
 
+#[cfg(test)]
+#[path = "task_replay_tests.rs"]
+mod replay_tests;
+
 pub(super) const MAX_AWAIT_TASKS: usize = 16;
 pub(super) const AWAIT_DEFAULT_MS: u64 = 60_000;
 /// The setting's default: how long a task waits to be delivered, and the longest one await.
@@ -179,14 +183,6 @@ impl Runtime {
                 format!("after plus context.results takes at most {MAX_AWAIT_TASKS} tasks"),
             ));
         }
-        for t in after.iter().chain(&results) {
-            if !self.x_team(|i| i.tasks.contains_key(t)) {
-                return Err(err(
-                    "not_found",
-                    format!("no task {t} (after and context.results name tasks)"),
-                ));
-            }
-        }
         let me = self.caller_agent();
         let from = match p["from"].as_str() {
             Some(f) => f.to_string(),
@@ -296,6 +292,14 @@ impl Runtime {
                 return Err(err(
                     "request_capacity",
                     "durable task request receipt capacity is full; no keyed task was started",
+                ));
+            }
+        }
+        for t in after.iter().chain(&results) {
+            if !self.x_team(|i| i.tasks.contains_key(t)) {
+                return Err(err(
+                    "not_found",
+                    format!("no task {t} (after and context.results name tasks)"),
                 ));
             }
         }
