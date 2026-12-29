@@ -99,6 +99,69 @@ fn pane_count(app: &mut App) -> usize {
 }
 
 #[test]
+fn ignored_background_work_still_asks_before_closing_its_pane() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (1300, 820);
+    let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let opened = app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"p","argv":["/bin/sh","-i"]}),
+    );
+    let pane = opened["pane"].as_str().expect("pane").to_owned();
+    let session = opened["session"].as_str().expect("session").to_owned();
+    app.refresh_layout();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"pane":pane}))["idle_shells"] == 0 {
+        assert!(Instant::now() < end, "the shell never became idle");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    app.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    );
+    app.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call(
+        "session.running",
+        json!({"pane":pane,"include_ignored":true}),
+    )["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "the ignored process never started");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        app.call("session.running", json!({"pane":pane}))["items"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "the public running view keeps its filter"
+    );
+    let activity = app.call("activity.state", json!({}));
+    assert!(
+        activity["background"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["name"] != "sleep")),
+        "the activity panel keeps its filter: {activity}"
+    );
+
+    app.request_pane_close(&pane);
+    let strip = app
+        .strip
+        .as_ref()
+        .expect("ignored work asks before closing");
+    assert_eq!(strip.pane, pane);
+    assert_eq!(strip.focus, pane_close::Focus::Keep);
+    assert!(app.overlay == Overlay::None, "the in-pane strip is used");
+}
+
+#[test]
 fn an_idle_pane_closes_at_once_in_silence_and_reopen_brings_it_back() {
     let (mut app, _busy, idle) = app_with_panes();
     let before = pane_count(&mut app);

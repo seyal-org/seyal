@@ -83,7 +83,7 @@ fn infer(name: &str) -> Ty {
         | "max" | "version" | "port" | "pid" | "n" => Ty::Int,
         "on" | "selected" | "collapsed" | "replace" | "repeat" | "wrap" | "dry_run" | "last"
         | "unavailable" | "cancel" | "approve" | "write" | "all" | "takeover" | "deliver"
-        | "case_sensitive" | "regex" => Ty::Bool,
+        | "case_sensitive" | "regex" | "include_ignored" => Ty::Bool,
         "argv" | "options" | "values" | "steps" | "files" | "scopes" | "tags" | "names" | "ids" => {
             Ty::Array
         }
@@ -197,8 +197,9 @@ pub fn parse(summary: &str) -> Vec<Arg> {
                 ty = match h {
                     "string" | "text" | "path" => Ty::Str,
                     "number" => Ty::Num,
+                    "boolean" => Ty::Bool,
                     "integer" | "int" => Ty::Int,
-                    "boolean" | "bool" => Ty::Bool,
+                    "bool" => Ty::Bool,
                     "object" => Ty::Object,
                     _ => ty,
                 };

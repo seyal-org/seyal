@@ -321,13 +321,14 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
-/// Fresh client requests are refused during tentative successor startup, then admitted again
-/// only after the predecessor has reclaimed its state claim on rollback.
+/// Session creation is refused after the live snapshot, then reopens after rollback.
 #[test]
 fn a_delayed_failed_handoff_pauses_other_clients_then_reopens_admission() {
     let dir = tmp("handoff-admission");
     let sock = dir.join("core.sock");
     let mut daemon = start_daemon(&sock);
+    // The production listener is created only after the live snapshot has been captured.
+    let snapshot_complete = dir.join(format!("handoff-{}.sock", daemon.id()));
     let wrapper = successor_script(&dir, "sleep 1; mkdir \"$3.$$\"", &dir.join("successor.log"));
     let handoff_sock = sock.clone();
     let handoff = thread::spawn(move || {
@@ -335,28 +336,26 @@ fn a_delayed_failed_handoff_pauses_other_clients_then_reopens_admission() {
         c.call("handoff.live", json!({"exe": wrapper}))
     });
 
-    let end = Instant::now() + Duration::from_secs(10);
-    let mut refused = None;
-    while Instant::now() < end && refused.is_none() {
-        if let Ok(mut c) = Client::connect(&sock)
-            && let Err(e) = c.call("session.list", json!({}))
-            && e.to_string().contains("busy")
-        {
-            refused = Some(e.to_string());
-        }
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !snapshot_complete.exists() && !handoff.is_finished() {
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(
-        refused.is_some(),
-        "a second client was never refused during handoff"
-    );
-    let result = handoff.join().unwrap();
-    assert!(
-        result.is_err(),
-        "the deliberately failed successor should roll back"
-    );
+    assert!(snapshot_complete.exists(), "handoff never reached its captured snapshot");
+    let mut during = Client::connect(&sock).unwrap();
+    let error = during
+        .call("session.create", json!({"argv": ["/bin/cat"]}))
+        .unwrap_err();
+    assert!(error.to_string().contains("busy"), "{error}");
+
+    assert!(handoff.join().unwrap().is_err(), "successor should roll back");
     let mut after = Client::connect(&sock).unwrap();
-    assert!(after.call("session.list", json!({})).is_ok());
+    assert_eq!(after.call("session.list", json!({})).unwrap(), json!([]));
+    assert!(
+        after
+            .call("session.create", json!({"argv": ["/bin/cat"]}))
+            .is_ok(),
+        "session creation should reopen after rollback"
+    );
     stop(&sock);
     daemon.extra.clear();
 }
