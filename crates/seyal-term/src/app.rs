@@ -133,6 +133,9 @@ mod menu_model;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "app/menu_tests.rs"]
 mod menu_tests;
+#[cfg(test)]
+#[path = "app/modal_wheel_tests.rs"]
+mod modal_wheel_tests;
 #[path = "motion.rs"]
 #[allow(
     dead_code,
