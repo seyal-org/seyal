@@ -406,6 +406,18 @@ impl Runtime {
         Self::default_state_parent().join(seyal_client::channel::STATE_DIR)
     }
 
+    /// Binds the root profile to this install channel before any service path is created.
+    /// Existing same-channel roots also work while one of their services holds the state lock.
+    pub fn claim_default_state_channel() -> Result<(), ErrorBody> {
+        crate::statelock::claim_profile_channel(&Self::default_state_dir())
+    }
+
+    /// Verifies the root profile before reading available named sessions or other profile data.
+    /// The check does not create directories or claim unmarked custom profiles.
+    pub fn check_default_state_channel() -> Result<(), ErrorBody> {
+        crate::statelock::check_profile_channel(&Self::default_state_dir())
+    }
+
     pub(crate) fn home_state_parent() -> Option<std::path::PathBuf> {
         std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
     }
