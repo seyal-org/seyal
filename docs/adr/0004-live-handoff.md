@@ -13,7 +13,7 @@ Keep the public inspection snapshot (`seyal.handoff/1`) separate from the privat
 1. The incumbent stops admitting work, checks blockers and pauses session I/O at a writer barrier. Active jobs, live structured adapters, unverified agents and unfinished coordination can prevent transfer.
 2. Core captures each eligible terminal's process ID, generation, size, location and visible screen. The replay preserves bracketed paste and marks cells owned by restored history. The envelope includes history clearance, pane grants and eligible idle-agent identities. The incumbent checks the 200-session and 16 MiB message limits before it starts a successor.
 3. The incumbent starts the successor while holding the state claim. The successor connects through a private Unix socket. The incumbent checks its user and process identity and waits for a compatible hello, then releases the claim before passing the envelope and PTY master descriptors with `SCM_RIGHTS`.
-4. The successor validates the transfer and reconstructs the sessions with I/O paused. It takes over the public socket and acknowledges the exact set it adopted. The incumbent then explicitly releases PTY ownership. Only after that final release may the successor resume I/O. The incumbent exits without dropping sessions, which would signal their children.
+4. The successor validates the transfer and reconstructs the sessions with I/O paused. It acknowledges the exact set it adopted before taking over the public socket. The incumbent then explicitly releases PTY ownership. Only after that final release may the successor resume I/O. The incumbent exits without dropping sessions, which would signal their children.
 
 ## Failure and evidence
 

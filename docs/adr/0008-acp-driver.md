@@ -38,9 +38,11 @@ CLI, and by Claude Code and Codex through published adapters. Its stable v1 sche
   it until a retained, deduplicated provider replay log exists. Never silently start a new
   conversation. The current live-handoff implementation declines transfer when a live structured
   adapter is present (ADR-0004). ACP pipe transfer is not a claimed handoff capability.
-- **Takeover:** `run.takeover` closes the ACP session when advertised, otherwise ends and confirms termination of its owning process; then opens the profile's `takeover` argv
-  (e.g. `bob --resume {session}`) in a pane, so one writer drives the agent at a time. Focused
-  takeover checks passed for the qualified provider paths recorded in [PR #741](https://github.com/seyal-org/seyal/pull/741).
+- **Takeover:** `run.takeover` requests `session/close` when advertised, then always stops and
+  confirms termination of the owning process group before opening the profile's `takeover` argv
+  (e.g. `bob --resume {session}`) in a pane. This establishes one writer at a time. Grant-managed
+  live ACP takeover is refused until owner recovery of a stopped source. Focused takeover checks
+  passed for qualified provider paths recorded in [PR #741](https://github.com/seyal-org/seyal/pull/741).
   Qualification remains per kind; this is not blanket provider support.
 - **Types:** a hand-written subset with serde, validated in tests against the vendored official
   JSON schema and its examples; no async runtime or SDK dependency.

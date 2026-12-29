@@ -30,8 +30,10 @@ Status: accepted. Local agent routing clarified by [PR #746](https://github.com/
   routing. Term gets no extra privileges.
 - Human-facing prompts (approvals, pickers) are core-owned requests that any client can answer.
 
-## Deferred
-Mobile app, remote network transport and pairing UX (M08/M09). Named-service pane routing and
-local-first MCP fallback are implemented and verified by [PR #746](https://github.com/seyal-org/seyal/pull/746).
-See [agent lifecycle actions](../agent-lifecycle-actions.md), [service and trust boundaries](../service.md),
+## Evidence
+Named-service pane routing and local-first MCP fallback are implemented and verified by
+[PR #746](https://github.com/seyal-org/seyal/pull/746). See [agent lifecycle actions](../agent-lifecycle-actions.md),
 [service and trust boundaries](../service.md), and [ADR-0007](0007-agent-runs-and-orchestration.md).
+
+## Deferred
+Mobile app, remote network transport and pairing UX (M08/M09).
