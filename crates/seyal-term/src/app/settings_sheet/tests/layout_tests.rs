@@ -1201,7 +1201,10 @@ fn a_deliberate_terminal_palette_wins_and_the_themes_page_offers_the_way_back() 
     set(&app, "term.theme", json!("porcelain"));
     app.settings_changed(None);
     assert_eq!(pane_background(&app), [255, 255, 255], "the pin wins");
-    reveal(&mut app, &Target::Config(model::ConfigAction::UseThemeColours));
+    reveal(
+        &mut app,
+        &Target::Config(model::ConfigAction::UseThemeColours),
+    );
     let shown = texts(&app);
     assert!(shown.iter().any(|t| t == note), "{shown:?}");
     assert!(
