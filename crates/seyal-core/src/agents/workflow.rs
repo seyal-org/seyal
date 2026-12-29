@@ -202,7 +202,7 @@ impl Runtime {
         };
         let wake = self.mail_wake(to, &sid, id);
         // Metadata only: never the body.
-        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind}));
+        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind, "wake": wake}));
         Ok(
             json!({"id": id, "thread": thread, "to": to, "from": from, "verified_sender": verified, "wake": wake}),
         )
@@ -349,6 +349,12 @@ impl Runtime {
                 )
             })?;
         let newly = self.mail_mark(name, &sid, &ids)?;
+        let unread = self.x_team(|i| {
+            i.mail
+                .get(name)
+                .map_or(0, |q| q.iter().filter(|m| !m.seen).count())
+        });
+        self.emit("agent.mail_ack", json!({"agent": name, "unread": unread}));
         Ok(json!({"agent": name, "marked": newly}))
     }
 

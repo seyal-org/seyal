@@ -1140,7 +1140,7 @@ impl App {
                 .count(),
             self.pending_total.max(self.pending_requests.len()),
             self.notices.open_errors(),
-        )
+        ) + self.unread_mail_agents
     }
 
     /// Opens the inbox, or closes it when it is open.

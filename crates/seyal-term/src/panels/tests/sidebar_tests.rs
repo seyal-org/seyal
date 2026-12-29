@@ -645,6 +645,20 @@ fn inbox_rows() -> Vec<Value> {
 }
 
 #[test]
+fn unread_mail_is_a_metadata_only_needs_you_bell_entry() {
+    let rows = [json!({"type":"mail","agent":"ask","pane":"p2",
+        "headline":"2 unread message(s) for agent ask","age_secs":0})];
+    let entries = inbox_entries(&rows, &std::collections::HashMap::new());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].group, Group::NeedsYou);
+    assert_eq!(entries[0].title, "Mail for ask");
+    assert!(entries[0].detail.contains("2 unread message(s)"));
+    assert_eq!(entries[0].primary, Act::Show);
+    assert!(entries[0].evidence.contains("metadata"));
+    assert!(!entries[0].detail.contains("body"));
+}
+
+#[test]
 fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
     let names: std::collections::HashMap<String, String> =
         [("w1".to_owned(), "api".to_owned())].into();

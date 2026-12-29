@@ -347,6 +347,10 @@ impl Runtime {
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
         let mut view = self.agent_json(name, true, None)?;
+        if let Some(session) = view["session"].as_str() {
+            let facts = self.packs.agent_facts(self, name, session, None);
+            view["mail_unread"] = json!(facts.unread_mail);
+        }
         self.add_reported_turn(name, &mut view);
         self.add_blocked_request(&mut view);
         Ok(view)

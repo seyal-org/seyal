@@ -637,7 +637,8 @@ fn records() -> Value {
         {"seq": 3, "time_ms": at, "action": "host.check", "host_label": "staging-web",
          "caller": {"kind": "person"}, "command": "true", "outcome": {"status": 0}},
         {"seq": 2, "time_ms": at, "action": "host.install_key", "host_label": "staging-web",
-         "caller": {"kind": "person"}, "command": "ssh-copy-id x", "outcome": {"status": 0}}
+         "caller": {"kind": "person"}, "command": "ssh-copy-id x",
+         "outcome": {"started": true, "outcome_tracked": false}}
     ]})
 }
 
@@ -657,7 +658,7 @@ fn activity_filters_by_caller_and_words_each_kind() {
         "You, staging-web, Opened a pane, Uncertain, 4 minutes ago",
         "You, staging-web, Downloaded report.csv, Failed, 4 minutes ago",
         "You, staging-web, Tested the connection, Done, 4 minutes ago",
-        "You, staging-web, Installed a key, Done, 4 minutes ago",
+        "You, staging-web, Started key installation, Started, 4 minutes ago",
         "2 records could not be read",
     ] {
         assert!(all.contains(&line.to_owned()), "{line}: {all:?}");

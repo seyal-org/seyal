@@ -55,6 +55,8 @@ seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
 seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 ```
 
+(**Not in release 2026.12.16**.) An agent can run these same read and acknowledge actions from its own pane with that pane's token. A pane token can read or acknowledge only the mailbox belonging to the agent on that exact pane; it cannot name another agent. The Seyal bell also lists unread mail by agent and message count. Its notice contains metadata only; open the agent's pane to read the untrusted message body. Mail wake responses and `agent.mail` events report whether policy and agent state allowed a wake, without including the message text.
+
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
 
 (**Not in release 2026.12.16**: there, `agent.mail_read` marks what it returns as seen, and `agent.mail_ack` does not exist.) If you have a script or agent that relies on reading to clear its mail, change it before you upgrade past that release:

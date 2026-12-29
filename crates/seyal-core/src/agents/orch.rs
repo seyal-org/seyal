@@ -451,9 +451,12 @@ impl Runtime {
                 list.push(item);
             }
         }
-        Ok(
-            json!({"groups": g, "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted"}),
-        )
+        let mail = self.packs.inbox_items(self).into_iter().map(|e| {
+            let pane = self.x_view(&e.id).ok().and_then(|v| v["pane"].as_str().map(str::to_owned));
+            json!({"key": e.key, "agent": e.id, "pane": pane, "unread": e.title, "at_ms": e.at_ms})
+        }).collect::<Vec<_>>();
+        Ok(json!({"groups": g, "mail": mail,
+            "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted; mail entries contain metadata only"}))
     }
 
     fn x_settle(self: &Arc<Self>, p: &Value, settle: bool) -> CallResult {

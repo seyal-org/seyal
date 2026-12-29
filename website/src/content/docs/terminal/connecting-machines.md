@@ -341,7 +341,7 @@ A key whose path is too long to hold is not listed, and the page says so. (**Not
 
 The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. (**Not in release 2026.12.16**)
 
-**Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** installs a public key, as below. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
+**Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** opens a pane running the key-install command, as below. The Activity record says **Started key installation**: it records that the pane was launched, not the command's eventual exit, so inspect the pane for the result. It never labels this launch **Installed** or **Done** without an authoritative command outcome. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 
 The same actions work from the CLI or an agent:
 

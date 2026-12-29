@@ -117,6 +117,7 @@ impl App {
             agents_pending: false,
             agents_dirty: false,
             agent_status: HashMap::new(),
+            unread_mail_agents: 0,
             handovers: Value::Null,
             appearance: Appearance::default(),
             os_dark: true,
