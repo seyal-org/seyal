@@ -201,6 +201,9 @@ fn run_on_socket(
     socket: PathBuf,
     adopt: Option<PathBuf>,
 ) -> Result<(), ServiceError> {
+    if adopt.is_some() && seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+        return Err("stable macOS releases do not accept live handoff adoption".into());
+    }
     if let Some(name) = &name
         && !valid_name(name)
     {
@@ -305,7 +308,6 @@ fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, S
 }
 
 /// `path` as one POSIX shell word, safe to paste whatever characters it holds.
-#[cfg(any(feature = "embedded", test))]
 fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
@@ -365,6 +367,14 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         }
 
         crate::trace::mark("service_legacy_workspace_schema");
+        if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+            #[cfg(feature = "embedded")]
+            let exe = current_role_exe();
+            #[cfg(not(feature = "embedded"))]
+            let exe = std::env::current_exe();
+            let exe = exe.map_err(|e| ServiceError(e.to_string()))?;
+            return Err(ServiceError(manual_restart_guidance(&exe, name)));
+        }
         #[cfg(feature = "embedded")]
         {
             let exe = current_role_exe().map_err(|e| ServiceError(e.to_string()))?;
@@ -417,6 +427,14 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
     let started = start_detached(name, &socket).map_err(ServiceError)?;
     crate::trace::mark("service_ready");
     Ok(started)
+}
+
+fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
+    format!(
+        "this stable macOS release cannot hand off the running service. Save or finish work in its terminals, then stop only this service with `{}{} --ctl core.stop '{{}}'` and relaunch Seyal. The saved layout will reopen with fresh shells; the old shell processes and jobs end when the service stops.",
+        shell_quote(exe),
+        session.map_or_else(String::new, |name| format!(" --session {name}"))
+    )
 }
 
 /// Without the embedded runtime this binary cannot host a service: only an already running one
@@ -806,6 +824,23 @@ mod tests {
         server.join().unwrap();
         assert_eq!(handoffs.load(Ordering::SeqCst), 1);
         crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn stable_restart_guidance_scopes_stop_and_explains_restore() {
+        let text = manual_restart_guidance(
+            Path::new("/Applications/Seyal.app/Contents/MacOS/seyal-term"),
+            Some("work"),
+        );
+        assert!(
+            text.contains("--session work --ctl core.stop '{}'"),
+            "{text}"
+        );
+        assert!(
+            text.contains("saved layout will reopen with fresh shells"),
+            "{text}"
+        );
+        assert!(text.contains("old shell processes and jobs end"), "{text}");
     }
 
     #[test]

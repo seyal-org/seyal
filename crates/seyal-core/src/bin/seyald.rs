@@ -113,6 +113,10 @@ fn main() -> anyhow::Result<()> {
         eprintln!("--adopt needs the handoff socket path");
         std::process::exit(2);
     }
+    if adopt.is_some() && seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+        eprintln!("seyald: stable macOS releases do not accept live handoff adoption");
+        std::process::exit(2);
+    }
     // A successor must not repeat --adopt if it is later restarted.
     let argv: Vec<String> = if adopt.is_some() {
         argv[2..].to_vec()
