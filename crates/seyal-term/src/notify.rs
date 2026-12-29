@@ -1,8 +1,8 @@
 //! System notifications for agent news, raised by the service so they keep arriving with no
 //! window open. They follow Core's `alert.new` events, the one path agent news takes: Core has
 //! already applied mute, sub-agent, focus and repeat rules, so this only honours
-//! `notify.channel` (system), `notify.delay_ms` (dropped if the alert was seen meanwhile) and the
-//! alert's sound.
+//! the selected channel, the macOS fallback for urgent in-app alerts when nobody can show
+//! them, `notify.delay_ms` (dropped if the alert was seen meanwhile) and the alert's sound.
 
 use std::{sync::Arc, time::Duration};
 
@@ -50,11 +50,12 @@ pub(crate) fn show_alert(alert: &Value) {
 
 /// Starts the notifier thread: follows `alert.new` events of `rt` for as long as it runs.
 pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
+    // Take the cursor at installation, so an alert that arrives before the new thread starts
+    // is still new to this service.
+    let mut after = rt.last_seq();
     if let Err(error) = std::thread::Builder::new()
         .name("notifier".into())
         .spawn(move || {
-            // Start after what already happened: old events are not news.
-            let mut after = rt.last_seq();
             loop {
                 // An agent's state is worked out when asked for (reported versus seen on its
                 // screen), and the change is announced then: asking is what keeps it moving.
@@ -77,9 +78,18 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                         continue;
                     }
                     let alert = &e["data"];
-                    let watched = windows.watching(alert["target"]["session"].as_str());
-                    if alert["channel"] == "system" && !watched {
-                        deliver_after_delay(&rt, &sink, alert);
+                    if alert["channel"] == "system" {
+                        if !windows.watching(alert["target"]["session"].as_str()) {
+                            deliver_after_delay(&rt, &sink, alert, || true);
+                        }
+                    } else if super::service::has_notification_fallback(alert)
+                        && !windows.has_attached()
+                        && let Some(seq) = e["seq"].as_u64()
+                    {
+                        let (runtime, windows) = (rt.clone(), windows.clone());
+                        deliver_after_delay(&rt, &sink, alert, move || {
+                            !toasts_off(&runtime) && windows.claim_desktop_alert(seq)
+                        });
                     }
                 }
             }
@@ -91,11 +101,18 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
 
 /// Sends the notification for `alert` once its delay has passed, unless the alert was seen in the
 /// meantime (Core marks an alert read when a window looks at its tab).
-fn deliver_after_delay(rt: &Arc<Runtime>, sink: &Sink, alert: &Value) {
+fn deliver_after_delay(
+    rt: &Arc<Runtime>,
+    sink: &Sink,
+    alert: &Value,
+    claim: impl FnOnce() -> bool + Send + 'static,
+) {
     let (title, body, sound) = alert_note(alert);
     let delay = alert["delay_ms"].as_u64().unwrap_or(0).min(30_000);
     if delay == 0 {
-        sink(&title, &body, &sound);
+        if claim() {
+            sink(&title, &body, &sound);
+        }
         return;
     }
     let (rt, sink) = (rt.clone(), sink.clone());
@@ -112,7 +129,7 @@ fn deliver_after_delay(rt: &Arc<Runtime>, sink: &Sink, alert: &Value) {
                     .flatten()
                     .any(|a| a["id"] == id.as_str())
             });
-        if unread {
+        if unread && claim() {
             sink(&title, &body, &sound);
         }
     });
@@ -191,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn the_service_notifies_for_system_alerts_only_and_not_for_a_watched_agent() {
+    fn the_service_sends_system_alerts_except_for_a_watched_agent_or_when_quiet() {
         use std::sync::Mutex;
         let rt = Runtime::new();
         let windows = Arc::new(Windows::default());
@@ -227,11 +244,6 @@ mod tests {
             // The notifier looks at agent states about once a second.
             std::thread::sleep(Duration::from_millis(1300));
         };
-        // The default channel is in-app: the service says nothing.
-        report("working");
-        report("blocked");
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(seen.lock().unwrap().is_empty(), "in_app is the window's");
         // With the system channel and no window open, a blocked agent raises a notification.
         rt.call(
             "settings.set",
@@ -259,6 +271,166 @@ mod tests {
         report("blocked");
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(seen.lock().unwrap().len(), 2, "quiet with toasts off");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_default_service_routes_urgent_alerts_to_the_desktop_only_without_a_window() {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+
+        let rt = Runtime::new();
+        let windows = super::super::windows::install(&rt).unwrap();
+        let (tx, rx) = mpsc::channel();
+        start(
+            rt.clone(),
+            windows,
+            Arc::new(move |title, body, _| {
+                let _ = tx.send((title.to_owned(), body.to_owned()));
+            }),
+        );
+        let call = |action, params| rt.call(action, params).unwrap();
+        assert_eq!(call("alert.config", json!({}))["channel"], "in_app");
+        let request = |title| {
+            call("request.create", json!({"kind":"approve","title":title}));
+        };
+        let note = || rx.recv_timeout(Duration::from_secs(8)).unwrap();
+
+        let after = rt.last_seq();
+        request("Approval while closed");
+        assert_eq!(note().1, "Approval while closed");
+        let events = rt.events_after(after, Duration::ZERO);
+        let approval = events
+            .iter()
+            .find(|event| event.kind == "alert.new")
+            .unwrap();
+        let request_event = events
+            .iter()
+            .find(|event| event.kind == "request.created")
+            .unwrap();
+        let claim = |seqs| {
+            call(
+                super::super::service::ALERT_CLAIM_ACTION,
+                json!({"seqs": seqs}),
+            )
+        };
+        let reply = claim([approval.seq, request_event.seq]);
+        assert_eq!(reply["desktop_attempted"], json!([approval.seq]));
+
+        let agent = call(
+            "agent.start",
+            json!({"name":"closed-window","kind":"shell","argv":["/bin/sh","-c","sleep 30"]}),
+        );
+        let session = agent["session"].as_str().unwrap();
+        let report = |state, wait| {
+            call(
+                "agent.report",
+                json!({"agent":"closed-window","state":state,"wait":wait}),
+            );
+            call("agent.get", json!({"agent":"closed-window"}));
+        };
+        report("blocked", json!({"kind":"input"}));
+        assert_eq!(note().1, "closed-window needs you");
+        report("failed", json!({"kind":"error"}));
+        assert_eq!(note().1, "closed-window failed");
+
+        let socket = crate::test_support::unique_socket("notify-window");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        call(
+            "window.report",
+            json!({"id":"test-window","socket":socket,"focused":true,"session":session}),
+        );
+        request("Approval while focused");
+        call(
+            "window.report",
+            json!({"id":"test-window","socket":socket,"focused":false,"session":session}),
+        );
+        request("Approval with background window");
+        // A subsequent explicit system alert proves that the notifier drained the earlier alerts.
+        call(
+            "settings.set",
+            json!({"key":"notify.channel","value":"system"}),
+        );
+        request("Explicit system alert");
+        assert_eq!(note().1, "Explicit system alert");
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        let alerts = call("alert.list", json!({"unread":true}));
+        for expected in [
+            "Approval while closed",
+            "closed-window needs you",
+            "closed-window failed",
+        ] {
+            assert!(
+                alerts["alerts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|alert| alert["line"] == expected),
+                "reopening keeps {expected} in the inbox: {alerts}"
+            );
+        }
+        call("window.detach", json!({"id":"test-window"}));
+        call(
+            "settings.set",
+            json!({"key":"notify.channel","value":"in_app"}),
+        );
+        call("settings.set", json!({"key":"ui.toasts","value":"off"}));
+        request("Toasts disabled");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(300)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        call(
+            "settings.set",
+            json!({"key":"notify.channel","value":"off"}),
+        );
+        request("Channel disabled");
+        assert!(
+            !call("alert.list", json!({"unread":true}))["alerts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|alert| alert["line"] == "Channel disabled")
+        );
+        call(
+            "agent.close",
+            json!({"agent":"closed-window","confirm":true}),
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_window_that_reopens_during_the_delay_claims_the_alert_before_desktop_dispatch() {
+        let rt = Runtime::new();
+        let windows = super::super::windows::install(&rt).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |_, _, _| tx.send(()).unwrap());
+        let call = |action, params| rt.call(action, params).unwrap();
+        call("settings.set", json!({"key":"notify.delay_ms","value":500}));
+        let after = rt.last_seq();
+        call(
+            "request.create",
+            json!({"kind":"approve","title":"Delayed approval"}),
+        );
+        let events = rt.events_after(after, Duration::ZERO);
+        let alert = events
+            .iter()
+            .find(|event| event.kind == "alert.new")
+            .unwrap();
+        let seq = alert.seq;
+        let (decided, decision) = std::sync::mpsc::channel();
+        deliver_after_delay(&rt, &sink, &alert.data, move || {
+            let send = windows.claim_desktop_alert(seq);
+            decided.send(send).unwrap();
+            send
+        });
+        let result = call(
+            super::super::service::ALERT_CLAIM_ACTION,
+            json!({"seqs": [seq]}),
+        );
+        assert_eq!(result["desktop_attempted"], json!([]));
+        assert!(!decision.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

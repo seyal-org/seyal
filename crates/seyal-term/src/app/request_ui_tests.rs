@@ -1212,6 +1212,21 @@ fn an_in_app_alert_toasts_by_kind_and_ui_toasts() {
 }
 
 #[test]
+fn only_alerts_already_attempted_on_the_desktop_skip_in_app_toasts() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    app.apply_events(json!([
+        {"seq": 1, "kind":"alert.new","replayed":true,"desktop_attempted":true,"data":alert("request", "a")},
+        {"seq": 2, "kind":"alert.new","desktop_attempted":true,"data":alert("failed", "b")},
+    ]));
+    assert!(app.popup_layout().is_empty());
+    app.apply_events(
+        json!([{"seq": 3, "kind":"alert.new","replayed":true,"data":alert("request", "a")}]),
+    );
+    assert_eq!(app.popup_layout().len(), 1);
+}
+
+#[test]
 fn a_finished_toast_fades_and_a_request_alert_or_other_channel_raises_none() {
     let mut app = fresh();
     app.toast_mode = notices::Mode::All;
