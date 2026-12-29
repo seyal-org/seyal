@@ -56,7 +56,12 @@ fn handover_core_row(row: &Value) -> Value {
     let Some(fields) = core.as_object_mut() else {
         return Value::Null;
     };
-    for key in ["summary", "timed_out", "result_pending_settlement"] {
+    for key in [
+        "summary",
+        "timed_out",
+        "result_pending_settlement",
+        "outcome_age_ms",
+    ] {
         if !row[key].is_null() && row[key] != false && row[key] != "" {
             fields.insert(key.to_owned(), row[key].clone());
         }
@@ -871,10 +876,19 @@ impl Runtime {
                 .iter()
                 .filter(|(id, t)| t.kind == "handover" && want.is_none_or(|w| w == id.as_str()))
                 .map(|(id, t)| {
+                    let unreported = super::task_borrowed::settled_handover_reply(t);
+                    let status = if unreported.is_some() {
+                        super::task_borrowed::HANDOVER_UNREPORTED
+                    } else if t.result.is_some() && matches!(t.status.as_str(), "running" | "done") {
+                        "result_ready"
+                    } else {
+                        &t.status
+                    };
                     (
                         t.created_ms,
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
-                            "status": if t.result.is_some() && matches!(t.status.as_str(), "running" | "done") { "result_ready" } else { &t.status },
+                            "status": status,
+                            "outcome_age_ms": unreported.map(|reply| now_ms().saturating_sub(reply.at_ms)),
                             "result_pending_settlement":t.result.is_some() && t.status != "done",
                             "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",

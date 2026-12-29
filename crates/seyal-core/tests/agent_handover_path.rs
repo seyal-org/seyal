@@ -231,6 +231,47 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
 }
 
 #[test]
+fn a_settled_handover_without_a_claim_shows_its_outcome_and_accepts_a_late_report() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", token_worker("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let h = ok(
+        &r,
+        "agent.handover",
+        json!({
+            "from": "boss", "to": "worker", "task": "report when done", "access": "read"
+        }),
+    );
+    let task = &h["task"];
+    delivered(&r, task);
+    assert_eq!(
+        ok(&r, "agent.handovers", json!({"task": task}))["status"],
+        "running",
+        "a queued or sent prompt is not a completed turn"
+    );
+
+    end_turn(&r, "worker", None);
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "child_finished_without_result", "{row}");
+    assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
+    assert_eq!(row["result"], Value::Null, "{row}");
+    let handover = ok(&r, "agent.handovers", json!({"task": task}));
+    assert_eq!(handover["status"], row["status"], "{handover}");
+    assert_eq!(handover["inferred"]["source"], "unavailable", "{handover}");
+    assert!(handover["outcome_age_ms"].as_u64().is_some(), "{handover}");
+
+    let late = report_result(&r, "worker", task, "the authenticated reply");
+    assert_eq!(late["accepted"], true, "{late}");
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "done", "{row}");
+    assert_eq!(row["result"]["source"], "claimed", "{row}");
+    assert_eq!(row["result"]["text"], "the authenticated reply", "{row}");
+}
+
+#[test]
 fn an_unbound_hook_reply_is_not_inferred_as_a_task_reply() {
     let r = Runtime::new();
     ok(&r, "agent.start", tab("boss", STANDIN));
