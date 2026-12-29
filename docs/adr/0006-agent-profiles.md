@@ -2,6 +2,13 @@
 
 Status: accepted (reversible). Covers AGT-052, AGT-053, AGT-054, AGT-066; refines [proposed ADR-06](proposed.md).
 
+The profile format remains the accepted design for agent-kind data. Current desktop MCP
+registration and `seyalctl setup` use the active runtime manifest projection
+`agent.manifest {registration:true}` when the service is running. Offline dry-run is a separate
+preview. Registration preserves the existing consent gate. See [PR #746](https://github.com/seyal-org/seyal/pull/746)
+and [issue #474](https://github.com/seyal-org/seyal/issues/474) for the implemented routing and
+registration paths.
+
 ## Context
 Supporting another agent CLI (Cursor, Bob, Gemini, …) today means editing five places:
 `agents/manifest.rs` (detection, presets: claude, codex), `agent.rs` (`command_for` for 8 kinds,

@@ -12,6 +12,16 @@
   window changes nothing in the service. A window that finds its service gone restarts it when it
   crashed (stale socket) and exits when it was stopped on purpose.
 
+## Agent client routing
+
+An agent in a Seyal pane should use the verified pane CLI and local socket first. The CLI resolves
+the owning service for named and resumed sessions and verifies the socket peer before using the
+pane credential. MCP is a caller-selected, already configured route to the same workspace and
+service, used only when the shell/CLI is unavailable or the CLI reports `error.mcp_fallback: true`
+before dispatch. Host permission refusals, credential failures and action denials stay in effect
+across clients. For an uncertain result, inspect state through an authorized route before retrying.
+Core remains the authority for actions and grants. See [ADR-0002](adr/0002-agent-native-api.md).
+
 ## Lifecycle
 
 | | |
