@@ -971,6 +971,38 @@ mod endpoint_tests {
         }
     }
 
+    #[test]
+    fn sidebar_agent_rows_use_the_sessions_known_host_or_unknown() {
+        let rt = Runtime::new();
+        let agent = rt.call(
+            "agent.start",
+            json!({"name": "worker", "kind": "standin", "placement": "tab",
+                "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        ).unwrap();
+        let session = agent["session"].as_str().unwrap();
+        rt.call("settings.set", json!({"key": "ui.sidebar_row", "value": "{host}"}))
+            .unwrap();
+        let agent_host = || {
+            let sidebar = rt.call("sidebar.rows", json!({})).unwrap();
+            sidebar["rows"].as_array().unwrap().iter()
+                .find(|row| row["kind"] == "agent" && row["id"] == "worker")
+                .unwrap()["text"].clone()
+        };
+
+        assert_eq!(agent_host(), "local");
+        rt.st.meta.locked().get_mut(session).unwrap().endpoint_unknown = true;
+        assert_eq!(agent_host(), "unknown");
+
+        {
+            let mut metadata = rt.st.meta.locked();
+            let record = metadata.get_mut(session).unwrap();
+            record.endpoint_unknown = false;
+            record.host = Some("build-box".into());
+        }
+        assert_eq!(agent_host(), "build-box");
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
     /// An adopted pane whose location is unknown is never shown, inspected or grouped as local.
     #[test]
     fn an_unknown_endpoint_is_not_local_anywhere_core_decides() {
