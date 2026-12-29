@@ -261,6 +261,48 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
+/// New session requests are refused after the successor starts, and rollback reopens admission.
+#[test]
+fn a_failed_handoff_blocks_session_creation_and_reopens_admission() {
+    let dir = tmp("handoff-admission");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let marker = dir.join("successor-started");
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(
+        &dir,
+        &format!(r#"touch {}; sleep 1; mkdir "$3.$$""#, marker.display()),
+        &log,
+    );
+    let handoff_sock = sock.clone();
+    let handoff = thread::spawn(move || {
+        let mut c = Client::connect(&handoff_sock).unwrap();
+        c.call("handoff.live", json!({"exe": wrapper}))
+    });
+
+    wait_for("successor startup", 10, || marker.exists());
+    let mut during = Client::connect(&sock).unwrap();
+    let error = during
+        .call("session.create", json!({"argv": ["/bin/cat"]}))
+        .unwrap_err();
+    assert!(error.to_string().contains("busy"), "{error}");
+
+    assert!(
+        handoff.join().unwrap().is_err(),
+        "successor should roll back"
+    );
+    let mut after = Client::connect(&sock).unwrap();
+    assert_eq!(after.call("session.list", json!({})).unwrap(), json!([]));
+    assert!(
+        after
+            .call("session.create", json!({"argv": ["/bin/cat"]}))
+            .is_ok(),
+        "session creation should reopen after rollback"
+    );
+    stop(&sock);
+    daemon.extra.clear();
+}
+
 /// F-B: multi-line prompts are unsafe after a live update.
 ///
 /// Claim: terminal modes (bracketed paste) are not carried over a handoff (persistence/live.rs:6),
