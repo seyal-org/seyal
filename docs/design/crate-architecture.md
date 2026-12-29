@@ -1,6 +1,6 @@
 # Crate architecture and structural improvements — plan
 
-**Status:** plan. Its recommendations are accepted; Phase 1 (packs as modules) is partly built, see "Where Phase 1 stands" in section 4. No crate has been split out.
+**Status:** historical structural plan, read against the current baseline.** Its earlier recommendations are not a blanket current mandate. The accepted ownership and physical-extraction decision is [ADR-0005](../adr/0005-agents-crate.md): Teamwork is an existing pack, domain code remains in modules, and any standalone crate extraction is evidence-gated under #86. The current package graph and audit are in [orchestration completion](agent-orchestration-completion.md#architecture-diagrams--audited-packaging-and-intended-runtime-boundaries).
 **Read on:** `core/packs` at `f15e24b2e` (worktree `worktrees/core-packs`), 2026-12-23.
 **Number labels:** **[M]** measured for this note, **[R]** reported by the owner and not re-measured, **[E]** estimate.
 **Not measured:** no build, clippy or test was timed. Machine load was 50 to 57 throughout (limit 20), so every time figure is [R] or [E]. Phase 0 exists to replace them.

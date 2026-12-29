@@ -4,7 +4,7 @@ Status: accepted (revisit only on spike evidence below)
 
 ## Context
 Goal: excellent native startup, latency, throughput and idle cost, measured against the qualified baseline (docs/performance.md).
-Main's GPUI path (gpui =0.3.0, pre-1.0, "every release breaks the API"; untested at terminal scale)
+Historical evaluation note: the former main-branch GPUI path (gpui =0.3.0, pre-1.0; not tested at terminal scale)
 shapes text lines per style batch through a general UI text system and paints quads
 (`app-gpui/src/element.rs`: `shape_line`, `paint_quad`). It is a retained UI toolkit, not a
 cell-grid renderer; it ties Core-facing client code to the toolkit's release cadence and gives no control
@@ -25,5 +25,4 @@ Spike measures on hardware GPU (M5 Pro, Metal; record adapter): 200x60 full redr
 the qualified baseline on the same machine. Failing the gate is recorded, not hidden.
 
 ## Consequences
-More renderer code to own, but predictable performance and no framework churn. GPUI code from main
-is reference only (input mapping, tests' expectations), not a dependency.
+More renderer code to own, but predictable performance and no framework churn. The historical GPUI implementation informed input mapping and test expectations. It is not a dependency.

@@ -1,6 +1,8 @@
 # Release signing
 
-For maintainers. `update.check` judges a downloaded release offline: it needs a manifest, its
+For maintainers. The desktop release pipeline builds and notarizes the macOS artifact, produces a desktop SBOM and notices, and verifies signed provenance for the exact release bytes. See [release verification](qualification/release-verification.md), [release qualification](qualification/README.md), and [ADR-0004](adr/0004-live-handoff.md) for the related runtime update boundary.
+
+This document also describes the separate offline Core update-manifest flow. `update.check` judges a downloaded release offline: it needs a manifest, its
 OpenSSH signature and the public keys to trust. It never downloads or installs, and nothing runs it
 on its own. `update.auto_check` is a different thing (the window asking whether a newer release
 exists); it stays off by default.

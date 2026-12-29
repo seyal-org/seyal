@@ -40,7 +40,7 @@ Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orc
 
 Covered by `tests/agent_orchestration.rs` (concurrent tasks and result correlation, forged result refused, blocked / dead / hostile workers, input validation, worst-case reply size) and the pane-token case in `tests/agent_lifecycle.rs`. All on stand-ins, so none of it is live-agent evidence.
 
-Still designed, not built (`docs/design/agent-orchestration.md`, `docs/tasks/agents-orch.md`): `agent.task` (one call to start or reuse a worker, with `after` dependencies, `thread` follow-ups, `verify` and `deadline_secs`), subtree cancel, budgets beyond the existing depth and fan-out ceilings, and the ACP driver.
+Implemented on the development branch by #741: `agent.task` start/reuse, dependencies and follow-ups, task result/verification, subtree cancellation, orchestration budgets and the ACP driver are integrated with the existing run/task model. Earlier rows and fixtures above remain fixture evidence, not live-provider qualification. The merge included focused live and native stand-in checks, while full live-provider matrix, live Bob Shell, full scale/performance qualification, and some cross-platform/UI scenarios remain open as recorded in #741 and the completion plan.
 
 ## Session recordings and known faults (#7, #88)
 
