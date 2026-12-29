@@ -330,6 +330,26 @@ fn history_clear_and_discard_are_answered_with_the_word_core_checks() {
 }
 
 #[test]
+fn a_direct_core_stop_confirmation_preserves_its_action_and_options() {
+    let mut app = app();
+    let params = json!({
+        "if_idle": true,
+        "discard": true,
+        "restore": false,
+        "restart": true
+    });
+    app.open_generic_confirm("core.stop", params.clone());
+    let card = app.confirm.as_ref().expect("stop card");
+    assert_eq!(card.action, "core.stop");
+    let accepted = card.accepted_params();
+    assert_eq!(accepted["if_idle"], params["if_idle"]);
+    assert_eq!(accepted["discard"], params["discard"]);
+    assert_eq!(accepted["restore"], params["restore"]);
+    assert_eq!(accepted["restart"], params["restart"]);
+    assert_eq!(accepted["confirm"], "discard");
+}
+
+#[test]
 fn a_hostile_folder_name_cannot_reorder_or_hide_text_on_a_card_or_in_the_strip() {
     let evil = "proj\u{202e}fdp.exe\u{200b}\u{2066}";
     let card = confirm_generic::generic(

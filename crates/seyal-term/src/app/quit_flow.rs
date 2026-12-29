@@ -69,7 +69,7 @@ impl App {
         let Some(running) = self.read_running() else {
             // Cannot tell what would be lost: require an explicit stop confirmation. In
             // particular, never treat an older service's unknown parameter as an empty list.
-            self.open_generic_confirm("core.stop", json!({}));
+            self.open_generic_confirm_as("core.stop", json!({}), Some("app.quit_all"));
             return;
         };
         match decide(&behavior, &running) {
