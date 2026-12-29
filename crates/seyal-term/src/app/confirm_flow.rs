@@ -187,6 +187,13 @@ impl App {
             return;
         }
         let mut card = confirm_generic::generic(name, &params, entry.as_ref());
+        // The stop card is also used when the optional running-state query failed. Keep the
+        // card's Core-derived wording and confirmation value, but use the window action for the
+        // accepted call: its completion is what closes a remote window after stopping.
+        if name == "core.stop" {
+            card.action = "app.quit_all".to_owned();
+            card.confirm_value = Some(json!(true));
+        }
         if let Some((action, words)) = self.row_item_words.take()
             && action == name
         {

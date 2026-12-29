@@ -522,7 +522,13 @@ fn quit_and_end_all_confirms_when_running_state_cannot_be_read() {
         app.overlay == Overlay::Confirm,
         "unreadable state gets a card"
     );
-    assert!(app.confirm.is_some());
+    assert_eq!(
+        app.confirm.as_ref().map(|card| card.action.as_str()),
+        Some("app.quit_all"),
+        "the Core stop card accepts through the window quit action"
+    );
+    key(&mut app, WinitKey::Named(NamedKey::Escape));
+    assert!(app.confirm.is_none(), "cancel closes the fallback card");
 }
 
 const HOSTILE: &str = "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j\

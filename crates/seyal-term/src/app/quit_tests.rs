@@ -152,10 +152,60 @@ fn quit_with_unreadable_running_state_falls_back_to_explicit_stop_confirmation()
     assert!(app.overlay == Overlay::Confirm);
     assert!(app.confirm.is_some());
     assert_eq!(
+        app.confirm.as_ref().map(|card| card.action.as_str()),
+        Some("app.quit_all"),
+        "the Core stop card must use the window's exit-completion action"
+    );
+    assert_eq!(
         stops.load(Ordering::SeqCst),
         0,
         "nothing stops without a choice"
     );
+}
+
+#[test]
+fn unreadable_running_state_accepts_through_quit_all_and_cancel_keeps_work() {
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    for c in "discard".chars() {
+        press(
+            &mut app,
+            ModifiersState::empty(),
+            WinitKey::Character(c.to_string().into()),
+        );
+    }
+    assert!(
+        app.confirm
+            .as_ref()
+            .is_some_and(|card| card.accept_enabled()),
+        "the fallback keeps Core's typed confirmation"
+    );
+    assert_eq!(
+        app.confirm
+            .as_ref()
+            .expect("fallback card")
+            .accepted_params()["confirm"],
+        json!(true)
+    );
+    app.close_confirm(true);
+    assert!(app.confirm.is_none(), "accept closes the fallback card");
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        1,
+        "accepting the Core stop card runs app.quit_all"
+    );
+
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    named(&mut app, NamedKey::Escape);
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "cancelling the fallback preserves the running shell"
+    );
+    assert!(!app.close_window, "cancel does not close the window");
 }
 
 /// The real key path: Super+Q with no dialog open reaches the dialog (macOS), and a key whose
