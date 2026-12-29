@@ -930,6 +930,8 @@ impl ApplicationHandler<UserEvent> for App {
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
             let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
+            #[cfg(target_os = "macos")]
+            let next = self.option_as_alt_retry.map_or(next, |due| next.min(due));
             let next = self
                 .pending_key_sequence
                 .as_ref()
