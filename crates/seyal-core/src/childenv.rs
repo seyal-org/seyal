@@ -111,6 +111,11 @@ pub fn is_socket_var(name: &OsStr) -> bool {
         .is_some_and(|n| n.to_ascii_uppercase().starts_with("SEYAL_SOCK"))
 }
 
+fn is_pane_route_var(name: &OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::pane_route::ENV))
+}
+
 fn inherited_socket_vars() -> Vec<std::ffi::OsString> {
     std::env::vars_os()
         .map(|(k, _)| k)
@@ -145,14 +150,14 @@ pub fn clean(c: &mut Command) -> &mut Command {
     for k in inherited_socket_vars().into_iter().chain(
         std::env::vars_os()
             .map(|(k, _)| k)
-            .filter(|k| is_credential_var(k)),
+            .filter(|k| is_credential_var(k) || is_pane_route_var(k)),
     ) {
         c.env_remove(k);
     }
     for k in c
         .get_envs()
         .map(|(k, _)| k.to_owned())
-        .filter(|k| is_socket_var(k) || is_credential_var(k))
+        .filter(|k| is_socket_var(k) || is_credential_var(k) || is_pane_route_var(k))
         .collect::<Vec<_>>()
     {
         c.env_remove(k);

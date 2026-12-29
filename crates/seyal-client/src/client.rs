@@ -82,16 +82,11 @@ impl Client {
 
     /// Connects to this user's daemon, found among the per-user socket candidates (STATE-021).
     pub fn connect_default() -> Result<Client, ClientError> {
-        let d = socket::discover();
-        if !d.live
-            && let Some(p) = &d.foreign
-        {
+        let (d, failure) = socket::discover_with_failure(&socket::candidates());
+        if let Some((path, error)) = failure {
             return Err(ClientError::Connect(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is served by another user; refusing it (set SEYAL_SOCKET to your own)",
-                    p.display()
-                ),
+                error.kind(),
+                format!("cannot use {}: {error}", path.display()),
             )));
         }
         if !d.live {

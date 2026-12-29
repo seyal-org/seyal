@@ -117,71 +117,33 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
-        // the tool server is registered; `integrations.auto_register` is the finer TOML control.
-        // A development build never registers itself: `seyalctl setup` still does it on request.
-        if seyal_client::channel::RELEASE
-            && auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok())
-        {
+        // A development build never registers itself. Explicit setup still works on request.
+        if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
-            match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
-            {
-                Ok(launch) => {
-                    let command_path = self
-                        .rt
-                        .call("settings.get", json!({"key": "agents.command_path"}))
-                        .ok()
-                        .and_then(|reply| reply["value"].as_str().map(str::to_owned))
-                        .unwrap_or_default();
-                    std::thread::spawn(move || {
-                        let outcomes = seyal_core::integrations::ensure_registered_on_path(
-                            launch,
-                            &command_path,
-                        );
-                        let newly_registered = outcomes.iter().any(|(_, outcome)| {
-                            *outcome == seyal_core::integrations::Outcome::Registered
-                        });
-                        let failures = outcomes
-                            .iter()
-                            .filter_map(|(agent, outcome)| match outcome {
-                                seyal_core::integrations::Outcome::Failed(error) => {
-                                    eprintln!(
-                                        "Seyal integration registration for {agent} failed: {error}"
-                                    );
-                                    Some(format!("{agent}: {error}"))
-                                }
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>();
-                        let registered = outcomes
-                            .iter()
-                            .filter(|(_, outcome)| {
-                                *outcome == seyal_core::integrations::Outcome::Registered
-                            })
-                            .map(|(agent, _)| agent.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let status = if !failures.is_empty() {
-                            failures.join("; ").chars().take(1000).collect()
-                        } else if newly_registered {
-                            format!("Connected {registered} to Seyal")
-                        } else {
-                            "No installed agent needed connecting".to_owned()
-                        };
-                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                            newly_registered,
-                            status,
-                        });
-                    });
-                }
-                Err(error) => {
-                    eprintln!("Seyal integration registration skipped: {error}");
-                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                        newly_registered: false,
-                        status: format!("Registration unavailable: {error}"),
-                    });
-                }
-            }
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let launch = std::env::current_exe()
+                    .and_then(|exe| seyal_core::integrations::app_launch(&exe))
+                    .map_err(|error| error.to_string());
+                let result = launch.and_then(|launch| {
+                    seyal_core::integrations::auto_register(launch, |method, params| {
+                        rt.call_on_window_connection(method, params)
+                    })
+                    .map_err(|error| error.to_string())
+                });
+                let (newly_registered, status) = match result {
+                    Ok(Some(outcomes)) => registration_status(&outcomes),
+                    Ok(None) => return,
+                    Err(error) => {
+                        eprintln!("Seyal integration registration skipped: {error}");
+                        (false, format!("Registration unavailable: {error}"))
+                    }
+                };
+                let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                    newly_registered,
+                    status,
+                });
+            });
         }
         let proxy = proxy.clone();
         let running = self.event_worker_running.clone();
@@ -1049,50 +1011,56 @@ fn agent_announcement(event: &serde_json::Value) -> String {
     }
 }
 
-/// Whether the tool server may register itself with installed agents: only while both the human
-/// switch (`mcp.grant`) and the finer `integrations.auto_register` read on. A setting that cannot be
-/// read, or is not a plain `true`, means no registration, so an upgraded install that is off stays
-/// unregistered.
-#[cfg_attr(not(feature = "embedded"), allow(dead_code))]
-fn auto_register_allowed(get: impl Fn(&str) -> Option<serde_json::Value>) -> bool {
-    ["integrations.auto_register", "mcp.grant"]
-        .iter()
-        .all(|key| get(key).and_then(|value| value["value"].as_bool()) == Some(true))
+#[cfg(feature = "embedded")]
+fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)]) -> (bool, String) {
+    use seyal_core::integrations::Outcome;
+
+    let mut failures = Vec::new();
+    let mut registered = Vec::new();
+    for (agent, outcome) in outcomes {
+        match outcome {
+            Outcome::Failed(error) => {
+                eprintln!("Seyal integration registration for {agent} failed: {error}");
+                failures.push(format!("{agent}: {error}"));
+            }
+            Outcome::Registered => registered.push(agent.as_str()),
+            _ => {}
+        }
+    }
+    let status = if !failures.is_empty() {
+        failures.join("; ").chars().take(1000).collect()
+    } else if !registered.is_empty() {
+        format!("Connected {} to Seyal", registered.join(", "))
+    } else {
+        "No installed agent needed connecting".to_owned()
+    };
+    (!registered.is_empty(), status)
 }
 
-#[cfg(test)]
-mod auto_register_tests {
-    use super::auto_register_allowed;
-    use serde_json::json;
-
-    fn reads(grant: Option<bool>, auto: Option<bool>) -> bool {
-        auto_register_allowed(|key| {
-            let value = match key {
-                "mcp.grant" => grant,
-                "integrations.auto_register" => auto,
-                _ => None,
-            };
-            value.map(|v| json!({ "value": v }))
-        })
-    }
-
-    #[test]
-    fn registration_follows_the_agent_switch_and_refuses_when_unsure() {
-        assert!(reads(Some(true), Some(true)));
-        assert!(
-            !reads(Some(false), Some(true)),
-            "the switch off never registers"
-        );
-        assert!(
-            !reads(Some(true), Some(false)),
-            "the finer setting off never registers"
-        );
-        assert!(
-            !reads(None, Some(true)),
-            "an unreadable switch never registers"
-        );
-        assert!(!auto_register_allowed(|_| Some(json!({ "value": "yes" }))));
-    }
+/// One read for the restored strips and the resume offer: the sessions' continuity, and, only
+/// when a program is waiting to be resumed, the counts and the resume records.
+fn restore_poll(rt: &Backend) -> Option<Value> {
+    let sessions = rt.call_background("session.list", json!({})).ok()?;
+    let waiting = sessions
+        .as_array()
+        .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
+    let card_enabled = waiting
+        && rt
+            .call_background("settings.get", json!({"key": "core.restore_card"}))
+            .map_or(true, |v| v["value"] != false);
+    let (summary, records) = if waiting {
+        (
+            rt.call_background("restore.summary", json!({}))
+                .unwrap_or_default(),
+            rt.call_background("resume.list", json!({}))
+                .unwrap_or_default(),
+        )
+    } else {
+        (Value::Null, Value::Null)
+    };
+    Some(
+        json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
+    )
 }
 
 #[cfg(test)]
@@ -1120,30 +1088,4 @@ mod announcement_tests {
             "Mail acknowledged for review."
         );
     }
-}
-
-/// One read for the restored strips and the resume offer: the sessions' continuity, and, only
-/// when a program is waiting to be resumed, the counts and the resume records.
-fn restore_poll(rt: &Backend) -> Option<Value> {
-    let sessions = rt.call_background("session.list", json!({})).ok()?;
-    let waiting = sessions
-        .as_array()
-        .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
-    let card_enabled = waiting
-        && rt
-            .call_background("settings.get", json!({"key": "core.restore_card"}))
-            .map_or(true, |v| v["value"] != false);
-    let (summary, records) = if waiting {
-        (
-            rt.call_background("restore.summary", json!({}))
-                .unwrap_or_default(),
-            rt.call_background("resume.list", json!({}))
-                .unwrap_or_default(),
-        )
-    } else {
-        (Value::Null, Value::Null)
-    };
-    Some(
-        json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
-    )
 }

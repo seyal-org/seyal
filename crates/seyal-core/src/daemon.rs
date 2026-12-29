@@ -79,6 +79,7 @@ pub fn run(
         };
         eprintln!("handoff adopted");
         let shown = socket.clone();
+        let routed = socket.clone();
         // Said once the socket is ours; the restore then runs while clients wait in the queue, so
         // a slow restore cannot outlast the predecessor's wait after the swap.
         let served = server::serve_takeover(
@@ -88,7 +89,8 @@ pub fn run(
                 eprintln!("seyald listening on {}", shown.display());
                 crate::persistence::live::serving(&mut conn)
             },
-            |rt| {
+            move |rt| {
+                crate::pane_route::publish(rt, &routed);
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
                 crate::runtime::state::contain(rt, "cold restore", || {
@@ -107,6 +109,7 @@ pub fn run(
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
     let shown = socket.clone();
     server::serve_after_bind(rt, &socket, others, move |rt| {
+        crate::pane_route::publish(rt, &shown);
         eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
         eprintln!("restore: {restored}");

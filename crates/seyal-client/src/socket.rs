@@ -106,7 +106,15 @@ pub struct Discovery {
 
 /// Finds this user's daemon among `candidates`, ignoring any socket in an insecure directory.
 pub fn discover_in(cands: &[PathBuf]) -> Discovery {
+    discover_with_failure(cands).0
+}
+
+/// Also preserves a failed safety or transport check when no candidate was usable.
+pub(crate) fn discover_with_failure(
+    cands: &[PathBuf],
+) -> (Discovery, Option<(PathBuf, io::Error)>) {
     let mut foreign = None;
+    let mut failure = None;
     let live: Vec<PathBuf> = cands
         .iter()
         .filter(|p| match connect_verified(p) {
@@ -115,24 +123,38 @@ pub fn discover_in(cands: &[PathBuf]) -> Discovery {
                 if e.kind() == io::ErrorKind::PermissionDenied && foreign.is_none() {
                     foreign = Some((*p).clone());
                 }
+                if failure.is_none()
+                    && !matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    )
+                {
+                    failure = Some(((*p).clone(), e));
+                }
                 false
             }
         })
         .cloned()
         .collect();
     match live.split_first() {
-        Some((first, rest)) => Discovery {
-            socket: first.clone(),
-            live: true,
-            also_live: rest.to_vec(),
-            foreign: None,
-        },
-        None => Discovery {
-            socket: cands.first().cloned().unwrap_or_else(default_socket),
-            live: false,
-            also_live: vec![],
-            foreign,
-        },
+        Some((first, rest)) => (
+            Discovery {
+                socket: first.clone(),
+                live: true,
+                also_live: rest.to_vec(),
+                foreign: None,
+            },
+            None,
+        ),
+        None => (
+            Discovery {
+                socket: cands.first().cloned().unwrap_or_else(default_socket),
+                live: false,
+                also_live: vec![],
+                foreign,
+            },
+            failure,
+        ),
     }
 }
 

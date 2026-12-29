@@ -180,6 +180,43 @@ impl App {
     }
 
     pub(super) fn notify_error(&mut self, title: &str, text: &str, detail: Option<String>) {
+        self.record_error_notice(title, text, detail, false);
+    }
+
+    pub(super) fn agent_access_denied(&mut self, reason: &str) {
+        let (title, text, settings) = match reason {
+            "shared_mcp_off" => (
+                "Agent integration is off",
+                "Review shared access in Agent Settings, then retry the action.",
+                true,
+            ),
+            "pane_credential" => (
+                "Pane access is unavailable",
+                "Reconnect the agent from its Seyal pane, then retry the action.",
+                false,
+            ),
+            "connection_credential" => (
+                "Reconnect the agent tool",
+                "This connection needs a current grant. Reconnect, then retry the action.",
+                false,
+            ),
+            "outside_grant" => (
+                "Agent access denied",
+                "Check the tool reply for the target and its access limits. Try from a pane the agent can access.",
+                false,
+            ),
+            _ => return,
+        };
+        self.record_error_notice(title, text, None, settings);
+    }
+
+    fn record_error_notice(
+        &mut self,
+        title: &str,
+        text: &str,
+        detail: Option<String>,
+        agent_settings: bool,
+    ) {
         let id = self.notices.push_titled(
             super::notices::Level::Error,
             Some(title),
@@ -187,6 +224,9 @@ impl App {
             detail,
             Instant::now(),
         );
+        if agent_settings {
+            self.notices.offer_agent_settings(id);
+        }
         if self.toast_mode != super::notices::Mode::Off
             && self.notices.should_announce(id, Instant::now())
         {

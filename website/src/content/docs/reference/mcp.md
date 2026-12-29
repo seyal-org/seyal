@@ -3,7 +3,7 @@ title: MCP reference
 description: Register Seyal as a stdio MCP server, give a client access, and verify or revoke the grant.
 ---
 
-An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents can also run normally in panes without MCP.
+An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents with local shell tools should use the [pane CLI](/reference/cli/#use-seyal-from-an-agent-pane) first. Use an already configured MCP connection to the same service when local execution or transport is unavailable. If either route denies an action, review the grant before trying again. If a call could have run before losing its reply, verify the current state before repeating it.
 
 ## Register the server
 
@@ -55,7 +55,7 @@ seyal --ctl token.issue '{"profile":"mcp","kind":"agent","label":"My MCP client"
 
 Review the actions, targets, and expiration before repeating the request with `"confirm":true` and the returned `"digest"` in the same JSON object. Pass the issued secret as `SEYAL_TOKEN` through the client's server environment. Keep it out of prompts, logs, and support reports.
 
-A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
+A local MCP adapter launched inside a Seyal pane can inherit the pane token (`SEYAL_PANE_TOKEN`) and the route to its own service (`SEYAL_PANE_ROUTE`). When the route is present, the adapter verifies the service before transmitting the token. Pane routing for named sessions is not in release 2026.12.16. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
 
 ### Allow one MCP client to open one saved host in one pane
 

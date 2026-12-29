@@ -387,9 +387,16 @@ fn isolate(root: &Path, adopted: bool) {
     set("GIT_CONFIG_NOSYSTEM", PathBuf::from("1"));
     set("SEYAL_STATE_DIR", root.join("state"));
     set("SEYAL_SOCKET", root.join("run").join("core.sock"));
-    // Every test runs under the runtime's lock-order checker (see `seyal_core::lockrank`).
-    // SAFETY: runs from a pre-main constructor, before any other thread exists.
-    unsafe { std::env::set_var("SEYAL_LOCK_RANK", "1") };
+    // SAFETY: the pre-main constructor owns the environment before any other thread exists.
+    unsafe {
+        if std::env::var_os("SEYAL_PANE_ROUTE")
+            .is_some_and(|route| !Path::new(&route).starts_with(root))
+        {
+            std::env::remove_var("SEYAL_PANE_ROUTE");
+        }
+        // Every test runs under the runtime's lock-order checker (see `seyal_core::lockrank`).
+        std::env::set_var("SEYAL_LOCK_RANK", "1");
+    }
     set("SEYAL_TEST_ROOT", root.to_path_buf());
     install_ssh_stub_if_needed();
 }

@@ -18,6 +18,7 @@ use crate::{
 };
 
 const GUIDE: &str = include_str!("orch_guide.md");
+const ROUTE: &str = include_str!("orch_route.md");
 const BEGIN: &str = "<!-- seyal-orchestration:begin -->";
 const END: &str = "<!-- seyal-orchestration:end -->";
 /// A `SKILL.md` carrying this line was written by Seyal and may be replaced by it.
@@ -26,7 +27,7 @@ const MARK: &str = "<!-- seyal-skill:generated -->";
 /// The version-matched guide.
 pub(crate) fn guide() -> String {
     format!(
-        "{GUIDE}\n(Seyal {}; `seyalctl skill --short` prints this again.)\n",
+        "# Orchestrating other agents with Seyal\n\n{ROUTE}\n{GUIDE}\n(Seyal {}; `seyalctl skill --short` prints this again.)\n",
         env!("CARGO_PKG_VERSION")
     )
 }

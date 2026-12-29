@@ -88,6 +88,8 @@ pub(super) struct Notice {
     /// The person has looked at it in the centre or dismissed it.
     pub seen: bool,
     pub details_open: bool,
+    /// The person can review the shared integration from this notice.
+    pub agent_settings: bool,
     /// For `Level::Attention`: who, where and what.
     pub who: Option<Who>,
     /// How many identical transient notices this one stands for.
@@ -184,6 +186,7 @@ impl Notices {
             // Feedback is never news for the badge.
             seen: level == Level::Transient,
             details_open: false,
+            agent_settings: false,
             who: None,
             count: 1,
             life: hint_lifetime(text, self.calm),
@@ -193,6 +196,12 @@ impl Notices {
             self.items.pop_front();
         }
         id
+    }
+
+    pub(super) fn offer_agent_settings(&mut self, id: u64) {
+        if let Some(notice) = self.items.iter_mut().find(|n| n.id == id) {
+            notice.agent_settings = true;
+        }
     }
 
     /// A toast for an agent (`who.news` says why). One toast per agent: a newer report replaces
@@ -442,6 +451,7 @@ pub(super) struct Popup {
     pub close: Rect,
     /// Only when the notice has technical detail to disclose.
     pub details: Option<Rect>,
+    pub agent_settings: Option<Rect>,
     /// Only an agent toast: goes to that agent.
     pub jump: Option<Rect>,
     pub layout: kit::ToastLayout,
@@ -506,7 +516,7 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
             program: n.who.as_ref().map_or("", |w| w.program.as_str()),
             title: title_of(n),
             body,
-            has_details: n.detail.is_some(),
+            secondary: secondary_label(n.detail.is_some(), n.agent_settings),
             jump_chord: Some(chord.as_str()),
         })
         .collect();
@@ -537,7 +547,16 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
                     layout.first
                 },
                 close: layout.close,
-                details: if agent { None } else { layout.second },
+                details: if agent || n.agent_settings {
+                    None
+                } else {
+                    layout.second
+                },
+                agent_settings: if n.agent_settings {
+                    layout.second
+                } else {
+                    None
+                },
                 jump: agent.then_some(layout.first),
                 layout,
                 at: n.at,
@@ -547,11 +566,20 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
         .collect()
 }
 
+pub(super) fn secondary_label(details: bool, agent_settings: bool) -> Option<&'static str> {
+    if agent_settings {
+        Some("Agent Settings")
+    } else {
+        details.then_some("Details")
+    }
+}
+
 /// What a press on a pop-up control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PopupHit {
     Dismiss(u64),
     Details(u64),
+    AgentSettings(u64),
     Jump(u64),
 }
 
@@ -566,6 +594,8 @@ pub(super) fn popup_hit(popups: &[Popup], point: [f32; 2]) -> Option<PopupHit> {
             Some(PopupHit::Dismiss(p.id))
         } else if p.jump.is_some_and(|r| inside(r, point)) {
             Some(PopupHit::Jump(p.id))
+        } else if p.agent_settings.is_some_and(|r| inside(r, point)) {
+            Some(PopupHit::AgentSettings(p.id))
         } else if p.details.is_some_and(|r| inside(r, point)) {
             Some(PopupHit::Details(p.id))
         } else {

@@ -239,6 +239,7 @@ impl Runtime {
                         | "SEYAL_SESSION"
                         | "SEYAL_CLI"
                         | "SEYAL_PANE_CHANNEL"
+                        | crate::pane_route::ENV
                 )
             });
         }
@@ -281,6 +282,12 @@ impl Runtime {
         if (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             let token = self.issue_terminal_token(session, pane_id.as_deref())?;
             env.push(("SEYAL_PANE_TOKEN".into(), token));
+        }
+        if has_session_context && let Some(route) = self.st.pane_route.get() {
+            env.push((
+                crate::pane_route::ENV.into(),
+                crate::pane_route::env_value(route),
+            ));
         }
         if has_session_context || (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             env.push((

@@ -38,6 +38,7 @@ fn run_in(dir: PathBuf, tag: &str, steps: Vec<Value>) -> Option<PathBuf> {
         .env("SEYAL_SOCKET", dir.join("s.sock"))
         .env_remove("SEYAL_PANE")
         .env_remove("SEYAL_PANE_TOKEN")
+        .env_remove("SEYAL_PANE_ROUTE")
         .env_remove("SEYAL_SESSION")
         .env_remove("SEYAL_SHELL_INTEGRATION")
         .stdin(Stdio::null())

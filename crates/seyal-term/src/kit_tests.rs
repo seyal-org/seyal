@@ -467,7 +467,7 @@ fn spec<'a>(kind: ToastKind, body: &'a str) -> ToastSpec<'a> {
         program: "claude",
         title: "Agent needs you",
         body,
-        has_details: false,
+        secondary: None,
         jump_chord: Some("\u{2318}J"),
     }
 }
