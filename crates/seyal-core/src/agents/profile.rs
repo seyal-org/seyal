@@ -231,6 +231,10 @@ const TOP: &[(&str, N)] = &[
             ("placeholders", Leaf),
             ("paste_submit_delay_ms", Leaf),
             (
+                "painted_suggestion",
+                T(&[("border", Leaf), ("plain_foreground", Leaf)]),
+            ),
+            (
                 "rendered_cursor",
                 T(&[
                     ("column", Leaf),

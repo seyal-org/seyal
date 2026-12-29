@@ -44,6 +44,129 @@ fn loaded() -> Loaded {
     }
 }
 
+fn claude_suggestion_view(capture: &str) -> (String, Screen) {
+    #[derive(Deserialize)]
+    struct WireCell(String, u8, u8, u8, u8, u8, u8, u8);
+    #[derive(Deserialize)]
+    struct Capture {
+        kind: String,
+        cols: u16,
+        cursor: Option<Cursor>,
+        rows: Vec<Vec<WireCell>>,
+    }
+    let capture: Capture = serde_json::from_str(capture).unwrap();
+    (
+        capture.kind,
+        Screen {
+            cols: capture.cols,
+            cursor: capture.cursor,
+            rows: capture
+                .rows
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|WireCell(text, r, g, b, br, bg, bb, flags)| Cell {
+                            text,
+                            fg: Rgb(r, g, b),
+                            bg: Rgb(br, bg, bb),
+                            flags,
+                        })
+                        .collect()
+                })
+                .collect(),
+            ..Screen::default()
+        },
+    )
+}
+
+// Each fixture contains four unchanged rows from session.screen on Claude Code 2.1.352
+// after a synthetic turn. The light profile uses a dedicated foreground without SGR faint.
+const CLAUDE_FAINT_SUGGESTION: &str =
+    include_str!("../../../tests/fixtures/screens/claude-painted-suggestion.json");
+const CLAUDE_PLAIN_SUGGESTION: &str =
+    include_str!("../../../tests/fixtures/screens/claude-painted-suggestion-light.json");
+
+#[test]
+fn claude_painted_suggestion_is_idle_without_a_person_draft() {
+    let loaded = loaded();
+    for capture in [CLAUDE_FAINT_SUGGESTION, CLAUDE_PLAIN_SUGGESTION] {
+        let (kind, view) = claude_suggestion_view(capture);
+        let profile = loaded.manifest.input_for(&kind);
+        assert_eq!(view.cursor, None);
+        assert_eq!(
+            input_line(&view, &profile),
+            (Draft::Absent, "Check the synthetic widget behavior".into())
+        );
+        let detection = loaded.detect_live(&kind, &view);
+        assert_eq!(detection.state, "idle");
+        assert_eq!(detection.rule.unwrap().id, "composer-idle");
+        assert_eq!(loaded.detect_live("generic", &view).state, "unknown");
+        assert_eq!(
+            read_draft(&view, &loaded.manifest.input_for("generic")),
+            Draft::Present
+        );
+    }
+
+    // Equivalent evidence when the effective foreground and background have other theme colors.
+    let (kind, mut view) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let profile = loaded.manifest.input_for(&kind);
+    let (ink, paper) = (Rgb(176, 229, 211), Rgb(20, 27, 33));
+    view.rows[1][2].fg = paper;
+    view.rows[1][2].bg = ink;
+    let (prefix, tail) = view.rows[1][..=36].split_at_mut(3);
+    for cell in prefix[..2].iter_mut().chain(tail) {
+        cell.fg = ink;
+        cell.bg = paper;
+    }
+    assert_eq!(read_draft(&view, &profile), Draft::Absent);
+    assert_eq!(loaded.detect_live(&kind, &view).state, "idle");
+}
+
+#[test]
+fn claude_plain_or_partly_faint_text_still_holds_delivery() {
+    let loaded = loaded();
+    let (kind, original) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let profile = loaded.manifest.input_for(&kind);
+    let mut grey = original.clone();
+    for cell in &mut grey.rows[1][2..] {
+        cell.flags = 0;
+    }
+    let mut home = grey.clone();
+    home.cursor = Some(Cursor { x: 2, y: 1 });
+    let mut wrong_color = original.clone();
+    wrong_color.rows[1][2].fg = Rgb(149, 149, 149);
+    let mut plain_suffix = original.clone();
+    plain_suffix.rows[1][36].flags = 0;
+    let mut wrong_frame = original.clone();
+    wrong_frame.rows[2][0].text = "x".into();
+    let mut unrecognized_grey = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    for cell in &mut unrecognized_grey.rows[1][3..=36] {
+        cell.fg = Rgb(96, 96, 96);
+    }
+    let mut wrong_mark = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    wrong_mark.rows[1][0].fg = Rgb(56, 65, 83);
+    let mut colored_draft = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    colored_draft.cursor = Some(Cursor { x: 2, y: 1 });
+    let mut later_output = original.clone();
+    later_output
+        .rows
+        .push(screen(&["later output"], None, 0).rows.remove(0));
+    for view in [
+        grey,
+        home,
+        wrong_color,
+        plain_suffix,
+        wrong_frame,
+        unrecognized_grey,
+        wrong_mark,
+        colored_draft,
+        later_output,
+    ] {
+        assert_eq!(read_draft(&view, &profile), Draft::Present);
+        assert_eq!(loaded.detect_live(&kind, &view).state, "unknown");
+    }
+}
+
 #[test]
 fn idle_cursor_prompt_is_supported_at_real_viewport_heights() {
     let loaded = loaded();

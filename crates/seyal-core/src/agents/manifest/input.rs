@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use seyal_protocol::screen::{FAINT, Screen, WIDE};
+use seyal_protocol::screen::{FAINT, Rgb, Screen, WIDE};
 
 /// Cap on each list of an input profile and on every string in it.
 pub(super) const MAX_ITEMS: usize = 16;
@@ -37,6 +37,16 @@ pub struct InputProfile {
     /// Evidence for an empty composer that draws an inverted blank instead of a VT cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_cursor: Option<RenderedCursor>,
+    /// Style of a composer that paints a cursor over the first suggestion glyph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub painted_suggestion: Option<PaintedSuggestion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaintedSuggestion {
+    pub border: char,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_foreground: Option<Rgb>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,12 +93,23 @@ impl InputProfile {
                 .rendered_cursor
                 .clone()
                 .or_else(|| base.rendered_cursor.clone()),
+            painted_suggestion: self
+                .painted_suggestion
+                .clone()
+                .or_else(|| base.painted_suggestion.clone()),
         }
     }
 
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         if self.paste_submit_delay_ms.is_some_and(|delay| delay > 250) {
             return Err("paste submission delay exceeds 250 ms");
+        }
+        if self
+            .painted_suggestion
+            .as_ref()
+            .is_some_and(|hint| hint.border.is_control() || hint.border.is_whitespace())
+        {
+            return Err("bad painted suggestion border");
         }
         for list in [&self.marks, &self.borders, &self.placeholders] {
             if list.len() > MAX_ITEMS
@@ -194,6 +215,9 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     }
     if rendered_placeholder(screen, profile).is_some() {
         return (Draft::Absent, String::new());
+    }
+    if let Some((_, text)) = super::painted_suggestion::find(screen, profile) {
+        return (Draft::Absent, text);
     }
     if let Some(cursor) = screen.cursor
         && let Some(found) = from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))

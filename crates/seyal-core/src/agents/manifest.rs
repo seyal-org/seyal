@@ -33,6 +33,7 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod input;
+mod painted_suggestion;
 pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1005,6 +1006,8 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
             if was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
                 || (now.styled.is_some() && now.styled != was.styled)
+                || (now.painted_suggestion.is_some()
+                    && now.painted_suggestion != was.painted_suggestion)
                 || now
                     .placeholders
                     .iter()
