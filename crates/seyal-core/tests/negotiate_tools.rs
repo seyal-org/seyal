@@ -4,7 +4,7 @@
 mod common;
 
 use std::io::Write;
-use std::os::unix::net::UnixListener;
+use std::os::unix::{fs::PermissionsExt, net::UnixListener};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -51,6 +51,10 @@ fn stand_in(name: &str, min: u32, max: u32) -> StandIn {
                         o.fetch_add(1, Ordering::SeqCst);
                         match q.method.as_str() {
                             "test.lost_reply" => return,
+                            "core.auth" => Err(ErrorBody {
+                                code: "auth_failed".into(),
+                                message: "unknown token".into(),
+                            }),
                             "test.refused" => Err(ErrorBody {
                                 code: "denied".into(),
                                 message: "target is outside the grant".into(),
@@ -130,11 +134,27 @@ fn seyalctl_json_only_allows_mcp_fallback_for_an_unavailable_local_socket() {
     let unavailable = ctl_at(&s.dir.join("absent.sock"), &["--json", "agent.start"]);
     let refused = ctl(&s, &["--json", "test.refused"]);
     let lost = ctl(&s, &["--json", "test.lost_reply"]);
+    let unsafe_dir = s.dir.join("unsafe");
+    std::fs::create_dir(&unsafe_dir).unwrap();
+    std::fs::set_permissions(&unsafe_dir, std::fs::Permissions::from_mode(0o772)).unwrap();
+    let untrusted = ctl_at(&unsafe_dir.join("absent.sock"), &["--json", "agent.start"]);
+    let auth = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", &s.path)
+        .env("SEYAL_PANE_TOKEN", "synthetic-invalid")
+        .args(["--json", "agent.start"])
+        .output()
+        .unwrap();
+    assert_eq!(auth.status.code(), Some(4));
+    let error: serde_json::Value = serde_json::from_slice(&auth.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "auth_failed");
+    assert_eq!(error["error"]["outcome"], "not_dispatched");
+    assert_eq!(error["error"]["mcp_fallback"], false);
     let newer = stand_in("fallback-newer", NEWER.0, NEWER.1);
     let incompatible = ctl(&newer, &["--json", "agent.start"]);
 
     for ((status, out, err), expected_status, outcome, fallback) in [
         (unavailable, 3, "not_dispatched", true),
+        (untrusted, 3, "not_dispatched", false),
         (refused, 4, "service_error", false),
         (lost, 1, "unknown", false),
         (incompatible, 6, "not_dispatched", false),
@@ -144,7 +164,7 @@ fn seyalctl_json_only_allows_mcp_fallback_for_an_unavailable_local_socket() {
         assert_eq!(value["error"]["outcome"], outcome);
         assert_eq!(value["error"]["mcp_fallback"], fallback);
     }
-    assert_eq!(s.others.load(Ordering::SeqCst), 2);
+    assert_eq!(s.others.load(Ordering::SeqCst), 3);
     assert_eq!(newer.others.load(Ordering::SeqCst), 0);
 }
 
