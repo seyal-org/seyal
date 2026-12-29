@@ -161,6 +161,7 @@ impl App {
             attention_focused: false,
             attention_query: String::new(),
             focus_follows_pointer: false,
+            option_as_alt: false,
             window_mode: false,
             last_header_click: None,
             attention_shown_at: None,

@@ -99,6 +99,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.workspace` | `true` | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask`, idle shells let the service stay running quietly; running work prompts, including background commands hidden from Activity by `activity.ignore`. Use `keep` to skip the dialog even with active work. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. (**Not in release 2026.12.16** applies to this setting.) The macOS app menu’s **Quit** item exits the app and keeps the background service running in both versions. |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
+| `term.option_as_alt` | `false` | On macOS, send Option as the terminal Alt modifier instead of composing characters. (**Not in release 2026.12.16**.) |
 
 ### Agents & attention
 

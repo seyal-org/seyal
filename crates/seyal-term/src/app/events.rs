@@ -506,6 +506,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ActionComplete(name, value) => {
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
+                    #[cfg(target_os = "macos")]
+                    self.sync_option_as_alt();
                     return;
                 }
                 if self.cx_answered(&name, &value) {
@@ -549,6 +551,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
         }
+        #[cfg(target_os = "macos")]
+        self.sync_option_as_alt();
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.event_worker_running.store(false, Ordering::Relaxed);
@@ -712,6 +716,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             _ => {}
         }
+        #[cfg(target_os = "macos")]
+        self.sync_option_as_alt();
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.close_window {

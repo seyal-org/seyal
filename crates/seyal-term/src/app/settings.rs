@@ -2,9 +2,66 @@ use super::appearance::NativeAppearance;
 use super::*;
 
 impl App {
+    #[cfg(target_os = "macos")]
+    pub(super) fn refresh_option_as_alt(&mut self) {
+        match self
+            .rt
+            .call("settings.get", json!({"key": "term.option_as_alt"}))
+        {
+            Ok(value) => {
+                if let Some(enabled) = value["value"].as_bool() {
+                    self.option_as_alt = enabled;
+                }
+            }
+            Err(error) if error.code == "not_found" => self.option_as_alt = false,
+            Err(_) => {}
+        }
+        self.sync_option_as_alt();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn terminal_uses_option_as_alt(&mut self) -> bool {
+        self.option_as_alt
+            && !self.surface_has_keys()
+            && self.panels.focus.is_none()
+            && !self.copy_mode
+            && !self.window_mode
+    }
+
+    pub(super) fn option_as_alt_for_current_key(&self) -> bool {
+        if !self.option_as_alt {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window {
+            use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
+            return window.option_as_alt() == OptionAsAlt::Both;
+        }
+        // Test and snapshot input reaches the same routing without an OS window.
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_option_as_alt(&mut self) {
+        use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
+
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let mode = if self.terminal_uses_option_as_alt() {
+            OptionAsAlt::Both
+        } else {
+            OptionAsAlt::None
+        };
+        if window.option_as_alt() != mode {
+            window.set_option_as_alt(mode);
+        }
+    }
+
     pub(super) fn settings(&mut self) {
         #[cfg(target_os = "macos")]
         {
+            self.refresh_option_as_alt();
             self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
                 .as_bool()
                 .unwrap_or(true);
