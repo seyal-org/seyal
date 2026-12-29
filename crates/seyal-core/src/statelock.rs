@@ -138,7 +138,7 @@ fn within_managed(dir: &Path, root: &Path) -> bool {
     })
 }
 
-fn check_managed(dir: &Path, channel: &str) -> Result<bool, ErrorBody> {
+fn check_location(dir: &Path, channel: &str) -> Result<bool, ErrorBody> {
     let resolved =
         resolve(dir).map_err(|_| channel_error(dir, "the state directory cannot be resolved"))?;
     let mut managed = false;
@@ -150,11 +150,16 @@ fn check_managed(dir: &Path, channel: &str) -> Result<bool, ErrorBody> {
             managed = true;
         }
     }
+    // A custom profile root also owns every named session below it. A different channel
+    // cannot bypass that marker by pointing its override directly at a descendant.
+    for ancestor in resolved.ancestors().skip(1) {
+        check_channel(&ancestor.join(CHANNEL_FILE), channel)?;
+    }
     Ok(managed)
 }
 
 fn check_profile(dir: &Path, channel: &str) -> Result<(), ErrorBody> {
-    let managed = check_managed(dir, channel)?;
+    let managed = check_location(dir, channel)?;
     if check_channel(&dir.join(CHANNEL_FILE), channel)? || managed {
         return Ok(());
     }
@@ -167,7 +172,7 @@ pub(crate) fn check_profile_channel(dir: &Path) -> Result<(), ErrorBody> {
 
 pub(crate) fn claim_profile_channel(dir: &Path) -> Result<(), ErrorBody> {
     let channel = seyal_client::channel::DIR;
-    check_managed(dir, channel)?;
+    check_location(dir, channel)?;
     let marker = dir.join(CHANNEL_FILE);
     if check_channel(&marker, channel)? {
         // A named service may share its root with a running default instance of this channel.
@@ -206,10 +211,14 @@ fn acquire_for_channel(
 ) -> Result<Claim, ErrorBody> {
     // Resolve legacy aliases before creating any directories, including named session children
     // that do not exist yet. Then check any durable marker even for read-only or optional locks.
-    let managed = check_managed(dir, channel)?;
+    let mut managed = check_location(dir, channel)?;
     let channel_path = dir.join(CHANNEL_FILE);
     check_channel(&channel_path, channel)?;
-    let _ = crate::private::create_dir(dir);
+    if !dir.is_dir() {
+        let _ = crate::private::create_dir(dir);
+        // Resolve the actual directory after creation, including on case-insensitive volumes.
+        managed = check_location(dir, channel)?;
+    }
     let path = dir.join(NAME);
     let mut file = match fs::OpenOptions::new()
         .create(true)
@@ -327,6 +336,23 @@ mod tests {
         claim_profile_channel(&dir).unwrap();
         let foreign = check_profile(&dir, "foreign").unwrap_err();
         assert_eq!(foreign.code, "state_channel_mismatch");
+    }
+
+    #[test]
+    fn a_custom_profile_owner_applies_to_new_descendants_through_aliases() {
+        let root = crate::test_support::unique_dir("profile-ancestor-channel");
+        let profile = root.join("custom");
+        let _held = acquire_for_channel(&profile, false, "seyal").unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&profile, &alias).unwrap();
+        let child = alias.join("sessions").join("named");
+        let refusal = acquire_for_channel(&child, false, "seyal-beta").unwrap_err();
+        assert_eq!(refusal.code, "state_channel_mismatch");
+        assert!(!alias.join("sessions").exists());
+        assert!(matches!(
+            acquire_for_channel(&child, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
     }
 
     #[test]
