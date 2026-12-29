@@ -988,8 +988,12 @@ impl Session {
         expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text, std::time::Duration::ZERO), expected_screen, protect_draft)
-            .map(|_| ())
+        self.try_submit(
+            Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
+            expected_screen,
+            protect_draft,
+        )
+        .map(|_| ())
     }
 
     pub(crate) fn try_submit_prompt_with_epoch(
@@ -999,7 +1003,11 @@ impl Session {
         protect_draft: bool,
         delay: std::time::Duration,
     ) -> Result<u64, crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text, delay), expected_screen, protect_draft)
+        self.try_submit(
+            Msg::PasteAndSubmit(text, delay),
+            expected_screen,
+            protect_draft,
+        )
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.

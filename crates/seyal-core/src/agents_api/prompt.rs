@@ -216,7 +216,11 @@ impl Runtime {
                 "prompt contains control characters; use agent.keys for keys",
             ));
         }
-        let kind = self.agents.locked().get(&a.agent).map(|agent| agent.kind.clone())
+        let kind = self
+            .agents
+            .locked()
+            .get(&a.agent)
+            .map(|agent| agent.kind.clone())
             .ok_or_else(|| err("not_found", "agent disappeared"))?;
         let delay = self.x_inner(|i| {
             let input = i.manifest.active.manifest.input_for(&kind);

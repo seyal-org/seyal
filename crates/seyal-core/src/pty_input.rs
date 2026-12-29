@@ -176,12 +176,12 @@ impl InputQueue {
             }
         }
     }
-
 }
 
 impl Write for InputQueue {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.enqueue(InputMsg::Bytes(buf.to_vec())).map(|()| buf.len())
+        self.enqueue(InputMsg::Bytes(buf.to_vec()))
+            .map(|()| buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -291,12 +291,7 @@ pub(crate) fn spawn_input_writer(
                 }
             }
         })?;
-    Ok((
-        InputQueue(tx, Arc::clone(&gauge)),
-        writer,
-        gauge,
-        control,
-    ))
+    Ok((InputQueue(tx, Arc::clone(&gauge)), writer, gauge, control))
 }
 
 #[cfg(test)]
@@ -348,8 +343,13 @@ mod tests {
         let (capture, received) = mpsc::channel();
         let (mut input, writer, _, control) =
             spawn_input_writer(Box::new(Capture(capture)), false).unwrap();
-        input.submit(b"paste".to_vec(), b"\r".to_vec(), Duration::from_secs(30)).unwrap();
-        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), b"paste");
+        input
+            .submit(b"paste".to_vec(), b"\r".to_vec(), Duration::from_secs(30))
+            .unwrap();
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            b"paste"
+        );
         input.write_all(b"following input").unwrap();
         control.stop();
         assert_eq!(

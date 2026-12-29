@@ -809,7 +809,9 @@ impl Runtime {
             && !matches!(st, State::Failed | State::Blocked)
             && ag.submission_generation != 0
             && !ag.turn_record.activity()
-            && ag.reported_work.is_some_and(|work| work.has_waited(START_WINDOW))
+            && ag
+                .reported_work
+                .is_some_and(|work| work.has_waited(START_WINDOW))
             && input.as_ref().is_some_and(|(draft, _, unsent)| {
                 *draft == crate::agents::manifest::Draft::Present && !unsent
             })

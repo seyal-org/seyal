@@ -205,7 +205,12 @@ impl Runtime {
             (view["submission_input_pending"] == true
                 && ext.submission.is_some()
                 && view["submission"]["generation"].as_u64() == ext.submission)
-                .then(|| ("input_pending", "prompt is still in the agent's input".into()))
+                .then(|| {
+                    (
+                        "input_pending",
+                        "prompt is still in the agent's input".into(),
+                    )
+                })
         });
         match (&ext.attention, &now) {
             (None, None) => {}
