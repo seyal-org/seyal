@@ -288,6 +288,19 @@
    "identify": [
     "claude"
    ],
+   "input": {
+    "borders": [],
+    "marks": [],
+    "painted_suggestion": {
+     "border": "─",
+     "plain_foreground": [
+      95,
+      95,
+      95
+     ]
+    },
+    "placeholders": []
+   },
    "instructions": {
     "mode": "skill_dir",
     "path": [

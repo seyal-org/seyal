@@ -53,6 +53,8 @@ How the draft is found is data, per kind: the `input` entry of a detection manif
 
 On the development branch, OpenCode’s built-in profile also checks the shape and colors of the Build input and footer. A matching hint lets an empty input become ready. Typing or pasting the same words can still leave a protected draft. If a different theme or layout leaves the agent waiting, inspect the pane before sending anything. To adapt a profile, see `[input.styled]` in the bundled `opencode.toml`.
 
+Claude Code’s built-in profile recognizes the live composer when it paints its cursor over the first letter of a dimmed suggestion. This uses the composer’s frame, the cursor’s inverted colors, and the suggestion’s faint style or exact foreground. The bundled `claude.toml` defines this under `[input.painted_suggestion]`. Adding or changing the rule in a loaded profile requires approval.
+
 An open approval prompt is refused separately, as `denied` ("waiting on an approval prompt"), never as `person_draft`. Not guarded: `agent.answer` answers a dialog, so it refuses only when the screen shows a draft the dialog is not itself; input you give yourself; and panes with no tracked agent. With a hidden cursor, a menu row that starts with a mark can be read as a draft; the result is that delivery waits, not that text is typed. `force` (merge anyway) needs a caller with the `approve` scope that is neither a token, a grant nor a pane token; the others get `denied`. Loading a manifest that drops a mark or border, or adds a placeholder, needs `approve`.
 
 ## Detection manifests and labels
