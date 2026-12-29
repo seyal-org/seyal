@@ -201,6 +201,9 @@ fn run_on_socket(
     socket: PathBuf,
     adopt: Option<PathBuf>,
 ) -> Result<(), ServiceError> {
+    if adopt.is_some() && seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+        return Err("A service restart is required for stable macOS releases. Live handoff adoption is unavailable.".into());
+    }
     if let Some(name) = &name
         && !valid_name(name)
     {
@@ -377,6 +380,12 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
 
         crate::trace::mark("service_legacy_workspace_schema");
         #[cfg(feature = "embedded")]
+        if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+            let exe = current_role_exe();
+            let exe = exe.map_err(|e| ServiceError(e.to_string()))?;
+            return Err(ServiceError(manual_restart_guidance(&exe, name)));
+        }
+        #[cfg(feature = "embedded")]
         {
             let exe = current_role_exe().map_err(|e| ServiceError(e.to_string()))?;
             let successor = service_executable(&exe);
@@ -428,6 +437,15 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
     let started = start_detached(name, &socket).map_err(ServiceError)?;
     crate::trace::mark("service_ready");
     Ok(started)
+}
+
+#[cfg(any(feature = "embedded", test))]
+fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
+    format!(
+        "This stable macOS release needs a service restart to open the workspace. Save or finish work in its terminals. Run the following command to stop only this service.\n\n{}{} --ctl core.stop '{{}}'\n\nStopping ends this service's shell processes and jobs. Relaunch Seyal to reopen the saved layout with fresh shells.",
+        shell_quote(exe),
+        session.map_or_else(String::new, |name| format!(" --session {name}"))
+    )
 }
 
 /// Without the embedded runtime this binary cannot host a service: only an already running one
@@ -817,6 +835,30 @@ mod tests {
         server.join().unwrap();
         assert_eq!(handoffs.load(Ordering::SeqCst), 1);
         crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn stable_restart_guidance_scopes_stop_and_explains_restore() {
+        let text = manual_restart_guidance(
+            Path::new("/Applications/Seyal.app/Contents/MacOS/seyal-term"),
+            Some("work"),
+        );
+        assert!(
+            text.contains("--session work --ctl core.stop '{}'"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n\n'/Applications/Seyal.app/Contents/MacOS/seyal-term' --session work --ctl core.stop '{}'\n\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Relaunch Seyal to reopen the saved layout with fresh shells."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Stopping ends this service's shell processes and jobs."),
+            "{text}"
+        );
     }
 
     #[test]
