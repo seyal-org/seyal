@@ -98,17 +98,22 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let reported = agent["reported_message"].as_str().filter(|m| !m.is_empty());
-        let message = match news {
-            notices::News::Request => reported
-                .map(str::to_owned)
-                .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
-                .unwrap_or_else(|| "Waiting for you".to_owned()),
-            notices::News::Failed => {
-                reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
-            }
-            notices::News::Finished if alert["kind"] == "turn" => "Finished its turn".to_owned(),
-            notices::News::Finished => "Finished".to_owned(),
-        };
+        let message = alert["reason"].as_str().map_or_else(
+            || match news {
+                notices::News::Request => reported
+                    .map(str::to_owned)
+                    .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
+                    .unwrap_or_else(|| "Waiting for you".to_owned()),
+                notices::News::Failed => {
+                    reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
+                }
+                notices::News::Finished if alert["kind"] == "turn" => {
+                    "Finished its turn".to_owned()
+                }
+                notices::News::Finished => "Finished".to_owned(),
+            },
+            str::to_owned,
+        );
         self.notices.push_attention(
             notices::Who {
                 agent: name.to_owned(),

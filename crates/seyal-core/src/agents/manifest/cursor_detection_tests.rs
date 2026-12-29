@@ -1,5 +1,5 @@
 use super::*;
-use seyal_protocol::screen::{Cell, Cursor, Screen, ScrollState};
+use seyal_protocol::screen::{Cell, Cursor, Rgb, Screen, ScrollState};
 
 fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
     let rows = lines
@@ -36,6 +36,55 @@ fn loaded() -> Loaded {
         sha256: String::new(),
         loaded_ms: 0,
     }
+}
+
+#[test]
+fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
+    let loaded = loaded();
+    let fixture = include_str!("../../../tests/fixtures/screens/codex-0.180.0-usage-limit.txt");
+    let lines = fixture.lines().collect::<Vec<_>>();
+    let mut view = screen(&lines, Some((2, 4)), 0);
+    view.cols = 105;
+    for (row, text) in view.rows.iter_mut().zip(&lines) {
+        *row = text
+            .chars()
+            .map(|ch| Cell {
+                text: ch.to_string(),
+                ..Cell::default()
+            })
+            .collect();
+        row.resize(105, Cell::default());
+    }
+    assert_eq!(
+        loaded.detect_live("codex", &view).state,
+        "idle",
+        "ordinary text"
+    );
+    view.rows[..2]
+        .iter_mut()
+        .flatten()
+        .for_each(|cell| cell.fg = Rgb(180, 35, 60));
+    let failure = loaded.detect_live("codex", &view);
+    assert_eq!(failure.state, "failed");
+    assert!(failure.evidence[0].ends_with("try again at 9:30 PM."));
+    assert_ne!(
+        loaded.detect("codex", fixture).state,
+        "failed",
+        "text-only matching"
+    );
+    view.scroll.offset = 1;
+    assert_ne!(
+        loaded.detect_live("codex", &view).state,
+        "failed",
+        "scrollback"
+    );
+    view.scroll.offset = 0;
+    view.rows[3][0].text = "later output".into();
+    assert_eq!(
+        loaded.detect_live("codex", &view).state,
+        "idle",
+        "older banner"
+    );
 }
 
 #[test]
@@ -111,6 +160,7 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             deny_keys: vec![],
             auto: false,
             wait: None,
+            detail: None,
         });
     let expected = long_tail.detect("generic", &cursor_window);
     let got = long_tail.detect_live("generic", &view);

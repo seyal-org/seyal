@@ -28,7 +28,17 @@ pub(crate) fn alert_note(alert: &Value) -> (String, String, String) {
             .take(max)
             .collect::<String>()
     };
-    (clean("title", 80), clean("line", 200), clean("sound", 40))
+    let mut title = clean("title", 80);
+    let body = if alert["reason"].is_string() {
+        let agent = clean("agent", 80);
+        if !agent.is_empty() {
+            title = format!("{title} · {agent}").chars().take(80).collect();
+        }
+        clean("reason", 200)
+    } else {
+        clean("line", 200)
+    };
+    (title, body, clean("sound", 40))
 }
 
 /// Shows the system notification for `alert` now (a window with its own runtime has no service
@@ -160,6 +170,24 @@ mod tests {
             "title": "An agent finished", "line": "bot\u{1b}[2J finished", "sound": "chime"}));
         assert_eq!((t.as_str(), s.as_str()), ("An agent finished", "chime"));
         assert!(!b.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn system_alerts_keep_the_reason_when_the_summary_is_shorter() {
+        let reason = format!(
+            "You’ve hit your usage limit. {} try again at 9:30 PM.",
+            "x".repeat(120)
+        );
+        let (title, body, _) = alert_note(&json!({
+            "title": "An agent failed",
+            "agent": format!("receiver\u{1b}{}", "x".repeat(100)),
+            "line": "agent failed",
+            "reason": reason
+        }));
+        assert!(title.starts_with("An agent failed · receiver"));
+        assert_eq!(title.chars().count(), 80);
+        assert!(!title.chars().any(char::is_control));
+        assert_eq!(body, reason);
     }
 
     #[test]
