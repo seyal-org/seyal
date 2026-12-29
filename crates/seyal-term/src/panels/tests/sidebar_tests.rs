@@ -678,13 +678,16 @@ fn inbox_rows() -> Vec<Value> {
 
 #[test]
 fn unread_mail_is_a_metadata_only_needs_you_bell_entry() {
-    let rows = [json!({"type":"mail","agent":"ask","pane":"p2",
-        "headline":"2 unread message(s) for agent ask","age_secs":0})];
+    let rows = [
+        json!({"type":"mail","agent":"ask","pane":"p2","session":"s2","run_id":"r2",
+        "mail":{"unread_count":2,"unwoken_count":2,"last_unwoken_reason":"hook_event_only"}}),
+    ];
     let entries = inbox_entries(&rows, &std::collections::HashMap::new());
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].group, Group::NeedsYou);
     assert_eq!(entries[0].title, "Mail for ask");
     assert!(entries[0].detail.contains("2 unread message(s)"));
+    assert!(entries[0].detail.contains("hook_event_only"));
     assert_eq!(entries[0].primary, Act::Show);
     assert!(entries[0].evidence.contains("metadata"));
     assert!(!entries[0].detail.contains("body"));
