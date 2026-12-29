@@ -558,7 +558,7 @@ pub(crate) fn stop_all() -> Result<usize, ServiceError> {
                     stopped += 1;
                 }
             }
-            Err(error) => eprintln!("skipped {}: {error}", socket.display()),
+            Err(error) => eprintln!("could not stop {}: {error}", socket.display()),
         }
     }
     Ok(stopped)
@@ -607,7 +607,7 @@ pub(crate) fn list() -> Vec<(String, &'static str)> {
     #[cfg(feature = "embedded")]
     {
         if let Err(error) = Runtime::check_default_state_channel() {
-            eprintln!("saved sessions unavailable: {error}");
+            eprintln!("cannot read saved sessions: {error}");
             return rows;
         }
         let default = Runtime::default_state_path();

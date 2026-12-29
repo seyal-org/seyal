@@ -233,7 +233,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     let state_dir = match crate::runtime::Runtime::check_default_state_channel() {
                         Ok(()) => Some(crate::runtime::Runtime::default_state_dir()),
                         Err(error) => {
-                            eprintln!("saved registration profiles unavailable: {error}");
+                            eprintln!("cannot read saved registration profiles: {error}");
                             None
                         }
                     };
