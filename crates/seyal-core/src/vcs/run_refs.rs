@@ -106,10 +106,16 @@ pub(crate) fn verify(
     }
     let mut batch = String::new();
     for (name, old) in expected {
-        batch.push_str(&format!("verify {} {old}\n", super::private_ref(format_args!("runs/{run}/{name}"))));
+        batch.push_str(&format!(
+            "verify {} {old}\n",
+            super::private_ref(format_args!("runs/{run}/{name}"))
+        ));
     }
     for name in absent.keys() {
-        batch.push_str(&format!("verify {}\n", super::private_ref(format_args!("runs/{run}/{name}"))));
+        batch.push_str(&format!(
+            "verify {}\n",
+            super::private_ref(format_args!("runs/{run}/{name}"))
+        ));
     }
     if batch.is_empty() {
         return Ok(());

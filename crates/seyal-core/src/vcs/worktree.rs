@@ -40,7 +40,10 @@ fn common_dir(top: &Path) -> R<PathBuf> {
 }
 
 fn prov_file(common: &Path, name: &str) -> PathBuf {
-    common.join(seyal_client::channel::DIR).join("worktrees").join(format!("{name}.json"))
+    common
+        .join(seyal_client::channel::DIR)
+        .join("worktrees")
+        .join(format!("{name}.json"))
 }
 
 fn read_prov(common: &Path, name: &str) -> Option<Value> {
@@ -121,12 +124,27 @@ fn provenance_for(common: &Path, path: &Path, name: &str) -> Option<Value> {
 }
 
 pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
-    let roots = git(path, &["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], None).ok()?;
+    let roots = git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+        ],
+        None,
+    )
+    .ok()?;
     let (common, top) = roots.split_once('\n')?;
     let top = Path::new(top);
     let name = top.file_name()?.to_str()?;
     provenance_for(Path::new(common), top, name)?;
-    git(top, &["rev-parse", &private_ref(format_args!("base/{name}"))], None).ok()
+    git(
+        top,
+        &["rev-parse", &private_ref(format_args!("base/{name}"))],
+        None,
+    )
+    .ok()
 }
 
 /// The main repository's root for any folder inside it or inside one of its linked worktrees,
@@ -501,7 +519,11 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
     let id = format!("{label}-{stamp}");
     git(
         path,
-        &["update-ref", &private_ref(format_args!("begin/{id}")), &commit],
+        &[
+            "update-ref",
+            &private_ref(format_args!("begin/{id}")),
+            &commit,
+        ],
         None,
     )?;
     Ok(json!({"id": id, "head": head, "dirty_at_start": dirty, "source": "observed"}))
@@ -513,7 +535,11 @@ fn begin_ref(path: &Path, id: &str) -> R<(String, Value)> {
     }
     let sha = git(
         path,
-        &["rev-parse", "--verify", &private_ref(format_args!("begin/{id}"))],
+        &[
+            "rev-parse",
+            "--verify",
+            &private_ref(format_args!("begin/{id}")),
+        ],
         None,
     )
     .map_err(|_| format!("no review start {id}"))?;
