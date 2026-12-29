@@ -100,44 +100,39 @@ pub fn managed_channel(path: &Path) -> Option<&'static str> {
     {
         return None;
     }
-    match managed_directory_channels(path).as_slice() {
+    match managed_directory_channels(path, false).ok()?.as_slice() {
         [owner] => Some(*owner),
         _ => None,
     }
 }
 
-fn resolve_directory(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| {
-        let Some((parent, name)) = path.parent().zip(path.file_name()) else {
-            return path.to_path_buf();
-        };
-        fs::canonicalize(parent).map_or_else(|_| path.to_path_buf(), |dir| dir.join(name))
-    })
-}
-
-fn managed_directory_channels(path: &Path) -> Vec<&'static str> {
-    let Some(parent) = path.parent().map(resolve_directory) else {
-        return Vec::new();
-    };
+fn managed_directory_channels(path: &Path, descendants: bool) -> io::Result<Vec<&'static str>> {
+    let parent = channel::resolve_profile_path(path.parent().unwrap_or_else(|| Path::new(".")))?;
     let defaults = system_candidates(&|key| {
         (key != "SEYAL_SOCKET")
             .then(|| std::env::var_os(key))
             .flatten()
     });
-    ["seyal", "seyal-beta", "seyal-dev"]
+    Ok(["seyal", "seyal-beta", "seyal-dev"]
         .into_iter()
         .filter(|dir| {
             defaults
                 .iter()
                 .filter_map(|p| p.parent()?.parent())
-                .any(|base| parent == resolve_directory(&base.join(dir)))
+                .any(|base| {
+                    let root = base.join(dir);
+                    channel::profile_contains(&parent, &root)
+                        && (descendants
+                            || channel::resolve_profile_path(&root)
+                                .is_ok_and(|root| channel::profile_contains(&root, &parent)))
+                })
         })
-        .collect()
+        .collect())
 }
 
 /// Refuse to claim a socket reserved for another app, even when it is not listening.
 pub fn check_channel_path(path: &Path) -> io::Result<()> {
-    if let Some(owner) = managed_directory_channels(path)
+    if let Some(owner) = managed_directory_channels(path, true)?
         .into_iter()
         .find(|owner| *owner != channel::DIR)
     {

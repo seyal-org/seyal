@@ -53,7 +53,7 @@ fn path_from(
 
 /// Protect the other apps' managed configuration directories, including through symlinks.
 pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorBody> {
-    let resolved = crate::statelock::resolve(path).map_err(|error| {
+    let resolved = seyal_client::channel::resolve_profile_path(path).map_err(|error| {
         crate::proto::ErrorBody::new(
             "invalid_config_path",
             format!("{}: {error}", path.display()),
@@ -70,7 +70,7 @@ pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorB
     {
         for channel in ["seyal", "seyal-beta", "seyal-dev"] {
             if channel != seyal_client::channel::DIR
-                && crate::statelock::within_managed(&resolved, &base.join(channel))
+                && seyal_client::channel::profile_contains(&resolved, &base.join(channel))
             {
                 return Err(crate::proto::ErrorBody::new(
                     "foreign_channel",

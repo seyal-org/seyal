@@ -1,7 +1,12 @@
 //! The install channel is fixed at compile time by `SEYAL_CHANNEL`.
 //! A build and its bundled tools agree on the default socket, state and registration names.
 
-use std::ffi::OsStr;
+use std::{
+    ffi::OsStr,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 use crate::ClientError;
 
@@ -108,6 +113,49 @@ pub fn pane_id() -> Option<String> {
 
 fn foreign(marker: Option<&OsStr>, in_pane: bool) -> bool {
     in_pane && marker.unwrap_or_else(|| OsStr::new("seyal")) != OsStr::new(DIR)
+}
+
+/// Resolve an existing alias and retain any final components that have yet to be created.
+pub fn resolve_profile_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = std::path::absolute(if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    })?;
+    let mut ancestor = path.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(ancestor) {
+            Ok(mut resolved) => {
+                resolved.extend(missing.into_iter().rev());
+                return Ok(resolved);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A broken symlink or '..' below a missing parent cannot be resolved safely.
+                if fs::symlink_metadata(ancestor).is_ok() {
+                    return Err(e);
+                }
+                missing.push(ancestor.file_name().ok_or_else(|| {
+                    std::io::Error::other("profile path has an unresolved parent")
+                })?);
+                ancestor = ancestor.parent().ok_or(e)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Whether a resolved path belongs to a profile, including macOS aliases.
+pub fn profile_contains(dir: &Path, root: &Path) -> bool {
+    if resolve_profile_path(root).is_ok_and(|resolved| dir.starts_with(resolved)) {
+        return true;
+    }
+    // macOS can expose the same inode through both a firmlink and its backing volume path.
+    fs::metadata(root).is_ok_and(|root| {
+        dir.ancestors().any(|ancestor| {
+            fs::metadata(ancestor).is_ok_and(|m| m.dev() == root.dev() && m.ino() == root.ino())
+        })
+    })
 }
 
 #[cfg(test)]

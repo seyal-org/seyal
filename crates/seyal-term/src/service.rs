@@ -129,7 +129,7 @@ pub(crate) fn socket_for(name: Option<&str>, protocol: u32) -> PathBuf {
 
 #[cfg(feature = "embedded")]
 fn state_file_for(name: Option<&str>) -> PathBuf {
-    let default = Runtime::default_state_file();
+    let default = Runtime::default_state_path();
     match name {
         None => default,
         Some(name) => {
@@ -145,7 +145,7 @@ fn state_file_for(name: Option<&str>) -> PathBuf {
 
 #[cfg(feature = "embedded")]
 fn log_file_for(name: Option<&str>) -> PathBuf {
-    let dir = Runtime::default_state_file()
+    let dir = Runtime::default_state_path()
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     dir.join(format!(
