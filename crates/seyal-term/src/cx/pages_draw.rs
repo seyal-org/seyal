@@ -459,6 +459,7 @@ fn record(scene: &mut UiScene, rect: UiRect, r: &Record, age: &str, colors: Chro
     let tone = match r.kind {
         RecordOutcome::Done => colors.status_color(Status::Succeeded),
         RecordOutcome::Failed => colors.danger,
+        RecordOutcome::Started => colors.status_color(Status::Working),
         RecordOutcome::Uncertain => colors.status_color(Status::AwaitingInput),
     };
     if w < STACKED {
@@ -535,6 +536,7 @@ fn record(scene: &mut UiScene, rect: UiRect, r: &Record, age: &str, colors: Chro
     let tone = match r.kind {
         RecordOutcome::Done => colors.status_color(Status::Succeeded),
         RecordOutcome::Failed => colors.danger,
+        RecordOutcome::Started => colors.status_color(Status::Working),
         RecordOutcome::Uncertain => colors.status_color(Status::AwaitingInput),
     };
     cell(
