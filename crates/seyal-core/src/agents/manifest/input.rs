@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use seyal_protocol::screen::{FAINT, Screen, WIDE};
+use seyal_protocol::screen::{FAINT, Rgb, Screen, WIDE};
 
 /// Cap on each list of an input profile and on every string in it.
 pub(super) const MAX_ITEMS: usize = 16;
@@ -31,6 +31,30 @@ pub struct InputProfile {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub styled: Option<StyledPlaceholder>,
+    /// Delay after paste before sending Enter to the same PTY.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paste_submit_delay_ms: Option<u16>,
+    /// Evidence for an empty composer that draws an inverted blank instead of a VT cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_cursor: Option<RenderedCursor>,
+    /// Style of a composer that paints a cursor over the first suggestion glyph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub painted_suggestion: Option<PaintedSuggestion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaintedSuggestion {
+    pub border: char,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_foreground: Option<Rgb>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedCursor {
+    pub column: u8,
+    pub footer: String,
+    pub footer_rows: u8,
+    pub separators: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,10 +88,29 @@ impl InputProfile {
             borders: pick(&self.borders, &base.borders),
             placeholders: pick(&self.placeholders, &base.placeholders),
             styled: self.styled.clone().or_else(|| base.styled.clone()),
+            paste_submit_delay_ms: self.paste_submit_delay_ms.or(base.paste_submit_delay_ms),
+            rendered_cursor: self
+                .rendered_cursor
+                .clone()
+                .or_else(|| base.rendered_cursor.clone()),
+            painted_suggestion: self
+                .painted_suggestion
+                .clone()
+                .or_else(|| base.painted_suggestion.clone()),
         }
     }
 
     pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.paste_submit_delay_ms.is_some_and(|delay| delay > 250) {
+            return Err("paste submission delay exceeds 250 ms");
+        }
+        if self
+            .painted_suggestion
+            .as_ref()
+            .is_some_and(|hint| hint.border.is_control() || hint.border.is_whitespace())
+        {
+            return Err("bad painted suggestion border");
+        }
         for list in [&self.marks, &self.borders, &self.placeholders] {
             if list.len() > MAX_ITEMS
                 || list
@@ -105,6 +148,20 @@ impl InputProfile {
                 .any(|v| v.len() > 64 || v.chars().any(char::is_control))
         }) {
             return Err("bad styled input profile");
+        }
+        if self.rendered_cursor.as_ref().is_some_and(|r| {
+            !(2..=16).contains(&r.column)
+                || !(1..=4).contains(&r.footer_rows)
+                || r.footer.is_empty()
+                || r.footer.len() > 64
+                || r.footer.chars().any(char::is_control)
+                || r.separators.is_empty()
+                || r.separators.len() > 4
+                || r.separators.iter().any(|s| {
+                    s.chars().count() != 1 || s.chars().any(|c| c.is_whitespace() || c.is_control())
+                })
+        }) {
+            return Err("bad rendered cursor input profile");
         }
         // A blank or one-character placeholder would turn every draft into a hint.
         if self
@@ -156,6 +213,12 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     {
         return (Draft::Absent, found);
     }
+    if rendered_placeholder(screen, profile).is_some() {
+        return (Draft::Absent, String::new());
+    }
+    if let Some((_, text)) = super::painted_suggestion::find(screen, profile) {
+        return (Draft::Absent, text);
+    }
     if let Some(cursor) = screen.cursor
         && let Some(found) = from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
     {
@@ -168,6 +231,64 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
         }
     }
     (Draft::Unknown, String::new())
+}
+
+/// Read a software cursor only inside a bounded, profile-declared composer. The cursor must be
+/// a blank with both colours swapped, and the exact hint must use the footer label's foreground.
+pub(super) fn rendered_placeholder(screen: &Screen, profile: &InputProfile) -> Option<()> {
+    let spec = profile.rendered_cursor.as_ref()?;
+    if screen.scroll.offset != 0 || screen.cursor.is_some() {
+        return None;
+    }
+    let last = screen
+        .rows
+        .iter()
+        .rposition(|row| row.iter().any(|cell| !cell.text.trim().is_empty()))?;
+    let footer_row = last.checked_sub(usize::from(spec.footer_rows.checked_sub(1)?))?;
+    let footer = &screen.rows[footer_row];
+    let label = footer.iter().position(|c| !c.text.trim().is_empty())?;
+    if !row_text(footer).trim_start().starts_with(&spec.footer) {
+        return None;
+    }
+    let row = footer_row.checked_sub(2)?;
+    let above = row.checked_sub(1)?;
+    let cells = &screen.rows[row];
+    let x = usize::from(spec.column);
+    let cursor = cells.get(x)?;
+    let blank = cells.first()?;
+    let mark = row_text(cells.get(..x)?).trim().to_owned();
+    if !profile.marks.contains(&mark)
+        || !blank.text.trim().is_empty()
+        || blank.fg == blank.bg
+        || !cursor.text.trim().is_empty()
+        || cursor.flags != 0
+        || cursor.fg != blank.bg
+        || cursor.bg != blank.fg
+        || screen.wrapped.get(above) == Some(&true)
+        || screen.wrapped.get(row) == Some(&true)
+    {
+        return None;
+    }
+    for border in [screen.rows.get(above)?, screen.rows.get(row + 1)?] {
+        if !border.iter().any(|c| spec.separators.contains(&c.text))
+            || border
+                .iter()
+                .any(|c| !c.text.trim().is_empty() && !spec.separators.contains(&c.text))
+        {
+            return None;
+        }
+    }
+    let hint = cells.get(x + 1..)?;
+    let text = row_text(hint).trim().to_owned();
+    if !profile.placeholders.contains(&text)
+        || hint
+            .iter()
+            .filter(|c| !c.text.trim().is_empty())
+            .any(|c| c.fg != footer[label].fg || c.bg != blank.bg || c.flags != 0)
+    {
+        return None;
+    }
+    Some(())
 }
 
 fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> {
@@ -442,6 +563,7 @@ fn from_row(
             // typed has the cursor after it. Where the cursor is not known, the pattern decides.
             let at_start = cursor_x.is_none_or(|x| x <= lead_cells(cells, profile));
             let hint = at_start
+                && profile.rendered_cursor.is_none()
                 && profile
                     .placeholders
                     .iter()

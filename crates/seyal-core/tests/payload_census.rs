@@ -972,6 +972,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
     ("session/tests.rs", &[]),
+    // The SSH recovery fixture reaps its own loopback sshd process under `session::tests`.
+    ("session/tests/ssh_recovery.rs", &[]),
 ];
 
 /// `text` without its `#[cfg(test)] mod ... { }` blocks (braces matched; good enough to tell

@@ -307,6 +307,55 @@ fn mouse_events_reach_only_programs_that_ask() {
 }
 
 #[test]
+fn cell_mouse_motion_skips_jitter_without_losing_clicks_drags_or_pixel_reports() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.set_cell_size(10, 18).unwrap();
+    e.feed(b"\x1b[?1003;1006h");
+    let hover = MouseEvent {
+        action: MouseAction::Motion,
+        button: None,
+        x: 3,
+        y: 1,
+        mods: Mods::default(),
+    };
+    assert_eq!(e.encode_mouse(&hover).unwrap(), b"\x1b[<35;4;2M");
+    assert!(e.encode_mouse(&hover).unwrap().is_empty());
+
+    let press = MouseEvent {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        ..hover
+    };
+    let jitter = MouseEvent {
+        action: MouseAction::Motion,
+        ..press
+    };
+    let drag = MouseEvent { x: 4, ..jitter };
+    let release = MouseEvent {
+        action: MouseAction::Release,
+        ..drag
+    };
+    assert_eq!(e.encode_mouse(&press).unwrap(), b"\x1b[<0;4;2M");
+    assert!(e.encode_mouse(&jitter).unwrap().is_empty());
+    assert_eq!(e.encode_mouse(&drag).unwrap(), b"\x1b[<32;5;2M");
+    assert!(e.encode_mouse(&drag).unwrap().is_empty());
+    assert_eq!(e.encode_mouse(&release).unwrap(), b"\x1b[<0;5;2m");
+
+    // The first report after a tracking or geometry change must still reach the program.
+    e.feed(b"\x1b[?1003l\x1b[?1002h");
+    assert_eq!(e.encode_mouse(&drag).unwrap(), b"\x1b[<32;5;2M");
+    assert!(e.encode_mouse(&drag).unwrap().is_empty());
+    e.resize(21, 4).unwrap();
+    assert_eq!(e.encode_mouse(&drag).unwrap(), b"\x1b[<32;5;2M");
+    assert!(e.encode_mouse(&drag).unwrap().is_empty());
+
+    // SGR pixel mode has its own coordinate resolution and retains every motion report.
+    e.feed(b"\x1b[?1006l\x1b[?1016h");
+    assert_eq!(e.encode_mouse(&drag).unwrap(), b"\x1b[<32;45;27M");
+    assert_eq!(e.encode_mouse(&drag).unwrap(), b"\x1b[<32;45;27M");
+}
+
+#[test]
 fn a_theme_can_be_applied_and_removed() {
     let mut e = VtEngine::new(10, 2).unwrap();
     let plain = e.screen().unwrap().background;

@@ -51,11 +51,13 @@ fn a_handover_to_a_busy_agent_times_out_at_the_setting_and_the_work_is_left_alon
         json!({"key": "agent.task_wait_secs", "value": 2}),
     );
     let started = Instant::now();
+    // Read access lets the fixture test the delivery deadline regardless of which working
+    // directories Core has observed by the time this task is admitted.
     // No delivery_timeout_secs: the setting is the deadline.
     let h = ok(
         &r,
         "agent.handover",
-        json!({"from": "boss", "to": "busy", "task": "never taken"}),
+        json!({"from": "boss", "to": "busy", "access": "read", "task": "never taken"}),
     );
     let row = until("the handover timed out", || {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
@@ -228,6 +230,47 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
     );
     assert_eq!(row["result"]["submission"]["session"], "s2");
     assert_eq!(row["ignored_reports"], 1, "{row}");
+}
+
+#[test]
+fn a_settled_handover_without_a_claim_shows_its_outcome_and_accepts_a_late_report() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", token_worker("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let h = ok(
+        &r,
+        "agent.handover",
+        json!({
+            "from": "boss", "to": "worker", "task": "report when done", "access": "read"
+        }),
+    );
+    let task = &h["task"];
+    delivered(&r, task);
+    assert_eq!(
+        ok(&r, "agent.handovers", json!({"task": task}))["status"],
+        "running",
+        "a queued or sent prompt is not a completed turn"
+    );
+
+    end_turn(&r, "worker", None);
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "child_finished_without_result", "{row}");
+    assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
+    assert_eq!(row["result"], Value::Null, "{row}");
+    let handover = ok(&r, "agent.handovers", json!({"task": task}));
+    assert_eq!(handover["status"], row["status"], "{handover}");
+    assert_eq!(handover["inferred"]["source"], "unavailable", "{handover}");
+    assert!(handover["outcome_age_ms"].as_u64().is_some(), "{handover}");
+
+    let late = report_result(&r, "worker", task, "the authenticated reply");
+    assert_eq!(late["accepted"], true, "{late}");
+    let row = await_first(&r, task);
+    assert_eq!(row["status"], "done", "{row}");
+    assert_eq!(row["result"]["source"], "claimed", "{row}");
+    assert_eq!(row["result"]["text"], "the authenticated reply", "{row}");
 }
 
 #[test]

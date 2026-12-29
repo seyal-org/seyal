@@ -101,7 +101,7 @@ pub struct Job {
     pub interrupted: bool,
     pub spool: Option<crate::job_spool::Writer>,
     /// The log file could not be created or a write to it failed: the log on disk is incomplete,
-    /// or a rewrite of it could not be confirmed durable (the output in memory is not affected).
+    /// or its durability could not be confirmed (the result in memory is not affected).
     /// Shown in `core.health.write_failures`.
     pub spool_failed: bool,
 }
@@ -129,6 +129,14 @@ impl Job {
         all.drain(..cut);
         String::from_utf8_lossy(&all).into_owned()
     }
+    pub(crate) fn finish_spool(&mut self) {
+        if let Some(mut writer) = self.spool.take()
+            && writer.finish(self).is_err()
+        {
+            self.spool_failed = true;
+        }
+    }
+
     pub(crate) fn push(&mut self, stream: &'static str, data: &[u8]) {
         self.next_seq = self.next_seq.saturating_add(1);
         let chunk = Chunk {
@@ -743,9 +751,7 @@ impl Runtime {
                             j.exit = s.code();
                             j.signal = s.signal();
                         }
-                        if let Some(mut w) = j.spool.take() {
-                            w.finish(&j);
-                        }
+                        j.finish_spool();
                         slot.1.notify_all();
                     }
                     let sum = summary(&jid, &slot.0.locked());

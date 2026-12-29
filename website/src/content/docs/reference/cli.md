@@ -5,6 +5,8 @@ description: Discover actions, target the right Seyal runtime, and handle comman
 
 Use the CLI to inspect and control the same runtime that owns your terminal sessions. On desktop, open Seyal first and run `seyal --ctl`. With the separate [headless runtime](/reference/headless/), use `seyalctl`. If the desktop cask link is unavailable, substitute the absolute path to the bundled `seyal-term` executable for `seyal`.
 
+On the development branch, `seyal --help` describes the app’s launch modes and `seyal --version` reports its release. Both exit with status 0. An unrecognized top-level argument exits with status 2. `seyal --ctl --version` reports the CLI package version. (**Not in release 2026.12.16**)
+
 ## Discover actions
 
 ```sh

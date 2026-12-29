@@ -684,6 +684,24 @@ fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
 }
 
 #[test]
+fn a_title_bar_hairline_marks_the_edge_of_the_workspace_in_both_appearances() {
+    let mut app = app_with_tabs(2);
+    let width = 1200.0;
+    let toolbar = Toolbar::new(&app, width);
+    for dark in [false, true] {
+        app.os_dark = dark;
+        let colors = app.chrome_colors();
+        assert_eq!(colors.dark, dark);
+        let mut ui = UiScene::default();
+        toolbar.draw(&mut ui, &app, width, colors);
+        assert!(ui.shapes().iter().any(|shape| {
+            shape.rect == [0.0, scene::TITLE_HEIGHT - 1.0, width, 1.0]
+                && shape.fill == super::tokens::line(dark)
+        }));
+    }
+}
+
+#[test]
 fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
     let app = app_with_tabs(3);
     let toolbar = Toolbar::new(&app, 1200.0);

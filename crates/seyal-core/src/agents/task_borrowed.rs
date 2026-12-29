@@ -13,6 +13,26 @@ use crate::runtime::Runtime;
 /// Longest result text an await returns for one of these tasks.
 const AWAIT_RESULT_BYTES: usize = 2048;
 
+pub(super) const HANDOVER_UNREPORTED: &str = "child_finished_without_result";
+
+/// An inference receipt proves this handover's turn settled. This is a published outcome only:
+/// the receiver may still send its own result for the same turn, and the receipt cannot take
+/// ownership of that result or release a writer reservation.
+pub(super) fn settled_handover_reply(task: &super::team::Task) -> Option<&super::task::Inferred> {
+    if task.kind != "handover"
+        || task.status != "running"
+        || task.delivery != "delivered"
+        || task.result.is_some()
+    {
+        return None;
+    }
+    let ext = task.ext.as_deref()?;
+    if ext.close_pending.is_some() || ext.submission.is_none() {
+        return None;
+    }
+    ext.inferred.as_ref()
+}
+
 /// Whether the task is a handover or delegation rather than a driven `agent.task`.
 fn borrowed(kind: &str) -> bool {
     kind != "task"
