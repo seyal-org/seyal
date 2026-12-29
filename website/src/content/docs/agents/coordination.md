@@ -67,6 +67,8 @@ The receiving agent reports with `agent.result` from its own pane. Seyal retains
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
+**Unreleased.** A delivered handover whose turn settles without an accepted report shows **Turn ended · no report**. If Seyal can recover a reply tied to that turn, the card shows **Reply inferred**, and `agent.handovers` and `agent.await` return the text under `inferred`. Both outcomes use `child_finished_without_result` until the receiver submits its own report for that turn. A sandbox can deny the report command, so check the pane or await the task before resending work.
+
 ### Review a handoff to another folder
 
 **Not in release 2026.12.16.** In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.

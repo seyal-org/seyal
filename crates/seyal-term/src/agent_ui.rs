@@ -200,6 +200,24 @@ fn status_text(status: &str, delivery: &str) -> &'static str {
     }
 }
 
+fn handover_detail(handover: &Value) -> &'static str {
+    let status = handover["status"].as_str().unwrap_or("");
+    if status == "child_finished_without_result" {
+        if handover["inferred"]["source"]
+            .as_str()
+            .is_some_and(|source| source != "unavailable")
+        {
+            "turn ended · reply inferred"
+        } else {
+            "turn ended · no report"
+        }
+    } else if status == "running" && handover["needs_attention"]["kind"] == "input_pending" {
+        "prompt still in the agent's input"
+    } else {
+        status_text(status, handover["delivery"].as_str().unwrap_or(""))
+    }
+}
+
 fn handover_attention(handover: &Value) -> Option<String> {
     let status = handover["status"].as_str().unwrap_or("");
     let attention = &handover["needs_attention"];
@@ -223,7 +241,13 @@ pub(super) fn cards(handovers: &Value) -> Vec<Card> {
         .flatten()
         .filter(|h| match h["status"].as_str() {
             Some("queued" | "running") => true,
-            Some(_) => h["age_ms"].as_u64().unwrap_or(u64::MAX) < 30_000,
+            Some(_) => {
+                h["outcome_age_ms"]
+                    .as_u64()
+                    .or_else(|| h["age_ms"].as_u64())
+                    .unwrap_or(u64::MAX)
+                    < 30_000
+            }
             None => false,
         })
         .map(|h| Card {
@@ -234,15 +258,7 @@ pub(super) fn cards(handovers: &Value) -> Vec<Card> {
                 h["to"].as_str().unwrap_or("?"),
                 h["summary"].as_str().unwrap_or("")
             ),
-            detail: if h["status"] == "running" && h["needs_attention"]["kind"] == "input_pending" {
-                "prompt still in the agent's input".to_owned()
-            } else {
-                status_text(
-                    h["status"].as_str().unwrap_or(""),
-                    h["delivery"].as_str().unwrap_or(""),
-                )
-                .to_owned()
-            },
+            detail: handover_detail(h).to_owned(),
         })
         .collect();
     out.truncate(3);
@@ -332,6 +348,23 @@ mod tests {
         assert_eq!(c[0].title, "a → b  ·  review");
         assert_eq!(c[0].detail, "delivered · working");
         assert_eq!(c[1].detail, "result received");
+    }
+
+    #[test]
+    fn a_recent_handover_outcome_names_the_reply_without_using_its_task_age() {
+        let handovers = json!([
+            {"status":"child_finished_without_result", "age_ms":65_000, "outcome_age_ms":500,
+                "inferred":{"source":"hook"}},
+            {"status":"child_finished_without_result", "age_ms":66_000, "outcome_age_ms":600,
+                "inferred":{"source":"unavailable"}},
+            {"status":"child_finished_without_result", "age_ms":70_000, "outcome_age_ms":31_000},
+            {"status":"running", "age_ms":70_000, "delivery":"delivered"},
+        ]);
+        let cards = cards(&handovers);
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].detail, "turn ended · reply inferred");
+        assert_eq!(cards[1].detail, "turn ended · no report");
+        assert_eq!(cards[2].detail, "delivered · working");
     }
 
     #[test]
