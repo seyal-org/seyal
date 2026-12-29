@@ -146,17 +146,25 @@ pub(super) fn draw_agent(
     (word, status): (String, Status),
     colors: ChromeColors,
 ) -> Point {
-    const MAX_WIDTH: f32 = 320.0;
+    const PREFERRED_WIDTH: f32 = 320.0;
     const TEXT_SIZE: f32 = 13.0;
     const LINE: f32 = 18.0;
     const STATUS_GAP: f32 = 8.0;
     const STATUS_HEIGHT: f32 = 18.0;
 
-    let width = MAX_WIDTH.min((viewport[2] - 16.0).max(0.0));
-    let inner = (width - 2.0 * PAD).max(0.0);
+    let available = (viewport[2] - 16.0).max(0.0);
+    let mut width = PREFERRED_WIDTH.min(available);
+    let text_width = |width: f32| (width - 2.0 * PAD).max(0.0);
     let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT;
     let max_lines = ((viewport[3] - 16.0 - chrome_height) / LINE).max(1.0) as usize;
-    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, max_lines);
+    let mut lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines + 1);
+    if lines.len() > max_lines {
+        // A long title in a short window can use the room beside the sidebar to fit fewer rows.
+        let beside = viewport[0] + viewport[2] - row[0] - row[2] - 18.0;
+        width = width.max(beside.min(available));
+        lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines);
+    }
+    let inner = text_width(width);
     let title_height = lines.len() as f32 * LINE;
     let bounds = place(row, false, [width, chrome_height + title_height], viewport);
     let [x, y, _, _] = bounds;
@@ -329,5 +337,36 @@ pub(super) fn draw(
             tokens::text_secondary(dark),
             false,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_agent_title_uses_the_width_available_in_a_short_window() {
+        let app = App::with_runtime(None, Runtime::new());
+        let mut scene = UiScene::default();
+        let title = "W".repeat(256);
+        draw_agent(
+            &mut scene,
+            [8.0, 120.0, 242.0, 62.0],
+            [0.0, 0.0, 1000.0, 250.0],
+            &title,
+            ("Working".into(), Status::Working),
+            app.chrome_colors(),
+        );
+        let text = scene.texts();
+        let (status, title_rows) = text.split_last().unwrap();
+        assert_eq!(status.text, "Working");
+        assert_eq!(
+            title_rows
+                .iter()
+                .map(|row| row.text.as_str())
+                .collect::<String>(),
+            title
+        );
+        assert!(text.iter().all(|row| row.rect[1] + row.rect[3] <= 250.0));
     }
 }
