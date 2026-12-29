@@ -263,3 +263,32 @@ fn seyal_mcp_negotiates_once_per_connection_against_a_matching_service() {
         "one hello for the one connection"
     );
 }
+
+#[test]
+fn dev_cli_never_sends_a_new_foreign_panes_token() {
+    if seyal_client::channel::RELEASE {
+        common::skipped("this channel-separation check needs a development build");
+        return;
+    }
+    let s = stand_in("foreign-pane", 1, version::VERSION);
+    let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", &s.path)
+        .env("SEYAL_SESSION", "s1")
+        .env("SEYAL_PANE_CHANNEL", "seyal")
+        .env("SEYAL_PANE_ROUTE", s.dir.join("pane-service.json"))
+        .env("SEYAL_PANE_TOKEN", "fixture-foreign-token")
+        .args(["--json", "session.list"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(s.hellos.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        s.others.load(Ordering::SeqCst),
+        1,
+        "only session.list is sent, without a core.auth request"
+    );
+}

@@ -340,7 +340,7 @@ pub fn ensure_running(
 fn env_token() -> Option<String> {
     std::env::var("SEYAL_TOKEN")
         .ok()
-        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+        .or_else(crate::client::pane_token)
 }
 
 /// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to

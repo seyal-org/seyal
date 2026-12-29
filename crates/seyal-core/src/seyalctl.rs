@@ -206,8 +206,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 Err(e) => return Err(e.into()),
             };
             if let Some(c) = client.as_mut()
-                && let Ok(token) =
-                    std::env::var("SEYAL_TOKEN").or_else(|_| std::env::var("SEYAL_PANE_TOKEN"))
+                && let Some(token) = std::env::var("SEYAL_TOKEN").ok().or_else(crate::client::pane_token)
                 && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
                 && !seyal_client::channel::refused_elsewhere(&token, &e)
             {
@@ -747,7 +746,7 @@ fn connect_with(
         let _ = c.set_reply_timeout(reply);
     }
     // Inside a pane: the pane's own token limits this connection to that pane and session.
-    if let Some(token) = std::env::var_os("SEYAL_PANE_TOKEN").and_then(|t| t.into_string().ok())
+    if let Some(token) = crate::client::pane_token()
         && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
         && !seyal_client::channel::refused_elsewhere(&token, &e)
     {

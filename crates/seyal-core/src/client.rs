@@ -83,6 +83,17 @@ impl ToolEndpoint {
     }
 }
 
+/// A new pane route identifies the foreign channel before any connection is made. Preserve the
+/// historical authentication check for an older pane that did not receive a route.
+pub(crate) fn pane_token() -> Option<String> {
+    if std::env::var_os(crate::pane_route::ENV).is_some()
+        && seyal_client::channel::in_foreign_pane()
+    {
+        return None;
+    }
+    std::env::var("SEYAL_PANE_TOKEN").ok()
+}
+
 /// The plain refusal for an incompatible service, naming which side to upgrade; `None` for any
 /// other error. `tool` is the binary's name.
 pub fn incompatible_message(tool: &str, error: &ClientError) -> Option<String> {
