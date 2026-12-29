@@ -1009,24 +1009,6 @@ fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)])
     (!registered.is_empty(), status)
 }
 
-#[cfg(test)]
-mod announcement_tests {
-    use super::agent_announcement;
-    use serde_json::json;
-
-    #[test]
-    fn agent_announcement_reads_the_data_payload() {
-        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
-        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
-        assert_eq!(
-            agent_announcement(&json!({"kind":"agent.state"})),
-            "An agent changed state."
-        );
-    }
-}
-
 /// One read for the restored strips and the resume offer: the sessions' continuity, and, only
 /// when a program is waiting to be resumed, the counts and the resume records.
 fn restore_poll(rt: &Backend) -> Option<Value> {
@@ -1051,4 +1033,22 @@ fn restore_poll(rt: &Backend) -> Option<Value> {
     Some(
         json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
     )
+}
+
+#[cfg(test)]
+mod announcement_tests {
+    use super::agent_announcement;
+    use serde_json::json;
+
+    #[test]
+    fn agent_announcement_reads_the_data_payload() {
+        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
+        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
+        assert_eq!(
+            agent_announcement(&json!({"kind":"agent.state"})),
+            "An agent changed state."
+        );
+    }
 }

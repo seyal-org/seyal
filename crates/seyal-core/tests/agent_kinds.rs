@@ -327,7 +327,7 @@ fn desktop_registration_reads_the_active_manifest_and_honors_both_switches() {
         let marker = root.join(format!("{label}-registered"));
         common::write_program(
             &executable,
-            &format!(
+            format!(
                 r#"#!/bin/sh
 case "$1" in
   list-servers) if test -f '{marker}'; then /bin/cat '{marker}'; fi;;
