@@ -217,7 +217,10 @@ impl Link {
             out["pinned_refs"] = json!(
                 a.refs(index)
                     .into_iter()
-                    .map(|(leaf, id)| (crate::vcs::private_ref(format_args!("runs/{run}/{leaf}")), id))
+                    .map(|(leaf, id)| (
+                        crate::vcs::private_ref(format_args!("runs/{run}/{leaf}")),
+                        id
+                    ))
                     .collect::<BTreeMap<_, _>>()
             );
             out["files"] = json!(a.changes.files);

@@ -466,8 +466,12 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
         return Err(io_err("invalid id"));
     }
     let root = root_of(path)?;
-    let target = git(&root, &["rev-parse", &private_ref(format_args!("cp/{id}"))], None)
-        .map_err(|_| io_err(format!("no checkpoint {id}")))?;
+    let target = git(
+        &root,
+        &["rev-parse", &private_ref(format_args!("cp/{id}"))],
+        None,
+    )
+    .map_err(|_| io_err(format!("no checkpoint {id}")))?;
     check_same_root(&root, &target)?;
     let safety = checkpoint_create(&root, "pre-restore").map_err(io_err)?;
     let after = |e: String| {
