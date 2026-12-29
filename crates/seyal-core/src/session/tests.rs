@@ -716,16 +716,23 @@ impl LoopbackSsh {
                 .expect("ssh-keygen is present")
                 .success()
         };
-        if !generate(&host) || !generate(&client) {
-            crate::test_support::skipped("ssh-keygen could not create loopback fixture keys");
-            return None;
-        }
+        assert!(generate(&host), "ssh-keygen failed to create the loopback host key");
+        assert!(generate(&client), "ssh-keygen failed to create the loopback client key");
         std::fs::copy(client.with_extension("pub"), &authorized).unwrap();
         std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::set_permissions(&authorized, std::fs::Permissions::from_mode(0o600)).unwrap();
         let config = dir.join("sshd_config");
         let log_path = dir.join("sshd.log");
+        let home = dir.join("home");
+        let zdotdir = dir.join("zdotdir");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&zdotdir).unwrap();
+        std::fs::write(zdotdir.join(".zshenv"), "").unwrap();
+        let bash_env = dir.join("bash_env");
+        let env_file = dir.join("env");
+        std::fs::write(&bash_env, "").unwrap();
+        std::fs::write(&env_file, "").unwrap();
         let sshd = std::env::split_paths(&std::env::var_os("PATH").expect("PATH is set"))
             .map(|dir| dir.join("sshd"))
             .find(|path| path.is_file())
@@ -738,10 +745,14 @@ impl LoopbackSsh {
             std::fs::write(
                 &config,
                 format!(
-                    "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitTTY yes\nPermitRootLogin yes\nLogLevel ERROR\n",
+                    "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitTTY yes\nPermitRootLogin yes\nSetEnv HOME={} ZDOTDIR={} BASH_ENV={} ENV={}\nLogLevel ERROR\n",
                     host.display(),
                     dir.join("sshd.pid").display(),
                     authorized.display(),
+                    home.display(),
+                    zdotdir.display(),
+                    bash_env.display(),
+                    env_file.display(),
                 ),
             )
             .unwrap();
@@ -783,33 +794,32 @@ impl LoopbackSsh {
                             user,
                         });
                     }
+                    panic!(
+                        "loopback SSH authentication/startup failed ({}): {}",
+                        check.status,
+                        String::from_utf8_lossy(&check.stderr).trim()
+                    );
                 }
                 if let Some(status) = child.try_wait().expect("check sshd startup") {
                     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
                     if log.contains("Address already in use") {
                         break;
                     }
-                    crate::test_support::skipped(&format!(
+                    panic!(
                         "sshd could not start the loopback fixture (status {status}): {}",
                         log.trim()
-                    ));
-                    return None;
+                    );
                 }
                 if Instant::now() >= ready_by {
                     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
                     let _ = child.kill();
                     let _ = child.wait();
-                    crate::test_support::skipped(&format!(
-                        "sshd did not accept loopback SSH: {}",
-                        log.trim()
-                    ));
-                    return None;
+                    panic!("sshd did not accept loopback SSH: {}", log.trim());
                 }
                 thread::sleep(Duration::from_millis(50));
             }
         }
-        crate::test_support::skipped("sshd could not reserve a loopback port after 8 retries");
-        None
+        panic!("sshd could not reserve a loopback port after 8 retries")
     }
 
     fn command(&self, remote: &str) -> String {
@@ -955,26 +965,25 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
             })),
         "refusing to interrupt an unverified foreground process: {ssh_argv:?}"
     );
+    // A successor can adopt the live PTY before it has published the persisted login-shell flag.
+    session.set_login_shell(false);
     sys::signal(foreground, Signal::TERM).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let screen = session.snapshot().screen;
         let returned = session.pids().1 == i32::try_from(shell_pid).ok()
             && matches!(
                 session.process_evidence().0,
                 ShellPhase::Prompt | ShellPhase::Completed(_)
             );
-        if returned && !screen.alt_screen && !screen.mouse {
+        if returned {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "local shell did not recover its terminal modes: shell_pid={shell_pid}, shell_argv={:?}, shell={:?}, screen.mouse={}, screen.alt={}, foreground={:?}, foreground_argv={:?}",
+            "local shell prompt did not return: shell_pid={shell_pid}, shell_argv={:?}, shell={:?}, foreground={:?}, foreground_argv={:?}",
             process::argv(shell_pid),
             session.process_evidence(),
-            screen.mouse,
-            screen.alt_screen,
             session.pids().1,
             session
                 .pids()
@@ -983,10 +992,26 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         );
         thread::sleep(Duration::from_millis(10));
     }
+    let stale = session.snapshot().screen;
+    assert!(stale.alt_screen && stale.mouse, "fixture did not retain stale modes before login-shell publication: {stale:?}");
+    session.set_login_shell(true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let screen = session.snapshot().screen;
+        if !screen.alt_screen && !screen.mouse {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "late login-shell publication did not restore modes: screen={screen:?}, foreground={:?}",
+            session.pids().1
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 
     session.write_raw(
         format!(
-            "printf '\\033]133;C\\007LOCAL_INPUT_READY'; old=$(stty -g); stty raw -echo; dd of={} bs=1 count=3 2>/dev/null; dd of={} bs=1 count=3 2>/dev/null; stty \"$old\"; printf '\\033]133;D;0\\007'\n",
+            "printf '\\033]133;C\\007LOCAL_INPUT_READY'; old=$(stty -g); stty raw -echo; dd of={} bs=1 count=3 2>/dev/null; dd of={} bs=1 count=3 2>/dev/null; stty \"$old\"; printf '\\033]133;D;0\\007'; # LOCAL_HISTORY_CHECK\n",
             shell_quote(local_up.to_str().unwrap()),
             shell_quote(local_down.to_str().unwrap()),
         )
@@ -1049,7 +1074,7 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
     loop {
         let screen = session.snapshot().screen;
         let line = cursor_line(&screen);
-        if line.contains("LOCAL_INPUT_READY") {
+        if line.contains("LOCAL_HISTORY_CHECK") {
             break;
         }
         assert!(

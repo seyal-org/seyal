@@ -68,6 +68,8 @@ pub(crate) struct Shown {
 
 enum Msg {
     Output(Vec<u8>, std::time::Instant, bool),
+    /// Login-shell ownership was established after the PTY engine started.
+    LoginShell,
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -781,6 +783,9 @@ impl Session {
     pub(crate) fn set_login_shell(&mut self, yes: bool) {
         self.login_shell
             .store(yes, std::sync::atomic::Ordering::Release);
+        if yes {
+            let _ = self.tx.send(Msg::LoginShell);
+        }
     }
 
     /// Whether the login shell this session started is at its prompt with no foreground job, as

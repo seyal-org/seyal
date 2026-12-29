@@ -56,12 +56,12 @@ impl VtEngine {
 
     /// Drops alternate-screen and mouse modes left behind when the local login shell has
     /// resumed. The caller verifies shell ownership through the PTY foreground process group.
-    pub(crate) fn recover_shell_modes(&mut self) {
+    pub(crate) fn recover_shell_modes(&mut self) -> bool {
         if !matches!(
             self.shell_phase,
             ShellPhase::Prompt | ShellPhase::Completed(_)
         ) {
-            return;
+            return false;
         }
         if matches!(self.terminal.is_mouse_tracking(), Ok(true)) {
             self.feed(b"\x1b[?9;1000;1001;1002;1003;1005;1006;1015;1016l");
@@ -75,6 +75,7 @@ impl VtEngine {
         if matches!(self.terminal.mode(Mode::KEYPAD_KEYS), Ok(true)) {
             self.feed(b"\x1b>");
         }
+        true
     }
 
     /// A cheap gate before asking the PTY which process group owns the terminal.

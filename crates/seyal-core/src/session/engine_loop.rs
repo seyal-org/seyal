@@ -2,6 +2,25 @@
 
 use super::*;
 
+fn recover_local_shell_modes(
+    engine: &mut VtEngine,
+    login_shell: &std::sync::atomic::AtomicBool,
+    shell_pid: Option<u32>,
+    pty: &Mutex<Pty>,
+) -> bool {
+    if login_shell.load(std::sync::atomic::Ordering::Acquire)
+        && engine.shell_modes_may_need_recovery()
+        && shell_pid.is_some_and(|pid| {
+            i32::try_from(pid)
+                .ok()
+                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+        })
+    {
+        return engine.recover_shell_modes();
+    }
+    false
+}
+
 pub(super) fn run(
     engine: &mut VtEngine,
     rx: &Receiver<Msg>,
@@ -67,22 +86,21 @@ pub(super) fn run(
                     } else {
                         engine.feed(&bytes);
                     }
-                    if login_shell.load(std::sync::atomic::Ordering::Acquire)
-                        && engine.prompt_starts() != prompt_starts
-                        && engine.shell_modes_may_need_recovery()
-                        && shell_pid.is_some_and(|pid| {
-                            i32::try_from(pid)
-                                .ok()
-                                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
-                        })
-                    {
-                        engine.recover_shell_modes();
+                    if engine.prompt_starts() != prompt_starts {
+                        recover_local_shell_modes(engine, &login_shell, shell_pid, pty);
                     }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
                         let _ = writer.write_all(&reply);
                     }
                     dirty = true;
+                }
+                Msg::LoginShell => {
+                    if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
+                        processed_screen_updates += 1;
+                        viewport_changed = true;
+                        dirty = true;
+                    }
                 }
                 Msg::Eof => {
                     shared.0.locked().eof = true;
