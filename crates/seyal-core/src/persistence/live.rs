@@ -451,25 +451,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let hello = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
-    if hello["hello"] != SCHEMA {
-        return Err(abort(
-            &mut child,
-            format!("successor does not support {SCHEMA}"),
-        ));
-    }
-    // Earlier compatible /4 children omit the protocol and still preflight the offer before
-    // opening state. A child that advertises an incompatible protocol gets no state or PTYs.
-    if let Some(protocol) = hello.get("protocol")
-        && protocol.as_u64() != Some(u64::from(crate::proto::VERSION))
-    {
-        return Err(abort(
-            &mut child,
-            format!(
-                "protocol mismatch: successor {protocol}, this build {}",
-                crate::proto::VERSION
-            ),
-        ));
-    }
+    check_hello(&hello, crate::proto::VERSION).map_err(|why| abort(&mut child, why))?;
     let supervised = managed::enabled();
     if supervised && hello["managed_service"] != true {
         return Err(abort(
@@ -598,6 +580,27 @@ fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result
     };
     if verification.is_some_and(|report| report["verdict"] != expected) {
         return Err("successor did not verify the offered sessions");
+    }
+    Ok(())
+}
+
+/// Earlier /4 children speak native wire protocol 1 and did not include it in their hello.
+fn check_hello(hello: &Value, expected_protocol: u32) -> Result<(), String> {
+    const LEGACY_V4_PROTOCOL: u64 = 1;
+
+    if hello["hello"] != SCHEMA {
+        return Err(format!("successor does not support {SCHEMA}"));
+    }
+    let protocol = match hello.get("protocol") {
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| "successor hello contains a malformed protocol version".to_owned())?,
+        None => LEGACY_V4_PROTOCOL,
+    };
+    if protocol != u64::from(expected_protocol) {
+        return Err(format!(
+            "protocol mismatch: successor {protocol}, this build {expected_protocol}"
+        ));
     }
     Ok(())
 }
@@ -932,6 +935,23 @@ mod endpoint_tests {
             s["host"] = json!(h);
         }
         endpoint_from_wire(&s, SessMeta::default())
+    }
+
+    #[test]
+    fn a_legacy_handoff_hello_is_only_compatible_with_native_protocol_one() {
+        let legacy = json!({"hello": SCHEMA});
+        assert!(check_hello(&legacy, 1).is_ok());
+        assert_eq!(
+            check_hello(&legacy, 2).unwrap_err(),
+            "protocol mismatch: successor 1, this build 2"
+        );
+        let current = json!({"hello": SCHEMA, "protocol": 2});
+        assert!(check_hello(&current, 2).is_ok());
+        let malformed = json!({"hello": SCHEMA, "protocol": {"unexpected": "fixture"}});
+        assert_eq!(
+            check_hello(&malformed, 1).unwrap_err(),
+            "successor hello contains a malformed protocol version"
+        );
     }
 
     #[test]
