@@ -697,6 +697,14 @@ struct Site {
 }
 
 const SITES: &[Site] = &[
+    // session.rs declares this file only under #[cfg(test)]; its spawn is a synthetic loopback
+    // child used by the unit tests, so it contributes no production action.
+    Site {
+        file: "session/tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "test-only synthetic loopback session",
+    },
     // Not listed because the spawn is outside this crate: browser.open (Execute) starts the
     // browser through the seyal-browser crate (`launch.rs` there), reached only from `browser.rs`.
     Site {
