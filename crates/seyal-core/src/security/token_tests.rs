@@ -126,6 +126,26 @@ fn handoff_receipts_bind_pane_grants_to_their_durable_session_and_pane() {
 }
 
 #[test]
+fn frozen_fileless_token_store_refuses_writes() {
+    let mut tokens = Tokens::default();
+    tokens.commit().unwrap(); // A healthy in-memory store remains writable.
+
+    tokens.freeze("poisoned lock: test invariant");
+    let error = tokens.write_current().unwrap_err();
+    assert_eq!(error.0.0, "store_frozen");
+    assert!(!error.1, "a fileless store cannot have landed a write");
+
+    assert_eq!(
+        tokens
+            .issue("phone", "device", "pixel", vec!["read".into()], None, 60)
+            .unwrap_err()
+            .0,
+        "store_frozen"
+    );
+    assert!(tokens.items.is_empty(), "the refused grant is rolled back");
+}
+
+#[test]
 fn tentative_token_loading_leaves_damaged_and_older_stores_in_place() {
     let dir = tmp_state().parent().unwrap().to_path_buf();
     let file = dir.join("tokens.json");
