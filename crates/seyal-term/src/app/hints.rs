@@ -407,12 +407,26 @@ impl App {
                     return None;
                 }
                 let title = self.panels.agent_labels().into_iter().nth(index)?;
+                let tab = agent.place.as_ref().and_then(|place| {
+                    let workspaces = self.last_layout["model"]["workspaces"].as_array()?;
+                    let workspace = workspaces.iter().find(|ws| ws["id"] == place.workspace)?;
+                    let (index, tab) = workspace["tabs"]
+                        .as_array()?
+                        .iter()
+                        .enumerate()
+                        .find(|(_, tab)| tab["id"] == place.tab)?;
+                    Some(super::tab_jump::title_of(self, tab, index))
+                });
+                let details = self
+                    .panels
+                    .agent_hover_details(agent, tab.as_deref(), &title);
                 Some(hover_card::draw_agent(
                     scene,
                     row,
                     geometry.viewport,
                     &title,
-                    panels::agents::chip_word(agent),
+                    self.panels.agent_state_words(agent),
+                    &details,
                     colors,
                 ))
             }
@@ -692,20 +706,30 @@ mod tests {
     }
 
     #[test]
-    fn hovering_an_agent_row_reveals_its_title_and_status_after_the_delay() {
+    fn hovering_an_agent_row_reveals_its_title_status_and_location_after_the_delay() {
         let mut app = super::super::ui_tests::app_with_tabs(1);
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"] = json!("Build");
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name_is_custom"] = json!(true);
         let title = format!(
             "{}Confirm that the close control stays reachable",
             "Review how title-bar tabs resize on compact and wide displays. ".repeat(3)
         );
         app.panels.activity = panels::parse_activity(&json!({
             "activity": {"agents": [{
-                "agent": "codex-1234", "kind": "codex", "state": "working", "pane": "p0"
+                "agent": "codex-1234", "kind": "codex", "state": "working",
+                "workspace": "w1", "tab": "t0", "pane": "p0"
             }]}
         }));
         app.panels.replace_pane_rows(panels::pane_rows(&json!({
-            "rows": [{"pane": "p0", "title": title, "title_source": "manual"}]
+            "rows": [{
+                "pane": "p0", "title": title, "title_source": "manual",
+                "cwd": "/work/project", "identity": {"connection":"local"},
+                "branch": "topic"
+            }]
         })));
+        app.panels
+            .workspace_names
+            .insert("w1".into(), "Work".into());
         let geometry = app.geometry();
         let layout = app.panels.sidebar_view(geometry.left_panel.unwrap());
         let (row, _) = layout.agents.rows[0];
@@ -729,9 +753,13 @@ mod tests {
         };
         let shown = draw(&app);
         let text: Vec<_> = shown.texts().iter().map(|row| row.text.as_str()).collect();
-        let (status, title_rows) = text.split_last().expect("the card has text");
-        assert_eq!(*status, "Working");
-        assert_eq!(title_rows.join(" "), title);
+        let status = text.iter().position(|line| *line == "Working").unwrap();
+        assert_eq!(text[..status].join(" "), title);
+        let details = text[status + 1..].join(" ");
+        assert!(details.contains("Agent · Codex (codex-1234)"), "{details}");
+        assert!(details.contains("Workspace · Work › Build"), "{details}");
+        assert!(details.contains("/work/project"), "{details}");
+        assert!(details.contains("Branch · topic"), "{details}");
 
         app.move_pointer((f64::from(row[0] + row[2] + 30.0) * scale, 0.0));
         assert!(draw(&app).texts().is_empty(), "moving away hides the card");

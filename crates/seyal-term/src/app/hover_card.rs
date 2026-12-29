@@ -137,17 +137,19 @@ fn place(anchor: Rect, below: bool, size: [f32; 2], viewport: Rect) -> Rect {
     [x, y, size[0], size[1]]
 }
 
-/// The unelided agent label and its current state, beside the sidebar row.
+/// The full agent detail card beside the sidebar row.
 pub(super) fn draw_agent(
     scene: &mut UiScene,
     row: Rect,
     viewport: Rect,
     title: &str,
     (word, status): (String, Status),
+    details: &[String],
     colors: ChromeColors,
 ) -> Point {
-    const PREFERRED_WIDTH: f32 = 320.0;
+    const PREFERRED_WIDTH: f32 = 360.0;
     const TEXT_SIZE: f32 = 13.0;
+    const DETAIL_SIZE: f32 = 11.5;
     const LINE: f32 = 18.0;
     const STATUS_GAP: f32 = 8.0;
     const STATUS_HEIGHT: f32 = 18.0;
@@ -155,18 +157,37 @@ pub(super) fn draw_agent(
     let available = (viewport[2] - 16.0).max(0.0);
     let mut width = PREFERRED_WIDTH.min(available);
     let text_width = |width: f32| (width - 2.0 * PAD).max(0.0);
-    let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT;
+    let detail_gap = if details.is_empty() { 0.0 } else { 8.0 };
+    let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT + detail_gap;
     let max_lines = ((viewport[3] - 16.0 - chrome_height) / LINE).max(1.0) as usize;
-    let mut lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines + 1);
-    if lines.len() > max_lines {
-        // A long title in a short window can use the room beside the sidebar to fit fewer rows.
+    let details_at = |width| {
+        details
+            .iter()
+            .flat_map(|line| kit::wrap_lines(line, text_width(width), DETAIL_SIZE, max_lines + 1))
+            .take(max_lines + 1)
+            .collect::<Vec<_>>()
+    };
+    let mut detail_lines = details_at(width);
+    let title_lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines + 1).len();
+    if title_lines + detail_lines.len() > max_lines {
+        // A short window can use more room beside the sidebar to keep details in view.
         let beside = viewport[0] + viewport[2] - row[0] - row[2] - 18.0;
         width = width.max(beside.min(available));
-        lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines);
+        detail_lines = details_at(width);
     }
     let inner = text_width(width);
+    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, max_lines);
+    detail_lines.truncate(max_lines.saturating_sub(lines.len()));
     let title_height = lines.len() as f32 * LINE;
-    let bounds = place(row, false, [width, chrome_height + title_height], viewport);
+    let bounds = place(
+        row,
+        false,
+        [
+            width,
+            chrome_height + title_height + detail_lines.len() as f32 * LINE,
+        ],
+        viewport,
+    );
     let [x, y, _, _] = bounds;
     kit::popover_surface(scene, bounds, Radius::HoverCard, colors);
     for (index, line) in lines.iter().enumerate() {
@@ -179,11 +200,12 @@ pub(super) fn draw_agent(
             true,
         );
     }
+    let status_y = y + PAD + title_height + STATUS_GAP;
     chrome::status_pill_words(
         scene,
         [
             x + PAD,
-            y + PAD + title_height + STATUS_GAP,
+            status_y,
             panels::agents::tag_width(&word).min(inner),
             STATUS_HEIGHT,
         ],
@@ -191,6 +213,21 @@ pub(super) fn draw_agent(
         &word,
         colors,
     );
+    for (index, line) in detail_lines.iter().enumerate() {
+        chrome::label(
+            scene,
+            [
+                x + PAD,
+                status_y + STATUS_HEIGHT + detail_gap + index as f32 * LINE,
+                inner,
+                LINE,
+            ],
+            line,
+            DETAIL_SIZE,
+            tokens::text_secondary(colors.dark),
+            false,
+        );
+    }
     [x, y]
 }
 
@@ -355,6 +392,7 @@ mod tests {
             [0.0, 0.0, 1000.0, 250.0],
             &title,
             ("Working".into(), Status::Working),
+            &[],
             app.chrome_colors(),
         );
         let text = scene.texts();

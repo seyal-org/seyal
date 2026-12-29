@@ -238,7 +238,7 @@ fn render_synthetic_agent_permission_card_before_and_after_when_requested() {
         app.open_attention(true);
         app.sync();
         let frame = app
-            .render_snapshot(&mut painter)
+            .render_snapshot(&mut painter, 0.0)
             .expect("render synthetic request card");
         let pixels = frame
             .readback(painter.device(), painter.queue())

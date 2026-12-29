@@ -425,6 +425,7 @@ pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option
 /// returns the rect to draw this frame, so the lens can glide between rows.
 pub(in crate::app) type LensGlide<'a> = &'a mut dyn FnMut(Option<Rect>) -> Option<Rect>;
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn draw_sidebar_with(
     scene: &mut UiScene,
     rect: Rect,
@@ -433,6 +434,7 @@ pub(in crate::app) fn draw_sidebar_with(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
+    agent_motion: &mut super::agents::AgentIconMotion,
 ) {
     let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
@@ -607,7 +609,15 @@ pub(in crate::app) fn draw_sidebar_with(
             colors,
         );
     }
-    draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
+    draw_agents(
+        scene,
+        &layout.agents,
+        state,
+        pointer,
+        colors,
+        appearance,
+        agent_motion,
+    );
 }
 
 pub(in crate::app) fn draw_workspace_menu(

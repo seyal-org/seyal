@@ -205,7 +205,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.force_dirty = true;
         app.sync();
     }
-    let last_frame = Arc::new(Mutex::new(app.render_snapshot(&mut painter)?));
+    let last_frame = Arc::new(Mutex::new(app.render_snapshot(&mut painter, 0.0)?));
     let capture_frame = last_frame.clone();
     let capture_device = painter.device().clone();
     let capture_queue = painter.queue().clone();
@@ -930,12 +930,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             // A window looks again every few seconds; a capture looks right now.
             app.panels.changes_at = None;
             app.refresh_panels();
-            if let Some(elapsed) = clock_at.take() {
+            let elapsed = clock_at.take();
+            if let Some(elapsed) = elapsed {
                 app.anchor_animations(elapsed);
             }
             app.force_dirty = true;
             app.sync();
-            let frame = app.render_snapshot(&mut painter)?;
+            let frame =
+                app.render_snapshot(&mut painter, elapsed.unwrap_or_default().as_secs_f32())?;
             let readback = frame.readback(painter.device(), painter.queue())?;
             *last_frame.locked() = frame;
             write_snapshot(path, readback)?;
@@ -947,7 +949,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         .iter()
         .any(|step| step["snapshot"].as_str() == Some(output.as_str()));
     if !output_was_captured {
-        let frame = app.render_snapshot(&mut painter)?;
+        let frame = app.render_snapshot(&mut painter, 0.0)?;
         let readback = frame.readback(painter.device(), painter.queue())?;
         *last_frame.locked() = frame;
         write_snapshot(&output, readback)?;

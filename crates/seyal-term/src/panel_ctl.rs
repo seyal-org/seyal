@@ -548,6 +548,7 @@ impl App {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
             let mut activity = parse_activity(&state);
+            activity.track_icon_changes(&self.panels.activity, Instant::now());
             activity.runs.clone_from(&self.panels.activity.runs);
             activity
                 .runs_cursor

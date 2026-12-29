@@ -824,6 +824,10 @@ impl App {
             }
         }
         let panel_full = self.panel_full;
+        let mut agent_motion = panels::agents::AgentIconMotion::new(
+            (motion_ok && (self.window_focused || self.snapshot_mode) && !self.window_occluded)
+                .then_some(now),
+        );
         if let Some(rect) = left {
             let lens = &mut self.sidebar_lens;
             // While the width eases the rows move every frame: the lens follows them exactly.
@@ -843,6 +847,7 @@ impl App {
                 colors,
                 &self.appearance,
                 Some(&mut glide),
+                &mut agent_motion,
             );
             // Changing between the full list and the rail fades the new content in over the
             // sidebar's surface (the first command), while the width eases.
@@ -872,6 +877,10 @@ impl App {
                 colors,
             );
             fade_with_width(&mut chrome, start, rect, panel_full[0]);
+        }
+        self.agent_icon_wake = agent_motion.next_settle;
+        if agent_motion.active {
+            self.signal_animating.set(true);
         }
         if let Some(rect) = right {
             let start = chrome.len();
@@ -1354,7 +1363,11 @@ impl App {
             },
         )
     }
-    pub(super) fn render_snapshot(&self, painter: &mut GpuPainter) -> Result<FrameTexture, String> {
+    pub(super) fn render_snapshot(
+        &self,
+        painter: &mut GpuPainter,
+        clock: f32,
+    ) -> Result<FrameTexture, String> {
         let screen = self
             .screen
             .as_ref()
@@ -1383,7 +1396,7 @@ impl App {
                 popover_origin: self.popover_origin,
                 popover_raw,
                 popover_drop: self.popover_drop(),
-                clock: 0.0,
+                clock,
             },
         )
     }
