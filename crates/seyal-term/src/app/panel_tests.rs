@@ -586,6 +586,19 @@ fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
 }
 
 #[test]
+fn showing_an_agent_without_exact_pane_identity_keeps_the_inbox_open() {
+    use super::panels::Act;
+    let (mut app, _) = app_with_real_tabs(1);
+    let focused = app.focused.clone();
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![json!({"agent":"worker","state":"working","pane":"old-pane"})];
+    app.inbox_act(0, Act::Show);
+    assert_eq!(app.overlay, Overlay::Bell);
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.notices.open_errors(), 1);
+}
+
+#[test]
 fn bell_refresh_clears_mail_from_a_same_name_row_when_its_pane_changed() {
     let (mut app, _) = app_with_real_tabs(1);
     app.overlay = Overlay::Bell;
