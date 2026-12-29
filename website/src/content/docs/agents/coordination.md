@@ -55,6 +55,8 @@ seyal --ctl agent.handovers
 
 Seyal records the handover and delivers it when the receiver is ready and a person is not typing there. It can also start a receiver using the `new` parameter. Keep context focused on the task. The context can include notes, selected files, Git evidence, and an optional recap.
 
+When calling `agent.start` or starting a new receiver with `agent.handover` from a pane, give the child a different name from the agent in that pane, including a plain pane’s derived `pane-<pane id>` name. Reusing the name returns `conflict`. Omit the name to let Seyal choose an available one. (**Not in release 2026.12.16**)
+
 The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
@@ -92,6 +94,8 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 **Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until Seyal accepts a terminal report stamped for the current submission and a look at the live screen shows no work or question. That result still counts after the report TTL, until a new submission or reported work starts. Work or a question recognised after it counted withdraws it for the rest of the submission, even if the screen goes quiet again: a question at any time, and work once the report TTL has passed. Only a newer terminal report stamped for the same submission restores it. A working state that only holds input back while Seyal waits for a report or for new output does not withdraw it. A worker whose pane shows scrollback stays unsettled until the live screen returns. Process exit also settles a worker or child.
 
 **Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
+
+**Unreleased.** A handover waiting on Codex folder trust stays queued and shows **Needs attention**. Review and answer the trust prompt in the receiving pane. If Codex stops a delivered handover because of a usage limit, the handover shows the agent's error and any retry time it supplied. When notifications are enabled for that pane, they show the same reason. Both signals work with or without the Seyal Codex hooks.
 
 ## Read agent mail
 

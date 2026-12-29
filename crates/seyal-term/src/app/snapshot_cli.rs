@@ -1,7 +1,47 @@
-use super::gpu::UiColor;
+use super::gpu::{FrameTexture, UiColor};
 use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;
+
+impl App {
+    pub(super) fn render_snapshot(
+        &self,
+        painter: &mut GpuPainter,
+        clock: f32,
+    ) -> Result<FrameTexture, String> {
+        let screen = self
+            .screen
+            .as_ref()
+            .ok_or("UI composition produced no screen")?;
+        painter.set_underlay(&self.underlay, self.scale);
+        painter.set_ui(&self.chrome, self.scale);
+        painter.set_images(&self.images);
+        painter.upload_rows_positioned_animated(
+            screen,
+            &(0..screen.rows.len()).collect::<Vec<_>>(),
+            &self.cell_offsets,
+            &self.cell_transforms,
+        );
+        let now = Instant::now();
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
+        painter.render_snapshot_animated(
+            self.viewport_size,
+            screen,
+            FrameAnimation {
+                cursor_transform: self.cursor_transform,
+                pane_progress: self.pane_progress(now),
+                popover_progress,
+                popover_opening,
+                swap_fade: self.fading_in(),
+                popover_origin: self.popover_origin,
+                popover_raw,
+                popover_drop: self.popover_drop(),
+                clock,
+            },
+        )
+    }
+}
 
 /// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
 /// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
@@ -205,7 +245,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.force_dirty = true;
         app.sync();
     }
-    let last_frame = Arc::new(Mutex::new(app.render_snapshot(&mut painter)?));
+    let last_frame = Arc::new(Mutex::new(app.render_snapshot(&mut painter, 0.0)?));
     let capture_frame = last_frame.clone();
     let capture_device = painter.device().clone();
     let capture_queue = painter.queue().clone();
@@ -229,8 +269,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let snapshot_socket = SnapshotSocket::start(runtime)?;
     for (step_index, step) in script.iter().enumerate() {
         if let Some(kind) = step["mouse"].as_str() {
-            let x = step["x"].as_f64().ok_or("mouse step needs x")? * scale as f64;
-            let y = step["y"].as_f64().ok_or("mouse step needs y")? * scale as f64;
+            let (x, y) = match step["target"].as_str() {
+                Some("active_tab_close") => {
+                    let toolbar = Toolbar::new(&app, app.geometry().viewport[2]);
+                    let [x, y, w, h] = toolbar
+                        .control_rect(&Tool::TabClose(app.tab.clone()))
+                        .ok_or("the active tab has no visible close button")?;
+                    (f64::from(x + w / 2.0), f64::from(y + h / 2.0))
+                }
+                Some(target) => return Err(format!("unknown mouse target {target}")),
+                None => (
+                    step["x"].as_f64().ok_or("mouse step needs x")?,
+                    step["y"].as_f64().ok_or("mouse step needs y")?,
+                ),
+            };
             let mut held = ModifiersState::empty();
             for name in step["mods"].as_array().into_iter().flatten() {
                 match name.as_str().unwrap_or("") {
@@ -242,7 +294,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             app.modifiers = held;
-            app.move_pointer((x, y));
+            app.move_pointer((x * f64::from(scale), y * f64::from(scale)));
             match kind {
                 "wheel" => {
                     use winit::event::MouseScrollDelta;
@@ -930,12 +982,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             // A window looks again every few seconds; a capture looks right now.
             app.panels.changes_at = None;
             app.refresh_panels();
-            if let Some(elapsed) = clock_at.take() {
+            let elapsed = clock_at.take();
+            if let Some(elapsed) = elapsed {
                 app.anchor_animations(elapsed);
             }
             app.force_dirty = true;
             app.sync();
-            let frame = app.render_snapshot(&mut painter)?;
+            let frame =
+                app.render_snapshot(&mut painter, elapsed.unwrap_or_default().as_secs_f32())?;
             let readback = frame.readback(painter.device(), painter.queue())?;
             *last_frame.locked() = frame;
             write_snapshot(path, readback)?;
@@ -947,7 +1001,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         .iter()
         .any(|step| step["snapshot"].as_str() == Some(output.as_str()));
     if !output_was_captured {
-        let frame = app.render_snapshot(&mut painter)?;
+        let frame = app.render_snapshot(&mut painter, 0.0)?;
         let readback = frame.readback(painter.device(), painter.queue())?;
         *last_frame.locked() = frame;
         write_snapshot(&output, readback)?;

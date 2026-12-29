@@ -537,8 +537,10 @@ fn capped_caller(origin: &crate::pane_peer::Origin) -> Caller {
     caller
 }
 
-/// Said to a program that runs inside Seyal when a call needs more than a pane may do.
-const PANE_HINT: &str = " (this program runs inside a Seyal pane or a job started by Seyal, which may only read and type into its own pane unless it presents the token Seyal gave it: a tool started inside a pane, such as an MCP server, must keep the pane's environment, above all SEYAL_PANE_TOKEN, rather than start with a cleaned one; otherwise run it from a terminal outside Seyal, or make the change in the Seyal window)";
+const DENIAL_RECOVERY: &str =
+    "Run the command from a terminal outside Seyal, or make the change in the Seyal window.";
+const PANE_TOOL_HINT: &str =
+    "A tool started in a pane should keep the pane's environment, including SEYAL_PANE_TOKEN.";
 
 fn strings(v: &serde_json::Value) -> Option<Vec<String>> {
     v.as_array().map(|a| {
@@ -898,18 +900,18 @@ fn handle_inner(
                 ),
             }
         };
-        // A program inside Seyal that asks for more than it may is told the way forward.
-        let resp = match (&acc.origin, resp) {
-            (Some(_), mut r) if !r.ok && r.error.as_ref().is_some_and(|e| e.code == "denied") => {
-                if let Some(e) = r.error.as_mut()
-                    && !e.message.ends_with(PANE_HINT)
-                {
-                    e.message.push_str(PANE_HINT);
-                }
-                r
+        let mut resp = resp;
+        if acc.origin.is_some()
+            && let Some(error) = resp.error.as_mut()
+            && error.code == "denied"
+        {
+            let reason = error.message.trim_end_matches('.');
+            error.message = format!("{reason}. {DENIAL_RECOVERY}");
+            if pane_origin && acc.token.is_none() {
+                error.message.push(' ');
+                error.message.push_str(PANE_TOOL_HINT);
             }
-            (_, r) => r,
-        };
+        }
         // A wait during which the grant ended answers as that, never as a result.
         let resp = match waited.then(|| ended_grant(rt, &acc)).flatten() {
             Some((grant, why)) => {

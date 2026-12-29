@@ -55,7 +55,7 @@ pub mod state;
 pub(crate) use call::call_low;
 
 pub use actions::{ACTIONS, ActionSpec, spec_of};
-pub(crate) use hints::screen_hints_in;
+pub(crate) use hints::screen_links;
 pub use lifecycle::{SHUTDOWN_BOUND, ShutdownReport};
 
 #[derive(Default)]

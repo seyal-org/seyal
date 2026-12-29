@@ -1,4 +1,5 @@
-//! The card that lists a tab's panes while the pointer rests on its sidebar row or title-bar
+//! Hover details for agent rows and for tabs. The tab card lists a tab's panes while the
+//! pointer rests on its sidebar row or title-bar
 //! capsule (`ui.tab_hover_delay_ms`): the tab's name, how many panes it has, and for each pane its
 //! tile, name, folder and status. A projection of Core's layout and the pane rows the sidebar
 //! already reads; it owns no state, takes no input and goes when the pointer leaves or clicks.
@@ -134,6 +135,100 @@ fn place(anchor: Rect, below: bool, size: [f32; 2], viewport: Rect) -> Rect {
         .min(viewport[1] + viewport[3] - size[1] - 8.0)
         .max(viewport[1] + 4.0);
     [x, y, size[0], size[1]]
+}
+
+/// The full agent detail card beside the sidebar row.
+pub(super) fn draw_agent(
+    scene: &mut UiScene,
+    row: Rect,
+    viewport: Rect,
+    title: &str,
+    (word, status): (String, Status),
+    details: &[String],
+    colors: ChromeColors,
+) -> Point {
+    const PREFERRED_WIDTH: f32 = 360.0;
+    const TEXT_SIZE: f32 = 13.0;
+    const DETAIL_SIZE: f32 = 11.5;
+    const LINE: f32 = 18.0;
+    const STATUS_GAP: f32 = 8.0;
+    const STATUS_HEIGHT: f32 = 18.0;
+
+    let available = (viewport[2] - 16.0).max(0.0);
+    let mut width = PREFERRED_WIDTH.min(available);
+    let text_width = |width: f32| (width - 2.0 * PAD).max(0.0);
+    let detail_gap = if details.is_empty() { 0.0 } else { 8.0 };
+    let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT + detail_gap;
+    let max_lines = ((viewport[3] - 16.0 - chrome_height) / LINE).max(1.0) as usize;
+    let details_at = |width| {
+        details
+            .iter()
+            .flat_map(|line| kit::wrap_lines(line, text_width(width), DETAIL_SIZE, max_lines + 1))
+            .take(max_lines + 1)
+            .collect::<Vec<_>>()
+    };
+    let mut detail_lines = details_at(width);
+    let title_lines = kit::wrap_lines(title, text_width(width), TEXT_SIZE, max_lines + 1).len();
+    if title_lines + detail_lines.len() > max_lines {
+        // A short window can use more room beside the sidebar to keep details in view.
+        let beside = viewport[0] + viewport[2] - row[0] - row[2] - 18.0;
+        width = width.max(beside.min(available));
+        detail_lines = details_at(width);
+    }
+    let inner = text_width(width);
+    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, max_lines);
+    detail_lines.truncate(max_lines.saturating_sub(lines.len()));
+    let title_height = lines.len() as f32 * LINE;
+    let bounds = place(
+        row,
+        false,
+        [
+            width,
+            chrome_height + title_height + detail_lines.len() as f32 * LINE,
+        ],
+        viewport,
+    );
+    let [x, y, _, _] = bounds;
+    kit::popover_surface(scene, bounds, Radius::HoverCard, colors);
+    for (index, line) in lines.iter().enumerate() {
+        chrome::label(
+            scene,
+            [x + PAD, y + PAD + index as f32 * LINE, inner, LINE],
+            line,
+            TEXT_SIZE,
+            colors.text,
+            true,
+        );
+    }
+    let status_y = y + PAD + title_height + STATUS_GAP;
+    chrome::status_pill_words(
+        scene,
+        [
+            x + PAD,
+            status_y,
+            panels::agents::tag_width(&word).min(inner),
+            STATUS_HEIGHT,
+        ],
+        status,
+        &word,
+        colors,
+    );
+    for (index, line) in detail_lines.iter().enumerate() {
+        chrome::label(
+            scene,
+            [
+                x + PAD,
+                status_y + STATUS_HEIGHT + detail_gap + index as f32 * LINE,
+                inner,
+                LINE,
+            ],
+            line,
+            DETAIL_SIZE,
+            tokens::text_secondary(colors.dark),
+            false,
+        );
+    }
+    [x, y]
 }
 
 pub(super) fn draw(
@@ -279,5 +374,37 @@ pub(super) fn draw(
             tokens::text_secondary(dark),
             false,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_agent_title_uses_the_width_available_in_a_short_window() {
+        let app = App::with_runtime(None, Runtime::new());
+        let mut scene = UiScene::default();
+        let title = "W".repeat(256);
+        draw_agent(
+            &mut scene,
+            [8.0, 120.0, 242.0, 62.0],
+            [0.0, 0.0, 1000.0, 250.0],
+            &title,
+            ("Working".into(), Status::Working),
+            &[],
+            app.chrome_colors(),
+        );
+        let text = scene.texts();
+        let (status, title_rows) = text.split_last().unwrap();
+        assert_eq!(status.text, "Working");
+        assert_eq!(
+            title_rows
+                .iter()
+                .map(|row| row.text.as_str())
+                .collect::<String>(),
+            title
+        );
+        assert!(text.iter().all(|row| row.rect[1] + row.rect[3] <= 250.0));
     }
 }

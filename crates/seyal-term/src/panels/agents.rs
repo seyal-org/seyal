@@ -12,6 +12,11 @@
 use super::*;
 use crate::app::chrome::{Icon, icon};
 use crate::app::tabstrip;
+#[path = "agents/status_icons.rs"]
+mod status_icons;
+pub(in crate::app) use status_icons::AgentIconMotion;
+use status_icons::STATUS_ICON_SIZE;
+pub(super) use status_icons::draw_status_icon;
 
 /// The header of the section (title, count, fold chevron).
 pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
@@ -345,12 +350,7 @@ impl PanelsState {
         let place = agent.place.as_ref();
         let row = place.and_then(|place| self.pane_metadata(&place.pane));
         let workspace = place.and_then(|place| self.workspace_name(&place.workspace));
-        let kind = agent.kind.as_deref().and_then(|kind| {
-            let mut chars = kind.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
-        });
+        let kind = agent_kind(agent);
         let identity = match (kind, workspace) {
             (Some(kind), Some(workspace)) => Some(format!("{kind} in {workspace}")),
             (None, Some(workspace)) => Some(format!("In {workspace}")),
@@ -377,6 +377,76 @@ impl PanelsState {
             .and_then(|row| row.cwd.as_deref())
             .map(tabstrip::tilde_path)
             .unwrap_or_default()
+    }
+
+    /// The same status the row exposes to assistive technology, with background counts when known.
+    pub(in crate::app) fn agent_state_words(&self, agent: &AgentNode) -> (String, Status) {
+        match agent.dot {
+            Dot::Unknown => ("Unknown".into(), Status::Idle),
+            Dot::Background => {
+                let count = agent
+                    .place
+                    .as_ref()
+                    .and_then(|place| self.pane_metadata(&place.pane))
+                    .and_then(|pane| pane.wait.as_ref())
+                    .filter(|wait| wait.kind == WaitKind::Background)
+                    .and_then(|wait| wait.background);
+                let status = Status::Background(count);
+                (status.label(), status)
+            }
+            dot => {
+                let status = Self::dot_status(dot).unwrap_or(Status::Idle);
+                (status.label(), status)
+            }
+        }
+    }
+
+    pub(in crate::app) fn agent_hover_details(
+        &self,
+        agent: &AgentNode,
+        tab: Option<&str>,
+        pane_number: Option<usize>,
+        title: &str,
+    ) -> Vec<String> {
+        let mut details = vec![match agent_kind(agent) {
+            Some(kind) if !kind.eq_ignore_ascii_case(&agent.name) => {
+                format!("Agent · {kind} ({})", agent.name)
+            }
+            Some(kind) => format!("Agent · {kind}"),
+            None => format!("Agent · {}", agent.name),
+        }];
+        let pane = agent
+            .place
+            .as_ref()
+            .and_then(|place| self.pane_metadata(&place.pane));
+        let workspace = agent
+            .place
+            .as_ref()
+            .and_then(|place| self.workspace_name(&place.workspace));
+        let ordinal = pane_number.map(|number| format!("Pane {number}"));
+        let pane_title = pane
+            .filter(|pane| pane.titled)
+            .map(|pane| pane.title.as_str())
+            .filter(|name| Some(*name) != tab && *name != title)
+            .or(ordinal.as_deref());
+        let trail = [workspace, tab, pane_title]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" › ");
+        if !trail.is_empty() {
+            details.push(format!("Workspace · {trail}"));
+        }
+        if let Some(pane) = pane {
+            append_agent_location(&mut details, pane, agent.kind.as_deref());
+        }
+        if !agent.subagents.is_empty() {
+            details.push(format!("Subagents · {}", agent.subagents.len()));
+        }
+        if let Some(message) = &agent.message {
+            details.push(format!("Last report · {message}"));
+        }
+        details
     }
 
     /// Where a thing runs, as the person names it: workspace, tab and pane.
@@ -474,12 +544,7 @@ impl PanelsState {
         };
         let index = item.0;
         let agent = self.activity.agents.get(index)?;
-        let (word, status) = chip_word(agent);
-        let state = if status.needs_you() {
-            status.label()
-        } else {
-            word
-        };
+        let (state, _) = self.agent_state_words(agent);
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
         let parent = agent
@@ -508,13 +573,73 @@ impl PanelsState {
     }
 }
 
+fn agent_kind(agent: &AgentNode) -> Option<String> {
+    let mut chars = agent.kind.as_deref()?.chars();
+    Some(chars.next()?.to_uppercase().chain(chars).collect())
+}
+
+fn append_agent_location(details: &mut Vec<String>, pane: &PaneRow, kind: Option<&str>) {
+    if pane.identity.likely_remote() {
+        // A local ssh process can tell us its destination, but its cwd, branch and process
+        // are transport-side observations.
+        if let Some(destination) = &pane.identity.typed {
+            details.push(format!("SSH destination · {destination}"));
+        }
+    } else {
+        let last_known = pane.identity.stale || pane.exited;
+        let host = if pane.endpoint_unknown {
+            Some("Unknown host")
+        } else {
+            pane.host.as_deref().or_else(|| {
+                (pane.identity.connection == Connection::Local)
+                    .then_some(crate::app::chrome::LOCAL_HOST)
+            })
+        };
+        let path = pane.cwd.as_deref().map(tabstrip::tilde_path);
+        if host.is_some() || path.is_some() {
+            let location = [host, path.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(super::SEPARATOR);
+            let label = if last_known {
+                "Last known location"
+            } else {
+                "Location"
+            };
+            details.push(format!("{label} · {location}"));
+        }
+        if let Some(process) = pane
+            .process
+            .as_deref()
+            .filter(|_| !last_known && !pane.endpoint_unknown)
+        {
+            let program = crate::app::process_tile::program_name(process);
+            if !program.is_empty() && !kind.is_some_and(|kind| kind.eq_ignore_ascii_case(&program))
+            {
+                details.push(format!("Program · {program}"));
+            }
+        }
+        if let Some(branch) = &pane.branch {
+            let label = if last_known {
+                "Last known branch"
+            } else {
+                "Branch"
+            };
+            details.push(format!("{label} · {branch}"));
+        }
+    }
+    if let Some(note) = pane.inference_note() {
+        details.push(note);
+    }
+}
+
 /// The width a state tag needs: it is reserved before anything else on its line.
 pub(in crate::app) fn tag_width(word: &str) -> f32 {
     crate::app::chrome::status_pill_width_for(word)
 }
 
-/// The state tag of an agent row: always a word, for every state. Done work reads "Done", as in
-/// the inbox; an agent at rest says "Idle" and one whose state is not known says "Unknown".
+/// The short state word shared with the sidebar's tab rows.
 pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
     dot_word(agent.dot)
 }
@@ -535,6 +660,7 @@ pub(in crate::app) fn draw_agents(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
+    motion: &mut AgentIconMotion,
 ) {
     use crate::app::tokens;
     let [x, y, w, _] = layout.section;
@@ -626,7 +752,7 @@ pub(in crate::app) fn draw_agents(
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
         draw_row(
-            scene, rect, item, state, &labels, pointer, colors, appearance,
+            scene, rect, item, state, &labels, pointer, colors, appearance, motion,
         );
     }
     if let Some((rect, hidden)) = layout.more
@@ -731,6 +857,7 @@ fn draw_row(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
+    motion: &mut AgentIconMotion,
 ) {
     use crate::app::tokens;
     let [x, y, w, h] = rect;
@@ -751,12 +878,11 @@ fn draw_row(
     let title = labels.get(item.0).cloned().unwrap_or_default();
     let detail = state.agent_detail(agent);
     let path = state.agent_path(agent);
-    let chip_info = chip_word(agent);
     let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
     let indent = agent.depth as f32 * INDENT;
     let tile_x = x + 8.0 + indent;
-    // A row's state is its chip; the tile carries no dot.
+    // The status glyph sits at the end of the title. The tile identifies the agent.
     super::draw::tile(
         scene,
         [tile_x, y + (h - tile_size) * 0.5],
@@ -768,37 +894,16 @@ fn draw_row(
         appearance,
     );
     let text_x = tile_x + tile_size + 10.0;
-    let mut right = x + w - 8.0;
-    // The state word is on every row, hovered or not, and takes its width first: the name and
-    // the lines under it get what is left.
-    let tag_w = tag_width(&chip_info.0);
-    crate::app::chrome::status_pill_words(
+    let right = x + w - 8.0;
+    draw_status_icon(
         scene,
-        [right - tag_w, y, tag_w, 30.0],
-        chip_info.1,
-        &chip_info.0,
+        [right - STATUS_ICON_SIZE, y + 4.0],
+        agent.dot,
+        motion.for_agent(agent),
         colors,
     );
-    right -= tag_w + 6.0;
-    let text_w = (right - text_x).max(0.0);
-    // The action of the row (the whole row does the same on a click) shows on its last line.
-    let full_w = (x + w - 8.0 - text_x).max(0.0);
-    let mut last_w = full_w;
-    if hovered {
-        let show = "Show";
-        let show_w = crate::app::kit::text_width(show, 11.5) + 12.0;
-        let rect = [x + w - 8.0 - show_w, y + h - 24.0, show_w, 20.0];
-        shape(scene, rect, 7.0, tokens::tray(colors.dark), NONE);
-        label(
-            scene,
-            [rect[0] + 6.0, rect[1], show_w - 12.0, rect[3]],
-            show,
-            11.5,
-            colors.sidebar_text,
-            false,
-        );
-        last_w = (last_w - show_w - 6.0).max(0.0);
-    }
+    let text_w = (right - STATUS_ICON_SIZE - 6.0 - text_x).max(0.0);
+    let full_w = (right - text_x).max(0.0);
     let muted = if hovered { t2 } else { colors.sidebar_muted };
     scene.text(UiText {
         rect: [text_x, y + 6.0, text_w, 18.0],
@@ -818,7 +923,7 @@ fn draw_row(
         ..UiText::default()
     });
     scene.text(UiText {
-        rect: [text_x, y + 40.0, last_w, 15.0],
+        rect: [text_x, y + 40.0, full_w, 15.0],
         text: path,
         color: muted,
         size: 11.0,

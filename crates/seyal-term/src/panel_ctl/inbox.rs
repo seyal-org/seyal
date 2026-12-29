@@ -61,7 +61,7 @@ impl App {
         }
         // The inbox: everything that needs a person, set-aside requests included, then what is
         // working and what finished. A request opens from its row.
-        self.reload_pending(false);
+        self.replace_pending(|app| app.refresh_pending_items(None));
         self.open_bell();
         self.force_dirty = true;
     }
@@ -381,7 +381,7 @@ impl App {
     /// the one selected, Enter presses the focused button, Escape closes.
     pub(in crate::app) fn bell_key(&mut self, key: &WinitKey) {
         let entries = self.inbox_entries();
-        let count = entries.len().min(crate::app::panels::BELL_MAX_ROWS);
+        let count = entries.len();
         let height = self.geometry().viewport[3];
         let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
         self.menu_lens = true;

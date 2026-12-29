@@ -137,24 +137,25 @@ pub(super) fn pending_page(
     (items, total, more, next)
 }
 
-/// Reads pending requests page by page through `fetch(offset)` until one the person has not
-/// dismissed is in hand, the service has no more, or `MAX_ITEMS` were read. A page holds as many
-/// as fit a reply (a few when each is large), so how many pages that takes is not bounded by a
-/// page count. A reply that does not move forward ends the walk. Returns the requests read and
-/// how many are pending in all.
+/// Reads pending requests page by page through `fetch(offset)`. With a dismissal set, stop once
+/// a request can be shown in the approval card. Without one, read the inbox up to `MAX_ITEMS`.
+/// Pages can be short for large requests. A reply that does not advance the offset ends the walk.
+/// Returns the requests read and how many are pending in all.
 pub(super) fn read_pending(
     mut fetch: impl FnMut(usize) -> serde_json::Value,
-    dismissed: &std::collections::HashSet<String>,
+    dismissed: Option<&std::collections::HashSet<String>>,
 ) -> (Vec<serde_json::Value>, usize) {
     let (mut items, mut total, mut offset) = (vec![], 0, 0);
     loop {
         let (page, t, more, next) = pending_page(&fetch(offset));
         total = total.max(t);
-        items.extend(page);
-        let showable = items
-            .iter()
-            .any(|r| !dismissed.contains(r["id"].as_str().unwrap_or("")));
-        if showable || !more || next <= offset || items.len() >= MAX_ITEMS {
+        items.extend(page.into_iter().take(MAX_ITEMS - items.len()));
+        let showable = dismissed.is_some_and(|dismissed| {
+            items
+                .iter()
+                .any(|r| !dismissed.contains(r["id"].as_str().unwrap_or("")))
+        });
+        if showable || !more || next <= offset || next >= MAX_ITEMS || items.len() >= MAX_ITEMS {
             break;
         }
         offset = next;
@@ -166,12 +167,19 @@ impl super::App {
     /// Reads the requests waiting for a person into `pending_requests`, and how many wait in all
     /// into `pending_total` (what the badge shows). If every request read so far is one the person
     /// dismissed, later pages are read until one is not, so a dismissed page never hides the ones
-    /// behind it. Pages are read only while nothing showable is in hand: with nothing dismissed
-    /// that is the first page alone.
+    /// behind it. Outside the inbox, with nothing dismissed only the first page is read.
     pub(super) fn refresh_pending(&mut self) {
-        let dismissed = self.dismissed_approvals.clone();
+        let dismissed =
+            (self.overlay != super::Overlay::Bell).then(|| self.dismissed_approvals.clone());
+        self.refresh_pending_items(dismissed.as_ref());
+    }
+
+    pub(super) fn refresh_pending_items(
+        &mut self,
+        dismissed: Option<&std::collections::HashSet<String>>,
+    ) {
         let (items, total) =
-            read_pending(|o| self.call("request.list", pending_query(o)), &dismissed);
+            read_pending(|o| self.call("request.list", pending_query(o)), dismissed);
         self.pending_total = total.max(items.len());
         self.pending_requests = items;
         self.pending_read_at = std::time::Instant::now();
@@ -221,7 +229,7 @@ mod pending_tests {
                 calls += 1;
                 page(o..(o + 4).min(120), 120, o + 4 < 120, (o + 4).min(120))
             },
-            &dismissed,
+            Some(&dismissed),
         );
         assert_eq!(total, 120);
         assert_eq!(
@@ -236,7 +244,7 @@ mod pending_tests {
                 calls += 1;
                 page(o..o + 4, 120, true, o + 4)
             },
-            &Default::default(),
+            Some(&Default::default()),
         );
         assert_eq!(calls, 1);
     }
@@ -251,7 +259,7 @@ mod pending_tests {
                 calls += 1;
                 page(0..4, 99, true, 0)
             },
-            &all,
+            Some(&all),
         );
         assert_eq!(calls, 1);
         assert_eq!(items.len(), 4);
@@ -262,7 +270,7 @@ mod pending_tests {
                 calls += 1;
                 page(o..o + 1, 9999, true, o + 1)
             },
-            &(0..MAX_ITEMS).map(|i| format!("q{i}")).collect(),
+            None,
         );
         assert_eq!(items.len(), MAX_ITEMS);
         assert_eq!(calls, MAX_ITEMS);

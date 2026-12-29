@@ -35,11 +35,24 @@ When title-bar tabs overflow and there is room for **⋯**, click it to open the
 
 When tabs are placed in the sidebar, **Sidebar depth** (Settings, Interface) chooses what the sidebar lists: **Tabs only**, **Tabs and panes** (the default), or **Workspaces & tabs**. The palette has the same three as **Sidebar: Tabs Only**, **Sidebar: Tabs and Panes** and **Sidebar: Workspaces and Tabs**. With **Workspaces & tabs** the header reads **Workspaces** and every workspace is listed with its colour, name, tab count and an orange count of the tabs that need you, and its tabs are nested under it (panes are not). The workspace you are in is open, with your tab raised. Click a workspace to switch to it, or click a tab to go to it. Click the arrow at the right of a workspace, or the workspace you are in, to fold or open its tabs; with the sidebar focused, Left and Right do the same. The dropdown in the title bar stays. Sidebar depth controls the full sidebar’s list. The rail shows the active workspace’s tabs when tabs are placed in the sidebar. (**Not in release 2026.12.16**)
 
-Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or has given way to the right panel in a narrow window. Capsules show the tile, name and status. Git and Rust use their project logomarks, and SSH sessions show a key. Node, Python, Go, Ruby and Java use pictograms. A close button appears on the active or hovered capsule when it is fully in view. As tabs are added they share the bar and narrow together, down to a minimum width where a name still reads. Past that the strip scrolls sideways with the wheel or trackpad, fades at an edge that hides tabs, and always scrolls the tab you choose into view, including with **Cmd+1** to **9**. Drag a capsule to reorder tabs. When tabs overflow and there is room for the button, **⋯** after **+** opens a dropdown with a filter, one two-line row per tab (`~/folder · program` and its state or number key) and **New Tab** at the bottom; it scrolls, and **Esc** closes it. In every placement the panes start right under the title bar. (**Not in release 2026.12.16**)
+Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or has given way to the right panel in a narrow window. Capsules show the tile, name and status. Git and Rust use their project logomarks, and SSH sessions show a key. Node, Python, Go, Ruby and Java use pictograms. A close button appears on the active or hovered capsule when it is fully in view. Tabs grow to share spare space, up to 240 logical points each. In a narrow window or as tabs are added, they shrink to a minimum width that keeps the tab recognizable. Past that the strip scrolls sideways with the wheel or trackpad, fades at an edge that hides tabs, and always scrolls the tab you choose into view, including with **Cmd+1** to **9**. Drag a capsule to reorder tabs. When tabs overflow and there is room for the button, **⋯** after **+** opens a dropdown with a filter, one two-line row per tab (`~/folder · program` and its state or number key) and **New Tab** at the bottom; it scrolls, and **Esc** closes it. In every placement the panes start right under the title bar. (**Not in release 2026.12.16**)
 
 **Agents** lists tracked agents across workspaces and tabs, with those needing attention first. Each tracked agent has one row named for the agent or its pane. When Seyal records that one agent started another tracked agent, the child is indented under its parent and has its own row. Subagents reported by an agent’s hooks appear as a count on that agent’s row. Select a row with a pane to jump there. The list shows up to `activity.max_items` agents (100 by default).
 
-In the full sidebar, the first line shows the task name and its status. **Needs you** means the agent is waiting for approval or input. The second names the agent kind and its workspace, followed by the Git branch when known. The third shows the working folder. Seyal removes recognised spinner characters and repeated folder suffixes from terminal-supplied task names. Agent tiles use monograms such as **CX** for Codex, **CL** for Claude and **CP** for Copilot. An unrecognized program uses the generic run tile.
+In the full sidebar, a glyph beside the task name shows the agent's state. Rest the pointer on the row to read the full title, state, agent, workspace, tab, pane and working location, with the program, branch, subagent count and reported details when available. Click the row to open its tab and pane. The compact lines below the title show the agent, workspace, branch and folder when known. Agent tiles identify the agent, and the separate state glyphs show what it is doing. (**Not in release 2026.12.16**)
+
+| Icon | Agent state |
+| --- | --- |
+| Activity bars | Working |
+| Circled exclamation | Approval is needed |
+| Speech bubble | Input is needed |
+| Clock | Waiting for background work |
+| Circled cross | Failed |
+| Circled check | Done |
+| Pause bars | Idle |
+| Question mark | Unknown |
+
+The activity bars and clock sweep while their work continues. Other glyphs pulse briefly as the agent enters that state. Reduced motion keeps every glyph still. (**Not in release 2026.12.16**)
 
 Select **View activity** below the agent list or press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity. (**Not in release 2026.12.16**)
 
@@ -70,6 +83,8 @@ Use `ui.pane_gap` to set the distance between split panes. See [configuration](/
 ## Move a running terminal
 
 Drag from the program tile or a clear part of the header onto another pane’s edge to split there, or onto its center to swap. In the release, drop the header onto a tab in the tab strip to move it there. Drag a tab in the strip to reorder it. These moves preserve the shell.
+
+Right-click a pane in the sidebar and choose **Move Pane to Tab…**. Choose a destination from the other tabs. The pane keeps its shell and scrollback. (**Not in release 2026.12.16**)
 
 On the development branch, if your tabs are in the sidebar, choose **Tabs: In the Title Bar** in the palette and make sure the destination tab is visible. Then drag from the pane’s program tile or clear header area onto the body of that tab. To reorder tabs, drag their capsules in the title bar. (**Not in release 2026.12.16** applies to the tab placement command and capsules.)
 

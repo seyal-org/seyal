@@ -125,6 +125,7 @@ title = "Move Pane to Tab…"
 description = "Move this pane into another tab."
 group = "Panes"
 visibility = "advanced"
+labels = { tab = "Destination tab" }
 
 ["pane.break_out"]
 title = "Move Pane to New Tab"
