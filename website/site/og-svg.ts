@@ -1,6 +1,6 @@
 // SVG source of the Open Graph images. The wordmark rectangles come from public/og-base.svg (written by
 // scripts/make-wordmark.mjs); labels are drawn from a 5 by 7 cell bitmap defined here, so no font is read and
-// the output does not depend on the machine. Node only (reads og-base.svg). Used by scripts/make-og.mjs and tests.
+// the output does not depend on the machine. Node only (reads the wordmark and app icon). Used by scripts/make-og.mjs and tests.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OG_HEIGHT, OG_IMAGES, OG_WIDTH, type OgId } from './og.ts';
@@ -38,10 +38,13 @@ export function ogSvg(id: OgId, publicDir: string): string {
   const base = readFileSync(join(publicDir, 'og-base.svg'), 'utf8');
   const group = /<g transform="[^"]*" fill="[^"]*">[\s\S]*?<\/g>/.exec(base)?.[0];
   if (!group) throw new Error('public/og-base.svg has no wordmark group: run node scripts/make-wordmark.mjs');
+  const icon = readFileSync(join(publicDir, 'icon.svg'), 'utf8');
+  const mark = icon.replace(/<svg[^>]*>/, '<svg x="535" y="54" width="130" height="130" viewBox="0 0 1024 1024">').trim();
   const label = OG_IMAGES[id].label;
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}" width="${OG_WIDTH}" height="${OG_HEIGHT}">`,
     `<rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="${PANEL}"/>`,
+    mark,
     group,
     `<rect y="${OG_HEIGHT - 10}" width="${OG_WIDTH}" height="10" fill="${ACCENT}"/>`,
   ];

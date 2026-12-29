@@ -47,6 +47,35 @@ fn a_panel_button_read_for_one_host_does_not_act_on_another() {
 }
 
 #[test]
+fn a_connected_hosts_agents_and_favorite_are_separate_accessible_controls() {
+    let mut hosts = fleet();
+    hosts[0]["state"] = json!("connected");
+    let mut app = on(stub_with(hosts), "h1");
+    give_pane(&mut app, "h1", "orders-db");
+    node(&app, "Go to Pane, button");
+
+    let agents = node(&app, "Agents");
+    let favorite = node(&app, "Favorite, switch");
+    assert_ne!(agents, favorite);
+
+    app.cx_accessible_click(agents);
+    assert_eq!(
+        super::super::shown_tab(&app)
+            .as_ref()
+            .map(|(host, tab)| (host.as_str(), *tab)),
+        Some(("h1", "agents"))
+    );
+    assert!(sent_named(&app, "host.edit").is_empty());
+
+    app.cx_accessible_click(favorite);
+    assert_eq!(edits(&app), [json!({"host_id": "h1", "favorite": true})]);
+    assert_eq!(
+        super::super::shown_tab(&app).map(|(_, tab)| tab),
+        Some("agents")
+    );
+}
+
+#[test]
 fn an_import_of_one_files_alias_reads_that_file() {
     let mut app = opened_with(stub());
     crate::app::cx::view::import_alias(&mut app, "bastion-eu", "/srv/team/config");

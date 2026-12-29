@@ -30,6 +30,10 @@ To upgrade:
 brew upgrade --cask seyal-org/tap/seyal@beta
 ```
 
+On builds with channel isolation, the beta installs `Seyal Beta.app` and the `seyal-beta`
+command. Earlier betas installed `Seyal.app` and `seyal` using the same paths as production.
+See the [side-by-side install guide](../website/src/content/docs/start/install.md#run-channels-side-by-side) before upgrading one of those builds.
+
 Beta tags use SemVer prereleases such as `v0.1.0-beta.1`. Dispatch from `main` with `channel=beta`.
 
 ```sh
@@ -53,7 +57,7 @@ gh workflow run release.yml --ref main -f channel=stable -f tag=v0.1.0
 
 ## Release artifacts
 
-Each release ZIP contains only `Seyal.app`, with no source checkout or repository files. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. Publishing runs in the `release` environment, so it waits for approval when that environment requires a reviewer. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
+Each release ZIP contains one app: `Seyal Beta.app` for isolated betas, and `Seyal.app` for stable and alpha. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. Publishing runs in the `release` environment, so it waits for approval when that environment requires a reviewer. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
 
 The release workflow builds the Apple Silicon app. Linux build and test coverage is tracked in the [platform matrix](platforms.md).
 

@@ -374,9 +374,11 @@ fn a_failed_post_bind_handoff(mode: &str) {
     let wrapper = successor_script(
         &dir,
         &format!(
-            "exec python3 -I '{}' {mode} '{}' \"$@\"",
+            "exec python3 -I '{}' {mode} '{}' '{}' {} \"$@\"",
             fixture.display(),
-            marker.display()
+            marker.display(),
+            seyal_client::channel::DIR,
+            seyal_core::proto::VERSION
         ),
         &dir.join("successor.log"),
     );
@@ -559,9 +561,9 @@ fn queued_startup_prompt_blocks_handoff_before_the_worker_changes_owners() {
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+    let ok = json!({"schema":"seyal.handoff.live/5", "daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":0}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+    let old = json!({"schema":"seyal.handoff.live/5", "daemon":{"protocol":0,"channel":seyal_client::channel::DIR}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(
         check_compat(&old)
             .unwrap_err()
@@ -571,12 +573,12 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
         "seyal.handoff.live/1",
         "seyal.handoff.live/2",
         "seyal.handoff.live/3",
-        "seyal.handoff.live/5",
+        "seyal.handoff.live/4",
     ] {
-        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+        let msg = json!({"schema":incompatible, "daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&msg).unwrap_err().contains("schema"));
     }
-    let exact = json!({"schema":"seyal.handoff.live/4", "daemon":{"protocol":seyal_core::proto::VERSION}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
+    let exact = json!({"schema":"seyal.handoff.live/5", "daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR}, "history":{"cleared":[],"cleared_through":0,"others":{}}});
     assert!(check_compat(&exact).is_ok());
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }
@@ -601,16 +603,20 @@ fn live_handoff_refuses_the_launched_successors_protocol_before_sending_descript
     incumbent.extra.push(pid);
     let launcher = successor_script(
         &dir,
-        r#"exec python3 -I -c '
-import json, socket, struct, sys
+        &format!(
+            "export SEYAL_TEST_CHANNEL={}\n{}",
+            seyal_client::channel::DIR,
+            r#"exec python3 -I -c '
+import json, os, socket, struct, sys
 from pathlib import Path
 with socket.socket(socket.AF_UNIX) as conn:
     conn.connect(sys.argv[2])
-    hello = json.dumps({"hello": "seyal.handoff.live/4", "protocol": 0}).encode()
+    hello = json.dumps({"hello": "seyal.handoff.live/5", "channel": os.environ["SEYAL_TEST_CHANNEL"], "protocol": 0}).encode()
     conn.sendall(struct.pack(">I", len(hello)) + hello)
     if conn.recv(1):
         Path(sys.argv[3] + ".offer").touch()
-' "$@""#,
+' "$@""#
+        ),
         &dir.join("successor.log"),
     );
     let failure = client
@@ -643,10 +649,10 @@ fn handoff_refuses_legacy_position_based_history_before_adoption() {
         "seyal.handoff.live/2",
         "seyal.handoff.live/3",
     ] {
-        let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":{}}});
+        let offer = json!({"schema":schema,"daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR},"history":{"cleared":[],"cleared_through":0,"others":{}}});
         assert!(check_compat(&offer).unwrap_err().contains("schema"));
     }
-    let malformed = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[3,2]],"others":{}}});
+    let malformed = json!({"schema":"seyal.handoff.live/5","daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR},"history":{"cleared":[],"cleared_through":0,"cleared_ranges":[[3,2]],"others":{}}});
     assert!(
         check_compat(&malformed)
             .unwrap_err()
@@ -656,7 +662,7 @@ fn handoff_refuses_legacy_position_based_history_before_adoption() {
         json!({"s2":[{"from":["s1"],"mark":{"Restored":"legacy"},"count":1,"lines":[]}]}),
         json!(7),
     ] {
-        let offer = json!({"schema":"seyal.handoff.live/4","daemon":{"protocol":seyal_core::proto::VERSION},"history":{"cleared":[],"cleared_through":0,"others":others}});
+        let offer = json!({"schema":"seyal.handoff.live/5","daemon":{"protocol":seyal_core::proto::VERSION,"channel":seyal_client::channel::DIR},"history":{"cleared":[],"cleared_through":0,"others":others}});
         assert!(check_compat(&offer).unwrap_err().contains("history format"));
     }
 }

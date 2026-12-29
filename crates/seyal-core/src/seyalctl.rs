@@ -96,6 +96,15 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
+    if let Some(message) = seyal_client::channel::foreign_pane_refusal() {
+        exit_action_error(
+            json,
+            &format!("foreign_channel: {message}"),
+            3,
+            "not_dispatched",
+            false,
+        );
+    }
     if let Some(limits) = limits {
         return run_action(&method, args.next(), &socket, json, Some(&limits));
     }
@@ -221,11 +230,17 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     crate::integrations::registration_manifest(info)?
                 }
                 None => {
-                    let state_dir = crate::runtime::Runtime::default_state_dir();
+                    let state_dir = match crate::runtime::Runtime::check_default_state_channel() {
+                        Ok(()) => Some(crate::runtime::Runtime::default_state_dir()),
+                        Err(error) => {
+                            eprintln!("cannot read saved registration profiles: {error}");
+                            None
+                        }
+                    };
                     let config_agents = crate::userconfig::path()
                         .and_then(|p| p.parent().map(|d| d.join("agents")));
                     crate::agents::manifest::Store::with_read_only_overrides(
-                        Some(&state_dir),
+                        state_dir.as_deref(),
                         config_agents.as_deref(),
                     )
                     .active
@@ -732,7 +747,7 @@ fn connect_with(
     let opened = if negotiate {
         socket.connect_negotiated()
     } else {
-        socket.connect()
+        socket.connect_with_timeout(reply)
     };
     let mut c = opened.unwrap_or_else(|e| {
         if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
@@ -840,6 +855,11 @@ fn run_sugar(
                 if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
                     eprintln!("{}", printable(&message));
                     std::process::exit(INCOMPATIBLE);
+                }
+                if !matches!(&e, ClientError::Connect(io) if matches!(
+                    io.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                )) {
+                    exit_action_error(json, &e.to_string(), 3, "not_dispatched", false);
                 }
                 None
             }

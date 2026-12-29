@@ -22,6 +22,7 @@ impl Runtime {
         state_file: Option<std::path::PathBuf>,
         defer_handoff_cleanup: bool,
     ) -> Result<Arc<Runtime>, ErrorBody> {
+        crate::userconfig::check_configured_channel()?;
         let claim = state_file
             .as_ref()
             .and_then(|file| file.parent())

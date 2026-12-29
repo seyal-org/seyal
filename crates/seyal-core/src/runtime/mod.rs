@@ -389,28 +389,51 @@ impl Runtime {
         Self::with_state(None)
     }
 
-    /// Where the standard runtime keeps its layout (settings and other state sit beside it).
+    /// Where the standard runtime keeps its layout, without creating or changing the directory.
+    pub fn default_state_path() -> std::path::PathBuf {
+        Self::default_state_dir().join("terminal-runtime.json")
+    }
+
+    /// The default layout path, preparing its parent for the caller to write.
     pub fn default_state_file() -> std::path::PathBuf {
-        let dir = Self::default_state_dir();
-        let _ = crate::private::create_dir(&dir);
-        if std::env::var_os("SEYAL_STATE_DIR").is_none() {
-            let _ = crate::private::tighten_dir(&dir);
+        let path = Self::default_state_path();
+        if let Some(dir) = path.parent() {
+            let _ = crate::private::create_dir(dir);
+            if std::env::var_os("SEYAL_STATE_DIR").is_none() {
+                let _ = crate::private::tighten_dir(dir);
+            }
         }
-        dir.join("terminal-runtime.json")
+        path
     }
 
     pub(crate) fn default_state_dir() -> std::path::PathBuf {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
             return dir.into();
         }
-        let base = std::env::var_os("XDG_STATE_HOME")
+        Self::default_state_parent().join(seyal_client::channel::STATE_DIR)
+    }
+
+    /// Binds the root profile to this install channel before any service path is created.
+    /// Existing same-channel roots also work while one of their services holds the state lock.
+    pub fn claim_default_state_channel() -> Result<(), ErrorBody> {
+        crate::statelock::claim_profile_channel(&Self::default_state_dir())
+    }
+
+    /// Verifies the root profile before reading available named sessions or other profile data.
+    /// The check does not create directories or claim unmarked custom profiles.
+    pub fn check_default_state_channel() -> Result<(), ErrorBody> {
+        crate::statelock::check_profile_channel(&Self::default_state_dir())
+    }
+
+    pub(crate) fn home_state_parent() -> Option<std::path::PathBuf> {
+        std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
+    }
+
+    pub(crate) fn default_state_parent() -> std::path::PathBuf {
+        std::env::var_os("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| std::path::PathBuf::from(home).join(".local/state"))
-            })
-            .unwrap_or_else(std::env::temp_dir);
-        base.join(seyal_client::channel::STATE_DIR)
+            .or_else(Self::home_state_parent)
+            .unwrap_or_else(std::env::temp_dir)
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
@@ -423,7 +446,16 @@ impl Runtime {
     /// Like `with_default_state`, refused with a typed `busy` error when another live Seyal
     /// process (a service, another window) already owns the state directory.
     pub fn try_with_default_state() -> Result<Arc<Runtime>, ErrorBody> {
-        Self::try_with_state(Some(Self::default_state_file()))
+        let path = Self::default_state_path();
+        // Acquire checks the channel before it creates the directory. Skip even chmod on
+        // rejected paths, including a foreign profile reached by an alias.
+        let rt = Self::try_with_state(Some(path.clone()))?;
+        if std::env::var_os("SEYAL_STATE_DIR").is_none()
+            && let Some(dir) = path.parent()
+        {
+            let _ = crate::private::tighten_dir(dir);
+        }
+        Ok(rt)
     }
 
     /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open

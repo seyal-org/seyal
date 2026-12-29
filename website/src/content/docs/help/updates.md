@@ -23,7 +23,7 @@ The beta cask is available; use `brew upgrade --cask seyal-org/tap/seyal@beta`. 
 
 ## Direct download
 
-Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the existing app.
+Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the matching channel’s app. See [side-by-side installation](/start/install/#run-channels-side-by-side) if you are moving from an earlier beta that used the production identity.
 
 ## Before restarting the service
 
@@ -31,7 +31,7 @@ Save your work and review [session restore behavior](/terminal/session-state/). 
 
 Stable macOS releases require an explicit service restart to activate the updated Core. A compatible service keeps running until you stop it. Save or finish work, choose **Quit Seyal and End All Shells** from the command palette, confirm, and relaunch Seyal. The saved layout reopens with fresh shells. The old shell processes and jobs end when the service stops. If an older service prevents the window from opening, the startup alert leaves it running and gives a command scoped to that service. See [session restore behavior](/terminal/session-state/). (**Not in release 2026.12.16**.)
 
-Outside stable macOS releases, the window requests an automatic compatibility handoff only if its startup check finds that the running service still requires a name in `workspace.create`. Both services must support version 4 of the live handoff protocol. Earlier versions cannot transfer both agent identities and terminal history safely. A version mismatch leaves the current service running. (**Not in release 2026.12.16**.)
+Outside stable macOS releases, the window requests an automatic compatibility handoff only if its startup check finds that the running service still requires a name in `workspace.create`. Both services must support version 5 of the live handoff protocol and belong to the same channel. A version or channel mismatch leaves the current service running. Plan a cold restart when upgrading from version 4 or earlier. (**Not in release 2026.12.16**.)
 
 On a compatible handoff, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Revoking a grant still stops a local terminal that the grant started. Full scrollback, mouse mode and adopted child exit status do not transfer. Output can be lost during the transfer. (**Not in release 2026.12.16**.)
 

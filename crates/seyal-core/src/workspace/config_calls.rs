@@ -63,10 +63,11 @@ impl Runtime {
     /// (`$SEYAL_CONFIG`, else `$XDG_CONFIG_HOME` or `~/.config` + `seyal/config.toml`), else a legacy `config.conf` in the
     /// state directory when that exists. The bool is true for a default location.
     pub(crate) fn config_path(&self, p: &Value) -> Result<(PathBuf, bool), ErrorBody> {
-        match p["path"].as_str() {
+        let selected = match p["path"].as_str() {
             Some(s) if s.starts_with('/') => Ok((PathBuf::from(s), false)),
             Some(_) => Err(err("invalid_params", "path must be absolute")),
             None => {
+                crate::userconfig::check_configured_channel()?;
                 let user = crate::userconfig::path();
                 let legacy = self.sx.dir.as_ref().map(|d| d.join("config.conf"));
                 match (user, legacy) {
@@ -76,7 +77,9 @@ impl Runtime {
                     (None, None) => Err(err("invalid_params", "no config location; pass path")),
                 }
             }
-        }
+        }?;
+        crate::userconfig::check_channel_path(&selected.0)?;
+        Ok(selected)
     }
 
     /// (text, source name, parsed). A missing default file is `None`.

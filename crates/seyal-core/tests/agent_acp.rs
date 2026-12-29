@@ -1022,7 +1022,7 @@ fn unresolved_git_journal_blocks_resume_after_restart() {
         .as_str()
         .unwrap()
         .to_owned();
-    let reference = format!("refs/seyal/runs/{run_id}/head");
+    let reference = common::channel_ref(format_args!("runs/{run_id}/head"));
     git(&["commit", "--allow-empty", "-m", "displaced"]);
     let displaced = git(&["rev-parse", "HEAD"]);
     git(&["update-ref", &reference, &displaced, &old_head]);

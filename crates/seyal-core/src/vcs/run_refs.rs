@@ -54,7 +54,7 @@ pub(crate) fn change(
     // previously recorded target of each name before any change within this repo commits.
     let mut batch = String::new();
     for (name, old) in before {
-        let reference = format!("refs/seyal/runs/{run}/{name}");
+        let reference = super::private_ref(format_args!("runs/{run}/{name}"));
         batch.push_str(&match after.get(name) {
             Some(new) if new == old => format!("verify {reference} {old}\n"),
             Some(new) => format!("update {reference} {new} {old}\n"),
@@ -62,7 +62,7 @@ pub(crate) fn change(
         });
     }
     for (name, new) in after.iter().filter(|(name, _)| !before.contains_key(*name)) {
-        let reference = format!("refs/seyal/runs/{run}/{name}");
+        let reference = super::private_ref(format_args!("runs/{run}/{name}"));
         // create is still the atomic absent-key compare-and-swap after the explicit check.
         batch.push_str(&format!("create {reference} {new}\n"));
     }
@@ -106,10 +106,16 @@ pub(crate) fn verify(
     }
     let mut batch = String::new();
     for (name, old) in expected {
-        batch.push_str(&format!("verify refs/seyal/runs/{run}/{name} {old}\n"));
+        batch.push_str(&format!(
+            "verify {} {old}\n",
+            super::private_ref(format_args!("runs/{run}/{name}"))
+        ));
     }
     for name in absent.keys() {
-        batch.push_str(&format!("verify refs/seyal/runs/{run}/{name}\n"));
+        batch.push_str(&format!(
+            "verify {}\n",
+            super::private_ref(format_args!("runs/{run}/{name}"))
+        ));
     }
     if batch.is_empty() {
         return Ok(());

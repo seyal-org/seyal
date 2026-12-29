@@ -1356,7 +1356,11 @@ fn worktree_list_reports_validity_ownership_and_provenance() {
             one["valid"].clone(),
             one["owner_trusted"].clone()
         ),
-        (json!("seyal/one"), json!(true), json!(true))
+        (
+            json!(format!("{}/one", seyal_client::channel::DIR)),
+            json!(true),
+            json!(true)
+        )
     );
     assert_eq!(one["provenance"]["group"], "batch-1");
     assert_eq!(one["provenance"]["by"], "alice");
@@ -1511,8 +1515,9 @@ fn worktree_remove_takes_only_the_checkout_and_needs_force_for_work() {
     );
     assert_eq!(rm["branch_kept"], true);
     assert!(!p.exists());
+    let branch = format!("{}/rm1", seyal_client::channel::DIR);
     assert!(
-        git(&d, &["branch", "--list", "seyal/rm1"]).contains("seyal/rm1"),
+        git(&d, &["branch", "--list", &branch]).contains(&branch),
         "branch never deleted automatically"
     );
     assert_eq!(
@@ -1527,11 +1532,11 @@ fn worktree_remove_takes_only_the_checkout_and_needs_force_for_work() {
 fn worktree_remove_refuses_a_worktree_seyal_did_not_create() {
     let r = rt();
     let d = repo("wmine", &[("a.txt", "1\n")]);
+    let p = common::channel_worktree(&d, "mine");
     git(
         &d,
-        &["worktree", "add", "-q", "-b", "mine", "worktrees/mine"],
+        &["worktree", "add", "-q", "-b", "mine", p.to_str().unwrap()],
     );
-    let p = d.join("worktrees/mine");
     for force in [false, true] {
         let asked = json!({"repo": d, "name": "mine", "force": force});
         assert_eq!(code(&r, "worktree.remove", asked), "not_made_by_seyal");
@@ -1653,7 +1658,7 @@ fn checkpoints_disclose_exclusions_and_leave_head_and_index_alone() {
             "ls-tree",
             "-r",
             "--name-only",
-            &format!("refs/seyal/cp/{id}"),
+            &common::channel_ref(format_args!("cp/{id}")),
         ],
     );
     assert!(
@@ -1711,7 +1716,12 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
     });
     let msg = git(
         &d,
-        &["log", "-1", "--format=%B", &format!("refs/seyal/cp/{id}")],
+        &[
+            "log",
+            "-1",
+            "--format=%B",
+            &common::channel_ref(format_args!("cp/{id}")),
+        ],
     );
     assert!(
         msg.contains("\"agent\":\"tb\"") && msg.contains("observed"),
@@ -1723,7 +1733,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
             "ls-tree",
             "-r",
             "--name-only",
-            &format!("refs/seyal/cp/{id}"),
+            &common::channel_ref(format_args!("cp/{id}")),
         ],
     );
     assert!(tree.contains("made.txt"));

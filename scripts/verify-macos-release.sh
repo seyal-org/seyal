@@ -2,6 +2,9 @@
 set -euo pipefail
 : "${RELEASE_VERSION:?missing release version}"
 : "${APPLE_TEAM_ID:?missing expected team ID}"
+: "${RELEASE_CHANNEL:?missing channel}"
+. "$(dirname "$0")/macos-channel.sh"
+macos_channel "$RELEASE_CHANNEL"
 
 archive="dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
 work=$(mktemp -d)
@@ -11,16 +14,16 @@ unzip -Z1 "$archive" > "$work/entries"
 test -s "$work/entries"
 # Reject paths outside the expected bundle, absolute/relative traversal and
 # alternate path separators before extraction. Normal helper symlinks remain.
-if grep -Ev '^Seyal[.]app/' "$work/entries" ||
+if awk -v root="$app_file/" 'index($0, root) != 1' "$work/entries" | grep . ||
    grep -E '(^|/)[.]{1,2}(/|$)|//|\\' "$work/entries"; then
-  echo "::error::Final ZIP must contain only Seyal.app."
+  echo "::error::Final ZIP must contain only $app_file."
   exit 1
 fi
 ditto -x -k "$archive" "$work"
-app="$work/Seyal.app"
+app="$work/$app_file"
 helper="$app/Contents/Helpers/SeyalService.app"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = dev.seyal.term
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = dev.seyal.term.service
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$bundle_id"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = "$bundle_id.service"
 for executable in "$app/Contents/MacOS/seyal-term" "$app/Contents/MacOS/seyalctl" "$helper/Contents/MacOS/seyal-term-service"; do
   test -x "$executable"
   test "$(lipo -archs "$executable")" = arm64

@@ -29,13 +29,17 @@ def read_msg(conn):
     return json.loads(read_exact(conn, size))
 
 
-mode, published, flag, private, public = sys.argv[1:]
+mode, published, channel, protocol, flag, private, public = sys.argv[1:]
 assert flag == "--adopt"
 public = Path(public)
 pending = public.with_name(f"{public.name}.{os.getpid()}")
 with socket.socket(socket.AF_UNIX) as conn, socket.socket(socket.AF_UNIX) as listener:
     conn.connect(private)
-    write_msg(conn, {"hello": "seyal.handoff.live/4"})
+    schema = "seyal.handoff.live/5"
+    protocol = int(protocol)
+    write_msg(conn, {"hello": schema, "channel": channel, "protocol": protocol})
+    assert read_msg(conn) == {"schema": schema, "channel": channel, "protocol": protocol}
+    write_msg(conn, {"ready": True})
     indexes = array.array("i")
     header, ancillary, flags, _ = conn.recvmsg(4, socket.CMSG_SPACE(200 * indexes.itemsize))
     assert not flags & socket.MSG_CTRUNC

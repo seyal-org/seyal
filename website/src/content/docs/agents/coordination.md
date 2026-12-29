@@ -263,7 +263,7 @@ Pin important runs with `run.pin {"run_id":"<run-id>","pinned":true}`. Run `seya
 
 ### Review a run’s Git changes
 
-With the service running, turn on `runs.git_evidence` before starting a run in a Git checkout. This setting is off by default. The first snapshot includes tracked and non-ignored untracked files, including any secrets in those files. Git keeps the objects in the original repository under `refs/seyal/runs/`. Consider who can read that repository before enabling snapshots. The service leaves your working index and branches alone.
+With the service running, turn on `runs.git_evidence` before starting a run in a Git checkout. This setting is off by default. The first snapshot includes tracked and non-ignored untracked files, including any secrets in those files. Git keeps the objects in the original repository under `refs/seyal/runs/` for production. Isolated Beta and Dev builds use `refs/seyal-beta/runs/` and `refs/seyal-dev/runs/`, respectively. Consider who can read that repository before enabling snapshots. The service leaves your working index and branches alone.
 
 Use the worktree number from `run.get`. The first checkout is number zero.
 

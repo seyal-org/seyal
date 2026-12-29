@@ -165,7 +165,7 @@ impl Clipboard for RealClipboard {
 
 /// The private directory pasted images are saved in.
 pub(crate) fn paste_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("seyal-paste")
+    std::env::temp_dir().join(format!("{}-paste", seyal_client::channel::DIR))
 }
 
 pub(crate) fn save_image(paste_dir: &std::path::Path, image: &ImageData) -> Result<String, String> {

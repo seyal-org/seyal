@@ -150,9 +150,15 @@ fn a_worktree_is_created_from_a_pane_by_typing_only_its_name_and_is_shown_not_op
     assert_eq!(form.kind, Kind::Created);
     assert_eq!(form.title, "Worktree created");
     let shown: Vec<_> = form.fields.iter().map(|f| f.text.clone()).collect();
-    let path = one.join("worktrees/feat");
+    let channel = seyal_client::channel::DIR;
+    let parent = one.join("worktrees");
+    let path = if seyal_client::channel::RELEASE {
+        parent.join("feat")
+    } else {
+        parent.join(format!(".{channel}/feat"))
+    };
     assert_eq!(shown[0], "feat");
-    assert_eq!(shown[1], "seyal/feat");
+    assert_eq!(shown[1], format!("{channel}/feat"));
     assert_eq!(shown[2], path.to_string_lossy());
     assert!(path.is_dir(), "the checkout exists");
     assert_eq!(tab_count(&mut app), tabs, "nothing is opened unasked");
@@ -382,7 +388,15 @@ fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_an
     key(&mut app, WinitKey::Named(NamedKey::Enter));
     let form = app.form.as_ref().expect("result");
     assert_eq!(form.kind, Kind::Created, "{:?}", field(&app, "name").error);
-    assert!(scratch.0.join("feat").is_dir());
+    let path = if seyal_client::channel::RELEASE {
+        scratch.0.join("feat")
+    } else {
+        scratch.0.join(format!(
+            ".{}-worktrees/r.git/feat",
+            seyal_client::channel::DIR
+        ))
+    };
+    assert!(path.is_dir());
     key(&mut app, WinitKey::Named(NamedKey::Escape));
     // Remove lists the worktrees of that repository, and removes the one chosen.
     open_form(&mut app, "worktree.remove", 1);
@@ -420,9 +434,9 @@ fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_an
         app.form.is_none(),
         "remove stayed open: {}; feat exists={}",
         form_diagnostic.as_deref().unwrap_or("closed"),
-        scratch.0.join("feat").exists()
+        path.exists()
     );
-    assert!(!scratch.0.join("feat").exists());
+    assert!(!path.exists());
 }
 
 /// A Remove-like form: a repository box over a picker of `n` worktrees.

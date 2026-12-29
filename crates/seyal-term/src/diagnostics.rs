@@ -37,14 +37,14 @@ const NOTE_WRITE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Where panics are recorded: beside the default runtime state (`SEYAL_STATE_DIR` redirects it,
 /// as tests do). Named sessions share this one file, which is also where the user looks.
 fn crash_file() -> PathBuf {
-    Runtime::default_state_file()
+    Runtime::default_state_path()
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
         .join(FILE)
 }
 
 /// Records every panic of this process (`role`: window, service, ctl...) before the previous
-/// hook runs. Resolve the path only on a panic, since doing so creates the state directory.
+/// hook runs. Claim the profile only when a panic needs a record.
 pub(super) fn record_panics(role: &'static str) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -58,7 +58,9 @@ pub(super) fn record_panics(role: &'static str) {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()));
         let thread = std::thread::current().name().map(str::to_owned);
-        if seyal_core::redact::panic_literals_loaded() {
+        if seyal_core::redact::panic_literals_loaded()
+            && Runtime::claim_default_state_channel().is_ok()
+        {
             let entry = record(role, location.as_deref(), thread.as_deref(), &message);
             let _ = append(&crash_file(), &entry, MAX_RECORDS);
         }
@@ -121,7 +123,9 @@ pub(super) fn note(kind: &'static str, detail: &str) {
                     .cloned()
                     .collect();
                 let all: Vec<&Value> = snapshot.iter().collect();
-                let _ = write_all(&notes_file(), &all);
+                if Runtime::claim_default_state_channel().is_ok() {
+                    let _ = write_all(&notes_file(), &all);
+                }
             })
             .is_err()
     {

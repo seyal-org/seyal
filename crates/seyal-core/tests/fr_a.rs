@@ -154,6 +154,12 @@ fn service_units_are_generated_safely_and_the_daemon_reloads_and_stops() {
             && pl.contains("<string>--supervise</string>")
             && pl.contains("<key>KeepAlive</key>")
     );
+    let label = match seyal_client::channel::DIR {
+        "seyal" => "seyald",
+        "seyal-beta" => "seyald-beta",
+        _ => "seyald-dev",
+    };
+    assert!(pl.contains(&format!("<key>Label</key><string>{label}</string>")));
     assert!(service::unit("systemd", "relative/seyald", "/s").is_err());
     assert!(service::unit("systemd", "/x\nExecStart=/bin/evil", "/s").is_err());
     assert!(service::unit("systemd", "/x\"y", "/s").is_err());

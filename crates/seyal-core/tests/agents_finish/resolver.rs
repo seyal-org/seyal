@@ -122,7 +122,7 @@ fn configured_tool_directory_is_shared_by_launch_preset_fan_and_native_resume() 
             ),
             "invalid_params"
         );
-        assert!(!folder.join("worktrees/badargv-0").exists());
+        assert!(!common::channel_worktree(&folder, "badargv-0").exists());
     }
     ok(
         &rt,
@@ -133,7 +133,11 @@ fn configured_tool_directory_is_shared_by_launch_preset_fan_and_native_resume() 
     let started = ok(&rt, "agent.get", json!({"agent":"parity-0"}));
     assert_eq!(
         started["home"]["path"],
-        json!(folder.join("worktrees/parity-0").canonicalize().unwrap())
+        json!(
+            common::channel_worktree(&folder, "parity-0")
+                .canonicalize()
+                .unwrap()
+        )
     );
     for agent in ["parity-0", "restored", "preset", "direct"] {
         ok(&rt, "agent.close", json!({"agent":agent,"confirm":true}));

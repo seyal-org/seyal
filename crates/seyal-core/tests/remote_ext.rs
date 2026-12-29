@@ -923,7 +923,14 @@ fn local_copy_paths_stay_inside_the_authorized_roots_even_through_links() {
     assert!(!d.join("up.out").exists());
     // Download: the resumable partial is a link to a file outside: refused, nothing written.
     std::fs::write(d.join("remote.bin"), "payload").unwrap();
-    std::os::unix::fs::symlink(outside.join("secret"), d.join("dl.bin.seyal-part")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.join("secret"),
+        d.join(format!(
+            "dl.bin{}",
+            seyal_client::channel::TRANSFER_PART_SUFFIX
+        )),
+    )
+    .unwrap();
     let e = r
         .call(
             "host.copy_from",
@@ -1139,7 +1146,10 @@ fn an_interrupted_copy_reports_what_arrived_and_never_creates_the_final_file() {
     let data: Vec<u8> = (0..150_000u32).map(|i| (i % 239) as u8).collect();
     std::fs::write(&src, &data).unwrap();
     let dst = d.join("local-big.bin");
-    let part = d.join("local-big.bin.seyal-part");
+    let part = d.join(format!(
+        "local-big.bin{}",
+        seyal_client::channel::TRANSFER_PART_SUFFIX
+    ));
     // Download cut off after 50 000 bytes: the answer says so; only the partial exists.
     let a = ok(
         &r,
