@@ -3,7 +3,7 @@
 cursor in the accent colour, and a white top line that turns the prompt into an S) using only
 the standard library. No fonts, no external assets.
 
-  make-icon.py [--dev] out.png [size]  PNG, rounded square (the macOS app icon; default size 1024)
+  make-icon.py [--beta|--dev] out.png [size]  PNG, rounded square (the macOS app icon; default size 1024)
   make-icon.py --svg out.svg           the same geometry as a scalable SVG (website favicon)
   make-icon.py --web-set DIR           the website set: favicon-32.png, favicon.png (48), apple-touch-icon.png (180, opaque),
                                        icon-192.png, icon-512.png, icon-maskable-512.png (full bleed), icon.svg
@@ -31,6 +31,7 @@ ROUND_CENTRE = ((PROMPT[0][0] - STROKE / 2 + CURSOR[1][0] + STROKE / 2) / 2,
                 (TOP_LINE[0][1] - STROKE / 2 + CURSOR[1][1] + STROKE / 2) / 2)
 GLYPH = (120, 220, 170)
 DEV_GLYPH = (240, 180, 80)
+BETA_GLYPH = (130, 170, 255)
 TOP, BOTTOM = (24, 28, 42), (42, 48, 72)    # vertical gradient, top to bottom
 
 def _colour(y):
@@ -134,8 +135,9 @@ def lockup_svg(background):
 
 def main(argv):
     global GLYPH
-    if argv[:1] == ["--dev"]:            # a development build's icon: amber, to tell the two apart
-        GLYPH, argv = DEV_GLYPH, argv[1:]
+    palettes = {"--beta": BETA_GLYPH, "--dev": DEV_GLYPH}
+    if argv and argv[0] in palettes:
+        GLYPH, argv = palettes[argv[0]], argv[1:]
     if argv[:1] == ["--svg"]:
         open(argv[1], "w").write(svg_text())
     elif argv[:1] == ["--brand"]:

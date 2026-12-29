@@ -172,11 +172,12 @@ fn cmd(title: &str, command: Command, enabled: bool) -> Entry {
 /// The whole menu bar for the current state.
 pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
     use Entry::{Separator, System as Sys};
+    let app = seyal_client::channel::APP_NAME;
     let pane = state.has_pane;
     let several_tabs = state.tabs > 1;
     vec![
         Menu {
-            title: seyal_client::channel::APP_NAME,
+            title: app,
             role: Role::App,
             entries: vec![
                 Sys(System::About),
@@ -191,11 +192,11 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 Separator,
                 Sys(System::Services),
                 Separator,
-                item("Hide Seyal", MenuAction::HideApp, true),
+                item(&format!("Hide {app}"), MenuAction::HideApp, true),
                 item("Hide Others", MenuAction::HideOthers, true),
                 Sys(System::ShowAll),
                 Separator,
-                item("Quit Seyal", MenuAction::Quit, true),
+                item(&format!("Quit {app}"), MenuAction::Quit, true),
             ],
         },
         Menu {
@@ -500,9 +501,10 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
         true,
     ));
     out.push(Separator);
-    out.push(plain("Open Seyal", MenuAction::RaiseWindow, true));
+    let app = seyal_client::channel::APP_NAME;
+    out.push(plain(&format!("Open {app}"), MenuAction::RaiseWindow, true));
     out.push(plain("Settings\u{2026}", MenuAction::OpenSettings, true));
-    out.push(plain("Quit Seyal", MenuAction::Quit, true));
+    out.push(plain(&format!("Quit {app}"), MenuAction::Quit, true));
     out
 }
 
@@ -635,7 +637,13 @@ mod tests {
             ]
         );
         // The four that do carry one are Seyal items.
-        for title in ["Hide Seyal", "Hide Others", "Minimize", "Quit Seyal"] {
+        let app = seyal_client::channel::APP_NAME;
+        for title in [
+            format!("Hide {app}"),
+            "Hide Others".into(),
+            "Minimize".into(),
+            format!("Quit {app}"),
+        ] {
             assert!(
                 items(&MenuState::default())
                     .iter()

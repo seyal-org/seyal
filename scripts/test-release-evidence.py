@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -207,34 +208,67 @@ exit "$FIXTURE_RETURN"
             self.assertNotEqual(missing.returncode, 0)
 
 
+class ChannelArtifacts(unittest.TestCase):
+    def test_casks_have_distinct_install_paths(self):
+        for channel, version, name, identifier, cli in (
+            ("stable", "1.0.0", "Seyal", "dev.seyal.term", "seyal"),
+            ("beta", "1.0.0-beta.1", "Seyal Beta", "dev.seyal.term.beta", "seyal-beta"),
+        ):
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / f"Seyal-{version}-darwin-arm64.app.zip"
+                args = [sys.executable, "-I", str(ROOT / "scripts/homebrew-cask.py"),
+                        str(archive), "--channel", channel]
+                for bundle_id in (identifier, "dev.seyal.invalid"):
+                    with zipfile.ZipFile(archive, "w") as out:
+                        out.writestr(f"{name}.app/Contents/Info.plist", plistlib.dumps({
+                            "CFBundleIdentifier": bundle_id,
+                            "CFBundleExecutable": "seyal-term",
+                            "CFBundleShortVersionString": "1.0.0",
+                            "CFBundleVersion": "1.0.0",
+                        }))
+                        out.writestr(f"{name}.app/Contents/MacOS/seyal-term", "fixture")
+                    result = subprocess.run(args, capture_output=True, text=True)
+                    if bundle_id == identifier:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(f'app "{name}.app"', result.stdout)
+                        self.assertIn(f'{name}.app/Contents/MacOS/seyal-term", target: "{cli}"', result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+
+
 class FinalZipGate(unittest.TestCase):
     def test_corrupt_and_outside_bundle_rejected_before_extraction(self):
-        for name in (None, "outside.txt", "Seyal.app/../outside", "Seyal.app//outside",
-                     "Seyal.app/./outside", "Seyal.app\\outside", "Seyal.app/Contents/MacOS/seyal-term"):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                dist = root / "dist"
-                dist.mkdir()
-                archive = evidence.archive_path(dist, CONTEXT)
-                if name is None:
-                    archive.write_bytes(b"invalid zip")
-                else:
-                    with zipfile.ZipFile(archive, "w") as out:
-                        out.writestr(name, "fixture")
-                (dist / "SHA256SUMS").write_text(f"{evidence.sha256(archive)}  {archive.name}\n")
-                ditto = root / "ditto"
-                marker = root / "extraction-attempted"
-                ditto.write_text('#!/bin/bash\n: > "$FIXTURE_MARKER"\nexit 88\n')
-                ditto.chmod(0o700)
-                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
-                           RELEASE_VERSION=CONTEXT["tag"][1:], APPLE_TEAM_ID=TEAM,
-                           FIXTURE_MARKER=str(marker))
-                result = subprocess.run(
-                    ["bash", str(ROOT / "scripts/verify-macos-release.sh")],
-                    cwd=root, env=env, capture_output=True,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(marker.exists(), name == "Seyal.app/Contents/MacOS/seyal-term")
+        for channel, tag, app, other in (
+            ("stable", "v1.0.0", "Seyal.app", "Seyal Beta.app"),
+            ("beta", "v1.0.0-beta.1", "Seyal Beta.app", "Seyal.app"),
+        ):
+            executable = f"{app}/Contents/MacOS/seyal-term"
+            for name in (None, "outside.txt", f"{app}/../outside", f"{app}//outside",
+                         f"{app}/./outside", app + r"\outside", f"{other}/Contents/Info.plist", executable):
+                with self.subTest(channel=channel, name=name), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    dist = root / "dist"
+                    dist.mkdir()
+                    archive = evidence.archive_path(dist, dict(CONTEXT, channel=channel, tag=tag))
+                    if name is None:
+                        archive.write_bytes(b"invalid zip")
+                    else:
+                        with zipfile.ZipFile(archive, "w") as out:
+                            out.writestr(name, "fixture")
+                    (dist / "SHA256SUMS").write_text(f"{evidence.sha256(archive)}  {archive.name}\n")
+                    ditto = root / "ditto"
+                    marker = root / "extraction-attempted"
+                    ditto.write_text('#!/bin/bash\n: > "$FIXTURE_MARKER"\nexit 88\n')
+                    ditto.chmod(0o700)
+                    env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                               RELEASE_CHANNEL=channel, RELEASE_VERSION=tag[1:], APPLE_TEAM_ID=TEAM,
+                               FIXTURE_MARKER=str(marker))
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "scripts/verify-macos-release.sh")],
+                        cwd=root, env=env, capture_output=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(marker.exists(), name == executable, result.stderr)
 
 
 class Preflight(unittest.TestCase):

@@ -3,7 +3,7 @@
 //! One service per session name serves a per-user socket, supervises the shells and raises
 //! notifications; a window is a client of it. Socket names carry the service protocol version
 //! from version 2 on (`core.sock`, then `core-v2.sock`), so an old service keeps its shells
-//! while a new window talks to a new service; `--stop-all` ends every one.
+//! while a new window talks to a new service; `--stop-all` ends every service in the current channel.
 
 use std::path::{Path, PathBuf};
 #[cfg(feature = "embedded")]
@@ -519,7 +519,7 @@ fn service_sockets() -> Vec<PathBuf> {
     found
 }
 
-/// Ends every running service of this user, whatever its version; returns how many answered.
+/// Ends every running service in this channel, whatever its version; returns how many answered.
 pub(crate) fn stop_all() -> usize {
     let mut stopped = 0;
     for socket in service_sockets() {

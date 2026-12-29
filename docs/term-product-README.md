@@ -6,5 +6,26 @@ Use `./seyal-term --ctl <action> [json-params]` for the bundled command line, or
 
 To connect MCP manually, configure the command as the absolute path to `seyal-term` with the single argument `--mcp`.
 
-On macOS, `make bundle` builds an ad-hoc signed `Seyal-Dev.app` for local testing, which runs beside an installed Seyal with its own shells, state and settings; `make bundle CHANNEL=release` builds `Seyal.app`. (Not in release 2026.12.16) Public downloads require verified release artifacts. The bundled CLI is `Seyal.app/Contents/MacOS/seyal-term --ctl ...`.
+### Run channels side by side on macOS
+
+| Use | Local build and launch | App in `target/` | Installed command |
+| --- | --- | --- | --- |
+| Daily terminal | `make run CHANNEL=release` | `Seyal.app` | `seyal` |
+| Test a beta candidate | `make run CHANNEL=beta` | `Seyal Beta.app` | `seyal-beta` |
+| Test source changes | `make run` | `Seyal-Dev.app` | `seyal-dev` |
+
+For a daily terminal, prefer the installed production app once a stable release is available.
+Local builds are ad-hoc signed. `make bundle CHANNEL=beta` builds without opening a window.
+`make install-cli CHANNEL=beta` offers to link that bundle to `~/.local/bin/seyal-beta`.
+Run the equivalent command for another channel to install its own CLI link. Each command
+can take `--ctl` for service actions, including from outside a Seyal pane.
+
+The three apps use the same logo with green, blue and amber accents respectively. Each has its
+own helper service, socket, configuration, state and MCP registration. Production keeps the
+paths used by earlier releases. Betas that still ship as `Seyal.app` use those legacy paths.
+The first isolated beta starts with a fresh layout and does not move sockets, live shells,
+credentials or saved data. You can copy settings from the old config file if needed.
+Explicit socket, state and config overrides still apply. Configure distinct override
+paths for each channel if using them.
+
 Sessions: `./seyal-term --session NAME` opens a named session, `./seyal-term session list` lists running and saved ones, `./seyal-term --stop-all` ends every service. In the release palette, select `app.quit_all` and confirm. On the development branch, search for and select **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card. (**Not in release 2026.12.16** applies to the development command.) See [service behavior](service.md).

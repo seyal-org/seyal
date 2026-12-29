@@ -5,7 +5,7 @@
 //! which runs the action on the UI thread like any other event. Items carry no key equivalent (see
 //! `menu_model.rs`). Cmd+Q is freed from the Quit item so the window sees it as a key press and can
 //! ask what to do with running work (`quit_flow.rs`). The Quit item itself stays, so the menu bar
-//! still reads "Quit Seyal"; choosing it, or Dock > Quit, still ends this window's process
+//! uses the app name; choosing it, or Dock > Quit, still ends this window's process
 //! directly, which leaves the service and its shells running.
 
 #[cfg(target_os = "macos")]
@@ -40,7 +40,10 @@ thread_local! {
 fn system_item(system: System) -> muda::PredefinedMenuItem {
     use muda::PredefinedMenuItem as P;
     match system {
-        System::About => P::about(Some("About Seyal"), None),
+        System::About => P::about(
+            Some(&format!("About {}", seyal_client::channel::APP_NAME)),
+            None,
+        ),
         System::Services => P::services(None),
         System::ShowAll => P::show_all(None),
         System::Zoom => P::zoom(None),

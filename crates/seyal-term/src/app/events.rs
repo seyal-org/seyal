@@ -117,7 +117,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // A development build never registers itself. Explicit setup still works on request.
+        // Only the production identity registers automatically. Beta and dev support explicit setup.
         if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
             // Core owns both automatic-registration gates and the active manifest preflight.

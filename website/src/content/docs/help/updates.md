@@ -23,7 +23,7 @@ The beta cask is available; use `brew upgrade --cask seyal-org/tap/seyal@beta`. 
 
 ## Direct download
 
-Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the existing app.
+Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the matching channel’s app. See [side-by-side installation](/start/install/#run-channels-side-by-side) if you are moving from an earlier beta that used the production identity.
 
 ## Before restarting the service
 

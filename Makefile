@@ -1,10 +1,11 @@
 # Convenience wrapper. Each product still builds alone (see README); nothing here is required.
 # with-zig.sh changes into crates/seyal-core/, so commands are re-rooted at the repository.
 ZIG := sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$$@"' _
-# `dev` (default) builds "Seyal Dev", which runs beside an installed Seyal; `release` builds Seyal.
+# The production build selector is release. Unqualified local builds use dev.
 CHANNEL ?= $(or $(SEYAL_CHANNEL),dev)
 export SEYAL_CHANNEL := $(CHANNEL)
-APP := target/$(if $(filter release,$(CHANNEL)),Seyal,Seyal-Dev).app
+CHANNEL_APP := $(shell . scripts/macos-channel.sh && macos_channel "$(CHANNEL)" && printf 'target/%s' "$$app_file")
+RUN_TARGET := $(or $(CARGO_TARGET_DIR),target)/run/$(CHANNEL)
 
 .DEFAULT_GOAL := help
 .PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-blog-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
@@ -12,7 +13,7 @@ APP := target/$(if $(filter release,$(CHANNEL)),Seyal,Seyal-Dev).app
 help:
 	@echo "make setup        install Zig 0.17.1 into .tools/ if the one on PATH is not exact"
 	@echo "make build        release build of seyal-core and seyal-term"
-	@echo "make run          release build, then start seyal-term"
+	@echo "make run          start the selected channel (CHANNEL=dev, beta or release)"
 	@echo "make test         fast tier: unit + light integration tests of both products (hermetic)"
 	@echo "make test-full    full tier: every test binary of both products (hermetic)"
 	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
@@ -27,9 +28,9 @@ help:
 	@echo "make fuzz         longer deterministic fuzz campaign (FUZZ_SEED, FUZZ_SCALE, FUZZ_ITERS; docs/fuzzing.md)"
 	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
 	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
-	@echo "make bundle       build $(APP) (ad-hoc signed, macOS; CHANNEL=release builds Seyal.app, the default is Seyal Dev)"
+	@echo "make bundle       build $(CHANNEL_APP) (ad-hoc signed, macOS; CHANNEL=dev, beta or release)"
 	@echo "make package      per-product archives and Seyal.app.zip in dist/"
-	@echo "make install-cli  symlink 'seyal' ('seyal-dev' for a dev build) to the bundle's seyal-term in ~/.local/bin"
+	@echo "make install-cli  symlink the selected channel command to the bundle's seyal-term in ~/.local/bin"
 	@echo "make stop         stop the running service and all its shells (asks first)"
 	@echo "make clean-tools  delete .tools/"
 
@@ -39,8 +40,15 @@ setup:
 build:
 	@$(ZIG) cargo build --release --locked --workspace
 
-run: build
-	./target/release/seyal-term
+ifeq ($(shell uname -s),Darwin)
+run: bundle
+	@open "$(CHANNEL_APP)"
+STOP_EXE = $(CHANNEL_APP)/Contents/MacOS/seyal-term
+else
+run:
+	@$(ZIG) cargo run --release --locked -p seyal-term --bin seyal-term --target-dir "$(RUN_TARGET)"
+STOP_EXE = $(RUN_TARGET)/release/seyal-term
+endif
 
 test:
 	@$(ZIG) scripts/test.sh fast
@@ -111,17 +119,17 @@ coverage:
 	@$(ZIG) scripts/coverage.sh
 
 bundle:
-	@$(ZIG) sh scripts/bundle-mac.sh $(APP)
+	@$(ZIG) sh scripts/bundle-mac.sh "$(CHANNEL_APP)"
 
 package:
 	@sh scripts/package.sh
 
 install-cli:
-	@sh scripts/install-cli.sh $(APP)
+	@sh scripts/install-cli.sh "$(CHANNEL_APP)"
 
 stop:
-	@printf 'Stop the Seyal service and end ALL its shells? [y/N] '; read a; \
-	case "$$a" in y|Y|yes) ./target/release/seyal-term --ctl core.stop || echo "(the window-embedded runtime ends when its window closes; only a seyald service can be stopped here)" ;; *) echo cancelled ;; esac
+	@printf 'Stop the $(CHANNEL) Seyal service and end ALL its shells? [y/N] '; read a; \
+	case "$$a" in y|Y|yes) "$(STOP_EXE)" --ctl core.stop ;; *) echo cancelled ;; esac
 
 clean-tools:
 	rm -rf .tools
