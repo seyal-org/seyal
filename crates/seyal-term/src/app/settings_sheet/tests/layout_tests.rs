@@ -193,6 +193,57 @@ fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
     }
 }
 
+#[test]
+fn tab_and_shift_tab_reveal_the_neighbor_from_a_scrolled_settings_page() {
+    for back in [false, true] {
+        let mut app = open();
+        app.viewport_size = (900, 600);
+        app.setup_layout();
+        goto(&mut app, "Interface");
+        let full = super::super::draw::build_with(sheet(&app), &app.settings_env(), None, true);
+        let order: Vec<_> = full
+            .hits
+            .into_iter()
+            .filter(|hit| hit.target.in_rows())
+            .map(|hit| hit.target)
+            .collect();
+
+        // Scroll away from the focused end of the page. Focus follows the first visible
+        // control when scrolling down, and the last visible control when scrolling up.
+        let end = if back {
+            &order[0]
+        } else {
+            order.last().unwrap()
+        };
+        app.settings_focus_target(end.clone());
+        let before_wheel = content_offset(&app);
+        finger(&mut app, if back { -180.0 } else { 180.0 });
+        let scrolled = content_offset(&app);
+        assert!(scrolled > 0.0 && scrolled != before_wheel);
+        let focus = &sheet(&app).focus;
+        assert_ne!(focus, end);
+        let index = order.iter().position(|target| target == focus).unwrap();
+        let next = &order[if back { index - 1 } else { index + 1 }];
+        let built = app.settings_built().unwrap();
+        assert!(built.hits.iter().any(|hit| &hit.target == focus));
+        assert!(
+            !built.hits.iter().any(|hit| &hit.target == next),
+            "the next control must start outside the fully visible area, back {back}"
+        );
+
+        app.settings_key(&WinitKey::Named(NamedKey::Tab), None, back);
+        assert_eq!(&sheet(&app).focus, next, "back {back}");
+        let built = app.settings_built().unwrap();
+        assert!(built.hits.iter().any(|hit| &hit.target == next));
+        let offset = content_offset(&app);
+        assert!(if back {
+            offset < scrolled
+        } else {
+            offset > scrolled
+        });
+    }
+}
+
 /// No text on any page is wider than the box it is drawn in (a renderer cuts such text with an
 /// ellipsis), at a large and a small window. Widths are shaped in the system UI face, in each
 /// text's own weight.
