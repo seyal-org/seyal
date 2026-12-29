@@ -138,7 +138,9 @@ At `3334f3c0`, the native Activity panel kept the fifth receipt selected when th
 
 Two separate 256-handover trials at `43991934` exercised capacity. The first retained every receipt after 22 refused calls. The next accepted handover received `t257`. The second continued `t1`, depended on `t2` and passed the result from `t3`. All three survived cleanup and repeating the request produced one delivery.
 
-The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
+At `b81b5cc6`, an authenticated Codex lead delegated to a Codex PTY worker and an OpenCode ACP worker. Both returned the expected markers, the follow-up completed on the original worker run, and the lead synthesized both findings. A separate direct-task probe retained both original handovers after rejecting a self-target, an unknown target and a thread owned by another agent. The next accepted handover was `t3`.
+
+The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. At `4e8d31d1`, all 17 scenes also matched the current main build `e719cf80` pixel for pixel on Metal. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
 At `23572517`, OpenCode returned both expected markers through the guarded terminal path. Four more checks distinguished the empty composer from typed and pasted drafts, including copies of its displayed hint.
 
