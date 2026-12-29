@@ -1154,7 +1154,7 @@ impl App {
 
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
-    /// A click or Show on a row of the Agents section: takes the person there.
+    /// A click on a row of the Agents section takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
         if let Some(place) = self.panels.item_place(item).cloned() {
             self.goto_place(&place);

@@ -405,6 +405,7 @@ impl PanelsState {
         &self,
         agent: &AgentNode,
         tab: Option<&str>,
+        pane_number: Option<usize>,
         title: &str,
     ) -> Vec<String> {
         let mut details = vec![match agent_kind(agent) {
@@ -422,58 +423,28 @@ impl PanelsState {
             .place
             .as_ref()
             .and_then(|place| self.workspace_name(&place.workspace));
-        let trail = [
-            workspace,
-            tab,
-            pane.filter(|pane| pane.titled)
-                .map(|pane| pane.title.as_str())
-                .filter(|name| Some(*name) != tab && *name != title),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" › ");
+        let ordinal = pane_number.map(|number| format!("Pane {number}"));
+        let pane_title = pane
+            .filter(|pane| pane.titled)
+            .map(|pane| pane.title.as_str())
+            .filter(|name| Some(*name) != tab && *name != title)
+            .or(ordinal.as_deref());
+        let trail = [workspace, tab, pane_title]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" › ");
         if !trail.is_empty() {
             details.push(format!("Workspace · {trail}"));
         }
-        let path = self.agent_path(agent);
-        let host = pane.and_then(|pane| {
-            if pane.endpoint_unknown {
-                Some("Unknown host")
-            } else {
-                pane.host.as_deref().or_else(|| {
-                    (pane.identity.connection == Connection::Local)
-                        .then_some(crate::app::chrome::LOCAL_HOST)
-                })
-            }
-        });
-        if host.is_some() || !path.is_empty() {
-            let location = [host, Some(path.as_str()).filter(|path| !path.is_empty())]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(super::SEPARATOR);
-            details.push(format!("Location · {location}"));
-        }
-        if let Some(process) = pane.and_then(|pane| pane.process.as_deref()) {
-            let program = crate::app::process_tile::program_name(process);
-            if !program.is_empty()
-                && !agent
-                    .kind
-                    .as_ref()
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case(&program))
-            {
-                details.push(format!("Program · {program}"));
-            }
-        }
-        if let Some(branch) = pane.and_then(|pane| pane.branch.as_deref()) {
-            details.push(format!("Branch · {branch}"));
+        if let Some(pane) = pane {
+            append_agent_location(&mut details, pane, agent.kind.as_deref());
         }
         if !agent.subagents.is_empty() {
             details.push(format!("Subagents · {}", agent.subagents.len()));
         }
         if let Some(message) = &agent.message {
-            details.push(message.clone());
+            details.push(format!("Last report · {message}"));
         }
         details
     }
@@ -605,6 +576,62 @@ impl PanelsState {
 fn agent_kind(agent: &AgentNode) -> Option<String> {
     let mut chars = agent.kind.as_deref()?.chars();
     Some(chars.next()?.to_uppercase().chain(chars).collect())
+}
+
+fn append_agent_location(details: &mut Vec<String>, pane: &PaneRow, kind: Option<&str>) {
+    if pane.identity.likely_remote() {
+        // A local ssh process can tell us its destination, but its cwd, branch and process
+        // are transport-side observations.
+        if let Some(destination) = &pane.identity.typed {
+            details.push(format!("SSH destination · {destination}"));
+        }
+    } else {
+        let last_known = pane.identity.stale || pane.exited;
+        let host = if pane.endpoint_unknown {
+            Some("Unknown host")
+        } else {
+            pane.host.as_deref().or_else(|| {
+                (pane.identity.connection == Connection::Local)
+                    .then_some(crate::app::chrome::LOCAL_HOST)
+            })
+        };
+        let path = pane.cwd.as_deref().map(tabstrip::tilde_path);
+        if host.is_some() || path.is_some() {
+            let location = [host, path.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(super::SEPARATOR);
+            let label = if last_known {
+                "Last known location"
+            } else {
+                "Location"
+            };
+            details.push(format!("{label} · {location}"));
+        }
+        if let Some(process) = pane
+            .process
+            .as_deref()
+            .filter(|_| !last_known && !pane.endpoint_unknown)
+        {
+            let program = crate::app::process_tile::program_name(process);
+            if !program.is_empty() && !kind.is_some_and(|kind| kind.eq_ignore_ascii_case(&program))
+            {
+                details.push(format!("Program · {program}"));
+            }
+        }
+        if let Some(branch) = &pane.branch {
+            let label = if last_known {
+                "Last known branch"
+            } else {
+                "Branch"
+            };
+            details.push(format!("{label} · {branch}"));
+        }
+    }
+    if let Some(note) = pane.inference_note() {
+        details.push(note);
+    }
 }
 
 /// The width a state tag needs: it is reserved before anything else on its line.

@@ -407,7 +407,7 @@ impl App {
                     return None;
                 }
                 let title = self.panels.agent_labels().into_iter().nth(index)?;
-                let tab = agent.place.as_ref().and_then(|place| {
+                let destination = agent.place.as_ref().and_then(|place| {
                     let workspaces = self.last_layout["model"]["workspaces"].as_array()?;
                     let workspace = workspaces.iter().find(|ws| ws["id"] == place.workspace)?;
                     let (index, tab) = workspace["tabs"]
@@ -415,11 +415,20 @@ impl App {
                         .iter()
                         .enumerate()
                         .find(|(_, tab)| tab["id"] == place.tab)?;
-                    Some(super::tab_jump::title_of(self, tab, index))
+                    let mut panes = Vec::new();
+                    super::tabstrip::collect(&tab["root"], &mut panes);
+                    let pane_number = panes
+                        .iter()
+                        .position(|id| id == &place.pane)
+                        .map(|index| index + 1);
+                    Some((super::tab_jump::title_of(self, tab, index), pane_number))
                 });
+                let (tab, pane_number) = destination
+                    .as_ref()
+                    .map_or((None, None), |(title, pane)| (Some(title.as_str()), *pane));
                 let details = self
                     .panels
-                    .agent_hover_details(agent, tab.as_deref(), &title);
+                    .agent_hover_details(agent, tab, pane_number, &title);
                 Some(hover_card::draw_agent(
                     scene,
                     row,
@@ -710,6 +719,8 @@ mod tests {
         let mut app = super::super::ui_tests::app_with_tabs(1);
         app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"] = json!("Build");
         app.last_layout["model"]["workspaces"][0]["tabs"][0]["name_is_custom"] = json!(true);
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["root"] =
+            json!({"type":"split", "a":{"pane":"other"}, "b":{"pane":"p0"}});
         let title = format!(
             "{}Confirm that the close control stays reachable",
             "Review how title-bar tabs resize on compact and wide displays. ".repeat(3)
@@ -757,7 +768,10 @@ mod tests {
         assert_eq!(text[..status].join(" "), title);
         let details = text[status + 1..].join(" ");
         assert!(details.contains("Agent · Codex (codex-1234)"), "{details}");
-        assert!(details.contains("Workspace · Work › Build"), "{details}");
+        assert!(
+            details.contains("Workspace · Work › Build › Pane 2"),
+            "{details}"
+        );
         assert!(details.contains("/work/project"), "{details}");
         assert!(details.contains("Branch · topic"), "{details}");
 

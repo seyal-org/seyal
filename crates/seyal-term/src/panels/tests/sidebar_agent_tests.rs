@@ -419,6 +419,44 @@ fn the_sidebar_stays_agent_only_in_both_tab_placements() {
 }
 
 #[test]
+fn agent_hover_qualifies_exited_and_inferred_remote_locations() {
+    let mut state = agents_across_tabs();
+    for (identity, keep, omit) in [
+        (
+            json!({"connection":"local", "stale":true}),
+            vec![
+                "Last known location",
+                "/transport/folder",
+                "Last known branch",
+                "Process has exited",
+            ],
+            vec!["Program · ssh"],
+        ),
+        (
+            json!({"connection":"remote", "connection_basis":"program_name",
+                "typed":{"destination":"build-host"}}),
+            vec!["SSH destination · build-host", "read from the ssh command"],
+            vec!["/transport/folder", "topic-branch", "Program · ssh"],
+        ),
+    ] {
+        state.replace_pane_rows(pane_rows(&json!({"rows":[{
+            "pane":"p1", "identity":identity, "cwd":"/transport/folder",
+            "process":"ssh", "branch":"topic-branch"
+        }]})));
+        let agent = &state.activity.agents[0];
+        let details = state
+            .agent_hover_details(agent, None, None, "Task")
+            .join(" | ");
+        for text in keep {
+            assert!(details.contains(text), "{text}: {details}");
+        }
+        for text in omit {
+            assert!(!details.contains(text), "{text}: {details}");
+        }
+    }
+}
+
+#[test]
 fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
     let mut state = agents_across_tabs();
     state
