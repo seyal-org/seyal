@@ -498,8 +498,8 @@ impl App {
             self.pane_drag_start = None;
             self.drop_preview = None;
             self.action("pane.focus", json!({"pane":source}));
-            if from_content && let Some(url) = self.pending_link.take() {
-                self.activate_link(&url);
+            if from_content && let Some(link) = self.pending_link.take() {
+                self.activate_link_click(link);
             }
             self.pending_link = None;
             self.sync();

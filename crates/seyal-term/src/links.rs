@@ -247,6 +247,25 @@ pub(super) fn open_web(url: &str) -> Result<(), String> {
     run_limited(program, &args)
 }
 
+/// The Core answer to a press on terminal text. An unavailable link gives feedback only if the
+/// press becomes a click, just as a supported link only opens when there was no pane drag.
+pub(super) enum Click {
+    Target(String),
+    Unavailable(String),
+}
+
+impl Click {
+    pub(super) fn from_reply(answer: &serde_json::Value) -> Option<Self> {
+        if answer["valid"] == true {
+            answer["url"].as_str().map(|url| Self::Target(url.into()))
+        } else {
+            answer["reason"]
+                .as_str()
+                .map(|reason| Self::Unavailable(reason.into()))
+        }
+    }
+}
+
 /// What a link or reveal did, for the person: `done` is a confirmation, otherwise it is a refusal
 /// or a failure. The kind is carried, not guessed from the words.
 pub(super) struct Outcome {
@@ -407,6 +426,23 @@ pub(super) fn link_target(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_and_missing_links_keep_feedback_without_an_activation_target() {
+        for reason in ["scheme is not allowed", "the file does not exist"] {
+            let answer =
+                serde_json::json!({"valid": false, "url": "file:///tmp/example", "reason": reason});
+            assert!(matches!(
+                Click::from_reply(&answer),
+                Some(Click::Unavailable(message)) if message == reason
+            ));
+        }
+        assert!(Click::from_reply(&serde_json::json!({"url": null})).is_none());
+        assert!(matches!(
+            Click::from_reply(&serde_json::json!({"valid": true, "url": "https://example.test"})),
+            Some(Click::Target(url)) if url == "https://example.test"
+        ));
+    }
 
     #[test]
     fn only_web_and_file_links_are_known() {
