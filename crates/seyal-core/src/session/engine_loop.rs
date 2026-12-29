@@ -274,12 +274,13 @@ pub(super) fn run(
             }
         }
         let login_shell_now = login_shell.load(std::sync::atomic::Ordering::Acquire);
-        if login_shell_now && !login_shell_seen {
-            if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
-                processed_screen_updates += 1;
-                viewport_changed = true;
-                dirty = true;
-            }
+        if login_shell_now
+            && !login_shell_seen
+            && recover_local_shell_modes(engine, &login_shell, shell_pid, pty)
+        {
+            processed_screen_updates += 1;
+            viewport_changed = true;
+            dirty = true;
         }
         login_shell_seen = login_shell_now;
         let _ = writer.flush();
