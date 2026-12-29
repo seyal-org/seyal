@@ -39,6 +39,8 @@ Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar a
 
 - **Allow once** (or **Allow schedule**) and **Don't allow** answer it. **Don't allow** is selected first. With keyboard focus on the card, press **Y** to allow (only while **Allow** is available) or **N** to deny.
 - Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Don't allow**. **Open pane** is available if the card can display the request and knows the requesting pane.
+- An agent permission prompt is shown as its own kind of request. The card never allows it: read the current prompt and choose **Open pane** to allow or deny it there. (**Not in release 2026.12.16**)
+- Long lines made entirely from the agent prompt's box-drawing separator glyph are shortened in the card. Mixed lines, command text, and control, zero-width, or bidirectional characters keep their normal visible form, including code-point escapes. (**Not in release 2026.12.16**)
 - Press **Esc** to set a focused request aside without answering. Question cards also offer **Not now**. It stays in the inbox, so you can come back to it.
 - A question can ask you to pick one option, tick several, or type text. Seyal tells you when a choice or a text does not fit what was asked.
 

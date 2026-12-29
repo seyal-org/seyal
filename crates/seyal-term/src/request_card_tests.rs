@@ -25,6 +25,17 @@ fn approval(review: Value) -> Value {
         "expires_in_ms": 90_000, "review": review})
 }
 
+fn agent_prompt(churning: bool, can_deny: bool, prompt: Vec<String>) -> Value {
+    let review = json!({
+        "kind": "agent_prompt", "agent": "worker", "session": "s1",
+        "digest": "a".repeat(64), "rule": "confirm", "rule_digest": "b".repeat(64),
+        "can_approve": true, "can_deny": can_deny, "churning": churning,
+        "effect": "Types the manifest key into the agent terminal.", "prompt": prompt,
+    });
+    json!({"id":"r-agent", "kind":"approve", "status":"pending", "agent":"worker",
+        "title":"worker is asking for permission", "return_pane":"p7", "review":review})
+}
+
 fn laid_for(request: &Value, w: f32, h: f32) -> (Card, layout::Laid) {
     let card = Card::from_request(request);
     let checked = BTreeSet::new();
@@ -720,4 +731,88 @@ fn a_request_that_is_no_longer_pending_has_no_countdown() {
     assert!(card.expires_in_ms.is_none() && !card.shows_countdown());
     let (_, laid) = laid_for(&request, 1300.0, 820.0);
     assert!(!joined(&laid).contains("Expires"));
+}
+
+#[test]
+fn agent_prompt_card_names_the_prompt_and_uses_open_pane_without_offering_allow() {
+    let request = agent_prompt(
+        false,
+        true,
+        vec!["Run $SEYAL_CLI agent result --id 7".into()],
+    );
+    let card = Card::from_request(&request);
+    assert!(matches!(
+        card.kind,
+        Kind::AgentPrompt { can_deny: true, .. }
+    ));
+    assert_eq!(card.pane().as_deref(), Some("p7"));
+    assert!(!card.allow_offered());
+    assert!(card.deny_offered());
+    assert!(
+        card.headline()
+            .contains("answer this permission prompt in its pane")
+    );
+    let (_, laid) = laid_for(&request, 900.0, 620.0);
+    let all = joined(&laid);
+    assert!(all.contains("Agent permission prompt"));
+    assert!(all.contains("To allow this request"));
+    assert!(all.contains("Open pane"));
+    assert!(!all.contains("Allow once"));
+}
+
+#[test]
+fn agent_prompt_display_collapses_only_whole_separator_lines_and_keeps_command_text() {
+    let divider = "╌".repeat(64);
+    let command = "Run $SEYAL_CLI agent result --id 7";
+    let request = agent_prompt(
+        false,
+        false,
+        vec![
+            "Permission needed".into(),
+            divider.clone(),
+            command.into(),
+            "prefix ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ suffix".into(),
+        ],
+    );
+    let original = request["review"]["prompt"].clone();
+    let card = Card::from_request(&request);
+    assert_eq!(
+        card.detail,
+        format!(
+            "Permission needed\n[separator line: 64 characters]\n{command}\nprefix ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ suffix"
+        )
+    );
+    assert_eq!(
+        request["review"]["prompt"], original,
+        "the bound prompt stays intact"
+    );
+    assert!(!card.deny_offered());
+    let (_, laid) = laid_for(&request, 900.0, 620.0);
+    let all = joined(&laid);
+    assert!(all.contains("Run $SEYAL_CLI agent result --id 7"));
+    assert!(all.contains("prefix <U+254C>"));
+}
+
+#[test]
+fn changing_or_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
+    let churning = agent_prompt(true, true, vec!["current request".into()]);
+    let card = Card::from_request(&churning);
+    assert!(matches!(
+        card.kind,
+        Kind::AgentPrompt { churning: true, .. }
+    ));
+    assert!(!card.allow_offered() && !card.deny_offered());
+    assert!(card.headline().contains("keeps changing"));
+
+    let mut no_approve_keys = agent_prompt(false, false, vec!["current request".into()]);
+    no_approve_keys["review"]["can_approve"] = json!(false);
+    let card = Card::from_request(&no_approve_keys);
+    assert!(matches!(card.kind, Kind::AgentPrompt { .. }));
+    assert!(!card.allow_offered() && !card.deny_offered());
+
+    let mut malformed = agent_prompt(false, true, vec!["request".into()]);
+    malformed["review"]["digest"] = json!("not-a-digest");
+    let card = Card::from_request(&malformed);
+    assert!(matches!(card.kind, Kind::Unknown(ref kind) if kind == "agent_prompt"));
+    assert!(!card.allow_offered() && !card.deny_offered());
 }

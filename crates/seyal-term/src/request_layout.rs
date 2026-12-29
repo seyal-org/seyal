@@ -301,6 +301,7 @@ fn build(view: &View, refusal: bool) -> Laid {
     if refusal {
         let text = match &c.kind {
             Kind::Approve(_) => "This request is too long to review in this window.",
+            Kind::AgentPrompt { .. } => "This prompt is too long to review in this window.",
             Kind::Unknown(_) => "Answer this in another client.",
             _ => "This question is too long to show in this window.",
         };
@@ -413,6 +414,27 @@ fn build(view: &View, refusal: bool) -> Laid {
                     ROW,
                 );
                 said(&mut b, c);
+            }
+            Kind::AgentPrompt { churning, .. } => {
+                b.wrapped(
+                    "Agent permission prompt",
+                    15.0,
+                    true,
+                    Tone::Primary,
+                    TITLE_ROW,
+                );
+                b.y += 4.0;
+                let next = if *churning {
+                    "This prompt keeps changing. Review the current prompt and answer in the agent's pane."
+                } else {
+                    "To allow this request, review the current prompt and answer in the agent's pane."
+                };
+                b.wrapped(next, approval::SIZE, false, Tone::Muted, ROW);
+                if !c.detail.is_empty() {
+                    b.y += 6.0;
+                    b.label("Prompt shown by the agent (not checked by Seyal)");
+                    b.wrapped(&c.detail, approval::SIZE, false, Tone::Primary, ROW);
+                }
             }
             Kind::Unknown(kind) => {
                 b.wrapped(
@@ -555,6 +577,22 @@ fn build(view: &View, refusal: bool) -> Laid {
             } else {
                 hint = "Keyboard focus is in the terminal. Click this card to take focus.".into();
             }
+        }
+        Kind::AgentPrompt { can_deny, .. } => {
+            if pane.is_some() {
+                buttons.push(("Open pane".into(), Target::OpenPane, true, true));
+            }
+            if *can_deny {
+                buttons.push(("Don't allow".into(), Target::Deny, false, true));
+            } else {
+                buttons.push(("Not now".into(), Target::NotNow, false, true));
+            }
+            hint = if view.has_focus {
+                "Open the agent's pane to review and answer. Esc sets this aside without answering."
+            } else {
+                "Keyboard focus is in the terminal. Click this card to take focus."
+            }
+            .into();
         }
         Kind::Unknown(_) => {
             buttons.push(("Not now".into(), Target::NotNow, false, true));

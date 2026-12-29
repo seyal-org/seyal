@@ -70,6 +70,19 @@ fn approval(app: &App) -> String {
     reply["request"].as_str().unwrap().to_owned()
 }
 
+#[test]
+fn a_fresh_agent_permission_card_focuses_open_pane() {
+    let request = json!({
+        "kind": "approve", "return_pane": "p7", "review": {
+            "kind": "agent_prompt", "agent": "worker", "session": "s1",
+            "digest": "a".repeat(64), "rule": "confirm", "rule_digest": "b".repeat(64),
+            "can_approve": true, "can_deny": false, "effect": "input",
+            "prompt": ["Run a command"],
+        }
+    });
+    assert_eq!(App::default_card_focus(&request), Target::OpenPane);
+}
+
 fn key(app: &mut App, named: NamedKey) {
     app.attention_key(&WinitKey::Named(named), false, false);
 }
