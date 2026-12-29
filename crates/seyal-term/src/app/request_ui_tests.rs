@@ -87,7 +87,13 @@ fn a_fresh_agent_permission_card_focuses_open_pane() {
 #[test]
 fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_pane() {
     let mut app = fresh();
-    let home_workspace = app.workspace.clone();
+    let home_workspace = app.call(
+        "workspace.create",
+        json!({"name":"Prompt home","focus":true}),
+    )["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let target_workspace = app.call(
         "workspace.create",
         json!({"name":"Prompt target","focus":false}),
@@ -99,13 +105,21 @@ fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_p
         "agent.start",
         json!({
             "name":"prompt-worker", "kind":"shell", "workspace":target_workspace,
-            "placement":"tab",
+            "placement":"tab", "focus":false,
             "argv": ["/bin/sh", "-c", "printf 'Do you want to proceed?\\n'; read answer; printf 'Received: %s\\n' \"$answer\"; sleep 60"],
         }),
     );
     let agent = started["agent"].as_str().unwrap().to_owned();
     let target_pane = started["pane"].as_str().unwrap().to_owned();
     let session = started["session"].as_str().unwrap().to_owned();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let active = before["active_workspace"].as_u64().unwrap() as usize;
+    assert_ne!(before["workspaces"][active]["id"], target_workspace);
+    assert_ne!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        target_pane,
+        "the worker must still be in a hidden, unfocused workspace before Enter"
+    );
     let prompt_before = {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
