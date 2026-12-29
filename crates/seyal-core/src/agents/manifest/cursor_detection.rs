@@ -1,7 +1,35 @@
-use super::{Detection, Draft, Loaded, cursor_line};
-use seyal_protocol::screen::{Screen, WIDE};
+use super::{Draft, Loaded, Rule, cursor_line};
+use seyal_protocol::screen::{Rgb, Row, Screen, WIDE};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detection {
+    pub state: &'static str,
+    pub rule: Option<Rule>,
+    pub scope: &'static str,
+    pub evidence: Vec<String>,
+    pub fingerprint: String,
+}
+
+impl Detection {
+    /// The lifecycle state this reads as: `Unknown` when no rule matched.
+    pub fn observed(&self) -> crate::agent::State {
+        use crate::agent::State;
+        match self.state {
+            "blocked" => State::Blocked,
+            "working" => State::Working,
+            "idle" => State::Idle,
+            "failed" => State::Failed,
+            _ => State::Unknown,
+        }
+    }
+}
 
 impl Loaded {
+    /// Whether `screen` shows a person's unsent text on the input line of `kind`.
+    pub fn draft(&self, kind: &str, screen: &Screen) -> Draft {
+        super::read_draft(screen, &self.manifest.input_for(kind))
+    }
+
     /// Detect from one bounded live viewport window. Blocked and working keep priority even
     /// without a usable cursor; idle needs a visible, exact composer anchor.
     pub(crate) fn detect_live(&self, kind: &str, screen: &Screen) -> Detection {
@@ -127,10 +155,58 @@ impl Loaded {
                 })
         });
         if composer_empty && composer_rule {
+            if self
+                .manifest
+                .rules_for(kind)
+                .any(|(_, rule)| rule.state == "failed")
+            {
+                let banner = error_banner(&screen.rows[..cursor_start]);
+                if !banner.is_empty() {
+                    let failure = self.detect_states(kind, &banner, &["failed"]);
+                    if failure.rule.is_some() {
+                        return Detection {
+                            evidence: vec![
+                                super::redact(
+                                    &banner.split_whitespace().collect::<Vec<_>>().join(" "),
+                                )
+                                .0,
+                            ],
+                            ..failure
+                        };
+                    }
+                }
+            }
             return detected;
         }
         unknown()
     }
+}
+
+/// A contiguous error-coloured banner immediately above the composer. Skip the spacer rows
+/// next to the composer, then stop at the first row from another part of the terminal.
+fn error_banner(rows: &[Row]) -> String {
+    let mut rows = rows
+        .iter()
+        .rev()
+        .take(12)
+        .skip_while(|row| !row_has_content(row))
+        .take_while(|row| {
+            row_has_content(row)
+                && row
+                    .iter()
+                    .filter(|cell| !cell.text.trim().is_empty())
+                    .all(|cell| {
+                        let Rgb(red, green, blue) = cell.fg;
+                        red > green && red > blue
+                    })
+        })
+        .map(row_text)
+        .collect::<Vec<_>>();
+    rows.reverse();
+    rows.iter()
+        .map(|row| row.trim())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn row_text(row: &seyal_protocol::screen::Row) -> String {
