@@ -139,17 +139,21 @@ fn service_units_are_generated_safely_and_the_daemon_reloads_and_stops() {
     )
     .unwrap();
     for want in [
-        "ExecStart=",
+        r#"ExecStart="/opt/seyal/seyald" --supervise"#,
         "ExecReload=",
         "--reload",
         "ExecStop=",
-        "--stop",
+        "--stop --wait",
         "Restart=on-failure",
     ] {
         assert!(sys.contains(want), "systemd unit lacks {want}:\n{sys}");
     }
     let pl = service::unit("launchd", "/opt/a&b/seyald", "/tmp/s.sock").unwrap();
-    assert!(pl.contains("a&amp;b") && pl.contains("<key>KeepAlive</key>"));
+    assert!(
+        pl.contains("a&amp;b")
+            && pl.contains("<string>--supervise</string>")
+            && pl.contains("<key>KeepAlive</key>")
+    );
     assert!(service::unit("systemd", "relative/seyald", "/s").is_err());
     assert!(service::unit("systemd", "/x\nExecStart=/bin/evil", "/s").is_err());
     assert!(service::unit("systemd", "/x\"y", "/s").is_err());

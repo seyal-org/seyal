@@ -34,6 +34,12 @@ An orderly service stop removes the socket. A reboot or a live handoff also need
 Automatic pane recovery checks that the expected shell is still missing under Core's layout
 mutation lock. Older services without that guard can still serve live panes.
 
+## Headless service managers
+
+Units printed by `seyald --print-unit systemd` or `seyald --print-unit launchd` start a supervisor that remains the service manager’s main process. It follows the daemon that owns the public socket across a live handoff and leaves systemd and launchd in control of the service group. A managed handoff requires a successor that understands supervision and stays in that group. A direct daemon launch and the desktop service keep their usual lifecycle.
+
+Regenerate and reinstall older printed units before relying on managed live handoff. Older units start the daemon directly, so exiting the predecessor can end the successor and its shells. Save work before replacing a running unit. The printed systemd unit asks the daemon to close its socket before the manager signals any remaining processes during a stop.
+
 ## Screen sync (`screen.sync`, version 1)
 
 Pull protocol, so nothing queues per client. The client sends the generation it holds per
