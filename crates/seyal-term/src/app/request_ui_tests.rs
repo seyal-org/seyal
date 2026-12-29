@@ -104,10 +104,7 @@ fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_p
         }),
     );
     let agent = started["agent"].as_str().unwrap().to_owned();
-    let target_pane = started["pane"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let target_pane = started["pane"].as_str().unwrap().to_owned();
     let session = started["session"].as_str().unwrap().to_owned();
     let prompt_before = {
         let deadline = Instant::now() + Duration::from_secs(3);
