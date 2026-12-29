@@ -510,11 +510,7 @@ fn adapter_call(
                 let mut authenticated = None;
                 let mut token = env_token();
                 if let Some(t) = &token {
-                    let mut auth = serde_json::json!({"token": t});
-                    if let Some(action) = notice_for {
-                        auth["notice_for"] = serde_json::json!(action);
-                    }
-                    match c.call("core.auth", auth) {
+                    match c.call("core.auth", serde_json::json!({"token": t})) {
                         Ok(granted) => authenticated = Some(granted),
                         Err(e) if seyal_client::channel::refused_elsewhere(t, &e) => token = None,
                         Err(e) => return Err(e.to_string()),
@@ -525,14 +521,7 @@ fn adapter_call(
                 {
                     // The token the MCP client presented in-band, first, as the routine connection
                     // holds it: nothing on this connection runs on the wider shared grant.
-                    let mut auth = auth.clone();
-                    if let Some(fields) = auth.as_object_mut() {
-                        fields.remove("notice_for");
-                        if let Some(action) = notice_for {
-                            fields.insert("notice_for".to_owned(), serde_json::json!(action));
-                        }
-                    }
-                    if let Err(e) = c.call("core.auth", auth) {
+                    if let Err(e) = c.call("core.auth", auth.clone()) {
                         client = None;
                         return Err(e.to_string());
                     }

@@ -780,12 +780,7 @@ fn handle_inner(
         } else if req.method == "core.auth" {
             // Bind this connection to a token's grant. Only ever narrows.
             'bind: {
-                let mut params = req.params;
-                if let Some(fields) = params.as_object_mut() {
-                    // This hint belongs to the socket, not the Core authentication action.
-                    fields.remove("notice_for");
-                }
-                match rt.call("core.auth", params) {
+                match rt.call("core.auth", req.params) {
                     Ok(v) => {
                         // A valid token is the grant, from anywhere: inside a pane it replaces the
                         // cap that applies to a client with no token, and its scopes are exactly
@@ -837,13 +832,11 @@ fn handle_inner(
                     }
                     Err(ErrorBody { code, message }) => {
                         if code == "auth_failed" {
-                            access_notice = if pane_origin {
-                                Some(Reason::PaneCredential)
-                            } else if wants_notice {
-                                Some(Reason::ConnectionCredential)
+                            access_notice = Some(if pane_origin {
+                                Reason::PaneCredential
                             } else {
-                                None
-                            };
+                                Reason::ConnectionCredential
+                            });
                         }
                         failure(req.id, &code, message)
                     }

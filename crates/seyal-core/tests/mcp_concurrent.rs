@@ -233,7 +233,7 @@ fn agent_access_notice_is_for_actions_and_is_bounded_across_mcp_connections() {
 }
 
 #[test]
-fn an_external_mcp_token_refusal_offers_reconnect_only_when_an_action_is_attempted() {
+fn an_external_mcp_token_refusal_offers_reconnect_once() {
     let (mut daemon, socket, mut owner) = access_notice_daemon("agent-connection-access");
     let token = owner
         .call(
@@ -253,7 +253,10 @@ fn an_external_mcp_token_refusal_offers_reconnect_only_when_an_action_is_attempt
     let inventory = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
     assert!(is_error(&inventory), "{inventory}");
     assert!(text(&inventory).contains("auth_failed"), "{inventory}");
-    assert!(access_notices(&mut owner).is_empty());
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
     let denied = call_action(&mut input, &mut output, 2, "agent.start", json!({}));
     assert!(is_error(&denied), "{denied}");
     assert!(text(&denied).contains("auth_failed"), "{denied}");

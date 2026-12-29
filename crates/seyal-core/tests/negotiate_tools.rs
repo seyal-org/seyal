@@ -51,6 +51,9 @@ fn stand_in(name: &str, min: u32, max: u32) -> StandIn {
                         o.fetch_add(1, Ordering::SeqCst);
                         match q.method.as_str() {
                             "test.lost_reply" => return,
+                            "core.auth" if q.params == json!({"token": "valid-legacy-fixture"}) => {
+                                Ok(json!({"scopes": ["control", "read"]}))
+                            }
                             "core.auth" => Err(ErrorBody {
                                 code: "auth_failed".into(),
                                 message: "unknown token".into(),
@@ -225,25 +228,54 @@ fn the_hook_entry_points_never_negotiate_and_fail_open_against_an_incompatible_s
 }
 
 fn mcp_call(s: &StandIn) -> serde_json::Value {
-    let mut mcp = Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
+    mcp_tool(s, "seyal_session_list", json!({}), None)
+}
+
+fn mcp_tool(
+    s: &StandIn,
+    name: &str,
+    arguments: serde_json::Value,
+    token: Option<&str>,
+) -> serde_json::Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_seyal-mcp"));
+    command
         .env("SEYAL_SOCKET", &s.path)
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_TOKEN")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    if let Some(token) = token {
+        command.env("SEYAL_TOKEN", token);
+    }
+    let mut mcp = command.spawn().unwrap();
     let mut input = mcp.stdin.take().unwrap();
     writeln!(
         input,
         "{}",
-        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"seyal_session_list","arguments":{}}})
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})
     )
     .unwrap();
     drop(input);
     let out = mcp.wait_with_output().unwrap();
     let line = String::from_utf8(out.stdout).unwrap();
     serde_json::from_str(line.lines().next().unwrap()).unwrap()
+}
+
+#[test]
+fn seyal_mcp_first_mutation_authenticates_against_a_strict_older_daemon() {
+    let server = stand_in("legacy-auth", 1, version::VERSION);
+    let reply = mcp_tool(
+        &server,
+        "seyal_call",
+        json!({"action":"agent.start","params":{"kind":"synthetic-fixture"}}),
+        Some("valid-legacy-fixture"),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(
+        server.others.load(Ordering::SeqCst),
+        3,
+        "auth, restrict, action"
+    );
 }
 
 #[test]
