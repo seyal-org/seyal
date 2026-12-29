@@ -399,7 +399,9 @@ fn ctl_base(uid: u32) -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(|d| PathBuf::from(d).join(format!("{}-ssh", seyal_client::channel::DIR)))
         .filter(|d| d.is_absolute() && d.as_os_str().len() <= 48)
-        .unwrap_or_else(|| PathBuf::from(format!("/tmp/sc{}{uid}", seyal_client::channel::SSH_MARK)))
+        .unwrap_or_else(|| {
+            PathBuf::from(format!("/tmp/sc{}{uid}", seyal_client::channel::SSH_MARK))
+        })
 }
 
 /// Makes `dir` (one level, mode 0700) if it is missing, then requires that it is a real
