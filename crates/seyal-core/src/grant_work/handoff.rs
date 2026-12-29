@@ -186,7 +186,9 @@ mod tests {
         let receipt = HandoffWork(vec![GrantWork {
             fingerprint: incumbent.handoff_owner_fingerprint(&grant),
             grant: grant.clone(),
-            work: vec![Work::Session { session: "s1".into() }],
+            work: vec![Work::Session {
+                session: "s1".into(),
+            }],
         }]);
         let wire = serde_json::to_string(&receipt).unwrap();
         assert!(!wire.contains(&secret));
@@ -194,21 +196,46 @@ mod tests {
         let receipt: HandoffWork = serde_json::from_str(&wire).unwrap();
         let sessions = ["s1".into(), "s2".into()];
         let successor = Tokens::load_tentative(Some(file.clone())).unwrap();
-        let owners = receipt.checked_owners(&successor, None, &sessions, &agents).unwrap();
-        assert_eq!(owners.get(&grant).unwrap(), &[("session", "s1".into(), None)]);
-        assert!(receipt.checked_owners(&successor, None, &sessions[1..], &agents).is_err());
+        let owners = receipt
+            .checked_owners(&successor, None, &sessions, &agents)
+            .unwrap();
+        assert_eq!(
+            owners.get(&grant).unwrap(),
+            &[("session", "s1".into(), None)]
+        );
+        assert!(
+            receipt
+                .checked_owners(&successor, None, &sessions[1..], &agents)
+                .is_err()
+        );
 
         let mut narrowed = Tokens::load_tentative(Some(file.clone())).unwrap();
         narrowed.items[0].scopes.clear();
-        assert!(receipt.checked_owners(&narrowed, None, &sessions, &agents).is_err());
+        assert!(
+            receipt
+                .checked_owners(&narrowed, None, &sessions, &agents)
+                .is_err()
+        );
 
         assert!(incumbent.revoke(&grant));
-        assert!(receipt.checked_owners(&successor, None, &sessions, &agents).is_err());
+        assert!(
+            receipt
+                .checked_owners(&successor, None, &sessions, &agents)
+                .is_err()
+        );
         let revoked = Tokens::load_tentative(Some(file.clone())).unwrap();
-        assert!(receipt.checked_owners(&revoked, None, &sessions, &agents).is_err());
+        assert!(
+            receipt
+                .checked_owners(&revoked, None, &sessions, &agents)
+                .is_err()
+        );
 
         std::fs::remove_file(file).unwrap();
-        assert!(receipt.checked_owners(&successor, None, &sessions, &agents).is_err());
+        assert!(
+            receipt
+                .checked_owners(&successor, None, &sessions, &agents)
+                .is_err()
+        );
     }
 
     #[test]
@@ -218,14 +245,31 @@ mod tests {
         let receipt = HandoffWork(vec![GrantWork {
             fingerprint: None,
             grant: grant.into(),
-            work: vec![Work::Session { session: "s1".into() }],
+            work: vec![Work::Session {
+                session: "s1".into(),
+            }],
         }]);
         let tokens = Tokens::default();
         let sessions = ["s1".into()];
-        assert!(receipt.checked_owners(&tokens, Some(grant), &sessions, &agents).is_ok());
-        assert!(receipt.checked_owners(&tokens, None, &sessions, &agents).is_err());
         assert!(
-            receipt.checked_owners(&tokens, Some("@mcp-opt-in:a-new-approval"), &sessions, &agents).is_err()
+            receipt
+                .checked_owners(&tokens, Some(grant), &sessions, &agents)
+                .is_ok()
+        );
+        assert!(
+            receipt
+                .checked_owners(&tokens, None, &sessions, &agents)
+                .is_err()
+        );
+        assert!(
+            receipt
+                .checked_owners(
+                    &tokens,
+                    Some("@mcp-opt-in:a-new-approval"),
+                    &sessions,
+                    &agents
+                )
+                .is_err()
         );
     }
 }

@@ -351,7 +351,9 @@ impl Tokens {
         if !grant.authenticatable(now()) {
             return None;
         }
-        serde_json::to_string(grant).ok().map(|encoded| hash(&encoded))
+        serde_json::to_string(grant)
+            .ok()
+            .map(|encoded| hash(&encoded))
     }
 
     fn pane_handoff_receipts(
