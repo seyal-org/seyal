@@ -1,7 +1,6 @@
-//! Live handoff design surface (STATE-009/025, ADR-0004): a versioned snapshot of what a
-//! successor daemon would have to take over, and a verifier that compares a snapshot with the
-//! running state. Live PTY handoff itself is NOT implemented; nothing here claims it. Cold
-//! restart (runtime::state) stays the supported path and is reported as distinct.
+//! Upgrade planning, snapshots and verification (STATE-009/025, ADR-0004). The live
+//! transfer itself is in `persistence::live`. A cold restart restores layout with new
+//! processes, and stable macOS builds require that path.
 
 use crate::sync::LockExt;
 use std::sync::Arc;
@@ -17,19 +16,19 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err};
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "handoff.plan",
-        description: "What a daemon upgrade would do here: live handoff support (none yet), which processes a cold restart ends, and the warnings to show first",
+        description: "Show whether this service supports live handoff, which processes a cold restart ends, and its warnings",
         scope: "read",
         params: "{}",
     },
     ActionSpec {
         name: "handoff.live",
-        description: "Live upgrade: start a successor seyald (this build, or exe:/absolute/path), pass every running terminal to it so processes keep their pids, then exit. Refused while jobs run; on any failure this daemon keeps serving",
+        description: "Transfer eligible live terminals to a successor daemon (this build or exe:/absolute/path) with their process IDs. Refuses running jobs and unsupported sessions",
         scope: "admin",
         params: "{exe?}",
     },
     ActionSpec {
         name: "handoff.snapshot",
-        description: "Versioned snapshot (seyal.handoff/1) of sessions, process ids, screen digests and layout revision; write:true stores it. Evidence for a handoff, not a handoff",
+        description: "Record sessions, process IDs, screen digests and layout revision in a seyal.handoff/1 inspection snapshot. Use write:true to store it",
         scope: "admin",
         params: "{write?}",
     },
@@ -73,6 +72,7 @@ fn sessions(rt: &Arc<Runtime>, compare_screens: bool) -> Vec<Value> {
 }
 
 fn snapshot(rt: &Arc<Runtime>) -> Value {
+    // These claims describe this inspection result. Service availability is in handoff.plan.
     json!({"schema": "seyal.handoff", "version": SCHEMA_VERSION, "taken_ms": now_ms(),
         "daemon": {"version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "pid": std::process::id(), "boot": rt.st.boot},
         "platform": std::env::consts::OS, "layout_revision": rt.layout_revision(), "sessions": sessions(rt, true),
