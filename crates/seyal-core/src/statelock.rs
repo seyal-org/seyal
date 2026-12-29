@@ -112,9 +112,13 @@ fn check_location(dir: &Path, channel: &str) -> Result<bool, ErrorBody> {
             managed = true;
         }
     }
-    // A custom profile root also owns every named session below it. A different channel
-    // cannot bypass that marker by pointing its override directly at a descendant.
-    for ancestor in resolved.ancestors().skip(1) {
+    // Check both sides of an alias: entering a marked profile through a symlink, or
+    // reaching a named session through a symlink inside that profile, retains its owner.
+    let spelled = (dir != resolved)
+        .then_some(dir)
+        .into_iter()
+        .flat_map(|path| path.ancestors().skip(1));
+    for ancestor in resolved.ancestors().skip(1).chain(spelled) {
         check_channel(&ancestor.join(CHANNEL_FILE), channel)?;
     }
     Ok(managed)
@@ -324,6 +328,24 @@ mod tests {
         let refusal = acquire_for_channel(&child, false, "seyal-beta").unwrap_err();
         assert_eq!(refusal.code, "state_channel_mismatch");
         assert!(!alias.join("sessions").exists());
+        assert!(matches!(
+            acquire_for_channel(&child, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
+    }
+
+    #[test]
+    fn a_named_path_keeps_its_owner_when_a_child_links_out_of_the_profile() {
+        let root = crate::test_support::unique_dir("profile-child-channel");
+        let profile = root.join("custom");
+        let _held = acquire_for_channel(&profile, false, "seyal").unwrap();
+        let external = root.join("external");
+        fs::create_dir(&external).unwrap();
+        std::os::unix::fs::symlink(&external, profile.join("sessions")).unwrap();
+        let child = profile.join("sessions").join("named");
+        let refusal = acquire_for_channel(&child, false, "seyal-beta").unwrap_err();
+        assert_eq!(refusal.code, "state_channel_mismatch");
+        assert!(!external.join("named").exists());
         assert!(matches!(
             acquire_for_channel(&child, false, "seyal").unwrap(),
             Claim::Held(_)
