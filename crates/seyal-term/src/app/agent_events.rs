@@ -43,7 +43,7 @@ impl App {
             return;
         }
         self.alert_focus = Some(looking.clone());
-        let mut params = json!({"client": format!("term-{}", std::process::id())});
+        let mut params = json!({"client": service::alert_focus_client()});
         if let Some(tab) = looking {
             params["tab"] = json!(tab);
         }
