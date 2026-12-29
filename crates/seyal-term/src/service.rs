@@ -14,7 +14,6 @@ use std::{
 };
 
 use serde_json::json;
-#[cfg(any(feature = "embedded", test))]
 use seyal_client::ClientError;
 use seyal_client::{Client, socket};
 #[cfg(feature = "embedded")]
@@ -214,6 +213,7 @@ fn run_on_socket(
         .map(seyal_core::daemon::preflight_adoption)
         .transpose()
         .map_err(|error| ServiceError(error.to_string()))?;
+    socket::check_channel_path(&socket).map_err(|error| ServiceError(error.to_string()))?;
     detach_from_terminal();
     eprintln!(
         "seyal service {} starting on {}",
@@ -265,7 +265,7 @@ fn detach_from_terminal() {
 }
 
 fn live(socket: &Path) -> bool {
-    Client::connect(socket).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
+    Client::connect_local(socket).is_ok()
 }
 
 /// Whether the service's `workspace.create` requires `name`: `Some(true)` is the legacy contract,
@@ -363,10 +363,20 @@ pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
 
 fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, ServiceError> {
     crate::trace::mark("service_ensure_begin");
-    if live(&socket)
-        && let Ok(mut client) = Client::connect(&socket)
-        && client.call("core.info", json!({})).is_ok()
-    {
+    socket::check_channel_path(&socket).map_err(|error| ServiceError(error.to_string()))?;
+    let connected = match Client::connect_local(&socket) {
+        Ok(client) => Some(client),
+        Err(seyal_client::ClientError::Connect(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            None
+        }
+        Err(error) => return Err(ServiceError(error.to_string())),
+    };
+    if let Some(mut client) = connected {
         // Only an explicit legacy answer starts an upgrade: an unrecognised or failed check keeps
         // the pre-check behaviour of using the live service.
         let required = name_required_by_service(&mut client);
@@ -402,7 +412,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
             let deadline = Instant::now() + Duration::from_secs(15);
             let mut last_error = "the successor did not become ready".to_owned();
             while Instant::now() < deadline {
-                match Client::connect(&socket) {
+                match Client::connect_local(&socket) {
                     Ok(mut successor) => match successor.call("core.info", json!({})) {
                         Ok(_) => match name_required_by_service(&mut successor) {
                             Some(false) => {
@@ -520,23 +530,33 @@ fn service_sockets() -> Vec<PathBuf> {
 }
 
 /// Ends every running service in this channel, whatever its version; returns how many answered.
-pub(crate) fn stop_all() -> usize {
+pub(crate) fn stop_all() -> Result<usize, ServiceError> {
+    let base = socket::default_socket();
+    socket::check_channel_path(&base).map_err(|error| ServiceError(error.to_string()))?;
+    if std::env::var_os("SEYAL_SOCKET").is_some() {
+        match Client::connect_local(&base) {
+            Ok(_) => {}
+            Err(ClientError::Connect(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) => {}
+            Err(error) => return Err(ServiceError(error.to_string())),
+        }
+    }
     let mut stopped = 0;
     for socket in service_sockets() {
-        match Client::connect(&socket) {
+        match Client::connect_local(&socket) {
             Ok(mut c) => {
                 if c.call("core.stop", json!({})).is_ok() {
                     println!("stopped {}", socket.display());
                     stopped += 1;
                 }
             }
-            // A socket nobody listens on is a leftover of a crash.
-            Err(_) => {
-                let _ = std::fs::remove_file(&socket);
-            }
+            Err(error) => eprintln!("skipped {}: {error}", socket.display()),
         }
     }
-    stopped
+    Ok(stopped)
 }
 
 /// Running services, then saved sessions that are not running.
@@ -689,6 +709,10 @@ mod tests {
                                 seyal_protocol::Response::success(request.id, json!({}))
                             }
                         }
+                        "core.info" => seyal_protocol::Response::success(
+                            request.id,
+                            json!({"channel": seyal_client::channel::DIR}),
+                        ),
                         _ => seyal_protocol::Response::success(request.id, json!({})),
                     };
                     seyal_protocol::write_frame(&mut stream, &response).unwrap();

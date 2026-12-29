@@ -77,13 +77,66 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
 }
 
 pub fn candidates() -> Vec<PathBuf> {
+    system_candidates(&|k| std::env::var_os(k))
+}
+
+fn system_candidates(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     candidates_in(&Env {
-        var: &|k| std::env::var_os(k),
+        var,
         uid: nix::unistd::getuid().as_raw(),
         macos: cfg!(target_os = "macos"),
         run_user_root: PathBuf::from("/run/user"),
         is_dir: &|p| p.is_dir(),
     })
+}
+
+/// The channel whose default service directory contains this socket, if it has a managed name.
+pub fn managed_channel(path: &Path) -> Option<&'static str> {
+    let resolved = fs::canonicalize(path).ok();
+    let path = resolved.as_deref().unwrap_or(path);
+    let stem = path.file_stem()?.to_str()?;
+    if path.extension().and_then(|ext| ext.to_str()) != Some("sock")
+        || !(stem == "core" || stem.starts_with("core-"))
+    {
+        return None;
+    }
+    managed_directory_channel(path)
+}
+
+fn managed_directory_channel(path: &Path) -> Option<&'static str> {
+    let parent = path.parent()?;
+    let parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let defaults = system_candidates(&|key| {
+        (key != "SEYAL_SOCKET")
+            .then(|| std::env::var_os(key))
+            .flatten()
+    });
+    for base in defaults.iter().filter_map(|p| p.parent()?.parent()) {
+        for dir in ["seyal", "seyal-beta", "seyal-dev"] {
+            let expected = base.join(dir);
+            if parent == fs::canonicalize(&expected).unwrap_or(expected) {
+                return Some(dir);
+            }
+        }
+    }
+    None
+}
+
+/// Refuse to claim a socket reserved for another app, even when it is not listening.
+pub fn check_channel_path(path: &Path) -> io::Result<()> {
+    if let Some(owner) = managed_directory_channel(path)
+        && owner != channel::DIR
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is reserved for {owner}; this build is {}",
+                path.display(),
+                channel::DIR
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Default socket path for a daemon to bind: the first candidate.

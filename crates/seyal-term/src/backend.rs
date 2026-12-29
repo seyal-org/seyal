@@ -56,7 +56,9 @@ fn window_hello() -> seyal_protocol::Hello {
 
 /// Connects and negotiates (`core.hello`); a connection that did not agree is never returned.
 fn connect_window(path: &std::path::Path) -> Result<Client, ClientError> {
-    Client::connect_negotiated(path, &window_hello())
+    let mut client = Client::connect_negotiated(path, &window_hello())?;
+    client.verify_local_channel()?;
+    Ok(client)
 }
 
 /// Why a window could not use the service. A version or feature mismatch keeps its typed code
@@ -68,7 +70,13 @@ fn connect_refusal(error: ClientError) -> ErrorBody {
             format!("this window cannot use the running service: {}", e.message),
         ),
         ClientError::Service(e)
-            if matches!(e.code.as_str(), "incompatible_protocol" | "missing_feature") =>
+            if matches!(
+                e.code.as_str(),
+                "incompatible_protocol"
+                    | "missing_feature"
+                    | "foreign_channel"
+                    | "unverified_channel"
+            ) =>
         {
             ErrorBody::new(
                 e.code,
@@ -174,7 +182,10 @@ impl Remote {
             };
             // The first request on a connection is `core.hello`; one that does not agree is
             // dropped and never used (the typed refusal tells the person which side to upgrade).
-            if let Err(e) = client.ensure_negotiated(&window_hello()) {
+            if let Err(e) = client
+                .ensure_negotiated(&window_hello())
+                .and_then(|()| client.verify_local_channel())
+            {
                 *conn = None;
                 if matches!(e, ClientError::Negotiation(_) | ClientError::Service(_)) {
                     return Err(connect_refusal(e));
@@ -768,7 +779,14 @@ mod lost_reply_tests {
             panic!("expected core.hello first");
         };
         assert_eq!(q.method, "core.hello");
-        write_frame(conn, &Response::success(q.id, json!({"negotiated": 1}))).unwrap();
+        write_frame(
+            conn,
+            &Response::success(
+                q.id,
+                json!({"negotiated": 1, "channel": seyal_client::channel::DIR}),
+            ),
+        )
+        .unwrap();
     }
 
     /// A stand-in service speaking majors `min..=max`, with the strict session.running contract
@@ -798,7 +816,7 @@ mod lost_reply_tests {
                                     seyal_protocol::version::negotiate(&offer, &h)
                                         .map_err(ErrorBody::from)
                                 })
-                                .map(|v| json!({"negotiated": v}))
+                                .map(|v| json!({"negotiated": v, "channel": seyal_client::channel::DIR}))
                         } else if q.method == "session.running"
                             && q.params["include_ignored"] == true
                         {
@@ -908,7 +926,10 @@ mod lost_reply_tests {
                             // Answers `core.hello` (the window negotiates first) and everything else.
                             let _ = write_frame(
                                 &mut conn,
-                                &Response::success(q.id, json!({"negotiated": 1})),
+                                &Response::success(
+                                    q.id,
+                                    json!({"negotiated": 1, "channel": seyal_client::channel::DIR}),
+                                ),
                             );
                             continue;
                         }
@@ -968,7 +989,10 @@ mod lost_reply_tests {
                         }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
+                            &Response::success(
+                                q.id,
+                                json!({"protocol": 1, "negotiated": 1, "channel": seyal_client::channel::DIR}),
+                            ),
                         );
                     }
                 });
@@ -1021,7 +1045,10 @@ mod lost_reply_tests {
                         }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
+                            &Response::success(
+                                q.id,
+                                json!({"protocol": 1, "negotiated": 1, "channel": seyal_client::channel::DIR}),
+                            ),
                         );
                     }
                 });

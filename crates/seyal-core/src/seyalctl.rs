@@ -741,7 +741,7 @@ fn connect_with(
     let opened = if negotiate {
         socket.connect_negotiated()
     } else {
-        socket.connect()
+        socket.connect_with_timeout(reply)
     };
     let mut c = opened.unwrap_or_else(|e| {
         if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
@@ -849,6 +849,11 @@ fn run_sugar(
                 if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
                     eprintln!("{}", printable(&message));
                     std::process::exit(INCOMPATIBLE);
+                }
+                if !matches!(&e, ClientError::Connect(io) if matches!(
+                    io.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                )) {
+                    exit_action_error(json, &e.to_string(), 3, "not_dispatched", false);
                 }
                 None
             }

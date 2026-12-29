@@ -46,7 +46,11 @@ fn stand_in(name: &str, min: u32, max: u32) -> StandIn {
                             .and_then(|hello| {
                                 version::negotiate(&offer, &hello).map_err(ErrorBody::from)
                             })
-                            .map(|v| json!({"negotiated": v}))
+                            .map(
+                                |v| json!({"negotiated": v, "channel": seyal_client::channel::DIR}),
+                            )
+                    } else if q.method == "core.info" {
+                        Ok(json!({"channel": seyal_client::channel::DIR}))
                     } else {
                         o.fetch_add(1, Ordering::SeqCst);
                         match q.method.as_str() {

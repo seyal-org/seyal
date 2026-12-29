@@ -232,7 +232,7 @@ impl Reporter {
                         }
                     };
                     if client.is_none() {
-                        client = Client::connect(&service).ok();
+                        client = Client::connect_local(&service).ok();
                     }
                     let Some(c) = client.as_mut() else {
                         if closing {

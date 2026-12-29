@@ -70,7 +70,7 @@ pub(crate) fn run() {
         std::process::exit(2);
     }
     if args.first().is_some_and(|arg| arg == "--stop-all") {
-        let stopped = service::stop_all();
+        let stopped = service::stop_all().unwrap_or_else(|error| fatal("stop services", error));
         println!("{stopped} service(s) stopped");
         return;
     }
