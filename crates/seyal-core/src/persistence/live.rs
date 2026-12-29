@@ -594,7 +594,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     Ok(reply)
 }
 
-/// Older compatible /4 peers omit verification; newer peers must pass it before takeover.
+/// A compatible peer may omit continuity evidence. A supplied verdict must match before takeover.
 fn check_verification(verification: Option<&Value>, no_sessions: bool) -> Result<(), &'static str> {
     let expected = if no_sessions {
         "no_sessions"
