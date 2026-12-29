@@ -170,6 +170,9 @@ fn claude_plain_or_partly_faint_text_still_holds_delivery() {
 #[test]
 fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
     let loaded = loaded();
+    let kind = crate::agents::profile::parse(include_str!("../profiles/codex.toml"))
+        .unwrap()
+        .id;
     let fixture = include_str!("../../../tests/fixtures/screens/codex-0.180.0-usage-limit.txt");
     let lines = fixture.lines().collect::<Vec<_>>();
     let mut view = screen(&lines, Some((2, 4)), 0);
@@ -185,7 +188,7 @@ fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
         row.resize(105, Cell::default());
     }
     assert_eq!(
-        loaded.detect_live("codex", &view).state,
+        loaded.detect_live(&kind, &view).state,
         "idle",
         "ordinary text"
     );
@@ -193,24 +196,24 @@ fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
         .iter_mut()
         .flatten()
         .for_each(|cell| cell.fg = Rgb(180, 35, 60));
-    let failure = loaded.detect_live("codex", &view);
+    let failure = loaded.detect_live(&kind, &view);
     assert_eq!(failure.state, "failed");
     assert!(failure.evidence[0].ends_with("try again at 9:30 PM."));
     assert_ne!(
-        loaded.detect("codex", fixture).state,
+        loaded.detect(&kind, fixture).state,
         "failed",
         "text-only matching"
     );
     view.scroll.offset = 1;
     assert_ne!(
-        loaded.detect_live("codex", &view).state,
+        loaded.detect_live(&kind, &view).state,
         "failed",
         "scrollback"
     );
     view.scroll.offset = 0;
     view.rows[3][0].text = "later output".into();
     assert_eq!(
-        loaded.detect_live("codex", &view).state,
+        loaded.detect_live(&kind, &view).state,
         "idle",
         "older banner"
     );
