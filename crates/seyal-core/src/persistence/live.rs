@@ -332,9 +332,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         if snap.exited {
             continue;
         }
-        let Some((fd, cols, rows, pid)) = s.live_handoff_parts() else {
-            continue;
-        };
+        let (fd, cols, rows, pid) = s.live_handoff_parts().ok_or_else(|| {
+            bad(format!(
+                "cannot transfer live terminal session {id}: PTY descriptor, size or process ID is unavailable"
+            ))
+        })?;
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": snap.generation, "login_shell": s.is_login_shell()});
@@ -456,7 +458,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     // the successor to accept the predecessor's channel before transferring anything.
     write_msg(
         &mut conn,
-        &json!({"schema": SCHEMA, "channel": seyal_client::channel::DIR}),
+        &json!({"schema": SCHEMA, "channel": seyal_client::channel::DIR,
+            "protocol": crate::proto::VERSION}),
     )
     .map_err(|e| {
         abort(
@@ -614,7 +617,17 @@ fn check_peer(msg: &Value, schema_key: &str, role: &str) -> anyhow::Result<()> {
             msg[schema_key]
         );
     }
-    check_channel(&msg["channel"], role)
+    check_channel(&msg["channel"], role)?;
+    let protocol = msg["protocol"].as_u64().ok_or_else(|| {
+        anyhow::anyhow!("handoff {role} did not provide a valid native protocol version")
+    })?;
+    if protocol != u64::from(crate::proto::VERSION) {
+        anyhow::bail!(
+            "protocol mismatch: {role} {protocol}, this build {}",
+            crate::proto::VERSION
+        );
+    }
+    Ok(())
 }
 
 fn check_channel(theirs: &Value, role: &str) -> anyhow::Result<()> {
@@ -661,6 +674,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
     write_msg(
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
+            "protocol": crate::proto::VERSION,
             "grant_work": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
@@ -987,6 +1001,23 @@ mod endpoint_tests {
     }
 
     #[test]
+    fn a_handoff_hello_requires_the_same_native_protocol() {
+        let mut hello = json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR});
+        assert!(check_peer(&hello, "hello", "successor").is_err());
+        hello["protocol"] = json!({"unexpected": "fixture"});
+        assert!(check_peer(&hello, "hello", "successor").is_err());
+        hello["protocol"] = json!(0);
+        assert!(
+            check_peer(&hello, "hello", "successor")
+                .unwrap_err()
+                .to_string()
+                .contains("protocol mismatch")
+        );
+        hello["protocol"] = json!(crate::proto::VERSION);
+        assert!(check_peer(&hello, "hello", "successor").is_ok());
+    }
+
+    #[test]
     fn old_predecessors_are_refused_before_runtime_adoption() {
         let path = std::env::temp_dir().join(format!(
             "seyal-handoff-compat-{}-{}.sock",
@@ -996,7 +1027,9 @@ mod endpoint_tests {
         let listener = UnixListener::bind(&path).unwrap();
         let peer = std::thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
-            assert_eq!(read_msg(&mut conn).unwrap()["hello"], SCHEMA);
+            let hello = read_msg(&mut conn).unwrap();
+            assert_eq!(hello["hello"], SCHEMA);
+            assert_eq!(hello["protocol"], crate::proto::VERSION);
             write_msg(
                 &mut conn,
                 &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR}, "sessions":[]}),
