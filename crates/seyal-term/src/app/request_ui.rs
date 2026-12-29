@@ -483,6 +483,8 @@ impl App {
             let id = popup.id;
             if jump && popup.jump.is_some() {
                 self.jump_from_toast(id);
+            } else if jump && popup.agent_settings.is_some() {
+                self.open_agent_settings_from_notice(id);
             } else {
                 self.notices.dismiss_popup(id);
             }
@@ -490,6 +492,12 @@ impl App {
             self.sync();
         }
         true
+    }
+
+    pub(super) fn open_agent_settings_from_notice(&mut self, id: u64) {
+        self.notices.dismiss_popup(id);
+        self.set_overlay(Overlay::None);
+        self.open_settings_page("agents");
     }
 
     /// A press on a pop-up: dismiss it or open its details. True when the press landed on one.
@@ -502,6 +510,7 @@ impl App {
         match notices::popup_hit(&popups, point) {
             Some(notices::PopupHit::Dismiss(id)) => self.notices.dismiss_popup(id),
             Some(notices::PopupHit::Details(id)) => self.notices.toggle_details(id),
+            Some(notices::PopupHit::AgentSettings(id)) => self.open_agent_settings_from_notice(id),
             Some(notices::PopupHit::Jump(id)) => {
                 // Jump goes to the agent this toast is about.
                 self.jump_from_toast(id);
@@ -537,6 +546,7 @@ impl App {
                 "type": "notice",
                 "notice_id": n.id,
                 "error": n.level == notices::Level::Error,
+                "agent_settings": n.agent_settings,
                 "headline": n.text,
                 "age_secs": n.at.elapsed().as_secs(),
             })

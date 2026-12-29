@@ -56,6 +56,7 @@ pub(in crate::app) enum Act {
     Show,
     /// Hides a pane's outcome for `ui.attention_snooze_minutes` (`inbox.snooze`).
     Snooze,
+    AgentSettings,
     /// Drops a notice from the list, or clears a pane's outcome (`inbox.dismiss`).
     Clear,
 }
@@ -69,6 +70,7 @@ impl Act {
             Act::Show => "Show",
             Act::Snooze => "Snooze",
             Act::Clear => "Clear",
+            Act::AgentSettings => "Agent Settings",
         }
     }
 }
@@ -201,6 +203,11 @@ fn entry(
         }
         Some("notice") => {
             let error = row["error"] == true;
+            let (acts, primary) = if row["agent_settings"] == true {
+                (vec![Act::AgentSettings, Act::Clear], Act::AgentSettings)
+            } else {
+                (vec![Act::Clear], Act::Clear)
+            };
             InboxEntry {
                 group: if error { Group::NeedsYou } else { Group::Done },
                 source,
@@ -211,8 +218,8 @@ fn entry(
                 program: String::new(),
                 tile: if error { Tile::Problem } else { Tile::Notice },
                 evidence: String::new(),
-                acts: vec![Act::Clear],
-                primary: Act::Clear,
+                acts,
+                primary,
             }
         }
         Some("background") => {
@@ -682,7 +689,10 @@ pub(in crate::app) fn draw_popups(
             program: &p.program,
             title: &p.title,
             body: &p.body,
-            has_details: p.details.is_some(),
+            secondary: crate::app::notices::secondary_label(
+                p.details.is_some(),
+                p.agent_settings.is_some(),
+            ),
             jump_chord: Some(chord.as_str()),
         };
         crate::app::kit::toast(

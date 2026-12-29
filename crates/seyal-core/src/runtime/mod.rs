@@ -180,6 +180,7 @@ pub struct Runtime {
     undo_closed: Mutex<VecDeque<ClosedPane>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
+    pub(crate) access_notices: crate::access_notice::Notices,
     log: Mutex<Log>,
     log_cv: std::sync::Condvar,
     /// Orders layout snapshots (taken under `model`) so a stale one never overwrites a newer one.
@@ -594,6 +595,7 @@ impl Runtime {
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),
             layout_ids_blocked,
+            access_notices: crate::access_notice::Notices::default(),
             log: Mutex::new(Log::default()),
             log_cv: std::sync::Condvar::new(),
             save_ticket: std::sync::atomic::AtomicU64::new(0),

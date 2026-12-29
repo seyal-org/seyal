@@ -154,3 +154,62 @@ fn a_dropped_action_says_seyal_is_busy_in_one_merged_toast() {
         shown[0].text
     );
 }
+
+#[test]
+fn denied_agent_access_opens_settings_only_on_request_and_survives_hidden_toasts() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Off;
+    app.apply_events(json!([
+        {"seq": 1, "kind": "agent.access_denied", "replayed": true,
+         "data": {"reason": "shared_mcp_off"}},
+        {"seq": 2, "kind": "agent.access_denied", "data": {"reason": "unknown"}}
+    ]));
+    assert!(app.notices.latest().is_none());
+
+    app.apply_events(json!([
+        {"seq": 3, "kind": "agent.access_denied", "data": {"reason": "shared_mcp_off"}}
+    ]));
+    assert!(!app.settings_open());
+    assert!(app.popup_layout().is_empty());
+    app.open_bell();
+    let entries = app.inbox_entries();
+    assert_eq!(entries[0].primary, panels::Act::AgentSettings);
+    let before = app.call("settings.get", json!({"key": "mcp.grant"}));
+    app.inbox_act(0, panels::Act::AgentSettings);
+    assert!(app.settings_open());
+    assert_eq!(
+        app.call("settings.get", json!({"key": "mcp.grant"})),
+        before
+    );
+}
+
+#[test]
+fn an_agent_settings_popup_exposes_a_working_accessible_action() {
+    let mut app = fresh();
+    app.agent_access_denied("shared_mcp_off");
+    assert!(app.popup_layout()[0].agent_settings.is_some());
+    let action = accesskit::NodeId(accessibility::A11Y_POPUPS + 9);
+    assert!(app.accessible_popup_click(action));
+    assert!(app.settings_open());
+    assert!(app.popup_layout().is_empty());
+}
+
+#[test]
+fn an_expired_pane_or_limited_grant_gets_guidance_without_an_enable_button() {
+    let mut app = fresh();
+    app.agent_access_denied("pane_credential");
+    assert!(app.notices.latest().unwrap().text.contains("Reconnect"));
+    app.agent_access_denied("outside_grant");
+    assert!(
+        app.notices
+            .latest()
+            .unwrap()
+            .text
+            .contains("tool reply for the target")
+    );
+    assert!(
+        app.popup_layout()
+            .iter()
+            .all(|p| p.agent_settings.is_none())
+    );
+}

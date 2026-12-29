@@ -39,6 +39,7 @@ mod test_support;
 // Runtime: the in-process execution engine.
 runtime_modules! {
     pub mod access;
+    mod access_notice;
     mod activity;
     pub mod agent;
     pub mod agent_cli;

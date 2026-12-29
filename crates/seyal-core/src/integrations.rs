@@ -548,6 +548,11 @@ fn adapter_call(
                 } else {
                     serde_json::json!({"profile": "mcp"})
                 };
+                if crate::access_notice::actionable(action) {
+                    // A failed MCP handshake can prevent an action from reaching the service.
+                    // Tool inventory and reads still connect without requesting a desktop notice.
+                    restrict["notice_for"] = serde_json::json!(action);
+                }
                 if in_band.is_some() {
                     // The original profile was restricted before a token named any hosts. Keep
                     // that action ceiling when presenting the token first on a fresh socket.

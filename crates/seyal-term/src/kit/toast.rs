@@ -16,8 +16,8 @@ pub(in crate::app) struct ToastSpec<'a> {
     pub title: &'a str,
     /// The body, usually from [`toast_body`].
     pub body: &'a str,
-    /// An info toast has technical detail to disclose: it gets a Details button.
-    pub has_details: bool,
+    /// The second button on a non-agent toast, when one is available.
+    pub secondary: Option<&'a str>,
     /// The jump chord shown on Jump, already formatted by [`format_chord`].
     pub jump_chord: Option<&'a str>,
 }
@@ -78,7 +78,7 @@ pub(in crate::app) fn toast_layout(
         let (first_label, second_label) = if spec.kind.is_agent() {
             ("Jump", Some("Later"))
         } else {
-            ("Dismiss", spec.has_details.then_some("Details"))
+            ("Dismiss", spec.secondary)
         };
         let first_w = button_width(
             first_label,
@@ -219,7 +219,11 @@ pub(in crate::app) fn toast(
         pill_button(
             scene,
             second,
-            if attention { "Later" } else { "Details" },
+            if attention {
+                "Later"
+            } else {
+                spec.secondary.unwrap_or("")
+            },
             if attention {
                 ButtonKind::Secondary
             } else {
