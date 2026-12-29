@@ -7,7 +7,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 |---|---|---|
 | restore | history.*, resume.* | STATE-003/005/006/007/024 |
 | sched, script | job.match, background.summary, schedule.*, script.* | STATE-013/016/017, SCRIPT-009/010/011 |
-| handoff | handoff.plan/snapshot/verify | STATE-009/025 (design only, ADR-0004) |
+| handoff | handoff.plan/snapshot/verify/live | STATE-009/025 ([ADR-0004](adr/0004-live-handoff.md)) |
 | integ | integration.*, adapter.*, agents.mode, thread.*, context.* | AGT-018/019/020/036/037/038 |
 | attrib | attribution.changes, gate.* | AGT-031/032 |
 | flow, dispatch | context.pack, flow.run, files.*, repo.identity, federation.arbitrate, dispatch.*, publish.* | WORK-014/015/019/023/025/026/027/030 |
@@ -20,7 +20,16 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 - Resume: only allowlisted executables, flags and unexpired records; no OSC 7577 parser (reports
   arrive as the `resume.report` action); live agent resume was not run against real providers.
 - Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches.
-- Live handoff is not implemented (ADR-0004). No Lua (ADR-0003); block plugins deferred.
+- `handoff.plan.live_handoff.supported` describes service capability. `handoff.snapshot` records
+  inspection evidence, and `handoff.verify` compares it with the running service. Neither action
+  transfers terminal ownership. On eligible Unix services, `handoff.live` transfers local terminals
+  between compatible version 4 builds. Stable macOS releases require a cold restart.
+- A preflight refusal leaves the incumbent serving. If takeover fails before PTY ownership is
+  released, the incumbent attempts to retake the state claim and restore the original socket
+  without replacing an unrelated listener. Failure to retake the state claim leaves requests
+  and terminal I/O paused. Once ownership transfers, the incumbent cannot resume those terminals.
+  See [live handoff](adr/0004-live-handoff.md#failure-and-evidence).
+- No Lua (ADR-0003). Block plugins are deferred.
 - Attribution lists candidates, never writers. Gates are not merge authority.
 - Dispatch launches through `agent.start`; real providers and hosts other than local are untested.
 - Isolation: macOS `sandbox-exec` (writes + network) verified here; Linux `unshare` path not run.
