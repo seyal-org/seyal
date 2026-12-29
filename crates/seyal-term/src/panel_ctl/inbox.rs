@@ -34,6 +34,9 @@ impl App {
             .flatten()
             .filter(|agent| {
                 agent["state"] != "blocked"
+                    && agent["session"].is_string()
+                    && agent["run_id"].is_string()
+                    && agent["pane"].is_string()
                     && crate::app::panels::mail_summary(&agent["mail"])
                         .is_some_and(|mail| mail.unwoken > 0)
             })
@@ -271,10 +274,13 @@ impl App {
                         }
                     }
                     _ => {
-                        let agent = row["agent"].clone();
-                        self.action("agent.focus", json!({"agent": agent}));
-                        if let Some(pane) = pane {
-                            self.reveal_pane(pane);
+                        if let (Some(agent), Some(session), Some(pane)) =
+                            (row["agent"].as_str(), row["session"].as_str(), pane)
+                        {
+                            self.action(
+                                "agent.focus",
+                                json!({"agent":agent,"session":session,"pane":pane}),
+                            );
                         }
                     }
                 }

@@ -339,9 +339,9 @@ impl Runtime {
                     format!("ids is a list of 1 to {MAILBOX_CAP} message ids"),
                 )
             })?;
-        let newly = self.mail_mark(name, &sid, &ids)?;
+        let (newly, unread) = self.mail_mark(name, &sid, &ids)?;
         if newly > 0 {
-            self.emit("agent.mail", json!({"to": name, "acknowledged": newly}));
+            self.emit("agent.mail_ack", json!({"agent": name, "unread": unread}));
         }
         Ok(json!({"agent": name, "marked": newly}))
     }
@@ -354,7 +354,7 @@ impl Runtime {
         name: &str,
         sid: &str,
         ids: &[u64],
-    ) -> Result<usize, crate::proto::ErrorBody> {
+    ) -> Result<(usize, usize), crate::proto::ErrorBody> {
         let agents = self.agents.locked();
         if agents.get(name).is_none_or(|a| a.session != sid) {
             return Err(err(
@@ -373,9 +373,9 @@ impl Runtime {
                     n += 1;
                 }
             }
-            n
+            (n, summary.unread_count)
         });
-        if newly > 0 {
+        if newly.0 > 0 {
             self.x_per(name, sid, |per| per.team().wake_budget = 5);
         }
         Ok(newly)

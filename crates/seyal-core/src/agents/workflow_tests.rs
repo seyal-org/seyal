@@ -287,7 +287,7 @@ fn a_late_acknowledgement_leaves_a_successor_of_the_same_name_alone() {
         (team.wake_budget, team.wake.clone())
     });
     assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
-    assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
+    assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), (1, 0));
 }
 
 #[test]

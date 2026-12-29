@@ -369,6 +369,21 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         "agent.mail_send",
         json!({"to":"mailowner","body":"secret"}),
     );
+    ok(
+        &rt,
+        "agent.mail_send",
+        json!({"to":"mailother","body":"other secret"}),
+    );
+    let before_ack = ok(&rt, "agent.inbox", json!({}));
+    let before_mail = before_ack["mail"].as_array().unwrap();
+    assert_eq!(before_mail.len(), 2);
+    assert!(before_mail.iter().any(|item| item["agent"] == "mailowner"));
+    assert!(before_mail.iter().any(|item| item["agent"] == "mailother"));
+    assert!(!before_ack["mail"].to_string().contains("secret"));
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent":"mailowner"}))["mail_unread"],
+        1
+    );
     let mut owner = pane_caller(&rt, &sock, &own);
     let read = call(
         &mut owner,
@@ -393,12 +408,20 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         let error = owner.call(method, params).unwrap_err().to_string();
         assert!(error.starts_with("denied"), "{method}: {error}");
     }
-    let listing = ok(&rt, "agent.inbox", json!({}));
-    let mail_meta = &listing["mail"];
-    assert!(
-        !mail_meta.to_string().contains("secret"),
-        "metadata must not contain body: {mail_meta}"
+    let after_ack = ok(&rt, "agent.inbox", json!({}));
+    let after_mail = after_ack["mail"].as_array().unwrap();
+    assert_eq!(after_mail.len(), 1);
+    assert_eq!(after_mail[0]["agent"], "mailother");
+    assert!(!after_ack["mail"].to_string().contains("secret"));
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent":"mailowner"}))["mail_unread"],
+        0
     );
+    let scoped_error = owner
+        .call("agent.inbox", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(scoped_error.starts_with("denied"), "{scoped_error}");
     let mut invalid = Client::connect(&sock).unwrap();
     let error = invalid
         .call("core.auth", json!({"token":"syt_invalid"}))
