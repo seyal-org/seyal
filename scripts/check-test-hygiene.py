@@ -308,6 +308,7 @@ def selftest():
                 p.unlink() if p.is_file() else p.rmdir()
             d.rmdir()
     bad += skip_plumbing_selftest()
+    bad += skip_wrapper_selftest()
     return 1 if bad else 0
 
 
@@ -332,6 +333,76 @@ def skip_plumbing_selftest():
         for p in sorted(Path(d).rglob("*"), reverse=True):  # the runner removed its own root
             p.unlink() if p.is_file() else p.rmdir()
         return 0 if ok else 1
+
+
+def skip_wrapper_selftest():
+    """Exercise the real wrapper with controlled Cargo outcomes in a disposable checkout."""
+    import os
+    import subprocess
+    import tempfile
+    import time
+
+    with tempfile.TemporaryDirectory(prefix="skip-wrapper-") as d:
+        root = Path(d)
+        scripts = root / "scripts"
+        scripts.mkdir()
+        wrapper = scripts / "test.sh"
+        wrapper.write_bytes(Path(__file__).with_name("test.sh").read_bytes())
+        rustc = root / "rustc"
+        rustc.write_text("#!/bin/sh\necho 'host: test-host'\n")
+        cargo = root / "cargo"
+        cargo.write_text('''#!/bin/sh
+set -eu
+case "$2" in
+first)
+    echo 'first fixture' >> "$SEYAL_SKIP_LOG"
+    touch ready
+    while [ ! -f release ]; do sleep 0.02; done
+    ;;
+second)
+    printf '%s\\n' 'second fixture' 'another fixture' >> "$SEYAL_SKIP_LOG"
+    ;;
+missing|missing-and-failed)
+    rm "$SEYAL_SKIP_LOG"
+    if [ "$2" = missing-and-failed ]; then exit 7; fi
+    ;;
+failed)
+    exit 7
+    ;;
+esac
+''')
+        rustc.chmod(0o700)
+        cargo.chmod(0o700)
+        env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"}
+        cmd = ["sh", str(wrapper)]
+        capture = {"env": env, "text": True, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        with subprocess.Popen([*cmd, "first"], **capture) as first:
+            try:
+                deadline = time.monotonic() + 10
+                while not (root / "ready").is_file() and first.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert (root / "ready").is_file(), "first wrapper never reached Cargo"
+                second = subprocess.run([*cmd, "second"], **capture, timeout=10)
+            finally:
+                (root / "release").touch()
+            first_out, first_err = first.communicate(timeout=10)
+        assert first.returncode == 0 and "SEYAL-TEST-SKIPPED-TOTAL: 1 test(s)" in first_out, (first_out, first_err)
+        assert "first fixture" in first_out and "second fixture" not in first_out, first_out
+        assert second.returncode == 0 and "SEYAL-TEST-SKIPPED-TOTAL: 2 test(s)" in second.stdout, second
+        assert "second fixture" in second.stdout and "first fixture" not in second.stdout, second
+        for name, status in (("missing", 1), ("missing-and-failed", 7)):
+            missing = subprocess.run([*cmd, name], **capture, timeout=10)
+            assert missing.returncode == status and "cannot read skip log" in missing.stderr, missing
+            assert "SEYAL-TEST-SKIPPED-TOTAL:" not in missing.stdout, missing
+        assert not list((root / "target").iterdir()), "wrapper left a skip log behind"
+        remover = root / "rm"
+        remover.write_text("#!/bin/sh\nexit 9\n")
+        remover.chmod(0o700)
+        for name, status in (("second", 1), ("failed", 7)):
+            stuck = subprocess.run([*cmd, name], **capture, timeout=10)
+            assert stuck.returncode == status and "cannot remove skip log" in stuck.stderr, stuck
+    print("selftest ok: overlapping test wrappers keep separate skip counts and report skip log errors")
+    return 0
 
 
 def main():
