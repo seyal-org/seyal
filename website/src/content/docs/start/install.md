@@ -72,7 +72,10 @@ An explicit socket must reach a service that identifies itself as part of the sa
 Earlier services that do not identify their channel can still be reached through the default
 socket paths. A channel also refuses another channel’s managed configuration directory and
 state directories marked for that channel. Seyal’s saved checkpoints, worktree records,
-and pasted-image files use separate channel paths. You can still open the same project files or use the system clipboard in any channel.
+and pasted-image files use separate channel paths. Resumable file copies use
+`.seyal-part` in Production, `.seyal-beta-part` in Beta, and `.seyal-dev-part` in Dev
+beside the target file. You can still open the same project files or use the system
+clipboard in any channel.
 
 ## Confirm it works
 
