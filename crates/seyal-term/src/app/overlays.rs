@@ -71,6 +71,16 @@ impl App {
         }
         self.force_dirty = true;
     }
+
+    pub(super) fn activate_link_click(&mut self, link: super::links::Click) {
+        match link {
+            super::links::Click::Target(url) => self.activate_link(&url),
+            super::links::Click::Unavailable(reason) => {
+                self.failed("Couldn\u{2019}t open the link", reason);
+                self.force_dirty = true;
+            }
+        }
+    }
     /// Creates and focuses a workspace with a name Core generates.
     pub(super) fn new_workspace(&mut self) {
         self.new_workspace_named(None);

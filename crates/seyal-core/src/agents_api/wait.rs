@@ -301,6 +301,7 @@ struct ScreenDetectionEntry {
     state: State,
     rule: Option<String>,
     wait: Option<crate::agent::WaitKind>,
+    detail: Option<String>,
 }
 
 impl ScreenDetectionEntry {
@@ -331,7 +332,12 @@ impl Runtime {
         run_id: &str,
         kind: &str,
         screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
-    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
+    ) -> (
+        State,
+        Option<String>,
+        Option<crate::agent::WaitKind>,
+        Option<String>,
+    ) {
         let (manifest_marker, cached) = self.x_inner(|inner| {
             let cached = inner
                 .per
@@ -343,7 +349,7 @@ impl Runtime {
         if let Some(cached) = cached.filter(|entry| {
             entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
         }) {
-            return (cached.state, cached.rule, cached.wait);
+            return (cached.state, cached.rule, cached.wait, cached.detail);
         }
         let (manifest_marker, result) = self.x_inner(|inner| {
             let detection = inner.manifest.active.detect_live(kind, screen);
@@ -355,13 +361,15 @@ impl Runtime {
                     crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
                     crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
                 });
+            let state = detection.observed();
+            let detail = if state == State::Failed {
+                detection.evidence.first().cloned()
+            } else {
+                detection.rule.as_ref().and_then(|rule| rule.detail.clone())
+            };
             (
                 inner.manifest.active_marker.clone(),
-                (
-                    detection.observed(),
-                    detection.rule.map(|rule| rule.id),
-                    wait,
-                ),
+                (state, detection.rule.map(|rule| rule.id), wait, detail),
             )
         });
         let entry = ScreenDetectionEntry {
@@ -374,6 +382,7 @@ impl Runtime {
             state: result.0,
             rule: result.1.clone(),
             wait: result.2,
+            detail: result.3.clone(),
         };
         let agents = self.agents.locked();
         if agents.get(name).is_some_and(|agent| {
@@ -392,7 +401,7 @@ impl Runtime {
                 }
             });
         }
-        (result.0, result.1, result.2)
+        result
     }
 
     pub(super) fn agent_wait(self: &Arc<Self>, p: Value) -> CallResult {
@@ -725,6 +734,7 @@ mod detection_cache_tests {
             state: State::Idle,
             rule: Some("prompt".into()),
             wait: None,
+            detail: None,
         }
     }
 

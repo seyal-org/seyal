@@ -130,7 +130,13 @@ impl App {
                 },
             ],
             NavigationTarget::Pane(id) => {
-                let mut actions = vec![RenamePane, SetObjective, ViewObjective, ClearObjective];
+                let mut actions = vec![
+                    RenamePane,
+                    MovePaneToTab,
+                    SetObjective,
+                    ViewObjective,
+                    ClearObjective,
+                ];
                 if self
                     .panels
                     .pane_metadata(id)
@@ -340,6 +346,14 @@ impl App {
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (MovePaneToTab, NavigationTarget::Pane(id)) => {
+                    self.set_overlay(Overlay::Palette);
+                    self.start_palette_action(
+                        "pane.move".to_owned(),
+                        &json!({"name":"pane.move", "preset":{"pane":id}}),
+                        false,
+                    );
+                }
                 (SetObjective, NavigationTarget::Pane(id)) => {
                     let value = self.call("pane.objective.get", json!({"pane":id}));
                     let initial = if value["source"] == "manual" {

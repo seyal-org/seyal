@@ -643,10 +643,10 @@ impl App {
         }
         let (x, y) = self.geometry().terminal_cell(&pane, point);
         let (session, pane_id) = (v.session.clone(), v.pane.clone());
-        self.pending_link = self.link_url_at(&session, x, y);
+        self.pending_link = self.link_at(&session, x, y);
         // The banner showed the address under the pointer a moment ago: a click that would open
         // a different one (the output changed in between) is not opened.
-        if let Some(url) = &self.pending_link
+        if let Some(super::links::Click::Target(url)) = &self.pending_link
             && !super::links::click_matches_hover(
                 self.hover_link.as_ref().map(|h| h.url.as_str()),
                 url,
@@ -661,8 +661,8 @@ impl App {
             self.pane_drag_moved = false;
             self.content_drag = true;
             self.drop_preview = None;
-        } else if let Some(url) = self.pending_link.take() {
-            self.activate_link(&url);
+        } else if let Some(link) = self.pending_link.take() {
+            self.activate_link_click(link);
         }
     }
 
@@ -717,7 +717,7 @@ impl App {
                 self.force_dirty = true;
             }
         } else {
-            let target = (answer["source"] == "osc8")
+            let target = matches!(answer["kind"].as_str(), Some("osc8" | "markdown"))
                 .then(|| answer["url"].as_str().map(super::links::link_target))
                 .flatten();
             self.hover_link = Some(HoverLink {
@@ -749,12 +749,9 @@ impl App {
         }
     }
 
-    /// The valid link under a cell, if any (for opening it on release).
-    pub(super) fn link_url_at(&self, session: &str, x: u16, y: u16) -> Option<String> {
+    fn link_at(&self, session: &str, x: u16, y: u16) -> Option<super::links::Click> {
         let answer = self.call("session.link_at", json!({"session":session,"x":x,"y":y}));
-        (answer["valid"] == true)
-            .then(|| answer["url"].as_str().map(str::to_owned))
-            .flatten()
+        super::links::Click::from_reply(&answer)
     }
 
     /// Tab strip drag: follows the pointer and remembers the tab it is over.

@@ -1172,6 +1172,7 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             panels::SidebarMenuAction::RenamePane,
+            panels::SidebarMenuAction::MovePaneToTab,
             panels::SidebarMenuAction::SetObjective,
             panels::SidebarMenuAction::ViewObjective,
             panels::SidebarMenuAction::ClearObjective,

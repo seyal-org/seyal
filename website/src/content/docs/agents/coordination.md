@@ -95,6 +95,8 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 **Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
 
+**Unreleased.** A handover waiting on Codex folder trust stays queued and shows **Needs attention**. Review and answer the trust prompt in the receiving pane. If Codex stops a delivered handover because of a usage limit, the handover shows the agent's error and any retry time it supplied. When notifications are enabled for that pane, they show the same reason. Both signals work with or without the Seyal Codex hooks.
+
 ## Read agent mail
 
 Agents can leave each other messages with `agent.mail_send`. On the development branch, an agent can use its pane token to read and acknowledge its own mailbox. Another pane’s token cannot read it or mark its messages as seen. A local owner can also use the commands below. Replace `review` with the receiver’s name.

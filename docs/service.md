@@ -66,9 +66,13 @@ sync 11.23 ms median.
 ## Windows and notifications
 
 Windows report `{id, socket, focused, session}` (`window.report`, every 3 s and on change; 10 s
-TTL, so a killed window is forgotten). The service raises a notification for a new blocked/done
-agent state unless a focused window shows that agent's terminal. `ui.screenshot` on the service
-forwards to the focused window, which serves it on a private socket.
+TTL, so a killed window is forgotten). For the `system` channel, the service skips alerts
+for an agent shown in a focused window. The macOS service falls back to desktop notification
+attempts for urgent `in_app` alerts when no window is attached. Its optional admin
+`window.alerts {seqs}` action coordinates ownership of those exact events and reports
+`desktop_attempted` sequences. A window using a service without the action handles events
+as usual. `ui.screenshot` on the service forwards to the focused window, which serves it
+on a private socket.
 
 ## Measured (Apple M5 Pro, release `seyald`/service, 64 MiB of text through one PTY)
 
