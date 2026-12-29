@@ -9,7 +9,12 @@ pub(super) fn run(
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
     (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
-    (cols, rows, login_shell, shell_pid): (u16, u16, bool, Option<u32>),
+    (cols, rows, login_shell, shell_pid): (
+        u16,
+        u16,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        Option<u32>,
+    ),
 ) {
     let mut done = false;
     let mut carried = false;
@@ -62,7 +67,7 @@ pub(super) fn run(
                     } else {
                         engine.feed(&bytes);
                     }
-                    if login_shell
+                    if login_shell.load(std::sync::atomic::Ordering::Acquire)
                         && engine.prompt_starts() != prompt_starts
                         && engine.shell_modes_may_need_recovery()
                         && shell_pid.is_some_and(|pid| {

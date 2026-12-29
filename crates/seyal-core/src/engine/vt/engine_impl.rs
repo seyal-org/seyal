@@ -69,6 +69,12 @@ impl VtEngine {
         if matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate)) {
             self.feed(b"\x1b[?47;1047;1049l");
         }
+        if matches!(self.terminal.mode(Mode::DECCKM), Ok(true)) {
+            self.feed(b"\x1b[?1l");
+        }
+        if matches!(self.terminal.mode(Mode::KEYPAD_KEYS), Ok(true)) {
+            self.feed(b"\x1b>");
+        }
     }
 
     /// A cheap gate before asking the PTY which process group owns the terminal.
@@ -77,7 +83,9 @@ impl VtEngine {
             self.shell_phase,
             ShellPhase::Prompt | ShellPhase::Completed(_)
         ) && (matches!(self.terminal.is_mouse_tracking(), Ok(true))
-            || matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate)))
+            || matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate))
+            || matches!(self.terminal.mode(Mode::DECCKM), Ok(true))
+            || matches!(self.terminal.mode(Mode::KEYPAD_KEYS), Ok(true)))
     }
 }
 

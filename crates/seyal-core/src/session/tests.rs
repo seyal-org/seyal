@@ -16,6 +16,22 @@ fn text(s: &Screen) -> String {
         .join("\n")
 }
 
+fn cursor_line(s: &Screen) -> String {
+    let Some(cursor) = s.cursor else {
+        return String::new();
+    };
+    s.rows
+        .get(usize::from(cursor.y))
+        .map(|row| {
+            row.iter()
+                .map(|c| if c.text.is_empty() { " " } else { &c.text })
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
 fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     let cleaner = IsolatedRejectedCleaner::new();
@@ -697,75 +713,111 @@ impl LoopbackSsh {
                 .arg("-f")
                 .arg(path)
                 .status()
-                .is_ok_and(|status| status.success())
+                .expect("ssh-keygen is present")
+                .success()
         };
         if !generate(&host) || !generate(&client) {
             crate::test_support::skipped("ssh-keygen could not create loopback fixture keys");
             return None;
         }
-        std::fs::copy(client.with_extension("pub"), &authorized).ok()?;
-        std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600)).ok()?;
-        std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o600)).ok()?;
-        std::fs::set_permissions(&authorized, std::fs::Permissions::from_mode(0o600)).ok()?;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
-        let port = listener.local_addr().ok()?.port();
-        drop(listener);
+        std::fs::copy(client.with_extension("pub"), &authorized).unwrap();
+        std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&authorized, std::fs::Permissions::from_mode(0o600)).unwrap();
         let config = dir.join("sshd_config");
-        std::fs::write(
-            &config,
-            format!(
-                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitTTY yes\nPermitRootLogin yes\nLogLevel ERROR\n",
-                host.display(),
-                dir.join("sshd.pid").display(),
-                authorized.display(),
-            ),
-        )
-        .ok()?;
-        let log = std::fs::File::create(dir.join("sshd.log")).ok()?;
-        let sshd = std::env::split_paths(&std::env::var_os("PATH")?)
+        let log_path = dir.join("sshd.log");
+        let sshd = std::env::split_paths(&std::env::var_os("PATH").expect("PATH is set"))
             .map(|dir| dir.join("sshd"))
-            .find(|path| path.is_file())?;
-        let mut child = Command::new(sshd)
-            .args(["-D", "-e", "-f"])
-            .arg(config)
-            .stdout(log.try_clone().ok()?)
-            .stderr(log)
-            .spawn()
-            .ok()?;
-        let ready_by = Instant::now() + Duration::from_secs(10);
-        loop {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                break;
-            }
-            let stopped = child.try_wait().ok().flatten();
-            if Instant::now() >= ready_by || stopped.is_some() {
-                let log = std::fs::read_to_string(dir.join("sshd.log")).unwrap_or_default();
-                if stopped.is_none() {
+            .find(|path| path.is_file())
+            .expect("sshd is present on PATH");
+        let user = std::env::var("USER").unwrap_or_else(|_| "nobody".into());
+        for _ in 0..8 {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).expect("reserve a loopback port");
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
+            std::fs::write(
+                &config,
+                format!(
+                    "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitTTY yes\nPermitRootLogin yes\nLogLevel ERROR\n",
+                    host.display(),
+                    dir.join("sshd.pid").display(),
+                    authorized.display(),
+                ),
+            )
+            .unwrap();
+            let log = std::fs::File::create(&log_path).unwrap();
+            let mut child = Command::new(&sshd)
+                .args(["-D", "-e", "-f"])
+                .arg(&config)
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .spawn()
+                .expect("start private loopback sshd");
+            let ready_by = Instant::now() + Duration::from_secs(10);
+            loop {
+                let port_open = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+                if port_open {
+                    let port_text = port.to_string();
+                    let check = Command::new("ssh")
+                        .args(["-F", "/dev/null", "-p", &port_text, "-i"])
+                        .arg(&client)
+                        .args([
+                            "-o",
+                            "IdentitiesOnly=yes",
+                            "-o",
+                            "StrictHostKeyChecking=no",
+                            "-o",
+                            "UserKnownHostsFile=/dev/null",
+                            "-o",
+                            "BatchMode=yes",
+                        ])
+                        .arg(format!("{user}@127.0.0.1"))
+                        .arg("true")
+                        .output()
+                        .expect("ssh is present");
+                    if check.status.success() {
+                        return Some(Self {
+                            child,
+                            dir,
+                            port,
+                            user,
+                        });
+                    }
+                }
+                if let Some(status) = child.try_wait().expect("check sshd startup") {
+                    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                    if log.contains("Address already in use") {
+                        break;
+                    }
+                    crate::test_support::skipped(&format!(
+                        "sshd could not start the loopback fixture (status {status}): {}",
+                        log.trim()
+                    ));
+                    return None;
+                }
+                if Instant::now() >= ready_by {
+                    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
                     let _ = child.kill();
                     let _ = child.wait();
+                    crate::test_support::skipped(&format!(
+                        "sshd did not accept loopback SSH: {}",
+                        log.trim()
+                    ));
+                    return None;
                 }
-                crate::test_support::skipped(&format!(
-                    "sshd could not start the loopback fixture: {}",
-                    log.trim()
-                ));
-                return None;
+                thread::sleep(Duration::from_millis(50));
             }
-            thread::sleep(Duration::from_millis(10));
         }
-        Some(Self {
-            child,
-            dir,
-            port,
-            user: std::env::var("USER").unwrap_or_else(|_| "nobody".into()),
-        })
+        crate::test_support::skipped("sshd could not reserve a loopback port after 8 retries");
+        None
     }
 
     fn command(&self, remote: &str) -> String {
         format!(
-            "ssh -F /dev/null -tt -p {} -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes {}@127.0.0.1 {}",
+            "ssh -F /dev/null -tt -p {} -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR {} {}",
             self.port,
             shell_quote(self.dir.join("client_key").to_str().unwrap()),
-            self.user,
+            shell_quote(&format!("{}@127.0.0.1", self.user)),
             shell_quote(remote),
         )
     }
@@ -785,7 +837,7 @@ impl Drop for LoopbackSsh {
 #[cfg(unix)]
 #[test]
 fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
-    use crate::engine::api::WheelEvent;
+    use crate::engine::api::{Key, KeyPress, WheelEvent};
     use crate::platform::{process, sys};
     use rustix::process::Signal;
 
@@ -793,9 +845,13 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         return;
     };
     let received = ssh.dir.join("mouse-report");
+    let remote_up = ssh.dir.join("remote-up");
+    let local_up = ssh.dir.join("local-up");
+    let local_down = ssh.dir.join("local-down");
     let remote = format!(
-        "stty raw -echo; printf '\\033[?1049h\\033[?1002;1006h\\033]133;A\\007REMOTE_READY'; dd of={} bs=1 count=10 2>/dev/null; sleep 60",
+        "stty raw -echo; printf '\\033[?1049h\\033[?1002;1006h\\033[?1h\\033]133;A\\007REMOTE_READY'; dd of={} bs=1 count=10 2>/dev/null; dd of={} bs=1 count=3 2>/dev/null; sleep 60",
         shell_quote(received.to_str().unwrap()),
+        shell_quote(remote_up.to_str().unwrap()),
     );
     let startup = ssh.dir.join("shell.rc");
     std::fs::write(
@@ -811,8 +867,10 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         "-i".into(),
     ];
     let spawned = pty::spawn(&argv, 80, 24, None, &[]).unwrap();
-    let session =
-        Session::from_spawned(spawned, true, (80, 24), &[], Start::default(), || {}).unwrap();
+    let mut session =
+        Session::from_spawned(spawned, false, (80, 24), &[], Start::default(), || {}).unwrap();
+    // Runtime identifies this after shell setup rewrites the original empty argv.
+    session.set_login_shell(true);
     let shell_pid = session.pids().0.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !(session.pids().1 == i32::try_from(shell_pid).ok()
@@ -872,6 +930,19 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         std::fs::read(&received).unwrap_or_default(),
         b"\x1b[<64;1;1M"
     );
+    session.key(KeyPress {
+        key: Key::Up,
+        mods: Default::default(),
+        text: None,
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if std::fs::read(&remote_up).is_ok_and(|bytes| bytes == b"\x1bOA") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read(&remote_up).unwrap_or_default(), b"\x1bOA");
 
     let ssh_argv = process::argv(u32::try_from(foreground).unwrap());
     assert!(
@@ -909,6 +980,99 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
                 .pids()
                 .1
                 .and_then(|pid| process::argv(u32::try_from(pid).ok()?))
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    session.write_raw(
+        format!(
+            "printf '\\033]133;C\\007LOCAL_INPUT_READY'; old=$(stty -g); stty raw -echo; dd of={} bs=1 count=3 2>/dev/null; dd of={} bs=1 count=3 2>/dev/null; stty \"$old\"; printf '\\033]133;D;0\\007'\n",
+            shell_quote(local_up.to_str().unwrap()),
+            shell_quote(local_down.to_str().unwrap()),
+        )
+        .into_bytes(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !text(&session.snapshot().screen).contains("LOCAL_INPUT_READY") {
+        assert!(
+            Instant::now() < deadline,
+            "local shell did not start the input fixture"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    session.key(KeyPress {
+        key: Key::Up,
+        mods: Default::default(),
+        text: None,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !local_down.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    // The second dd starts after the first has consumed Up.
+    assert_eq!(std::fs::read(&local_up).unwrap_or_default(), b"\x1b[A");
+    session.key(KeyPress {
+        key: Key::Down,
+        mods: Default::default(),
+        text: None,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read(&local_down).is_ok_and(|bytes| bytes == b"\x1b[B")
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read(&local_down).unwrap_or_default(), b"\x1b[B");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if session.pids().1 == i32::try_from(shell_pid).ok()
+            && matches!(
+                session.process_evidence().0,
+                ShellPhase::Prompt | ShellPhase::Completed(_)
+            )
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "shell prompt did not return after the input fixture"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    session.key(KeyPress {
+        key: Key::Up,
+        mods: Default::default(),
+        text: None,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let screen = session.snapshot().screen;
+        let line = cursor_line(&screen);
+        if line.contains("LOCAL_INPUT_READY") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Up did not recall the previous shell command: {line:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    session.key(KeyPress {
+        key: Key::Down,
+        mods: Default::default(),
+        text: None,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let screen = session.snapshot().screen;
+        let line = cursor_line(&screen);
+        if !line.contains("LOCAL_INPUT_READY") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Down did not return to the empty shell command line: {line:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
