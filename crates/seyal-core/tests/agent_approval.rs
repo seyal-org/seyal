@@ -13,9 +13,10 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::{client::Client, runtime::Runtime, server};
 
-/// Every kind the product ships a profile for, plus one that exists only as loaded manifest data.
-const KINDS: [&str; 10] = [
-    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob", "zeta",
+// These stand-ins use generic y/n approval rules. The dedicated Copilot and Gemini menus
+// have independent fixtures in agent_screens.
+const KINDS: [&str; 8] = [
+    "claude", "codex", "opencode", "amp", "pi", "droid", "bob", "zeta",
 ];
 const ASK: &str = "printf 'Do you want to proceed? (y/n) '; read a; echo GOT:$a; sleep 120";
 
@@ -519,7 +520,7 @@ fn a_new_prompt_withdraws_the_stale_request() {
     start_child(
         &mut c,
         "moving",
-        "gemini",
+        "opencode",
         "printf 'Run tool A? (y/n) '; sleep 2; printf '\\nRun tool B? (y/n) '; read a; echo GOT:$a; sleep 120",
     );
     let first = until("first request", || pending_for(&rt, "moving").pop());
@@ -739,7 +740,7 @@ fn an_agent_cannot_cancel_its_own_request_and_a_flapping_prompt_is_one_request()
     start_child(
         &mut c,
         "flap",
-        "gemini",
+        "opencode",
         "while :; do printf '\\033[2J\\033[HBash: ls\\nDo you want to proceed? (y/n)\\n'; sleep 1; done",
     );
     let req = until("request", || pending_for(&rt, "flap").pop());
@@ -887,7 +888,7 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
     start_child(
         &mut c,
         "typed",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do printf '\\033[2J\\033[H'; echo GOT:$a; done; sleep 60",
     );
     let req = until("request", || pending_for(&rt, "typed").pop());
@@ -953,7 +954,7 @@ fn input_without_approve_is_refused_on_every_input_path_while_a_prompt_is_open()
         start_child(
             &mut c,
             name,
-            "gemini",
+            "opencode",
             "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
         );
     }
@@ -1011,7 +1012,7 @@ fn one_sent_record(rt: &Arc<Runtime>, name: &str) {
     ok(
         rt,
         "agent.start",
-        json!({"name": name, "kind": "gemini", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
+        json!({"name": name, "kind": "opencode", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
     );
     let b = until("blocked", || {
         let b = rt.call("agent.blocked", json!({"agent": name})).ok()?;
@@ -1077,7 +1078,7 @@ fn a_child_redrawing_its_prompt_gets_one_request_and_cannot_flood_the_log() {
     start_child(
         &mut c,
         "churn",
-        "gemini",
+        "opencode",
         "n=0; while :; do n=$((n+1)); printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done",
     );
     until("a request", || pending_for(&rt, "churn").pop());
@@ -1169,7 +1170,7 @@ fn a_blocked_childs_own_subagent_hook_still_gets_through_the_gate() {
     start_child(
         &mut c,
         "hooked",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     until("asks", || pending_for(&rt, "hooked").pop());
@@ -1209,7 +1210,7 @@ fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
     start_child(
         &mut c,
         "settles",
-        "gemini",
+        "opencode",
         "for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done; printf '\\033[2J\\033[HBash: final-command\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let churn = until("the churn request", || {

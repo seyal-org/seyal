@@ -547,6 +547,10 @@ impl ReportedWork {
         }
     }
 
+    pub(crate) fn has_waited(self, duration: Duration) -> bool {
+        self.at.elapsed() >= duration
+    }
+
     pub(crate) fn after_pending_output(at: Instant) -> Self {
         Self {
             at,

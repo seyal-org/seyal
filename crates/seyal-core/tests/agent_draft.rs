@@ -82,7 +82,7 @@ fn a_draft_is_kept_byte_for_byte_and_delivery_waits_until_it_is_sent() {
     let kinds = [
         ("one", "claude", "printf '> '"),
         ("two", "codex", "printf '> '"),
-        ("three", "gemini", "printf '❯ '"),
+        ("three", "gemini", "printf '> '"),
         ("four", "cust", "printf '» '"),
     ];
     ok(
@@ -536,7 +536,7 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
     child(
         &mut orch,
         "asking",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     child(
@@ -590,4 +590,90 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
         true
     );
     let _ = common::remove_own(&dir);
+}
+
+#[test]
+fn agent_paste_delay_allows_enter_without_merging_person_input() {
+    let python = std::process::Command::new("python3")
+        .arg("--version")
+        .output();
+    if !python.is_ok_and(|output| output.status.success()) {
+        common::skipped("python3 is not installed");
+        return;
+    }
+    let r = Runtime::new();
+    let fixture = r#"
+import os, time, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?2004h> ")
+data = bytearray()
+finished = None
+phase = "paste"
+while True:
+    for byte in os.read(0, 4096):
+        if phase == "paste":
+            data.append(byte)
+            if data.endswith(b"\x1b[201~"):
+                finished = time.monotonic()
+                phase = "enter"
+                os.write(1, b"\r\nPaste read\r\n")
+        elif phase == "enter":
+            if byte != 13:
+                os.write(1, b"\r\nMixed input\r\n")
+            elif time.monotonic() - finished < .04:
+                os.write(1, b"\r\nEnter ignored\r\n")
+            elif data == b"\x1b[200~AUTOMATION\x1b[201~":
+                os.write(1, b"\r\nPrompt accepted\r\n")
+            phase = "human"
+        else:
+            os.write(1, bytes([byte]))
+"#;
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"delayed","kind":"gemini","argv":["python3","-c",fixture]}),
+    );
+    until("fixture prompt", || {
+        screen(&r, "delayed").contains('>').then_some(())
+    });
+    prompt(&r, "delayed", "AUTOMATION").unwrap();
+    let session = session(&r, "delayed");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session,"text":"PERSON"}),
+    );
+    let seen = until("submit and following input", || {
+        let output = screen(&r, "delayed");
+        (output.contains("PERSON") || output.contains("Mixed input")).then_some(output)
+    });
+    assert!(seen.contains("Prompt accepted"), "{seen}");
+    assert!(
+        !seen.contains("Enter ignored") && !seen.contains("Mixed input"),
+        "{seen}"
+    );
+}
+
+#[test]
+fn a_prompt_left_in_the_composer_does_not_count_as_activity() {
+    let r = Runtime::new();
+    let script = "printf '> '; while IFS= read -r _; do printf '> Pasted text'; done";
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"stalled","kind":"generic","argv":["/bin/sh","-c",script]}),
+    );
+    until("fixture prompt", || {
+        screen(&r, "stalled").contains('>').then_some(())
+    });
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent":"stalled","text":"AUTOMATION"}),
+    );
+    let view = until("pending composer", || {
+        let view = ok(&r, "agent.get", json!({"agent":"stalled"}));
+        (view["submission_input_pending"] == true).then_some(view)
+    });
+    assert_eq!(view["submission_settled"], false, "{view}");
 }

@@ -119,22 +119,18 @@ fn shift_tab_in_the_strip_goes_back_to_the_link_and_enter_there_leaves_the_pane_
 
 #[test]
 fn closing_a_tab_still_asks_in_the_centred_card_cancel_keeps_and_accept_closes() {
-    // Two tabs of one pane each, in the title bar; the shown tab's close button is at about (504, 27)
-    // in a 800x500 window, where the title-bar search field is hidden because the tabs fit only
-    // without it (the capsule's width follows the measured face, which differs a little between
-    // the debug and release builds; 504 is the button's centre in the debug build the tests use).
+    // Two tabs of one pane each. Use the active close button's current hit rectangle so the
+    // click follows the layout when the window width or font changes.
     let steps = |last: Value| {
         vec![
             json!({"action":"settings.set","params":{"key":"ui.tabs","value":"titlebar"}}),
-            // Named tabs: an unrenamed one shows its folder, whose length depends on where the
-            // test runs, and the button's place depends on the capsule's width.
             json!({"action":"tab.rename","params":{"tab":"active","name":"Terminal 1"}}),
             json!({"action":"tab.create","params":{"workspace":"active","name":"Terminal 2"}}),
             json!({"wait_ms":500}),
             json!({"assert_panes":2}),
-            json!({"mouse":"move","x":504,"y":27}),
-            json!({"mouse":"down","x":504,"y":27}),
-            json!({"mouse":"up","x":504,"y":27}),
+            json!({"mouse":"move","target":"active_tab_close"}),
+            json!({"mouse":"down","target":"active_tab_close"}),
+            json!({"mouse":"up","target":"active_tab_close"}),
             last,
             json!({"wait_ms":500}),
         ]

@@ -341,7 +341,7 @@ fn one_codex_agent_and_eight_processes_use_one_sidebar_row() {
     let rect = [0.0, 0.0, 260.0, 700.0];
     assert_eq!(state.sidebar_view(rect).agents.rows.len(), 1);
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents", "1", "Codex", "Working", "View activity"] {
+    for word in ["Agents", "1", "Codex", "View activity"] {
         assert!(words.iter().any(|text| text == word), "{word}: {words:?}");
     }
     assert!(words.iter().any(|text| text.contains("1 subagent")));
@@ -406,7 +406,7 @@ fn the_sidebar_stays_agent_only_in_both_tab_placements() {
             [0.0, 0.0, 308.0, 700.0],
             [-1.0, -1.0],
         ));
-        assert!(words.iter().any(|w| w == "Working"));
+        assert!(words.iter().any(|w| w.starts_with("Claude")));
         assert!(
             words
                 .iter()
@@ -419,7 +419,45 @@ fn the_sidebar_stays_agent_only_in_both_tab_placements() {
 }
 
 #[test]
-fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
+fn agent_hover_qualifies_exited_and_inferred_remote_locations() {
+    let mut state = agents_across_tabs();
+    for (identity, keep, omit) in [
+        (
+            json!({"connection":"local", "stale":true}),
+            vec![
+                "Last known location",
+                "/transport/folder",
+                "Last known branch",
+                "Process has exited",
+            ],
+            vec!["Program · ssh"],
+        ),
+        (
+            json!({"connection":"remote", "connection_basis":"program_name",
+                "typed":{"destination":"build-host"}}),
+            vec!["SSH destination · build-host", "read from the ssh command"],
+            vec!["/transport/folder", "topic-branch", "Program · ssh"],
+        ),
+    ] {
+        state.replace_pane_rows(pane_rows(&json!({"rows":[{
+            "pane":"p1", "identity":identity, "cwd":"/transport/folder",
+            "process":"ssh", "branch":"topic-branch"
+        }]})));
+        let agent = &state.activity.agents[0];
+        let details = state
+            .agent_hover_details(agent, None, None, "Task")
+            .join(" | ");
+        for text in keep {
+            assert!(details.contains(text), "{text}: {details}");
+        }
+        for text in omit {
+            assert!(!details.contains(text), "{text}: {details}");
+        }
+    }
+}
+
+#[test]
+fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
     let mut state = agents_across_tabs();
     state
         .workspace_names
@@ -450,15 +488,17 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
             "{words:?}"
         );
         assert!(
-            words.iter().any(|w| w == "Needs you"),
-            "the state word stays on a hovered row: {words:?}"
+            !words
+                .iter()
+                .any(|w| matches!(w.as_str(), "Needs you" | "Show"))
         );
     }
 }
 
 #[test]
-fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered() {
+fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_word() {
     use crate::app::agent_ui::Dot;
+    use crate::app::{appearance::Appearance, gpu::Motion};
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{"agents":[
         {"agent":"a","kind":"claude","state":"idle","pane":"p1","tab":"t1","workspace":"w1"},
@@ -468,40 +508,51 @@ fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered
         "background":[]}}));
     let rect = [0.0, 0.0, 210.0, 700.0];
     let cases = [
-        (Dot::Approval, "Needs you"),
-        (Dot::Blocked, "Needs you"),
+        (Dot::Approval, "Approval"),
+        (Dot::Blocked, "Needs input"),
         (Dot::Working, "Working"),
-        (Dot::Background, "Background"),
+        (Dot::Background, "Waiting on background"),
         (Dot::Failed, "Failed"),
         (Dot::Unseen, "Done"),
         (Dot::Idle, "Idle"),
         (Dot::Unknown, "Unknown"),
     ];
+    let colors = Appearance::default().colors(false, false);
+    let mut glyphs = Vec::new();
     for (dot, word) in cases {
         for agent in &mut state.activity.agents {
             agent.dot = dot;
         }
         assert_eq!(state.activity.agents[3].depth, 3);
         let layout = state.sidebar_view(rect);
-        let deepest = layout
+        let (deepest, item) = *layout
             .agents
             .rows
             .iter()
             .find(|(_, item)| *item == super::agents::Item(state.activity.tree[3]))
-            .expect("the deepest agent is listed")
-            .0;
+            .expect("the deepest agent is listed");
+        let accessible = state.item_description(item).unwrap();
+        assert!(accessible.contains(word), "{accessible:?}");
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
             let scene = drawn_sidebar(&state, rect, pointer);
-            let drawn = words_of(&scene).iter().filter(|w| *w == word).count();
-            assert_eq!(drawn, 4, "{word} on all four rows at 210 pt, {pointer:?}");
-            // The whole capsule fits inside the row it is drawn on.
-            for text in scene.texts().iter().filter(|t| t.text == word) {
-                assert!(
-                    text.rect[0] + text.rect[2] <= rect[2] + 0.01,
-                    "{word} is cut off"
-                );
-            }
+            assert!(!words_of(&scene).iter().any(|w| w == word));
+            let [x, y, w, _] = deepest;
+            let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
+            assert!(scene.shapes().iter().any(|shape| shape.rect == badge));
         }
+        let mut scene = UiScene::default();
+        super::agents::draw_status_icon(&mut scene, [0.0, 0.0], dot, Motion::Pulse, colors);
+        let shapes = scene.shapes();
+        assert!(shapes.iter().any(|shape| shape.motion == Motion::Pulse));
+        let glyph: Vec<_> = shapes[1..]
+            .iter()
+            .map(|shape| (shape.rect, shape.segment))
+            .collect();
+        assert!(
+            !glyphs.contains(&glyph),
+            "{word} should have its own silhouette"
+        );
+        glyphs.push(glyph);
     }
 }
 

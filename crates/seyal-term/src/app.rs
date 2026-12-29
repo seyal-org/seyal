@@ -328,8 +328,7 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene,
-    WindowGpu,
+    FrameAnimation, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -839,6 +838,8 @@ struct App {
     signal_budget: std::cell::Cell<u8>,
     /// Whether the composed frame holds any motion, so the loop wakes only while it does.
     signal_animating: std::cell::Cell<bool>,
+    /// Next settling frame for an animated agent icon in the expanded sidebar.
+    agent_icon_wake: Option<Instant>,
     clock_epoch: Instant,
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,

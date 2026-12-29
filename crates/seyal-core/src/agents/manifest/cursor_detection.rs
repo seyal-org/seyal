@@ -80,6 +80,12 @@ impl Loaded {
         if screen.scroll.offset != 0 {
             return unknown();
         }
+        let profile = self.manifest.input_for(kind);
+        if detected.state == "idle"
+            && super::input::rendered_placeholder(screen, &profile).is_some()
+        {
+            return detected;
+        }
         let Some(cursor) = screen.cursor else {
             return unknown();
         };
@@ -142,7 +148,6 @@ impl Loaded {
         // A manifest-declared contains-only composer can keep its footer below the input row,
         // but the visible cursor input must be empty or a configured placeholder and a rule
         // fragment must touch the physical composer row.
-        let profile = self.manifest.input_for(kind);
         let composer_empty =
             cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent);
         let composer_rule = detected.rule.as_ref().is_some_and(|rule| {

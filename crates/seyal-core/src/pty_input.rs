@@ -24,6 +24,7 @@ pub(crate) const INPUT_QUEUE: usize = 64;
 /// the input is dropped, which is what the kernel would have done with it, and nothing else waits.
 enum InputMsg {
     Bytes(Vec<u8>),
+    DelayedSubmit(Vec<u8>, Vec<u8>, Duration),
     Barrier(mpsc::Sender<()>),
     Park(mpsc::Sender<()>, Arc<std::sync::atomic::AtomicBool>),
     Stop,
@@ -36,7 +37,7 @@ enum GateState {
     Stopped,
 }
 
-struct InputQueue(mpsc::SyncSender<InputMsg>, Arc<InputGauge>);
+pub(crate) struct InputQueue(mpsc::SyncSender<InputMsg>, Arc<InputGauge>);
 
 /// Control handle for the same ordered queue used by terminal writes.
 #[derive(Clone)]
@@ -146,11 +147,24 @@ impl InputGauge {
     }
 }
 
-impl Write for InputQueue {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl InputQueue {
+    pub(crate) fn submit(
+        &self,
+        mut paste: Vec<u8>,
+        enter: Vec<u8>,
+        delay: Duration,
+    ) -> std::io::Result<()> {
+        if delay.is_zero() {
+            paste.extend(enter);
+            return self.enqueue(InputMsg::Bytes(paste));
+        }
+        self.enqueue(InputMsg::DelayedSubmit(paste, enter, delay))
+    }
+
+    fn enqueue(&self, message: InputMsg) -> std::io::Result<()> {
         self.1.pending.fetch_add(1, Ordering::Relaxed);
-        match self.0.try_send(InputMsg::Bytes(buf.to_vec())) {
-            Ok(()) => Ok(buf.len()),
+        match self.0.try_send(message) {
+            Ok(()) => Ok(()),
             Err(mpsc::TrySendError::Full(_)) => {
                 self.1.pending.fetch_sub(1, Ordering::Relaxed);
                 self.1.dropped.fetch_add(1, Ordering::Relaxed);
@@ -162,6 +176,13 @@ impl Write for InputQueue {
             }
         }
     }
+}
+
+impl Write for InputQueue {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.enqueue(InputMsg::Bytes(buf.to_vec()))
+            .map(|()| buf.len())
+    }
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
@@ -170,7 +191,7 @@ impl Write for InputQueue {
 
 /// The queue the engine writes to, the writer thread's handle and the queue's gauge.
 pub(crate) type InputWriter = (
-    Box<dyn Write + Send>,
+    InputQueue,
     thread::JoinHandle<()>,
     Arc<InputGauge>,
     InputControl,
@@ -220,6 +241,24 @@ pub(crate) fn spawn_input_writer(
                             break;
                         }
                     }
+                    InputMsg::DelayedSubmit(paste, enter, delay) => {
+                        seen.pending.fetch_sub(1, Ordering::Relaxed);
+                        if sink.write_all(&paste).and_then(|()| sink.flush()).is_err() {
+                            break;
+                        }
+                        // Keep subsequent input behind Enter without delaying reads or the engine.
+                        let state = lock.lock().unwrap_or_else(crate::sync::recover);
+                        let (state, _) = cv
+                            .wait_timeout_while(state, delay, |state| *state == GateState::Running)
+                            .unwrap_or_else(crate::sync::recover);
+                        if *state == GateState::Stopped {
+                            break;
+                        }
+                        drop(state);
+                        if sink.write_all(&enter).and_then(|()| sink.flush()).is_err() {
+                            break;
+                        }
+                    }
                     InputMsg::Barrier(reply) => {
                         let _ = reply.send(());
                     }
@@ -252,12 +291,7 @@ pub(crate) fn spawn_input_writer(
                 }
             }
         })?;
-    Ok((
-        Box::new(InputQueue(tx, Arc::clone(&gauge))),
-        writer,
-        gauge,
-        control,
-    ))
+    Ok((InputQueue(tx, Arc::clone(&gauge)), writer, gauge, control))
 }
 
 #[cfg(test)]
@@ -291,6 +325,38 @@ mod tests {
         assert_eq!(gauge.dropped(), refused);
         assert!(!gauge.has_room(1));
         drop(release);
+    }
+
+    #[test]
+    fn stopping_a_delayed_submit_drops_enter_and_following_input() {
+        struct Capture(mpsc::Sender<Vec<u8>>);
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.send(bytes.to_vec()).unwrap();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (capture, received) = mpsc::channel();
+        let (mut input, writer, _, control) =
+            spawn_input_writer(Box::new(Capture(capture)), false).unwrap();
+        input
+            .submit(b"paste".to_vec(), b"\r".to_vec(), Duration::from_secs(30))
+            .unwrap();
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            b"paste"
+        );
+        input.write_all(b"following input").unwrap();
+        control.stop();
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        writer.join().unwrap();
     }
 
     #[test]

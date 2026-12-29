@@ -212,16 +212,9 @@ fn interrupted_raw_ssh_restores_shell_mouse_and_alternate_screen_modes() {
         "-i".into(),
     ];
     let spawned = pty::spawn(&argv, 80, 24, None, &[]).unwrap();
-    let mut session = Session::from_spawned(
-        spawned,
-        false,
-        (80, 24),
-        &[],
-        Start::default(),
-        || {},
-        false,
-    )
-    .unwrap();
+    let mut session =
+        Session::from_spawned(spawned, false, (80, 24), &[], Start::default(), || {}, None)
+            .unwrap();
     // Runtime identifies this after shell setup rewrites the original empty argv.
     session.set_login_shell(true);
     let shell_pid = session.pids().0.unwrap();
