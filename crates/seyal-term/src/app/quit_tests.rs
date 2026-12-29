@@ -101,6 +101,63 @@ fn closing_and_quitting_with_only_idle_shells_keep_them_running_quietly() {
     assert_eq!(stops.load(Ordering::SeqCst), 0, "quitting keeps the shells");
 }
 
+#[test]
+fn ignored_background_work_still_opens_the_quit_dialog() {
+    let (mut app, stops) = app_with(0, 1, None);
+    let session = app.call("layout.get", json!({}))["model"]["panes"][0]["session"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    app.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    );
+    app.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"include_ignored":true}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "the ignored process never started");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        app.call("session.running", json!({}))["items"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "the public running view keeps its filter"
+    );
+
+    app.request_quit(quit::Verb::Quit);
+    assert!(
+        app.overlay == Overlay::Quit,
+        "quit must ask before stopping work"
+    );
+    assert!(app.quit.is_some());
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "nothing stopped before a choice"
+    );
+}
+
+#[test]
+fn quit_with_unreadable_running_state_falls_back_to_explicit_stop_confirmation() {
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    assert!(app.overlay == Overlay::Confirm);
+    assert!(app.confirm.is_some());
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "nothing stops without a choice"
+    );
+}
+
 /// The real key path: Super+Q with no dialog open reaches the dialog (macOS), and a key whose
 /// text differs from its base key (a dead-key or non-Latin layout) still counts.
 #[cfg(target_os = "macos")]

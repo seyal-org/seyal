@@ -273,10 +273,12 @@ impl App {
     /// running would be lost, with Stop focused because ending everything is what was asked for;
     /// with only idle shells it just ends them.
     pub(super) fn request_end_all(&mut self) {
-        let running = self
-            .rt
-            .call("session.running", json!({}))
-            .unwrap_or_default();
+        let Some(running) = self.read_running() else {
+            // The explicit request to stop all shells still needs a conscious confirmation when
+            // the service cannot report what will be lost. Never interpret a failed read as idle.
+            self.open_generic_confirm("core.stop", json!({}));
+            return;
+        };
         if running["items"].as_array().is_none_or(Vec::is_empty) {
             self.launch_action("app.quit_all".into(), json!({"confirm": true}));
             return;

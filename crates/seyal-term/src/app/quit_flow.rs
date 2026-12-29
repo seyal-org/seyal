@@ -61,9 +61,15 @@ impl App {
             .as_str()
             .unwrap_or("ask")
             .to_owned();
-        let Ok(running) = self.rt.call("session.running", json!({})) else {
-            // Cannot tell what is running: close the window and leave things as they are.
+        if behavior == "keep" {
             self.close_window = true;
+            self.force_dirty = true;
+            return;
+        }
+        let Some(running) = self.read_running() else {
+            // Cannot tell what would be lost: require an explicit stop confirmation. In
+            // particular, never treat an older service's unknown parameter as an empty list.
+            self.open_generic_confirm("core.stop", json!({}));
             return;
         };
         match decide(&behavior, &running) {
@@ -203,12 +209,14 @@ impl App {
     }
 
     /// What runs now, or nothing when it cannot be read (the tests can make it fail).
-    fn read_running(&self) -> Option<Value> {
+    pub(super) fn read_running(&self) -> Option<Value> {
         #[cfg(test)]
         if self.fail_running_read {
             return None;
         }
-        self.rt.call("session.running", json!({})).ok()
+        self.rt
+            .call("session.running", json!({"include_ignored": true}))
+            .ok()
     }
 
     fn close_quit_dialog(&mut self) {

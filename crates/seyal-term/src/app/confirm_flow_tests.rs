@@ -513,6 +513,18 @@ fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
     );
 }
 
+#[test]
+fn quit_and_end_all_confirms_when_running_state_cannot_be_read() {
+    let mut app = app();
+    app.fail_running_read = true;
+    app.request_end_all();
+    assert!(
+        app.overlay == Overlay::Confirm,
+        "unreadable state gets a card"
+    );
+    assert!(app.confirm.is_some());
+}
+
 const HOSTILE: &str = "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j\
      k\u{e0048}\u{e0049}\u{e0044}\u{e0044}\u{e0045}\u{e004e}\u{e007f}";
 

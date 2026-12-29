@@ -121,7 +121,10 @@ impl App {
         // Ask about this one pane only: the answer is exact however many panes are busy.
         let running = self
             .rt
-            .call("session.running", json!({"pane": pane}))
+            .call(
+                "session.running",
+                json!({"pane": pane, "include_ignored": true}),
+            )
             .ok()?;
         for item in running["items"].as_array().into_iter().flatten() {
             if item["pane"] != pane {
