@@ -169,6 +169,13 @@ def main():
         result = call(beta, config_override, "--service", "--session", "foreign-config", check=False)
         assert result.returncode != 0 and "belongs to seyal" in result.stderr, result
         assert production_config.read_text() == "version = 1\n"
+        config_alias = root / "config-alias"
+        config_alias.symlink_to(production_config.parent, target_is_directory=True)
+        nested = config_alias / "not-created" / "config.toml"
+        result = call(beta, dict(env, SEYAL_CONFIG=str(nested)), "--service",
+                      "--session", "foreign-config", check=False)
+        assert result.returncode != 0 and "belongs to seyal" in result.stderr, result
+        assert not nested.parent.exists()
 
         prod, _ = services["seyal"]
         beta, _ = services["seyal-beta"]

@@ -59,6 +59,12 @@ pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorB
             format!("{}: {error}", path.display()),
         )
     })?;
+    let spelled = std::path::absolute(path).map_err(|error| {
+        crate::proto::ErrorBody::new(
+            "invalid_config_path",
+            format!("{}: {error}", path.display()),
+        )
+    })?;
     let roots = [
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")),
@@ -69,8 +75,11 @@ pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorB
         .filter(|path| path.is_absolute())
     {
         for channel in ["seyal", "seyal-beta", "seyal-dev"] {
+            let root = base.join(channel);
             if channel != seyal_client::channel::DIR
-                && seyal_client::channel::profile_contains(&resolved, &base.join(channel))
+                && [&resolved, &spelled]
+                    .into_iter()
+                    .any(|path| seyal_client::channel::profile_contains(path, &root))
             {
                 return Err(crate::proto::ErrorBody::new(
                     "foreign_channel",

@@ -316,6 +316,7 @@ fn serve_inner(
     takeover: Option<impl FnOnce() -> Result<()>>,
     after_bind: Option<Box<dyn FnOnce() + 'static>>,
 ) -> Result<()> {
+    seyal_client::socket::check_channel_path(path)?;
     if let Some(dir) = path.parent() {
         // Lock down only a directory we create; never chmod a shared one such as /tmp.
         if !dir.exists() {
@@ -325,7 +326,6 @@ fn serve_inner(
     }
     check_dir(path)?;
     // Held until the process ends; a takeover starts beside a live predecessor, so it does not.
-    seyal_client::socket::check_channel_path(path)?;
     let _start_lock = if takeover.is_none() {
         Some(lock_start(path)?)
     } else {
@@ -334,32 +334,35 @@ fn serve_inner(
     migrate_legacy(path, others)?;
     // A takeover leaves the predecessor's socket in place until `bind_private` swaps it.
     let mut interrupted = false;
-    if takeover.is_none() && path.exists() {
-        // A live daemon answers; a stale socket file does not.
-        if !fs::symlink_metadata(path)?.file_type().is_socket() {
-            bail!(
-                "refusing to replace a non-socket path at {}",
-                path.display()
-            );
+    if takeover.is_none()
+        && let Ok(meta) = fs::symlink_metadata(path)
+    {
+        if meta.file_type().is_symlink() {
+            // Remove only the alias in our own directory. Do not open or change its target.
+            fs::remove_file(path)?;
+        } else {
+            if !meta.file_type().is_socket() {
+                bail!(
+                    "refusing to replace a non-socket path at {}",
+                    path.display()
+                );
+            }
+            match UnixStream::connect(path) {
+                Ok(_) => bail!(
+                    "a seyal-core daemon is already listening on {}",
+                    path.display()
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
+                Err(error) => return Err(error.into()),
+            }
+            // Only count a stale socket created on this boot as an interrupted service.
+            if let Ok(modified) = meta.modified()
+                && let Some(boot) = crate::platform::process::boot_time()
+            {
+                interrupted = modified >= boot;
+            }
+            fs::remove_file(path)?;
         }
-        match UnixStream::connect(path) {
-            Ok(_) => bail!(
-                "a seyal-core daemon is already listening on {}",
-                path.display()
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
-            Err(error) => return Err(error.into()),
-        }
-        // An orderly stop removes the socket. A stale socket from a previous system boot is
-        // routine recovery after a reboot, so only count a socket created on this boot.
-        if let Ok(socket) = fs::symlink_metadata(path)
-            && socket.file_type().is_socket()
-            && let Ok(modified) = socket.modified()
-            && let Some(boot) = crate::platform::process::boot_time()
-        {
-            interrupted = modified >= boot;
-        }
-        fs::remove_file(path)?;
     }
     let listener = bind_private(path, takeover.is_some())?;
     if let Some(bound) = takeover {
