@@ -141,3 +141,19 @@ fn failed_key_install_keeps_its_failure() {
     assert_eq!(line.outcome, "Failed, exit 1");
     assert_eq!(line.kind, Outcome::Failed);
 }
+
+#[test]
+fn completed_key_install_keeps_its_success() {
+    let value = json!({"entries": [
+        {"seq": 1, "time_ms": NOW, "action": "host.install_key",
+         "host_label": "staging", "command": "ssh-copy-id key",
+         "caller": {"kind": "person"}, "outcome": {"status": 0}}
+    ]});
+    let lines = page_lines(&value, &[]);
+    let [line] = lines.as_slice() else {
+        panic!("expected one activity line");
+    };
+    assert_eq!(line.what, "Installed a key");
+    assert_eq!(line.outcome, "Done");
+    assert_eq!(line.kind, Outcome::Done);
+}
