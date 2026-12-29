@@ -7,6 +7,8 @@ description: "Use panes, Git worktrees, jobs, and requests together."
 
 Put your main shell or coding agent in one pane. Split right for tests or logs, and open a new tab when you want a separate layout for the same project. Use **Cmd+Shift+G** to inspect changed files while keeping the terminal visible.
 
+In terminal apps that use cell-based mouse input, small movements within the clicked cell still count as a click. Move into another cell to drag. (**Not in release 2026.12.16**.)
+
 ## Isolate a Git task
 
 Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/). For a start-to-finish example with a test run and a safe cleanup, follow [Try a change in its own checkout](/terminal/test-in-a-worktree/).

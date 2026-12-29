@@ -336,6 +336,8 @@ fn mouse_encodings_and_modes_produce_the_exact_reports() {
     // 1002 reports drag motion with the button held, 1003 reports motion with none.
     let drag = Probe::new("\\033[?1002h\\033[?1006h");
     click(&drag, "Press", Some("Left"), 0, 0);
+    click(&drag, "Motion", Some("Left"), 0, 0);
+    click(&drag, "Motion", Some("Left"), 1, 0);
     click(&drag, "Motion", Some("Left"), 1, 0);
     click(&drag, "Motion", None, 9, 9);
     click(&drag, "Release", Some("Left"), 1, 0);
@@ -344,6 +346,7 @@ fn mouse_encodings_and_modes_produce_the_exact_reports() {
         show(b"\x1b[<0;1;1M\x1b[<32;2;1M\x1b[<0;2;1m")
     );
     let any = Probe::new("\\033[?1003h\\033[?1006h");
+    click(&any, "Motion", None, 9, 9);
     click(&any, "Motion", None, 9, 9);
     assert_eq!(show(&any.received()), show(b"\x1b[<35;10;10M"));
 }

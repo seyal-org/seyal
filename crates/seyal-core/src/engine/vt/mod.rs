@@ -237,13 +237,17 @@ impl VtEngine {
         terminal.allow_kitty_image_from_file(false)?;
         terminal.allow_kitty_image_from_shared_mem(false)?;
         terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
+        let mut mouse = mouse::Encoder::new()?;
+        // Cell mouse reports have no new position until the pointer enters another cell.
+        // The encoder keeps SGR pixel motion and resets tracking after mode or size changes.
+        mouse.set_track_last_cell(true);
         Ok(Self {
             terminal,
             render: RenderState::new()?,
             row_iter: RowIterator::new()?,
             cell_iter: CellIterator::new()?,
             encoder: key::Encoder::new()?,
-            mouse: mouse::Encoder::new()?,
+            mouse,
             replies,
             anchor: None,
             option_as_alt: false,
