@@ -292,7 +292,7 @@ fn a_changed_recognized_foreground_keeps_ambiguous_approval_until_teardown() {
         format!("ETA={}", second.display()),
         "/bin/sh".to_owned(),
         "-ic".to_owned(),
-        "\"$0\" \"$@\"; \"$ETA\" 30; sleep 30; :".to_owned(),
+        "\"$0\" \"$@\"; \"$ETA\" \"$@\"; sleep 30; :".to_owned(),
         first.to_string_lossy().into_owned(),
     ];
     argv.extend(link_target().1.into_iter().map(str::to_owned));

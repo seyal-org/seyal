@@ -774,7 +774,12 @@ mod tests {
         );
         assert_eq!(request_cache.identities.len(), unique_paths);
 
-        crate::test_support::remove_own(&path).unwrap();
+        let old_path = path.with_file_name(format!(
+            "{}-old-{}",
+            path.file_name().unwrap().to_string_lossy(),
+            std::process::id()
+        ));
+        std::fs::rename(&path, &old_path).unwrap();
         std::fs::create_dir_all(path.join(".git")).unwrap();
         let replacement_identity = super::super::task_scope::physical_identity(&key).unwrap();
         assert_ne!(replacement_identity, first_identity);
@@ -798,5 +803,6 @@ mod tests {
             "a vanished checkout marker cannot preserve an earlier root"
         );
         crate::test_support::remove_own(&path).unwrap();
+        crate::test_support::remove_own(&old_path).unwrap();
     }
 }
