@@ -12,6 +12,7 @@ use crate::{
     layout::LayoutError,
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
+    sync::LockExt,
 };
 
 const FONT_MIN: i64 = 6;
@@ -39,7 +40,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "session.link_at",
-        description: "The link under a cell: an OSC 8 hyperlink or a plain http, https or existing local file address in the output, with the cells it covers and whether link.validate allows it (http, https, file only). Nothing is opened",
+        description: "The link under a cell in terminal output: OSC 8, inline Markdown, or a plain address. Returns its cell spans, the http, https or local file destination when available, or the reason it is unavailable. Nothing is opened",
         scope: "read",
         params: "{session, x, y}",
     },
@@ -168,19 +169,32 @@ fn link_answer(url: &str, kind: &str, spans: &[Value]) -> Value {
     }
 }
 
-/// An existing local file or directory a path in the output names: absolute, `~/` or relative to
-/// the terminal's directory. Anything that is not there is not a link.
-fn local_path(text: &str, cwd: Option<&str>) -> Option<std::path::PathBuf> {
+/// Resolve a literal local path using the pane process directory for relative references.
+fn local_path(
+    text: &str,
+    local: bool,
+    verified_cwd: impl FnOnce() -> Option<String>,
+) -> Result<std::path::PathBuf, &'static str> {
+    if !local && !text.starts_with('/') {
+        return Err("relative links need a pane with a known local working directory");
+    }
     let path = if let Some(rest) = text.strip_prefix("~/") {
-        std::path::PathBuf::from(std::env::var_os("HOME")?).join(rest)
+        let home = std::env::var_os("HOME").ok_or("the home directory is unavailable")?;
+        std::path::PathBuf::from(home).join(rest)
     } else if text.starts_with('/') {
         std::path::PathBuf::from(text)
     } else {
-        std::path::Path::new(cwd?).join(text)
+        let cwd = verified_cwd().ok_or("the pane's working directory is unavailable")?;
+        std::path::Path::new(&cwd).join(text.strip_prefix("./").unwrap_or(text))
     };
-    path.is_absolute().then_some(())?;
-    std::fs::metadata(&path).ok()?;
-    Some(path)
+    if !path.is_absolute() {
+        return Err("the path has no absolute base");
+    }
+    std::fs::metadata(&path).map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => "the file does not exist",
+        _ => "the file is unavailable",
+    })?;
+    Ok(path)
 }
 
 /// `file://` address for a path, percent-encoding what a link may not carry.
@@ -299,7 +313,7 @@ impl Runtime {
                     let spans = [json!({"x": first, "y": a.y, "len": last - first + 1})];
                     return Ok(link_answer(&url, "osc8", &spans));
                 }
-                for hint in crate::runtime::screen_hints_in(&screen, false) {
+                for hint in crate::runtime::screen_links(&screen) {
                     let spans = hint["spans"].as_array().cloned().unwrap_or_default();
                     let under = spans.iter().any(|s| {
                         let (x, y, len) = (
@@ -313,13 +327,41 @@ impl Runtime {
                         continue;
                     }
                     let text = hint["text"].as_str().unwrap_or("");
+                    let markdown = hint["source"] == "markdown";
                     match hint["kind"].as_str() {
-                        Some("url") => return Ok(link_answer(text, "url", &spans)),
-                        Some("path") => {
-                            let Some(path) = local_path(text, screen.cwd.as_deref()) else {
-                                break;
+                        Some("url") => {
+                            let kind = if markdown {
+                                "markdown"
+                            } else if text.starts_with("file://") {
+                                "file"
+                            } else {
+                                "url"
                             };
-                            return Ok(link_answer(&file_url(&path), "file", &spans));
+                            return Ok(link_answer(text, kind, &spans));
+                        }
+                        Some("path") => {
+                            let kind = if markdown { "markdown" } else { "file" };
+                            // A managed connection can have a local client process. Its
+                            // directory says nothing about the files named in remote output.
+                            let local = text.starts_with('/')
+                                || self.st.meta.locked().get(&a.session).is_some_and(|m| {
+                                    !m.off_this_machine()
+                                        && m.pane_origin.is_none()
+                                        && !m.typed_open
+                                        && m.kube.is_none()
+                                        && m.kube_job.is_none()
+                                });
+                            return Ok(
+                                match local_path(text, local, || {
+                                    crate::runtime::state::verified_cwd(&session)
+                                }) {
+                                    Ok(path) => link_answer(&file_url(&path), kind, &spans),
+                                    Err(reason) => {
+                                        json!({"url": null, "kind": kind, "valid": false,
+                                    "scheme": "file", "reason": reason, "spans": spans})
+                                    }
+                                },
+                            );
                         }
                         _ => {}
                     }
@@ -430,10 +472,23 @@ mod tests {
             file_url(std::path::Path::new("/tmp/a b/é")),
             "file:///tmp/a%20b/%C3%A9"
         );
-        assert!(local_path("/", None).is_some());
-        assert!(local_path("/definitely/not/here", None).is_none());
-        assert!(local_path("relative", None).is_none());
-        assert!(local_path("Cargo.toml", Some(env!("CARGO_MANIFEST_DIR"))).is_some());
+        let without_probe = || panic!("a directory probe is not needed");
+        assert!(local_path("/", false, without_probe).is_ok());
+        assert_eq!(
+            local_path("/definitely/not/here", true, without_probe),
+            Err("the file does not exist")
+        );
+        assert_eq!(
+            local_path("./relative", false, without_probe),
+            Err("relative links need a pane with a known local working directory")
+        );
+        assert!(local_path("relative", true, || None).is_err());
+        assert!(
+            local_path("Cargo.toml", true, || Some(
+                env!("CARGO_MANIFEST_DIR").into()
+            ))
+            .is_ok()
+        );
     }
 
     #[test]

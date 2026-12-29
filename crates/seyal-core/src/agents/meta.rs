@@ -405,6 +405,32 @@ impl Runtime {
         )
     }
 
+    fn wake_after_report(
+        &self,
+        name: &str,
+        sid: &str,
+        run_id: Option<String>,
+        backlog_changed: bool,
+    ) {
+        let run_id = run_id.or_else(|| {
+            if !backlog_changed {
+                return None;
+            }
+            self.agents
+                .locked()
+                .get(name)
+                .filter(|agent| agent.session == sid)
+                .map(|agent| agent.run.id.clone())
+        });
+        if let Some(run_id) = run_id {
+            self.agent_wait
+                .publish_target(&crate::agent_wait::WaitTarget {
+                    session: sid.to_owned(),
+                    run_id,
+                });
+        }
+    }
+
     /// Applies new lines from every agent's report file (bounded, validated).
     pub(crate) fn poll_reports(self: &Arc<Self>) {
         let names: Vec<String> = self.x_inner(|i| i.per.keys().cloned().collect());
@@ -438,9 +464,14 @@ impl Runtime {
         // The same channel arrives in-band as OSC 7501; the token still has to match.
         if let Ok(session) = self.get(&sid) {
             let mut correlated = false;
+            let mut run_id = None;
             session.for_each_status(|body| {
-                correlated |= self.apply_report(name, &sid, &token, body, None);
+                if let Some(applied) = self.apply_report(name, &sid, &token, body, None) {
+                    correlated |= applied.correlated;
+                    run_id = Some(applied.run_id);
+                }
             });
+            self.wake_after_report(name, &sid, run_id, false);
             if correlated {
                 let _ = self.agent_state(name, Some(&sid));
             }
@@ -465,8 +496,10 @@ impl Runtime {
                 "agent changed while polling its reports",
             ));
         };
+        let had_backlog = poll.had_backlog();
         if disabled {
             poll.finish(false);
+            self.wake_after_report(name, &sid, None, had_backlog);
             return Ok(());
         }
         let read_error = |error| {
@@ -500,6 +533,7 @@ impl Runtime {
                     }
                 });
                 poll.finish(false);
+                self.wake_after_report(name, &sid, None, had_backlog);
                 return Ok(());
             }
             Err(ReportOpen::Failed(error)) => return Err(read_error(error)),
@@ -524,6 +558,7 @@ impl Runtime {
         }
         if len == saved_offset {
             poll.finish(false);
+            self.wake_after_report(name, &sid, None, had_backlog);
             return Ok(());
         }
         // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
@@ -551,17 +586,21 @@ impl Runtime {
             .unwrap_or(0);
         let mut position = start;
         let mut retry_sample = false;
+        let mut run_id = None;
         for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
             position += line.len() as u64;
-            if self.apply_report(
+            if let Some(applied) = self.apply_report(
                 name,
                 &sid,
                 &token,
                 &String::from_utf8_lossy(line),
                 Some((epoch, position)),
             ) {
-                // The reader lease can defer idle publication until this batch retires.
-                retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
+                run_id = Some(applied.run_id);
+                if applied.correlated {
+                    // The reader lease can defer idle publication until this batch retires.
+                    retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
+                }
             }
         }
         self.x_inner(|i| {
@@ -574,6 +613,7 @@ impl Runtime {
         });
         let complete_lines_remaining = position < start + end as u64;
         poll.finish(complete_lines_remaining);
+        self.wake_after_report(name, &sid, run_id, had_backlog != complete_lines_remaining);
         if complete_lines_remaining {
             return Err(err(
                 "report_changed",
@@ -594,7 +634,7 @@ impl Runtime {
         token: &str,
         line: &str,
         position: Option<(u64, u64)>,
-    ) -> bool {
+    ) -> Option<AppliedReport> {
         // Reject bad fields and mask the wait before changing the agent or its report sequence.
         let parsed = (|| {
             let v = serde_json::from_str::<Value>(line).ok()?;
@@ -612,12 +652,10 @@ impl Runtime {
                     p.reports_rejected += 1;
                 }
             });
-            return false;
+            return None;
         };
         let mut agents = self.agents.locked();
-        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return false;
-        };
+        let agent = agents.get_mut(name).filter(|a| a.session == sid)?;
         let ok_token = v["token"]
             .as_str()
             .is_some_and(|t| super::token_matches(token, t));
@@ -670,6 +708,7 @@ impl Runtime {
             true
         });
         if accepted {
+            let run_id = agent.run.id.clone();
             let approval = state == State::Blocked
                 && wait
                     .as_ref()
@@ -725,9 +764,16 @@ impl Runtime {
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }
+            Some(AppliedReport { run_id, correlated })
+        } else {
+            None
         }
-        accepted && correlated
     }
+}
+
+struct AppliedReport {
+    run_id: String,
+    correlated: bool,
 }
 
 /// The state named by a report line; anything unrecognised is `Unknown` (rejected).

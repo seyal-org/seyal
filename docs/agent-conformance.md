@@ -11,11 +11,13 @@ Run: `scripts/test.sh --locked -p seyal-core --test agent_conformance` (add `--n
 |---|---|---|---|---|
 | claude | built in | approval, exit | not recorded | blocked: no authenticated session run |
 | codex | built in | approval, exit | not recorded | blocked: no authenticated session run |
-| gemini | built in launch command | approval, exit | not recorded | blocked: not installed or signed in |
+| gemini | built in | 0.74.1 macOS screen excerpts, unsigned local test model | not recorded | blocked: no authenticated session run |
 | opencode | built in launch command | approval, exit | not recorded | blocked: not installed or signed in |
-| copilot | built in launch command | approval, exit | not recorded | blocked: not installed or signed in |
+| copilot | built in | 1.0.129 macOS screen excerpts, unsigned local test model | not recorded | blocked: no authenticated session run |
 | bob | built in launch command only | approval, exit | not recorded | blocked: needs signed-in Bob Shell >= 2.1.0 (see tasks/agents-bob.md); no detection rules or capabilities until its screens and hooks are recorded |
 | customx | manifest only (proves extensibility) | approval, exit, inventory | n/a | n/a (stand-in) |
+
+The Copilot and Gemini screen excerpts in `crates/seyal-core/tests/fixtures/screens/` came from real client binaries in private macOS sessions with local fixture model endpoints. Paths and command output are synthetic. Border runs and surrounding terminal output were shortened. Gemini's color composer test retains the observed foreground relationships between the app-drawn cursor, input hint, and footer. Run the excerpts with `scripts/test.sh --locked -p seyal-core --test agent_screens`.
 
 Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orchestratable. No kind above is claimed beyond what its live column shows; `integration.inventory` reports `qualified: false` for all of them, lists every manifest-defined kind that names a `command`, and gives each row a `source`: `builtin` while the kind launches what the shipped manifest says, `manifest` for a user-defined kind or a user override of a built-in command. A kind's launch command comes from the active manifest, so a user-defined agent starts with `agent.start {kind}` and no argv, and a manifest override of a built-in command is honoured by start, fan-out and the inventory.
 

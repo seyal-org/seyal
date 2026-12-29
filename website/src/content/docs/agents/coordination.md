@@ -5,6 +5,8 @@ description: Hand a task to another terminal agent, collect its result, and take
 
 Keep implementation and review moving in separate panes. For example, let one agent work in its checkout while a second reads the changed tests and reports what still needs attention.
 
+A PTY agent profile can set `input.paste_submit_delay_ms` from 0 to 250. This gives the agent time to process a paste before Seyal sends Enter. The Gemini profile uses 75 ms. If a delivered prompt remains in the agent’s input and no work starts, Seyal marks the handover as needing attention. (**Not in release 2026.12.16**)
+
 ## Follow multiple agents
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).
@@ -55,9 +57,19 @@ seyal --ctl agent.handovers
 
 Seyal records the handover and delivers it when the receiver is ready and a person is not typing there. It can also start a receiver using the `new` parameter. Keep context focused on the task. The context can include notes, selected files, Git evidence, and an optional recap.
 
+When calling `agent.start` or starting a new receiver with `agent.handover` from a pane, give the child a different name from the agent in that pane, including a plain pane’s derived `pane-<pane id>` name. Reusing the name returns `conflict`. Omit the name to let Seyal choose an available one. (**Not in release 2026.12.16**)
+
+**Not in release 2026.12.16.** The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
+
+**Not in release 2026.12.16.** Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+
+**Unreleased.** An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
+
 The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
+
+**Unreleased.** A delivered handover whose turn settles without an accepted report shows **Turn ended · no report**. If Seyal can recover a reply tied to that turn, the card shows **Reply inferred**, and `agent.handovers` and `agent.await` return the text under `inferred`. Both outcomes use `child_finished_without_result` until the receiver submits its own report for that turn. A sandbox can deny the report command, so check the pane or await the task before resending work.
 
 ### Review a handoff to another folder
 
@@ -71,7 +83,7 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
-**Unreleased.** For screen-based readiness, keep the cursor visible on the live input line. A prompt in older output or a prompt with unsent text cannot authorize automatic input. A profile may recognize its own empty composer above a footer. Seyal can still show a question or work in progress while the cursor is hidden.
+**Unreleased.** Screen-based readiness uses the cursor on the live input line. A profile can also recognize an empty composer that paints its own cursor when the matching frame and styles are visible. A prompt in older output or a prompt with unsent text cannot authorize automatic input. Seyal can still show a question or work in progress while the hardware cursor is hidden.
 
 **Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
@@ -92,6 +104,8 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 **Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until Seyal accepts a terminal report stamped for the current submission and a look at the live screen shows no work or question. That result still counts after the report TTL, until a new submission or reported work starts. Work or a question recognised after it counted withdraws it for the rest of the submission, even if the screen goes quiet again: a question at any time, and work once the report TTL has passed. Only a newer terminal report stamped for the same submission restores it. A working state that only holds input back while Seyal waits for a report or for new output does not withdraw it. A worker whose pane shows scrollback stays unsettled until the live screen returns. Process exit also settles a worker or child.
 
 **Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
+
+**Unreleased.** A handover waiting on Codex folder trust stays queued and shows **Needs attention**. Review and answer the trust prompt in the receiving pane. If Codex stops a delivered handover because of a usage limit, the handover shows the agent's error and any retry time it supplied. When notifications are enabled for that pane, they show the same reason. Both signals work with or without the Seyal Codex hooks.
 
 ## Read agent mail
 

@@ -5051,7 +5051,7 @@
       {
         "name": "version",
         "required": false,
-        "type": "any"
+        "type": "string"
       }
     ],
     "market.list": [],

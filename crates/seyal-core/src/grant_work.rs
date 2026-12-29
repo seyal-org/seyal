@@ -11,6 +11,8 @@
 //! The table is bounded by *live* work: finished jobs and closed agents drop out, and a start that
 //! would exceed the bound is refused, never silently left untracked.
 
+pub(crate) mod handoff;
+
 use std::sync::Arc;
 
 use serde_json::{Value, json};

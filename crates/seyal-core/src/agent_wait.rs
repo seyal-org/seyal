@@ -5,7 +5,7 @@ use std::{
         Arc, Condvar, Mutex, Weak,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -172,7 +172,21 @@ impl WaitSubscription {
     }
 
     pub(crate) fn wait(&self, observed: u64, timeout: Duration) {
-        self.wake.wait(observed, timeout);
+        use crate::runtime::lifecycle::{WAIT_SLICE, cancelled, has_gone_probe};
+
+        if !has_gone_probe() {
+            self.wake.wait(observed, timeout);
+            return;
+        }
+        // Socket disconnect and grant expiry still need a probe. Keep those ticks inside
+        // the sleep so a live caller does not cause a fresh sample of every agent.
+        let deadline = Instant::now() + timeout;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            self.wake.wait(observed, left.min(WAIT_SLICE));
+            if self.generation() != observed || cancelled() {
+                break;
+            }
+        }
     }
 }
 

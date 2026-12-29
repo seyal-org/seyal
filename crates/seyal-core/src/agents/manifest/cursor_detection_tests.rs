@@ -1,7 +1,13 @@
 use super::*;
-use seyal_protocol::screen::{Cell, Cursor, Screen, ScrollState};
+use seyal_protocol::screen::{Cell, Cursor, Rgb, Screen, ScrollState};
 
 fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
+    let cols = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(36);
     let rows = lines
         .iter()
         .map(|line| {
@@ -13,12 +19,12 @@ fn screen(lines: &[&str], cursor: Option<(u16, u16)>, scroll: u64) -> Screen {
                 })
                 .collect();
             let mut cells = cells;
-            cells.resize(36, Cell::default());
+            cells.resize(cols, Cell::default());
             cells
         })
         .collect();
     Screen {
-        cols: 36,
+        cols: cols as u16,
         rows,
         cursor: cursor.map(|(x, y)| Cursor { x, y }),
         scroll: ScrollState {
@@ -36,6 +42,181 @@ fn loaded() -> Loaded {
         sha256: String::new(),
         loaded_ms: 0,
     }
+}
+
+fn claude_suggestion_view(capture: &str) -> (String, Screen) {
+    #[derive(Deserialize)]
+    struct WireCell(String, u8, u8, u8, u8, u8, u8, u8);
+    #[derive(Deserialize)]
+    struct Capture {
+        kind: String,
+        cols: u16,
+        cursor: Option<Cursor>,
+        rows: Vec<Vec<WireCell>>,
+    }
+    let capture: Capture = serde_json::from_str(capture).unwrap();
+    (
+        capture.kind,
+        Screen {
+            cols: capture.cols,
+            cursor: capture.cursor,
+            rows: capture
+                .rows
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|WireCell(text, r, g, b, br, bg, bb, flags)| Cell {
+                            text,
+                            fg: Rgb(r, g, b),
+                            bg: Rgb(br, bg, bb),
+                            flags,
+                        })
+                        .collect()
+                })
+                .collect(),
+            ..Screen::default()
+        },
+    )
+}
+
+// Each fixture contains four unchanged rows from session.screen on Claude Code 2.1.352
+// after a synthetic turn. The light profile uses a dedicated foreground without SGR faint.
+const CLAUDE_FAINT_SUGGESTION: &str =
+    include_str!("../../../tests/fixtures/screens/claude-painted-suggestion.json");
+const CLAUDE_PLAIN_SUGGESTION: &str =
+    include_str!("../../../tests/fixtures/screens/claude-painted-suggestion-light.json");
+
+#[test]
+fn claude_painted_suggestion_is_idle_without_a_person_draft() {
+    let loaded = loaded();
+    for capture in [CLAUDE_FAINT_SUGGESTION, CLAUDE_PLAIN_SUGGESTION] {
+        let (kind, view) = claude_suggestion_view(capture);
+        let profile = loaded.manifest.input_for(&kind);
+        assert_eq!(view.cursor, None);
+        assert_eq!(
+            input_line(&view, &profile),
+            (Draft::Absent, "Check the synthetic widget behavior".into())
+        );
+        let detection = loaded.detect_live(&kind, &view);
+        assert_eq!(detection.state, "idle");
+        assert_eq!(detection.rule.unwrap().id, "composer-idle");
+        assert_eq!(loaded.detect_live("generic", &view).state, "unknown");
+        assert_eq!(
+            read_draft(&view, &loaded.manifest.input_for("generic")),
+            Draft::Present
+        );
+    }
+
+    // Equivalent evidence when the effective foreground and background have other theme colors.
+    let (kind, mut view) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let profile = loaded.manifest.input_for(&kind);
+    let (ink, paper) = (Rgb(176, 229, 211), Rgb(20, 27, 33));
+    view.rows[1][2].fg = paper;
+    view.rows[1][2].bg = ink;
+    let (prefix, tail) = view.rows[1][..=36].split_at_mut(3);
+    for cell in prefix[..2].iter_mut().chain(tail) {
+        cell.fg = ink;
+        cell.bg = paper;
+    }
+    assert_eq!(read_draft(&view, &profile), Draft::Absent);
+    assert_eq!(loaded.detect_live(&kind, &view).state, "idle");
+}
+
+#[test]
+fn claude_plain_or_partly_faint_text_still_holds_delivery() {
+    let loaded = loaded();
+    let (kind, original) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let profile = loaded.manifest.input_for(&kind);
+    let mut grey = original.clone();
+    for cell in &mut grey.rows[1][2..] {
+        cell.flags = 0;
+    }
+    let mut home = grey.clone();
+    home.cursor = Some(Cursor { x: 2, y: 1 });
+    let mut wrong_color = original.clone();
+    wrong_color.rows[1][2].fg = Rgb(149, 149, 149);
+    let mut plain_suffix = original.clone();
+    plain_suffix.rows[1][36].flags = 0;
+    let mut wrong_frame = original.clone();
+    wrong_frame.rows[2][0].text = "x".into();
+    let mut unrecognized_grey = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    for cell in &mut unrecognized_grey.rows[1][3..=36] {
+        cell.fg = Rgb(96, 96, 96);
+    }
+    let mut wrong_mark = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    wrong_mark.rows[1][0].fg = Rgb(56, 65, 83);
+    let mut colored_draft = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    colored_draft.cursor = Some(Cursor { x: 2, y: 1 });
+    let mut later_output = original.clone();
+    later_output
+        .rows
+        .push(screen(&["later output"], None, 0).rows.remove(0));
+    for view in [
+        grey,
+        home,
+        wrong_color,
+        plain_suffix,
+        wrong_frame,
+        unrecognized_grey,
+        wrong_mark,
+        colored_draft,
+        later_output,
+    ] {
+        assert_eq!(read_draft(&view, &profile), Draft::Present);
+        assert_eq!(loaded.detect_live(&kind, &view).state, "unknown");
+    }
+}
+
+#[test]
+fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
+    let loaded = loaded();
+    let kind = crate::agents::profile::parse(include_str!("../profiles/codex.toml"))
+        .unwrap()
+        .id;
+    let fixture = include_str!("../../../tests/fixtures/screens/codex-0.180.0-usage-limit.txt");
+    let lines = fixture.lines().collect::<Vec<_>>();
+    let mut view = screen(&lines, Some((2, 4)), 0);
+    view.cols = 105;
+    for (row, text) in view.rows.iter_mut().zip(&lines) {
+        *row = text
+            .chars()
+            .map(|ch| Cell {
+                text: ch.to_string(),
+                ..Cell::default()
+            })
+            .collect();
+        row.resize(105, Cell::default());
+    }
+    assert_eq!(
+        loaded.detect_live(&kind, &view).state,
+        "idle",
+        "ordinary text"
+    );
+    view.rows[..2]
+        .iter_mut()
+        .flatten()
+        .for_each(|cell| cell.fg = Rgb(180, 35, 60));
+    let failure = loaded.detect_live(&kind, &view);
+    assert_eq!(failure.state, "failed");
+    assert!(failure.evidence[0].ends_with("try again at 9:30 PM."));
+    assert_ne!(
+        loaded.detect(&kind, fixture).state,
+        "failed",
+        "text-only matching"
+    );
+    view.scroll.offset = 1;
+    assert_ne!(
+        loaded.detect_live(&kind, &view).state,
+        "failed",
+        "scrollback"
+    );
+    view.scroll.offset = 0;
+    view.rows[3][0].text = "later output".into();
+    assert_eq!(
+        loaded.detect_live(&kind, &view).state,
+        "idle",
+        "older banner"
+    );
 }
 
 #[test]
@@ -111,6 +292,7 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             deny_keys: vec![],
             auto: false,
             wait: None,
+            detail: None,
         });
     let expected = long_tail.detect("generic", &cursor_window);
     let got = long_tail.detect_live("generic", &view);
@@ -145,4 +327,89 @@ fn active_manifest_marker_is_fresh_for_equal_overlay_and_rollback() {
     store.rollback().expect("the overlay can be rolled back");
     assert_ne!(overlay, store.active_marker);
     assert_ne!(initial, store.active_marker);
+}
+
+#[test]
+fn gemini_requires_the_styled_cursor_and_footer_to_read_the_placeholder_as_ready() {
+    let loaded = loaded();
+    let mut ready = screen(
+        &[
+            "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄",
+            " >   Type your message or @path/to/file",
+            "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+            " workspace (/directory)   sandbox   /model",
+            " ~/project      no sandbox      Gemini",
+        ],
+        None,
+        0,
+    );
+    let text = Rgb(54, 65, 83);
+    let background = Rgb(217, 217, 217);
+    let subdued = Rgb(95, 95, 95);
+    ready.rows[1][0].fg = text;
+    ready.rows[1][0].bg = background;
+    ready.rows[1][3].fg = background;
+    ready.rows[1][3].bg = text;
+    for cell in &mut ready.rows[1][4..] {
+        cell.fg = subdued;
+        cell.bg = background;
+    }
+    ready.rows[3][1].fg = subdued;
+
+    assert_eq!(loaded.detect_live("gemini", &ready).state, "idle");
+    assert_eq!(loaded.draft("gemini", &ready), Draft::Absent);
+    assert_eq!(loaded.detect_live("generic", &ready).state, "unknown");
+
+    let mut typed_same_text = ready.clone();
+    typed_same_text.rows[1][5].fg = text;
+    assert_eq!(
+        loaded.detect_live("gemini", &typed_same_text).state,
+        "unknown"
+    );
+    assert_eq!(loaded.draft("gemini", &typed_same_text), Draft::Present);
+
+    let mut without_cursor = ready.clone();
+    without_cursor.rows[1][3].bg = background;
+    assert_eq!(
+        loaded.detect_live("gemini", &without_cursor).state,
+        "unknown"
+    );
+    assert_eq!(loaded.draft("gemini", &without_cursor), Draft::Present);
+
+    let mut wrong_footer = ready.clone();
+    wrong_footer.rows[3][1].text = "x".into();
+    assert_eq!(loaded.detect_live("gemini", &wrong_footer).state, "unknown");
+
+    ready.scroll.offset = 1;
+    assert_eq!(loaded.detect_live("gemini", &ready).state, "unknown");
+}
+
+#[test]
+fn copilot_reads_each_recorded_composer_only_with_the_cursor_on_its_empty_row() {
+    let loaded = loaded();
+    for (mark, border) in [("❯", "──────────────"), ("┃", "╹▀▀▀▀▀▀▀▀▀▀▀▀▀")]
+    {
+        let lines = [
+            mark,
+            border,
+            "· Interactive · Manual Approval · / commands · ? help",
+        ];
+        assert_eq!(
+            loaded
+                .detect_live("copilot", &screen(&lines, Some((2, 0)), 0))
+                .state,
+            "idle"
+        );
+        assert_eq!(
+            loaded
+                .detect_live("copilot", &screen(&lines, None, 0))
+                .state,
+            "unknown"
+        );
+        let draft = format!("{mark} Person's draft");
+        let lines = [draft.as_str(), border, lines[2]];
+        let draft = screen(&lines, Some((3, 0)), 0);
+        assert_eq!(loaded.detect_live("copilot", &draft).state, "unknown");
+        assert_eq!(loaded.draft("copilot", &draft), Draft::Present);
+    }
 }

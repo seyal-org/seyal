@@ -301,6 +301,7 @@ struct ScreenDetectionEntry {
     state: State,
     rule: Option<String>,
     wait: Option<crate::agent::WaitKind>,
+    detail: Option<String>,
 }
 
 impl ScreenDetectionEntry {
@@ -331,7 +332,12 @@ impl Runtime {
         run_id: &str,
         kind: &str,
         screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
-    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
+    ) -> (
+        State,
+        Option<String>,
+        Option<crate::agent::WaitKind>,
+        Option<String>,
+    ) {
         let (manifest_marker, cached) = self.x_inner(|inner| {
             let cached = inner
                 .per
@@ -343,7 +349,7 @@ impl Runtime {
         if let Some(cached) = cached.filter(|entry| {
             entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
         }) {
-            return (cached.state, cached.rule, cached.wait);
+            return (cached.state, cached.rule, cached.wait, cached.detail);
         }
         let (manifest_marker, result) = self.x_inner(|inner| {
             let detection = inner.manifest.active.detect_live(kind, screen);
@@ -355,13 +361,15 @@ impl Runtime {
                     crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
                     crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
                 });
+            let state = detection.observed();
+            let detail = if state == State::Failed {
+                detection.evidence.first().cloned()
+            } else {
+                detection.rule.as_ref().and_then(|rule| rule.detail.clone())
+            };
             (
                 inner.manifest.active_marker.clone(),
-                (
-                    detection.observed(),
-                    detection.rule.map(|rule| rule.id),
-                    wait,
-                ),
+                (state, detection.rule.map(|rule| rule.id), wait, detail),
             )
         });
         let entry = ScreenDetectionEntry {
@@ -374,6 +382,7 @@ impl Runtime {
             state: result.0,
             rule: result.1.clone(),
             wait: result.2,
+            detail: result.3.clone(),
         };
         let agents = self.agents.locked();
         if agents.get(name).is_some_and(|agent| {
@@ -392,7 +401,7 @@ impl Runtime {
                 }
             });
         }
-        (result.0, result.1, result.2)
+        result
     }
 
     pub(super) fn agent_wait(self: &Arc<Self>, p: Value) -> CallResult {
@@ -460,38 +469,38 @@ impl Runtime {
                 }
                 let session_obj = self.get(sid)?;
                 let session_snapshot = session_obj.snapshot();
-                let has_report_file = self
-                    .x_per_of(name, sid, |per| {
-                        per.report_path.is_some() && !per.report_file_disabled
-                    })
-                    .unwrap_or(false);
-                let needs_report_probe = has_report_file || session_snapshot.reports_pending;
                 let now = Instant::now();
-                let probe = if needs_report_probe {
-                    let result = self.x_per_of(name, sid, |per| {
-                        let slot = per.slots.get_mut::<WaitReportPollSlot>();
-                        if slot.probing {
-                            ReportProbe::InFlight
-                        } else if let Some(next) = slot.next_probe.filter(|next| *next > now) {
-                            ReportProbe::NotDue {
-                                next,
-                                usable: slot.last_probe_ok != Some(false),
-                            }
-                        } else {
-                            slot.probing = true;
-                            slot.next_probe = Some(now + REPORT_PROBE_INTERVAL);
-                            ReportProbe::Claimed
-                        }
-                    });
-                    match result {
-                        Some(probe) => Some(probe),
-                        None => return Err(err("stale", "agent session changed while waiting")),
+                let probe = match self.x_per_of(name, sid, |per| {
+                    let has_report_file = per.report_path.is_some() && !per.report_file_disabled;
+                    // A healthy file is checked when sampling, but does not schedule its own
+                    // waiter tick. Reports found by the supervisor wake the exact target.
+                    if !session_snapshot.reports_pending && !has_report_file {
+                        return None;
                     }
-                } else {
-                    None
+                    let slot = per.slots.get_mut::<WaitReportPollSlot>();
+                    Some(if slot.probing {
+                        ReportProbe::InFlight
+                    } else if let Some(next) = slot.next_probe.filter(|next| *next > now) {
+                        ReportProbe::NotDue {
+                            next,
+                            usable: slot.last_probe_ok != Some(false),
+                        }
+                    } else {
+                        slot.probing = true;
+                        slot.next_probe = Some(now + REPORT_PROBE_INTERVAL);
+                        ReportProbe::Claimed
+                    })
+                }) {
+                    Some(probe) => probe,
+                    None if session_snapshot.reports_pending => {
+                        return Err(err("stale", "agent session changed while waiting"));
+                    }
+                    None => None,
                 };
                 let report_was_polled = matches!(probe, Some(ReportProbe::Claimed));
-                if let Some(ReportProbe::NotDue { next, .. }) = probe {
+                if let Some(ReportProbe::NotDue { next, usable }) = probe
+                    && (!usable || session_snapshot.reports_pending)
+                {
                     fallback = fallback.min(next.saturating_duration_since(now));
                 }
                 if matches!(probe, Some(ReportProbe::InFlight)) {
@@ -532,7 +541,6 @@ impl Runtime {
                         }
                         return Err(error);
                     }
-                    fallback = fallback.min(REPORT_PROBE_INTERVAL);
                 }
                 let current_snapshot = if report_was_polled {
                     self.get(sid)?.snapshot()
@@ -725,6 +733,7 @@ mod detection_cache_tests {
             state: State::Idle,
             rule: Some("prompt".into()),
             wait: None,
+            detail: None,
         }
     }
 
@@ -886,5 +895,125 @@ mod detection_cache_tests {
                 target_count
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod file_wait_tests {
+    use super::*;
+
+    fn start_report_worker(rt: &Arc<Runtime>, name: &str) -> String {
+        let started = rt
+            .call(
+                "agent.start",
+                json!({"name": name, "kind": "generic",
+                    "argv": ["/bin/sh", "-c", "echo 'esc to interrupt'; exec sleep 60"]}),
+            )
+            .unwrap();
+        let sid = started["session"].as_str().unwrap();
+        let ready = rt
+            .call(
+                "agent.wait",
+                json!({"agents": [name], "until": ["working"], "timeout_ms": 3000}),
+            )
+            .unwrap();
+        assert_eq!(ready["satisfied"], true);
+        sid.to_owned()
+    }
+
+    #[test]
+    fn a_missing_report_file_does_not_repeatedly_wake_an_idle_waiter() {
+        let rt = Runtime::new();
+        let name = "quiet-file";
+        let sid = start_report_worker(&rt, name);
+        // Start beyond the initial screen publication and quiet window.
+        std::thread::sleep(Duration::from_millis(500));
+        let last_probe = || {
+            rt.x_per_of(name, &sid, |per| {
+                per.slots.get::<WaitReportPollSlot>().and_then(|slot| {
+                    (!slot.probing && slot.last_probe_ok == Some(true)).then_some(slot.next_probe)
+                })
+            })
+            .flatten()
+            .flatten()
+        };
+        let before_wait = last_probe();
+        let worker = rt.clone();
+        let wait = std::thread::spawn(move || {
+            worker.call(
+                "agent.wait",
+                json!({"agents": [name], "until": ["blocked"], "timeout_ms": 5000}),
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let first_probe = loop {
+            if let Some(observed) = last_probe()
+                && Some(observed) != before_wait
+            {
+                break observed;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the waiter never sampled its report file"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // Long enough for the old 200 ms fallback, shorter than ordinary cancellation
+        // and recovery fallback. No PTY output, report, or readiness deadline occurs here.
+        std::thread::sleep(Duration::from_millis(650));
+        let observed = last_probe();
+        let was_waiting = !wait.is_finished();
+        let _ = rt.shutdown(Duration::from_secs(5));
+        let _ = wait.join().unwrap();
+        assert!(was_waiting);
+        assert_eq!(
+            observed,
+            Some(first_probe),
+            "a missing file rearmed the waiter"
+        );
+    }
+
+    #[test]
+    fn a_late_uncorrelated_file_report_wakes_only_its_exact_target() {
+        let rt = Runtime::new();
+        let name = "late-file";
+        let sid = start_report_worker(&rt, name);
+        let run_id = rt.agents.locked().get(name).unwrap().run.id.clone();
+        let target = rt.agent_wait.subscribe([crate::agent_wait::WaitTarget {
+            session: sid.clone(),
+            run_id,
+        }]);
+        let unrelated = rt.agent_wait.subscribe([crate::agent_wait::WaitTarget {
+            session: sid.clone(),
+            run_id: "unrelated-run".into(),
+        }]);
+        let generation = target.generation();
+        let unrelated_generation = unrelated.generation();
+        let (path, token) = rt
+            .x_per_of(name, &sid, |per| {
+                (per.report_path.clone().unwrap(), per.token.clone())
+            })
+            .unwrap();
+        assert!(!path.exists());
+        std::fs::write(
+            &path,
+            format!(
+                "{}\n",
+                json!({"token": token, "seq": 1, "state": "blocked", "wait": {"kind": "approval"}})
+            ),
+        )
+        .unwrap();
+        target.wait(generation, Duration::from_secs(2));
+        let observed = target.generation();
+        let other = unrelated.generation();
+        let state = rt.agent_state(name, Some(&sid)).unwrap().lifecycle.0;
+        let _ = rt.shutdown(Duration::from_secs(5));
+        assert_eq!(
+            state,
+            State::Blocked,
+            "the supervisor applied the append-only report"
+        );
+        assert_ne!(observed, generation, "the exact target was not woken");
+        assert_eq!(other, unrelated_generation, "an unrelated run woke");
     }
 }

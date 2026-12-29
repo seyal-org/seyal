@@ -398,8 +398,8 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
-        let (raw_observed, rule, screen_wait) = if input_echo {
-            (State::Unknown, None, None)
+        let (mut raw_observed, mut rule, screen_wait, mut detail) = if input_echo {
+            (State::Unknown, None, None, None)
         } else {
             self.observe_agent_live_screen_cached(
                 name,
@@ -410,6 +410,18 @@ impl Runtime {
                 &snap.screen,
             )
         };
+        let shell_back = session.shell_at_prompt();
+        if raw_observed == State::Failed
+            && (generation == 0
+                || shell_back
+                || reported_work.is_none_or(|work| work.awaits_live_output(&text, &snap)))
+        {
+            // The banner can survive in the viewport from a prior turn. Its underlying empty
+            // composer still supplies readiness evidence under the usual submit barrier.
+            raw_observed = State::Idle;
+            rule = None;
+            detail = None;
+        }
         let settle_window = self.settle_window();
         let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);
         let live_observed = if snap.screen.scroll.offset == 0 {
@@ -432,7 +444,6 @@ impl Runtime {
             idle_report_deadline: None,
             screen_generation: snap.generation,
         };
-        let shell_back = session.shell_at_prompt();
         let (report, ended) =
             report_in_force(shell_back, report, live_observed, snap.generation, now);
         let (submission_report, submission_ended) = report_in_force(
@@ -490,6 +501,24 @@ impl Runtime {
         };
         let wait = if snap.exited {
             failed_exit
+        } else if src == Source::Observed
+            && let Some(detail) = detail
+            && matches!(st, State::Blocked | State::Failed)
+        {
+            Some(crate::agent::Wait {
+                kind: if st == State::Failed {
+                    crate::agent::WaitKind::Error
+                } else {
+                    screen_wait.unwrap_or(crate::agent::WaitKind::Approval)
+                },
+                source: Source::Observed,
+                confidence: crate::agent::Confidence::Low,
+                detail: Some(crate::platform::clip(
+                    &crate::agents::sanitize(&self.redact_text(&detail), 200, false),
+                    200,
+                )),
+                background: None,
+            })
         } else {
             wait_for(report.as_ref(), st, src, now, lim, screen_wait)
         };
@@ -760,8 +789,11 @@ impl Runtime {
             submission_settled,
             ..
         } = self.sample_agent_state(name, expected)?;
-        // Whether a person has an unsent draft: automated text waits while one is there.
-        let person_draft = self.draft_present(name, &sid, false).ok();
+        // Read the composer once for the draft and interrupted submission indicators.
+        let input = self.input_draft(name, &sid).ok();
+        let person_draft = input.as_ref().map(|(draft, text, unsent)| {
+            blocked_input::screen_draft_present(*draft, text, *unsent)
+        });
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -801,6 +833,20 @@ impl Runtime {
             v["blocked_prompt"] = prompt;
         }
         v["submission_settled"] = json!(submission_settled);
+        if !exited
+            && !submission_settled
+            && !matches!(st, State::Failed | State::Blocked)
+            && ag.submission_generation != 0
+            && !ag.turn_record.activity()
+            && ag
+                .reported_work
+                .is_some_and(|work| work.has_waited(START_WINDOW))
+            && input.as_ref().is_some_and(|(draft, _, unsent)| {
+                *draft == crate::agents::manifest::Draft::Present && !unsent
+            })
+        {
+            v["submission_input_pending"] = json!(true);
+        }
         v["submission"] =
             json!(
                 (ag.submission_generation != 0).then(|| crate::agent::Submission {

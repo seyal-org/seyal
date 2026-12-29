@@ -7,9 +7,19 @@ description: "Use panes, Git worktrees, jobs, and requests together."
 
 Put your main shell or coding agent in one pane. Split right for tests or logs, and open a new tab when you want a separate layout for the same project. Use **Cmd+Shift+G** to inspect changed files while keeping the terminal visible.
 
+## Follow links in terminal output
+
+**Unreleased.** Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTTP and HTTPS links open in your browser. Local files and folders are revealed in your file manager when safe. Seyal accepts plain links, OSC 8 hyperlinks, and inline Markdown links such as `[Screenshot](./artifacts/preview.png)`.
+
+A relative path starts from the verified working directory of a local pane. An absolute path or a local `file://` URL names its own location. If a file is missing or a link uses an unsupported scheme, Seyal shows why it could not follow the link. Reference-style Markdown, destinations containing spaces, and file URLs naming another host are unsupported.
+
 ## Isolate a Git task
 
 Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/). For a start-to-finish example with a test run and a safe cleanup, follow [Try a change in its own checkout](/terminal/test-in-a-worktree/).
+
+## Use mouse controls in terminal apps
+
+In terminal apps that use cell-based mouse input, small movements within the clicked cell still count as a click. Move into another cell to drag. (**Not in release 2026.12.16**.)
 
 ## Check jobs and requests
 

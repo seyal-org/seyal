@@ -37,6 +37,8 @@ An empty `argv` starts your login shell. Use the ID returned by the create or li
 | Request stop only when idle | `seyald --stop --if-idle` |
 | Print a service-manager unit | `seyald --print-unit systemd` or `seyald --print-unit launchd` |
 
+**Unreleased.** Regenerate and reinstall an older printed systemd or launchd unit before using live handoff. New units keep a supervisor registered with the manager while a compatible daemon takes over on the same socket. During a handoff, the manager shows the supervisor’s PID. The daemon’s PID is available from `handoff.snapshot`. Save work before replacing a running unit.
+
 Printing a unit leaves its installation up to the operator. Review the executable and socket paths before deploying it. If using an explicit socket, pass its path to the daemon's status, reload, and stop commands too.
 
 Reload keeps the last good configuration if the file has a TOML syntax error. A bad value can reset an ordinary setting previously applied from the file. See [how changes apply](/configure/customize/#how-changes-apply).

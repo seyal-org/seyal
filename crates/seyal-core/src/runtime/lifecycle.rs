@@ -444,6 +444,10 @@ thread_local! {
     static GONE: RefCell<Option<(Gone, bool)>> = const { RefCell::new(None) };
 }
 
+pub(crate) fn has_gone_probe() -> bool {
+    GONE.with(|g| g.borrow().is_some())
+}
+
 fn request_gone() -> bool {
     GONE.with(|g| match g.borrow_mut().as_mut() {
         None => false,

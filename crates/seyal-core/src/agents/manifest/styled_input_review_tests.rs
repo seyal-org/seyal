@@ -29,3 +29,40 @@ fn adding_or_replacing_a_styled_placeholder_is_reviewed_as_weakening() {
             .any(|kind| kind == "opencode")
     );
 }
+
+#[test]
+fn adding_or_changing_a_painted_suggestion_requires_review() {
+    use super::input::PaintedSuggestion;
+    use seyal_protocol::screen::Rgb;
+
+    let catalog = Manifest::builtin();
+    let kind = catalog
+        .kinds
+        .iter()
+        .find_map(|(kind, entry)| {
+            entry
+                .input
+                .as_ref()?
+                .painted_suggestion
+                .as_ref()
+                .map(|_| kind)
+        })
+        .expect("the bundled painted suggestion profile");
+    let revised = |hint| {
+        let mut manifest = catalog.clone();
+        manifest
+            .kinds
+            .get_mut(kind)
+            .and_then(|kind| kind.input.as_mut())
+            .unwrap()
+            .painted_suggestion = hint;
+        manifest
+    };
+    assert!(weakened_blocking(&revised(None), &catalog).contains(kind));
+    let changed_color = revised(Some(PaintedSuggestion {
+        border: '─',
+        plain_foreground: Some(Rgb(60, 60, 60)),
+    }));
+    assert!(weakened_blocking(&catalog, &changed_color).contains(kind));
+    assert!(!weakened_blocking(&catalog, &revised(None)).contains(kind));
+}

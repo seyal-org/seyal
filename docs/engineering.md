@@ -70,13 +70,23 @@ refusal with `common::code`, so that a pack refusal shows its name.
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
 Linux and macOS, protocol tests on Windows, the Linux soak smoke test and the core-only run. The hosted suite omits
-the reference-machine timing benchmarks: Core's startup and flood budgets remain in
-`make test-full`, and the Settings window's click and frame budgets in `make test` and
-`make test-full`. Manual runs can also
+the reference-machine timing benchmarks. Core's startup and flood budgets run in
+`make test-full`. The Settings window budgets and the [palette timing test](perf-core.md#command-palette-at-scale-145)
+run serially after the functional tests in `make test` and `make test-full`. Manual runs can also
 build and verify packages for all four Linux and macOS targets. Package artifacts expire after
 three days. Standard public runners are used throughout, with at most two native matrix jobs or
 two packaging jobs from one extended run at a time. Native jobs share the Zig, Linux package,
 and Rust cache setup in [setup-native](../.github/actions/setup-native/action.yml).
+
+The terminal flood tests exercise real PTY draining and cleanup, scrollback eviction, memory
+growth and history reflow. They can take substantially longer in debug builds. For an isolated
+recheck, run `heavy_output_is_bounded_and_drop_cleans_up` and
+`scrollback_is_bounded_and_stays_put_during_output` in the Core library,
+`fed_forever_memory_stays_bounded` in `fuzz_terminal`, and
+`history_is_bounded_reflows_on_resize_and_the_alternate_screen_has_none` in `terminal_fixtures`.
+Run each filter through `scripts/test.sh --release --locked -p seyal-core` with `--lib` or
+`--test <binary>` so each test starts with private state. PTY allocation failures from the host
+are separate from assertions about scrollback or cleanup.
 
 `make audit` runs the local supply-chain and advisory checks. `make soak` includes the flood
 leak soak, and `make fuzz` runs the longer deterministic fuzz campaign. Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
@@ -164,6 +174,8 @@ The build also fetches the terminal engine's source and packages (`scripts/engin
 - An issue's acceptance criteria name the docs it changes. Review checks them like any other criterion.
 
 The site in `website/` is a Next.js static export (`website/README.md`); the docs sources stay in `website/src/content/docs/`. `make docs-check` runs the whole static gate, `make site-blog-check` repeats it with the optional blog switched on, and `make site-e2e` and `make site-quality` run the browser and visual checks. The site in `website/` describes one released artifact, so verify it against that artifact. `make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app ZIP=/path/archive.zip SHA256=<hex>` runs `scripts/verify-release-quickstart.py`: it checks the archive digest and bundle version, replays the quick start against the app with a private `HOME` and synthetic fixtures (add `VERIFY_FLAGS=--window` for the real window, `--ui` for scripted key chords on a GPU), and checks that every action, setting and command the pages name exists in that release. It installs and removes nothing. `python3 -I scripts/verify-release-quickstart.py --release R --self-test --sha256 <hex>` proves the static checks fail on broken pages. `make docs-check` is the pull-request gate (CI job `docs`): it takes the release and digest the pages claim, runs the static checks and their self-test, builds the site from the committed lockfile, and checks every rendered link, anchor, image alt text, title, `lang` and single `h1` (`scripts/check-site-links.mjs`, which also has a self-test and rejects a lockfile entry without an integrity hash). `.github/workflows/release-docs-verify.yml` is run by a maintainer (workflow dispatch with the tag) after a release is published: it checks the default branch's pages against that release's archive (an archive digest cannot be written into the commit that produces it, and a release published with the workflow token cannot trigger another workflow). A red run means the pages do not yet describe that release. Rendered review (390, 768 and 1440 px, both themes) and independent review stay manual: [website/README.md](../website/README.md).
+
+For an artifact that supports top-level argument handling, add `VERIFY_FLAGS=--expect-top-level-cli` to replay app help, release version, and a rejected flag before starting the sandbox service.
 
 ## Issue reconciliation
 

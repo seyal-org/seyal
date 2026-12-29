@@ -902,6 +902,12 @@ const SITES: &[Site] = &[
         why: "isolated children and secret jobs; also the fixed ssh-keygen of update.check and the sandbox probe (reviewed observations above)",
     },
     Site {
+        file: "service_managed.rs",
+        spawns: &[],
+        complete: None,
+        why: "the generated unit starts its own daemon process through the seyald CLI",
+    },
+    Site {
         file: "daemon.rs",
         spawns: &[],
         complete: None,

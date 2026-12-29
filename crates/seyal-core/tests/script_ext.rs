@@ -203,6 +203,49 @@ fn config_validates_with_line_errors_and_reloads_all_or_nothing() {
 }
 
 #[test]
+fn config_origin_tracks_runtime_overrides_and_reloads() {
+    let (r, d) = rt_dir("origin");
+    let key = "term.font_size";
+    let path = d.join("config.toml");
+    std::fs::write(&path, "version = 1\n[term]\nfont_size = 18\n").unwrap();
+    let origin = || ok(&r, "config.origin", json!({"key": key}));
+    let reload = || ok(&r, "config.reload", json!({"path": path}));
+    let default = origin()["value"].clone();
+
+    assert_eq!(reload()["applied"], true);
+    assert_eq!(
+        origin()["origin"],
+        json!({"from":"config", "file":path, "line":3})
+    );
+    ok(&r, "settings.set", json!({"key":key, "value":22}));
+    assert_eq!(
+        origin(),
+        json!({"key":key, "value":22, "origin":{"from":"settings"}})
+    );
+    assert!(
+        ok(&r, "config.print", json!({}))["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["key"] == key && row["value"] == 22 && row["source"] == "runtime")
+    );
+
+    for value in [json!(18), default.clone()] {
+        ok(&r, "settings.set", json!({"key":key, "value":value}));
+        assert_eq!(origin()["value"], value);
+        assert_eq!(origin()["origin"], json!({"from":"settings"}));
+    }
+    ok(&r, "settings.reset", json!({"key":key}));
+    assert_eq!(
+        origin(),
+        json!({"key":key, "value":default, "origin":{"from":"default"}})
+    );
+    assert_eq!(reload()["applied"], true);
+    assert_eq!(origin()["value"], 18);
+    assert_eq!(origin()["origin"]["from"], "config");
+}
+
+#[test]
 fn run_is_distinct_from_raw_send_and_waits_for_completion() {
     let r = rt();
     // Without shell integration: completion by quiet output, exit unknown (and says so).

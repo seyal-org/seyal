@@ -13,12 +13,12 @@ In release 2026.12.16, click **Connections** in the title bar when there is room
 
 The development branch has two surfaces in place of that. (**Not in release 2026.12.16**)
 
-| Surface | Open it with | Use it to | Availability |
-|---|---|---|---|
-| **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect | **Not in release 2026.12.16** |
-| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the host chip at the foot of the sidebar, or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order | **Not in release 2026.12.16** |
+| Surface | Open it with | Use it to |
+|---|---|---|
+| **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
+| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the host chip at the foot of the sidebar, or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
 
-The command palette has one **Connections** command, which opens Quick Connect, and **Manage Connections** for the view. Commands such as adding, editing or removing a host are no longer separate palette entries. They are on the host's own menu and fields, and they stay actions for the command line and agents. Opening, searching and browsing either surface contacts no machine. Only a press on something that connects does. (**Not in release 2026.12.16**)
+In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection. (**Not in release 2026.12.16**)
 
 The chip in the sidebar names this Mac or the focused pane’s location. After a live service handoff, a pane whose location Seyal cannot confirm shows **Location unknown**. It is not listed under this Mac, Seyal doesn't read its folder, processes or repository on this Mac, and a broadcast that reaches it asks first. (**Not in release 2026.12.16**)
 
@@ -50,12 +50,12 @@ Listing them runs no `ssh`, so no `Match exec` line runs. (**Not in release 2026
 
 With nothing typed, Quick Connect lists these sections. (**Not in release 2026.12.16**)
 
-| Section | What it holds | Availability |
-|---|---|---|
-| **Open now** | Hosts that have a pane | **Not in release 2026.12.16** |
-| **Recent** | The last five: saved hosts you opened, hosts you typed and Kubernetes contexts | **Not in release 2026.12.16** |
-| **Favorites** | Hosts you marked, not already listed | **Not in release 2026.12.16** |
-| **Saved hosts** | Your saved hosts, only when none of the above has anything | **Not in release 2026.12.16** |
+| Section | What it holds |
+|---|---|
+| **Open now** | Hosts that have a pane |
+| **Recent** | The last five: saved hosts you opened, hosts you typed and Kubernetes contexts |
+| **Favorites** | Hosts you marked, not already listed |
+| **Saved hosts** | Your saved hosts, only when none of the above has anything |
 
 Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. An IP literal or text with a user or port is an address. A saved host is picked only if it goes there. (**Not in release 2026.12.16**)
 
@@ -63,16 +63,18 @@ Names that differ only in upper and lower case, such as `Db` and `db`, are diffe
 
 Return can wait for an exact match in your SSH config, recent Kubernetes contexts or remembered hosts. For an address, it waits up to 1.5 seconds for Kubernetes. A failed list is tried twice. If your SSH config holds the typed name or is too large to list, **Return** uses the typed name. An explicit port is kept. (**Not in release 2026.12.16**)
 
-| Key | Does | Availability |
-|---|---|---|
-| Up, Down | Move the selection | **Not in release 2026.12.16** |
-| Return | Go to the matching pane or connect in a new tab | **Not in release 2026.12.16** |
-| Cmd+Return (Ctrl+Return on Linux) | Connect in a new tab | **Not in release 2026.12.16** |
-| Option+Return (Alt+Return on Linux) | Connect in a split to the right | **Not in release 2026.12.16** |
-| Tab or Cmd+K (Ctrl+K on Linux) | What the selected host can do. Where a row has buttons, Tab moves through them | **Not in release 2026.12.16** |
-| Cmd+I (Ctrl+I on Linux) | The host's details | **Not in release 2026.12.16** |
-| Ctrl+D, or your `palette.favorite_key` | Add to or remove from Favorites | **Not in release 2026.12.16** |
-| Esc | Close | **Not in release 2026.12.16** |
+| Key | Does |
+|---|---|
+| Up, Down | Move the selection |
+| Return | Go to the matching pane or connect in a new tab |
+| Cmd+Return (Ctrl+Return on Linux) | Connect in a new tab |
+| Option+Return (Alt+Return on Linux) | Connect in a split to the right |
+| Tab or Cmd+K (Ctrl+K on Linux) | What the selected host can do. Where a row has buttons, Tab moves through them |
+| Cmd+I (Ctrl+I on Linux) | The host's details |
+| Ctrl+D, or your `palette.favorite_key` | Add to or remove from Favorites |
+| Esc | Close |
+
+(**Not in release 2026.12.16**)
 
 A host in trouble says so. While it signs in for its forwards, the row offers **Cancel**. After its `ssh` ended, it reads, for example, **ssh ended 2 minutes ago. Likely no answer.** and offers **Retry**. It also offers **Show Output** while the pane is still there. (**Not in release 2026.12.16**)
 
@@ -80,11 +82,11 @@ A host in trouble says so. While it signs in for its forwards, the row offers **
 
 Type a word on its own, in Quick Connect or in the command palette, then press **Space** or **Tab**. The word becomes a pill and the list shows only that kind of thing. **Backspace** in an empty field removes the pill, and **Esc** goes back. The words work only there, never in a terminal pane. (**Not in release 2026.12.16**)
 
-| Words | Pill | What you can do | Availability |
-|---|---|---|---|
-| `ssh`, `host` | SSH | Search saved hosts, type an address, or find a command about hosts and keys. **Tab** on a host lists its actions | **Not in release 2026.12.16** |
-| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster. Part of a context's name searches the list and **Return** opens the first match; a name typed exactly is always first. A namespace that is not listed opens as you typed it | **Not in release 2026.12.16** |
-| `forward`, `fwd` | Forward | Pick a host, then a port. Turn a saved forward on or off, or start a new one from a port | **Not in release 2026.12.16** |
+| Words | Pill | What you can do |
+|---|---|---|
+| `ssh`, `host` | SSH | Search saved hosts, type an address, or find a command about hosts and keys. **Tab** on a host lists its actions |
+| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster. Part of a context's name searches the list and **Return** opens the first match; a name typed exactly is always first. A namespace that is not listed opens as you typed it |
+| `forward`, `fwd` | Forward | Pick a host, then a port. Turn a saved forward on or off, or start a new one from a port |
 
 A pasted `ssh staging-web` makes no pill: it runs as pasted. (**Not in release 2026.12.16**)
 
@@ -121,7 +123,7 @@ A host saved from your SSH config says which file it follows. **Open the File** 
 
 ### Save a host
 
-In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. (**Not in release 2026.12.16**)
+In the Connections view, choose **New Host**. One field is enough: an address, a name from your SSH config, or a whole `ssh` command such as `ssh -p 2222 -l deploy -i ~/.ssh/id_ed25519 web.example.com`. Seyal fills in what it read, suggests a name, and keeps options it cannot save out of the host. A key given by a relative path has to be chosen. **Group, key, jump host and more** holds the rest. To replace a field, focus it, press **⌘A** (Ctrl+A on Linux), then type or paste the new value. (**Not in release 2026.12.16**)
 
 **Save** stores the host and contacts nothing. **Save and Connect** (Return) also opens a tab. **Esc** hides the form and keeps the draft. **Cancel** discards it. A save that cannot be done opens the field that is in the way and says why. A saved host is shown and chosen: under **All Hosts** when the page you were on does not list it. (**Not in release 2026.12.16**)
 
@@ -339,7 +341,7 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so. (**Not in release 2026.12.16**)
 
-The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. (**Not in release 2026.12.16**)
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. An identity path through a symlink counts toward the same key. (**Not in release 2026.12.16**)
 
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** opens a pane running the key-install command, as below. The Activity record says **Started key installation**: it records that the pane was launched, not the command's eventual exit, so inspect the pane for the result. It never labels this launch **Installed** or **Done** without an authoritative command outcome. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 

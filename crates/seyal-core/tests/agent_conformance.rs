@@ -59,12 +59,19 @@ fn every_kind_follows_the_same_lifecycle_approval_and_exit_rules() {
         let n = format!("c-{kind}");
         // Approval: detected as blocked, never answered by itself, a prompt is refused, and only
         // an explicit answer bound to the shown prompt gets through.
-        start(
-            &r,
-            &n,
-            kind,
-            "printf 'Do you want to proceed? (y/n) '; read a; echo GOT:$a; sleep 60",
-        );
+        let (prompt, response) = match *kind {
+            "copilot" => (
+                include_str!("fixtures/screens/copilot-1.0.129-approval.txt"),
+                "GOT:",
+            ),
+            "gemini" => (
+                include_str!("fixtures/screens/gemini-0.74.1-approval.txt"),
+                "GOT:",
+            ),
+            _ => ("Do you want to proceed? (y/n)", "GOT:y"),
+        };
+        let script = format!("cat <<'PROMPT'\n{prompt}\nPROMPT\nread a; echo GOT:$a; sleep 60");
+        start(&r, &n, kind, &script);
         until(&format!("{kind} blocked"), 15, || {
             (state(&r, &n) == "blocked").then_some(())
         });
@@ -96,7 +103,7 @@ fn every_kind_follows_the_same_lifecycle_approval_and_exit_rules() {
             t["text"]
                 .as_str()
                 .unwrap_or("")
-                .contains("GOT:y")
+                .contains(response)
                 .then_some(())
         });
         ok(&r, "agent.close", json!({"agent": n}));

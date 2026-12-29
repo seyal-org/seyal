@@ -1,7 +1,7 @@
 # Built-in profile for the `claude` kind (ADR-0006). Edit a copy in <config>/agents/claude.toml to override it.
 
 id = "claude"
-version = "2026.12.23.1"
+version = "2026.12.29.1"
 engine = 1
 display = "Claude"
 
@@ -23,6 +23,10 @@ deny_keys = ["Escape"]
 id = "composer-idle"
 state = "idle"
 contains = ["❯", "────────"]
+
+[input.painted_suggestion]
+border = "─"
+plain_foreground = [95, 95, 95]
 
 [launch]
 command = ["claude"]
