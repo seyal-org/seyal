@@ -849,6 +849,9 @@ impl Runtime {
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
+                    let mcp_grant_before = keys
+                        .contains(&"mcp.grant")
+                        .then(|| s.get_for("mcp.grant", None).map(|(value, _)| value));
                     for k in &keys {
                         match &a.client {
                             Some(c) => {
@@ -867,6 +870,12 @@ impl Runtime {
                                 }
                             }
                         }
+                    }
+                    if let Some(before) = mcp_grant_before
+                        && before != s.get_for("mcp.grant", None).map(|(value, _)| value)
+                        && !changed.contains(&"mcp.grant")
+                    {
+                        changed.push("mcp.grant");
                     }
                     s.renew_opt_in();
                     if a.client.is_none() { s.save() } else { 0 }
