@@ -261,26 +261,37 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
-/// New session requests are refused after the successor starts, and rollback reopens admission.
+/// The handoff socket is created after the snapshot and before the state lock is released. Session
+/// creation is refused in that exact interval, and rollback reopens admission.
 #[test]
 fn a_failed_handoff_blocks_session_creation_and_reopens_admission() {
     let dir = tmp("handoff-admission");
     let sock = dir.join("core.sock");
     let mut daemon = start_daemon(&sock);
-    let marker = dir.join("successor-started");
+    let snapshot_complete = dir.join(format!("handoff-{}.sock", daemon.id()));
     let log = dir.join("successor.log");
-    let wrapper = successor_script(
-        &dir,
-        &format!(r#"touch {}; sleep 1; mkdir "$3.$$""#, marker.display()),
-        &log,
-    );
+    let wrapper = successor_script(&dir, r#"mkdir "$3.$$""#, &log);
     let handoff_sock = sock.clone();
     let handoff = thread::spawn(move || {
         let mut c = Client::connect(&handoff_sock).unwrap();
         c.call("handoff.live", json!({"exe": wrapper}))
     });
 
-    wait_for("successor startup", 10, || marker.exists());
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !snapshot_complete.exists() && !handoff.is_finished() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !snapshot_complete.exists() {
+        let result = handoff.join().unwrap();
+        panic!(
+            "handoff ended before snapshot listener appeared at {}: {result:?}; state entries: {:?}",
+            snapshot_complete.display(),
+            std::fs::read_dir(&dir).map(|entries| entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .collect::<Vec<_>>())
+        );
+    }
     let mut during = Client::connect(&sock).unwrap();
     let error = during
         .call("session.create", json!({"argv": ["/bin/cat"]}))
