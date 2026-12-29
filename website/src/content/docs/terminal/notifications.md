@@ -7,11 +7,14 @@ description: Find blocked agents, finished work, and recent changes.
 
 In release 2026.12.16, clicking the bell opens a pending request when one is available to review. Otherwise the bell lists waiting and finished agents across workspaces. **Cmd+J** cycles through blocked agents.
 
-On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has three groups (**Not in release 2026.12.16**).
+On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups (**Not in release 2026.12.16**).
 
 - **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail. (**Not in release 2026.12.16**)
 - **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
-- **Done** lists agents that finished a turn, finished or failed. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Rows that need you have no Snooze or Clear. (**Not in release 2026.12.16**)
+- **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**. (**Not in release 2026.12.16**)
+- **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. (**Not in release 2026.12.16**)
+
+A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Waiting agents cannot be snoozed or cleared. (**Not in release 2026.12.16**)
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 

@@ -1,5 +1,5 @@
-//! The bell's inbox: one popover under the title-bar bell with three groups. Needs you (approvals
-//! and questions with their buttons, agents waiting, problems), Working, and Done or Failed. This
+//! The bell's inbox: one popover under the title-bar bell with four groups. Needs you (approvals
+//! and questions with their buttons, agents waiting, problems), Working, Failed, and Done. This
 //! file is the pure part: what a row is, where it sits, how it is drawn. The window's side (what a
 //! button does) is in `panel_ctl.rs`. Every button runs an action Core already has.
 
@@ -30,6 +30,7 @@ const MIN_HEIGHT: f32 = 160.0;
 pub(in crate::app) enum Group {
     NeedsYou,
     Working,
+    Failed,
     Done,
 }
 
@@ -38,6 +39,7 @@ impl Group {
         match self {
             Group::NeedsYou => "Needs you",
             Group::Working => "Working",
+            Group::Failed => "Failed",
             Group::Done => "Done",
         }
     }
@@ -111,7 +113,8 @@ fn rank(group: Group) -> u8 {
     match group {
         Group::NeedsYou => 0,
         Group::Working => 1,
-        Group::Done => 2,
+        Group::Failed => 2,
+        Group::Done => 3,
     }
 }
 
@@ -335,6 +338,7 @@ fn entry(
                     "blocked" => Group::NeedsYou,
                     _ if mail.as_ref().is_some_and(|mail| mail.unwoken > 0) => Group::NeedsYou,
                     "working" => Group::Working,
+                    "failed" => Group::Failed,
                     _ => Group::Done,
                 },
                 source,
