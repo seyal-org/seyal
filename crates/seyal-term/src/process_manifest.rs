@@ -445,12 +445,27 @@ mod tests {
             assert_eq!(manifest.lookup(program).unwrap().glyph, glyph, "{program}");
         }
         use crate::app::process_glyph::{GLYPHS, monogram};
+        let mut seen = std::collections::HashSet::new();
         for entry in manifest.entries() {
             assert!(
                 GLYPHS.contains(&entry.glyph.as_str()) || monogram(&entry.glyph).is_some(),
                 "{} has a supported glyph",
                 entry.glyph
             );
+            for name in &entry.programs {
+                assert!(seen.insert(name), "duplicate process icon for {name}");
+                let (program, words) = name.split_once(' ').map_or_else(
+                    || (name.as_str(), vec![name.clone()]),
+                    |(program, _)| (program, argv(name)),
+                );
+                let token = manifest.resolve_subcommand(program, &words);
+                let icon = manifest.lookup(&token).unwrap();
+                assert_eq!(
+                    (icon.glyph, icon.color),
+                    (entry.glyph.clone(), entry.color),
+                    "{name}"
+                );
+            }
         }
     }
 
