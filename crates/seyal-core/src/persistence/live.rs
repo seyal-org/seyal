@@ -423,7 +423,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let hello = read_msg(&mut conn)
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
-    check_peer(&hello, "hello", "successor").map_err(|why| abort(&mut child, why))?;
+    check_peer(&hello, "hello", "successor")
+        .map_err(|error| abort(&mut child, error.to_string()))?;
     // Exchange identities without any descriptors while the incumbent owns state. Wait for
     // the successor to accept the predecessor's channel before transferring anything.
     write_msg(
@@ -529,25 +530,25 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
 }
 
-fn check_peer(msg: &Value, schema_key: &str, role: &str) -> Result<(), String> {
+fn check_peer(msg: &Value, schema_key: &str, role: &str) -> anyhow::Result<()> {
     if msg[schema_key] != SCHEMA {
-        return Err(format!(
+        anyhow::bail!(
             "unsupported handoff schema {} from {role}; a cold restart is required",
             msg[schema_key]
-        ));
+        );
     }
     check_channel(&msg["channel"], role)
 }
 
-fn check_channel(theirs: &Value, role: &str) -> Result<(), String> {
+fn check_channel(theirs: &Value, role: &str) -> anyhow::Result<()> {
     let ours = seyal_client::channel::DIR;
     if theirs == ours {
         Ok(())
     } else {
-        Err(format!(
+        anyhow::bail!(
             "handoff channel mismatch: {role} {:?}, this build {ours}",
             theirs.as_str().unwrap_or("unknown")
-        ))
+        );
     }
 }
 
@@ -556,7 +557,7 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
     if msg["schema"] != SCHEMA {
         return Err(format!("unsupported handoff schema {}", msg["schema"]));
     }
-    check_channel(&msg["daemon"]["channel"], "predecessor")?;
+    check_channel(&msg["daemon"]["channel"], "predecessor").map_err(|error| error.to_string())?;
     let theirs = msg["daemon"]["protocol"].as_u64();
     if theirs != Some(u64::from(crate::proto::VERSION)) {
         return Err(format!(
@@ -587,7 +588,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.
     let offer = read_msg(&mut conn)?;
-    check_peer(&offer, "schema", "predecessor").map_err(|why| fail(&mut conn, &why))?;
+    check_peer(&offer, "schema", "predecessor")
+        .map_err(|error| fail(&mut conn, &error.to_string()))?;
     write_msg(&mut conn, &json!({"ready": true}))?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
@@ -916,6 +918,7 @@ mod endpoint_tests {
         assert!(
             check_peer(&hello, "hello", "successor")
                 .unwrap_err()
+                .to_string()
                 .contains("channel mismatch")
         );
     }
