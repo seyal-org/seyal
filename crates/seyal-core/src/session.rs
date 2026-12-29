@@ -783,9 +783,7 @@ impl Session {
     pub(crate) fn set_login_shell(&mut self, yes: bool) {
         self.login_shell
             .store(yes, std::sync::atomic::Ordering::Release);
-        if yes {
-            let _ = self.tx.send(Msg::LoginShell);
-        }
+        let _ = self.tx.try_send(Msg::LoginShell);
     }
 
     /// Whether the login shell this session started is at its prompt with no foreground job, as

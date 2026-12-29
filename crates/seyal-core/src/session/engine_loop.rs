@@ -45,6 +45,7 @@ pub(super) fn run(
     let mut published_view = (cols, usize::from(rows), 0);
     let mut processed_screen_updates = 0;
     let mut carried_status = std::collections::VecDeque::new();
+    let mut login_shell_seen = login_shell.load(std::sync::atomic::Ordering::Acquire);
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -272,6 +273,15 @@ pub(super) fn run(
                 msg = rx.try_recv().ok();
             }
         }
+        let login_shell_now = login_shell.load(std::sync::atomic::Ordering::Acquire);
+        if login_shell_now && !login_shell_seen {
+            if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
+                processed_screen_updates += 1;
+                viewport_changed = true;
+                dirty = true;
+            }
+        }
+        login_shell_seen = login_shell_now;
         let _ = writer.flush();
         for body in engine.take_status() {
             if carried_status.len() >= 64 {
