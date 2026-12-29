@@ -912,22 +912,49 @@ fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
     assert!(!short.reviewable && !short.allow);
 }
 
-/// More requests than one page holds: the badge and the centre's header show the same number.
 #[test]
-fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
-    let rt = Runtime::new();
-    for i in 0..25 {
-        rt.call(
-            "request.create",
-            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
-        )
-        .unwrap();
+fn all_pending_requests_can_be_reached_from_the_inbox() {
+    for count in [25, 85] {
+        walk_pending_requests_in_inbox(count);
     }
-    let mut app = App::with_runtime(None, rt);
+}
+
+fn walk_pending_requests_in_inbox(count: usize) {
+    let mut app = fresh();
+    for i in 0..count {
+        create(
+            &app,
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+        );
+    }
     app.refresh_pending();
-    assert_eq!(app.pending_total, 25);
-    let badge = app.attention_count();
-    assert_eq!(badge, 25);
+    app.run_command(keys::Command::ToggleInbox);
+    assert_eq!(app.overlay, Overlay::Bell);
+    assert_eq!(app.pending_total, count);
+    assert_eq!(app.attention_count(), count);
+
+    let entries = app.inbox_entries();
+    assert_eq!(entries.len(), count);
+    let layout = |app: &App| {
+        let [_, _, width, height] = app.geometry().viewport;
+        super::panels::inbox_layout(width, height, &entries, app.inbox_first)
+    };
+    let initial = layout(&app);
+    assert_eq!(initial.heads[0].2, count);
+    assert!(initial.shown < count, "the fixture must require scrolling");
+    for target in 1..count {
+        app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
+        assert_eq!(app.selected, target);
+        assert!(
+            layout(&app).rows.iter().any(|row| row.entry == target),
+            "the selected request must be visible"
+        );
+    }
+
+    let last = app.panels.bell[entries[count - 1].source]["request_id"].clone();
+    app.bell_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.overlay, Overlay::Attention);
+    assert_eq!(app.eligible_request().unwrap()["id"], last);
 }
 
 // ------------------------------------------------------------------ the inbox
