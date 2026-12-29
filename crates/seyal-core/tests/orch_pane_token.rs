@@ -399,6 +399,18 @@ fn an_agents_pane_token_can_read_and_ack_only_its_own_mailbox() {
         !mail_meta.to_string().contains("secret"),
         "metadata must not contain body: {mail_meta}"
     );
+    let scoped_listing = owner.call("agent.inbox", json!({})).unwrap();
+    let scoped_mail = scoped_listing["mail"].as_array().unwrap();
+    assert!(scoped_mail.iter().all(|item| item["agent"] == "mailowner"));
+    assert_eq!(
+        scoped_mail.len(),
+        1,
+        "only authorized mailbox metadata is visible"
+    );
+    assert_eq!(
+        scoped_mail[0]["unread"],
+        "1 unread message(s) for agent mailowner"
+    );
     let mut invalid = Client::connect(&sock).unwrap();
     let error = invalid
         .call("core.auth", json!({"token":"syt_invalid"}))

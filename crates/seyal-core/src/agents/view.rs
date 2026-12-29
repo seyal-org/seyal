@@ -29,6 +29,7 @@ impl Runtime {
                 "unwoken_count": mail.unwoken_count,
                 "last_unwoken_reason": mail.last_unwoken_reason,
             });
+            view["mail_unread"] = json!(mail.unread_count);
         }
         if view["driver"] != "acp" {
             view["approval_pending"] = json!(
@@ -88,6 +89,7 @@ impl Runtime {
                 "unwoken_count": mail.unwoken_count,
                 "last_unwoken_reason": mail.last_unwoken_reason,
             });
+            view["mail_unread"] = json!(mail.unread_count);
         }
         if view["driver"] == "acp" {
             self.add_initial_prompt(&mut view);
