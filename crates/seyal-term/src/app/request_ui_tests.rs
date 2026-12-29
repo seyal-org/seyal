@@ -70,6 +70,181 @@ fn approval(app: &App) -> String {
     reply["request"].as_str().unwrap().to_owned()
 }
 
+#[test]
+fn a_fresh_agent_permission_card_focuses_open_pane() {
+    let request = json!({
+        "kind": "approve", "return_pane": "p7", "review": {
+            "kind": "agent_prompt", "agent": "worker", "session": "s1",
+            "digest": "a".repeat(64), "rule": "confirm", "rule_digest": "b".repeat(64),
+            "can_approve": true, "can_deny": false, "effect": "input",
+            "prompt": ["Run a command"],
+        }
+    });
+    assert_eq!(App::default_card_focus(&request), Target::OpenPane);
+}
+
+#[test]
+fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_pane() {
+    let mut app = fresh();
+    let home_workspace = app.workspace.clone();
+    let target_workspace = app.call(
+        "workspace.create",
+        json!({"name":"Prompt target","focus":false}),
+    )["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target_pane = app.call(
+        "tab.create",
+        json!({
+            "workspace": target_workspace,
+            "argv": ["/bin/sh", "-c", "printf 'Do you want to proceed?\\n'; read answer; printf 'Received: %s\\n' \"$answer\"; sleep 60"],
+        }),
+    )["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let model = app.call("layout.get", json!({}))["model"].clone();
+    let session = model["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == target_pane)
+        .and_then(|p| p["session"].as_str())
+        .unwrap()
+        .to_owned();
+    let prompt_before = {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some((screen, _)) = app.rt.screen(&session) {
+                let text = seyal_core::runtime::screen_text(&screen);
+                if text.contains("Do you want to proceed?") {
+                    break text;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "synthetic pane prompt did not appear"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert!(prompt_before.contains("Do you want to proceed?"));
+    let request = json!({
+        "id":"agent-prompt", "kind":"approve", "return_pane":target_pane,
+        "title":"fixture is asking for permission", "detail":"Do you want to proceed?",
+        "review":{
+            "kind":"agent_prompt", "agent":"fixture", "session":session,
+            "digest":"a".repeat(64), "rule":"confirm", "rule_digest":"b".repeat(64),
+            "can_approve":true, "can_deny":false, "effect":"types one answer",
+            "prompt":["Do you want to proceed?"],
+        }
+    });
+    app.replace_pending(|app| app.pending_requests = vec![request]);
+    app.open_attention(true);
+    assert_eq!(app.card_focus, Target::OpenPane);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.focused, target_pane,
+        "Enter focuses the requesting pane"
+    );
+    let model = app.call("layout.get", json!({}))["model"].clone();
+    let active = model["active_workspace"].as_u64().unwrap() as usize;
+    assert_eq!(
+        model["workspaces"][active]["id"], target_workspace,
+        "the hidden workspace is revealed"
+    );
+    assert_ne!(app.workspace, home_workspace);
+    std::thread::sleep(Duration::from_millis(50));
+    let prompt_after = seyal_core::runtime::screen_text(&app.rt.screen(&session).unwrap().0);
+    assert!(prompt_after.contains("Do you want to proceed?"));
+    assert!(!prompt_after.contains("Received:"));
+}
+
+/// A test-only capture path for matching visual evidence. The old card is represented by the same
+/// request with its agent_prompt review removed, which reproduces the previous no-review fallback.
+#[test]
+fn render_synthetic_agent_permission_card_before_and_after_when_requested() {
+    let Some(output_dir) = std::env::var_os("SEYAL_AGENT_PROMPT_CAPTURE_DIR") else {
+        return;
+    };
+    let output_dir = std::path::PathBuf::from(output_dir);
+    std::fs::create_dir_all(&output_dir).expect("create capture directory");
+    let prompt = vec![
+        "Command: $SEYAL_CLI agent result --id task-1".to_owned(),
+        "╌".repeat(64),
+        "Do you want to proceed?".to_owned(),
+        " 1. Yes".to_owned(),
+        " 2. No".to_owned(),
+    ];
+    let review = json!({
+        "kind":"agent_prompt", "agent":"prompt-fixture", "session":"s1",
+        "digest":"a".repeat(64), "rule":"confirm", "rule_digest":"b".repeat(64),
+        "can_approve":true, "can_deny":true, "effect":"types one answer",
+        "prompt":prompt,
+    });
+    let request = json!({
+        "id":"r-prompt-fixture", "kind":"approve", "status":"pending",
+        "title":"prompt-fixture is asking for permission", "agent":"prompt-fixture",
+        "return_pane":"p-synthetic", "detail":prompt.join("\n"), "review":review,
+    });
+    let mut old_card = request.clone();
+    old_card["review"] = json!({});
+
+    let (mut painter, info, hardware) = match pollster::block_on(super::gpu::create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("agent prompt capture GPU: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "agent prompt capture adapter: {} ({:?}, hardware={hardware})",
+        info.name, info.device_type
+    );
+    for (request, name) in [(old_card, "before.png"), (request, "after.png")] {
+        let mut app = fresh();
+        app.viewport_size = (1280, 720);
+        app.scale = 1.0;
+        app.animations = false;
+        app.reduced_motion = true;
+        app.os_reduced_motion = true;
+        app.font_size = 14.0;
+        app.force_dirty = true;
+        painter.set_ui_font(&app.ui_font);
+        painter.set_font_size(app.font_size);
+        painter.set_font_options(
+            app.font_family.clone(),
+            app.font_fallback.clone(),
+            false,
+            false,
+            app.line_height,
+        );
+        app.cell = painter.resize_viewport(1280, 720, 1.0);
+        app.replace_pending(|app| app.pending_requests = vec![request]);
+        app.open_attention(true);
+        app.sync();
+        let frame = app
+            .render_snapshot(&mut painter)
+            .expect("render synthetic request card");
+        let pixels = frame
+            .readback(painter.device(), painter.queue())
+            .expect("read rendered frame")
+            .pixels()
+            .expect("read rendered pixels");
+        let path = output_dir.join(name);
+        let file = std::fs::File::create(&path).expect("create capture PNG");
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 1280, 720);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("write capture header");
+        writer
+            .write_image_data(&pixels)
+            .expect("write capture pixels");
+        writer.finish().expect("finish capture PNG");
+    }
+}
+
 fn key(app: &mut App, named: NamedKey) {
     app.attention_key(&WinitKey::Named(named), false, false);
 }

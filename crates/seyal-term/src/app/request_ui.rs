@@ -73,9 +73,17 @@ impl App {
         (card, laid)
     }
 
-    /// The button focus a fresh card starts on: Don't allow for an approval, Send for a question.
+    /// The button focus a fresh card starts on: Open pane for an agent prompt, Don't allow for an
+    /// approval, and Send for a question.
     pub(super) fn default_card_focus(request: &Value) -> Target {
-        match Card::from_request(request).kind {
+        let card = Card::from_request(request);
+        match &card.kind {
+            Kind::AgentPrompt { .. } if card.pane().is_some() => Target::OpenPane,
+            Kind::AgentPrompt { .. } => Target::NotNow,
+            Kind::Unknown(kind) if kind == "agent_prompt" && card.pane().is_some() => {
+                Target::OpenPane
+            }
+            Kind::Unknown(kind) if kind == "agent_prompt" => Target::NotNow,
             Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
             _ => Target::Send,
         }
@@ -207,14 +215,14 @@ impl App {
                     self.answer_with(&id, &method, params);
                 }
             }
-            Target::Deny if shown => {
+            Target::Deny if shown && card.deny_offered() => {
                 let (method, params) = card.deny_call();
                 self.answer_with(&id, &method, params);
             }
             Target::OpenPane => {
                 if let Some(pane) = card.pane() {
                     self.set_aside(&id);
-                    self.action("pane.focus", json!({"pane": pane}));
+                    self.reveal_pane(pane);
                     self.sync();
                 }
             }
@@ -287,10 +295,14 @@ impl App {
             WinitKey::Named(NamedKey::ArrowRight) if !typing => step(self, true),
             WinitKey::Named(NamedKey::PageDown) => self.scroll_card(laid.panel[3] * 0.6),
             WinitKey::Named(NamedKey::PageUp) => self.scroll_card(-laid.panel[3] * 0.6),
-            WinitKey::Named(NamedKey::ArrowDown) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowDown)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
+            {
                 self.scroll_card(40.0);
             }
-            WinitKey::Named(NamedKey::ArrowUp) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowUp)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
+            {
                 self.scroll_card(-40.0);
             }
             WinitKey::Named(NamedKey::ArrowDown) if !typing => {
@@ -318,7 +330,9 @@ impl App {
             WinitKey::Character(text) if typing && !leader => {
                 self.answer_text(text);
             }
-            WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Character(text)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt { .. }) =>
+            {
                 // Y and N answer only a card that was drawn whole for the half second.
                 let reviewable = laid.reviewable && self.drawn_long_enough(&id, now);
                 if !repeat
@@ -524,7 +538,7 @@ impl App {
                 json!({
                     "type": "request",
                     "request_id": card.id,
-                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::AgentPrompt { .. } => "Agent permission prompt", Kind::Unknown(_) => "Request", _ => "Question" },
                     "headline": card.headline(),
                     "pane": card.pane(),
                     "aside": self.dismissed_approvals.contains(&card.id),
