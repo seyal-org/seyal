@@ -35,6 +35,8 @@ Use the palette for actions such as resizing or choosing a layout. See [moving a
 
 Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a terminal program captures the mouse, hold **Shift** while selecting. **Cmd+F** searches scrollback. Use **Enter** or **Shift+Enter** to move between matches and **Esc** to close search.
 
+On the development branch, click once in the text area to clear a drag selection, including when you click where the drag began. If the terminal program captures the mouse, hold **Shift** for that click. (**Not in release 2026.12.16**.)
+
 ## Use the command palette
 
 Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
