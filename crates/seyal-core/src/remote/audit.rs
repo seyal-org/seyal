@@ -223,8 +223,13 @@ fn typed_line(line: &str) -> String {
     }
 }
 
-fn outcome_of(r: &CallResult) -> Value {
+fn outcome_of(m: &str, r: &CallResult) -> Value {
     match r {
+        Ok(v) if m == "host.install_key" && v.get("status").is_none() => {
+            // This action returns when its pane is opened. The command's exit
+            // is not available at this call boundary.
+            json!({"started": true, "outcome_tracked": false})
+        }
         Ok(v) if v.get("status").is_some() => json!({"status": v["status"]}),
         Ok(_) => json!({"ok": true}),
         Err(e) if e.code == "outcome_uncertain" => json!({"uncertain": true, "error": e.code}),
@@ -475,7 +480,7 @@ impl Runtime {
             "action": m,
             "caller": caller_of(),
             "command": command,
-            "outcome": outcome_of(r),
+            "outcome": outcome_of(m, r),
         });
         if let Some(h) = &host {
             // As given by the caller, so masked like the command: an unknown id is still recorded.
@@ -546,7 +551,19 @@ impl Runtime {
                 Some("agent") => v["caller"]["kind"] == "agent",
                 Some(g) => v["caller"]["grant"] == g || v["caller"]["approved_for"] == g,
             })
-            .map(masked_user_info)
+            .map(|mut v| {
+                // Before launch outcomes were recorded as {ok:true}. They
+                // describe the same launch-only call, not a completed install.
+                if v["action"] == "host.install_key"
+                    && v["outcome"]["ok"] == true
+                    && v["outcome"]["status"].is_null()
+                    && v["outcome"]["error"].is_null()
+                    && v["outcome"]["uncertain"] != true
+                {
+                    v["outcome"] = json!({"started": true, "outcome_tracked": false});
+                }
+                masked_user_info(v)
+            })
             .collect();
         Ok((picked, damaged))
     }
@@ -619,6 +636,24 @@ mod tests {
 
     fn rec(t: u64) -> Value {
         json!({"time_ms": t, "action": "host.exec", "caller": {"kind": "person"}, "command": "x".repeat(100), "outcome": {"status": 0}})
+    }
+
+    #[test]
+    fn key_install_success_records_started_not_completed() {
+        let outcome = outcome_of(
+            "host.install_key",
+            &Ok(json!({"session": "s1", "pane": "p1"})),
+        );
+        assert_eq!(outcome, json!({"started": true, "outcome_tracked": false}));
+    }
+
+    #[test]
+    fn key_install_status_is_preserved_when_authoritatively_available() {
+        let outcome = outcome_of(
+            "host.install_key",
+            &Ok(json!({"status": 0, "session": "s1"})),
+        );
+        assert_eq!(outcome, json!({"status": 0}));
     }
 
     #[test]

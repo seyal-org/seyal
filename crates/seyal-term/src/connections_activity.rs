@@ -15,6 +15,7 @@ const PAGE: usize = 200;
 pub(super) enum Outcome {
     Done,
     Failed,
+    Started,
     Uncertain,
 }
 
@@ -30,7 +31,7 @@ struct Record {
 }
 
 /// How the call ended, from the record's `outcome`.
-fn outcome_of(outcome: &Value) -> Outcome {
+fn outcome_of(action: &str, outcome: &Value) -> Outcome {
     if outcome["uncertain"] == true {
         return Outcome::Uncertain;
     }
@@ -38,6 +39,10 @@ fn outcome_of(outcome: &Value) -> Outcome {
         || outcome["status"].as_i64().is_some_and(|status| status != 0);
     if failed {
         Outcome::Failed
+    } else if outcome["status"].as_i64() == Some(0) {
+        Outcome::Done
+    } else if action == "host.install_key" || outcome["started"] == true {
+        Outcome::Started
     } else {
         Outcome::Done
     }
@@ -61,7 +66,7 @@ fn parse(value: &Value) -> Vec<Record> {
             Some(Record {
                 seq: entry["seq"].as_u64()?,
                 command: plain(entry["command"].as_str().unwrap_or(""), 200),
-                outcome: outcome_of(&entry["outcome"]),
+                outcome: outcome_of(&action, &entry["outcome"]),
                 action,
                 host,
             })
@@ -108,7 +113,7 @@ fn forward_port(command: &str) -> Option<u16> {
 }
 
 /// What a record says was done: words for what Seyal does itself, else the command.
-fn what_words(action: &str, command: &str) -> (String, bool) {
+fn what_words(action: &str, command: &str, outcome: Outcome) -> (String, bool) {
     let words = match action {
         "host.copy_to" => command.strip_prefix("upload ").and_then(|c| {
             let (from, to) = c.split_once(" -> ")?;
@@ -131,7 +136,10 @@ fn what_words(action: &str, command: &str) -> (String, bool) {
         | "remote.reopen_session"
         | "remote.session" => Some("Opened a pane".to_owned()),
         "host.check" => Some("Tested the connection".to_owned()),
-        "host.install_key" => Some("Installed a key".to_owned()),
+        "host.install_key" => Some(match outcome {
+            Outcome::Done => "Installed a key".to_owned(),
+            _ => "Started key installation".to_owned(),
+        }),
         "host.ports" => Some("Listed the ports".to_owned()),
         _ => None,
     };
@@ -173,13 +181,14 @@ pub(super) fn page_lines(value: &Value, labels: &[(String, String)]) -> Vec<Line
             };
             let outcome = match record.outcome {
                 Outcome::Done => "Done".to_owned(),
+                Outcome::Started => "Started".to_owned(),
                 Outcome::Uncertain => "Uncertain".to_owned(),
                 Outcome::Failed => match entry["outcome"]["status"].as_i64() {
                     Some(status) => format!("Failed, exit {status}"),
                     None => "Failed".to_owned(),
                 },
             };
-            let (what, command) = what_words(&record.action, &record.command);
+            let (what, command) = what_words(&record.action, &record.command, record.outcome);
             Some(Line {
                 who,
                 agent,

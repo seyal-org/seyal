@@ -93,3 +93,51 @@ fn text_in_a_record_is_shown_plain_and_an_odd_record_does_not_break_the_list() {
     let many = json!({"entries": vec![value["entries"][1].clone(); 500]});
     assert_eq!(page_lines(&many, &[]).len(), PAGE);
 }
+
+#[test]
+fn key_install_launch_is_started_not_installed() {
+    let value = json!({"entries": [
+        {"seq": 1, "time_ms": NOW, "action": "host.install_key",
+         "host_label": "staging", "command": "ssh-copy-id key",
+         "caller": {"kind": "person"},
+         "outcome": {"started": true, "outcome_tracked": false}}
+    ]});
+    let lines = page_lines(&value, &[]);
+    let [line] = lines.as_slice() else {
+        panic!("expected one activity line");
+    };
+    assert_eq!(line.what, "Started key installation");
+    assert_eq!(line.outcome, "Started");
+    assert_eq!(line.kind, Outcome::Started);
+}
+
+#[test]
+fn historical_key_install_launch_is_also_started() {
+    let value = json!({"entries": [
+        {"seq": 1, "time_ms": NOW, "action": "host.install_key",
+         "host_label": "staging", "command": "ssh-copy-id key",
+         "caller": {"kind": "person"}, "outcome": {"ok": true}}
+    ]});
+    let lines = page_lines(&value, &[]);
+    let [line] = lines.as_slice() else {
+        panic!("expected one activity line");
+    };
+    assert_eq!(line.what, "Started key installation");
+    assert_eq!(line.outcome, "Started");
+}
+
+#[test]
+fn failed_key_install_keeps_its_failure() {
+    let value = json!({"entries": [
+        {"seq": 1, "time_ms": NOW, "action": "host.install_key",
+         "host_label": "staging", "command": "ssh-copy-id key",
+         "caller": {"kind": "person"}, "outcome": {"status": 1}}
+    ]});
+    let lines = page_lines(&value, &[]);
+    let [line] = lines.as_slice() else {
+        panic!("expected one activity line");
+    };
+    assert_eq!(line.what, "Started key installation");
+    assert_eq!(line.outcome, "Failed, exit 1");
+    assert_eq!(line.kind, Outcome::Failed);
+}
