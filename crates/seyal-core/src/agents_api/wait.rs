@@ -184,6 +184,42 @@ mod wait_signature_tests {
             "expired cached state must not be reused"
         );
     }
+
+    #[test]
+    fn an_expired_hint_does_not_block_reuse_of_a_fresh_observed_sample() {
+        let sample_started = Instant::now();
+        let marker = crate::agents::manifest::ActiveMarker::fresh();
+        let mut signature = signature(
+            Limits {
+                ttl: Duration::from_secs(30),
+                wait_max: Duration::from_secs(120),
+            },
+            sample_started,
+            marker,
+        );
+        signature.report_deadline = Some(sample_started - Duration::from_secs(1));
+        let future_deadline = sample_started + Duration::from_secs(5);
+        let deadline = wait_sample_deadline(
+            sample_started,
+            [signature.report_deadline, Some(future_deadline), None],
+        );
+        let sample = (signature.clone(), State::Idle, Source::Observed, deadline);
+        assert_eq!(deadline, future_deadline);
+        assert_eq!(
+            wait_sample_deadline(sample_started, [Some(sample_started), None, None]),
+            sample_started
+        );
+        assert_eq!(
+            reusable_wait_sample(
+                Some(&sample),
+                &signature,
+                signature.screen_generation,
+                signature.screen_generation,
+                sample_started,
+            ),
+            Some((State::Idle, Source::Observed))
+        );
+    }
 }
 
 #[derive(Default)]
@@ -227,6 +263,14 @@ fn reusable_wait_sample(
         None
     };
     reusable_cached_state(cached, observed_generation, current_generation)
+}
+
+fn wait_sample_deadline(sample_started: Instant, deadlines: [Option<Instant>; 3]) -> Instant {
+    deadlines
+        .into_iter()
+        .flatten()
+        .filter(|deadline| *deadline >= sample_started)
+        .fold(sample_started + Duration::from_secs(86_400), Instant::min)
 }
 
 #[derive(Default)]
@@ -446,6 +490,7 @@ impl Runtime {
                 } else {
                     None
                 };
+                let report_was_polled = matches!(probe, Some(ReportProbe::Claimed));
                 if let Some(ReportProbe::NotDue { next, .. }) = probe {
                     fallback = fallback.min(next.saturating_duration_since(now));
                 }
@@ -489,7 +534,11 @@ impl Runtime {
                     }
                     fallback = fallback.min(REPORT_PROBE_INTERVAL);
                 }
-                let current_snapshot = self.get(sid)?.snapshot();
+                let current_snapshot = if report_was_polled {
+                    self.get(sid)?.snapshot()
+                } else {
+                    session_snapshot
+                };
                 let settle_window = self.settle_window();
                 let report_limits = self.report_limits();
                 let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
@@ -533,6 +582,7 @@ impl Runtime {
                         cached
                     } else {
                         let before_view = signature.clone();
+                        let sample_started = Instant::now();
                         match self.agent_state(name, Some(sid)) {
                             Ok(view) => {
                                 let (st, src) = view.lifecycle;
@@ -568,21 +618,14 @@ impl Runtime {
                                     && !view.reports_pending
                                     && let Some(sig) = after_view
                                 {
-                                    let mut deadline = Instant::now() + Duration::from_secs(86_400);
-                                    if let Some(report_deadline) = view
-                                        .evidence
-                                        .idle_report_deadline
-                                        .filter(|deadline| *deadline > Instant::now())
-                                    {
-                                        deadline = deadline.min(report_deadline);
-                                    }
-                                    for report_deadline in
-                                        [sig.report_deadline, sig.submission_report_deadline]
-                                            .into_iter()
-                                            .flatten()
-                                    {
-                                        deadline = deadline.min(report_deadline);
-                                    }
+                                    let mut deadline = wait_sample_deadline(
+                                        sample_started,
+                                        [
+                                            view.evidence.idle_report_deadline,
+                                            sig.report_deadline,
+                                            sig.submission_report_deadline,
+                                        ],
+                                    );
                                     let session = self.get(sid)?;
                                     if let Some(quiet) = session.quiet_for()
                                         && quiet < self.settle_window()
