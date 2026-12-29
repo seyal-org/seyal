@@ -9,6 +9,7 @@
 //! remote command, nothing in the background.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -432,6 +433,7 @@ impl Runtime {
         // Keys: public metadata from the .pub file; the passphrase state from ssh-keygen.
         let (pairs, mut omitted) = key_pairs(&dir);
         let mut keys = Vec::with_capacity(pairs.len());
+        let mut resolved_identities = HashMap::new();
         for (private, public) in pairs {
             let ask = in_budget();
             let Some(private_s) = private.to_str().and_then(whole) else {
@@ -464,14 +466,39 @@ impl Runtime {
                 })
                 .map(|a| json!(a.socket))
                 .collect();
+            let mut listed_path = None;
+            let mut matches_identity = |identity: &str| {
+                if identity == private_s {
+                    return true;
+                }
+                let path = Path::new(identity);
+                if !path.is_absolute() || !in_budget() {
+                    return false;
+                }
+                // Compare paths without opening key contents. Cache each SSH-side lookup
+                // across the inventory and resolve the listed path only when needed.
+                let resolved = resolved_identities
+                    .entry(identity.to_owned())
+                    .or_insert_with(|| path.canonicalize().ok());
+                resolved.as_ref().is_some_and(|resolved| {
+                    listed_path
+                        .get_or_insert_with(|| private.canonicalize().ok())
+                        .as_ref()
+                        == Some(resolved)
+                })
+            };
             let users: Vec<Value> = hosts
                 .iter()
                 .filter_map(|(prof, auth)| {
-                    if prof.identity_file.as_deref() == Some(private_s.as_str()) {
+                    if prof
+                        .identity_file
+                        .as_deref()
+                        .is_some_and(&mut matches_identity)
+                    {
                         Some("profile")
                     } else if auth
                         .as_ref()
-                        .is_some_and(|a| a.identity_files.contains(&private_s))
+                        .is_some_and(|a| a.identity_files.iter().any(|path| matches_identity(path)))
                     {
                         Some("ssh_config")
                     } else {

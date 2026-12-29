@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::sync::LockExt;
 use crate::{
     proto::ErrorBody,
-    runtime::{CallResult, Runtime, err, need},
+    runtime::{CallResult, Runtime, err, need, scripting::ConfigSource},
     workspace::config,
 };
 
@@ -168,7 +168,10 @@ impl Runtime {
             for (key, _) in updates {
                 let full_key = format!("{section}.{key}");
                 if let Some((_, line)) = parsed.values.get(&full_key) {
-                    keys.insert(full_key, (path.display().to_string(), *line));
+                    keys.insert(
+                        full_key,
+                        ConfigSource::applied(path.display().to_string(), *line),
+                    );
                 } else {
                     keys.remove(&full_key);
                 }
@@ -286,9 +289,10 @@ impl Runtime {
                         .filter_map(|d| {
                             let v = s.get(d.key)?;
                             let (source, line) = match from.get(d.key) {
-                                Some((_, l)) => ("config", Some(*l)),
-                                None if v == (d.default)() => ("default", None),
-                                None => ("runtime", None),
+                                Some(entry) if entry.active => ("config", Some(entry.line)),
+                                Some(_) if s.values.contains_key(d.key) => ("runtime", None),
+                                _ if v == (d.default)() => ("default", None),
+                                _ => ("runtime", None),
                             };
                             Some(json!({"key": d.key, "value": crate::settings::shown_value(d.key, v), "source": source, "line": line}))
                         })
@@ -362,20 +366,25 @@ impl Runtime {
             }
             "config.origin" => {
                 let key = need(p, "key")?;
-                let v = self
-                    .settings
-                    .locked()
+                let settings = self.settings.locked();
+                let v = settings
                     .get(key)
                     .ok_or_else(|| err("not_found", format!("no setting {key}")))?;
-                let from = self.sx.config_keys.locked().get(key).cloned();
+                let sources = self.sx.config_keys.locked();
+                let from = sources.get(key);
                 let default = crate::settings::DEFS
                     .iter()
                     .find(|d| d.key == key)
                     .map(|d| (d.default)());
-                let origin = match (&from, default.as_ref() == Some(&v)) {
-                    (Some((f, l)), _) => json!({"from": "config", "file": f, "line": l}),
-                    (None, true) => json!({"from": "default"}),
-                    (None, false) => json!({"from": "settings"}),
+                let origin = match (from, default.as_ref() == Some(&v)) {
+                    (Some(entry), _) if entry.active => {
+                        json!({"from": "config", "file": entry.file, "line": entry.line})
+                    }
+                    (Some(_), _) if settings.values.contains_key(key) => {
+                        json!({"from": "settings"})
+                    }
+                    (_, true) => json!({"from": "default"}),
+                    (_, false) => json!({"from": "settings"}),
                 };
                 Ok(json!({"key": key, "value": v, "origin": origin}))
             }
@@ -422,15 +431,19 @@ impl Runtime {
             if crate::settings::is_consent_key(key) {
                 continue;
             }
-            let current = self.settings.locked().get(key);
-            if current.as_ref() != Some(value) {
-                self.call_core("settings.set", json!({"key": key, "value": value}))?;
+            let source = ConfigSource::applied(src.clone(), *line);
+            let settings = self.settings.locked();
+            if settings.get(key).as_ref() == Some(value) {
+                self.sx.config_keys.locked().insert(key.clone(), source);
+            } else {
+                drop(settings);
+                self.settings_call(
+                    "settings.set",
+                    json!({"key": key, "value": value}),
+                    Some(source),
+                )?;
                 changed.push(key.clone());
             }
-            self.sx
-                .config_keys
-                .locked()
-                .insert(key.clone(), (src.clone(), *line));
         }
         // A removed setting or the disappearance of the file releases its applied values.
         for key in previous
