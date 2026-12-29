@@ -38,7 +38,7 @@ mutation lock. Older services without that guard can still serve live panes.
 
 Units printed by `seyald --print-unit systemd` or `seyald --print-unit launchd` start a supervisor that remains the service manager’s main process. It follows the daemon that owns the public socket across a live handoff and leaves systemd and launchd in control of the service group. A managed handoff requires a successor that understands supervision and stays in that group. A direct daemon launch and the desktop service keep their usual lifecycle.
 
-Regenerate and reinstall older printed units before relying on managed live handoff. Older units start the daemon directly, so exiting the predecessor can end the successor and its shells. Save work before replacing a running unit. The printed systemd unit asks the daemon to close its socket before the manager signals any remaining processes during a stop.
+Regenerate and reinstall older printed units before relying on managed live handoff. Older units start the daemon directly, so exiting the predecessor can end the successor and its shells. Save work before replacing a running unit. The printed systemd unit asks the daemon to close its socket before the manager signals any remaining processes during a stop. If a requested cold replacement fails to bind, check the daemon log and start the unit explicitly if the manager leaves it stopped.
 
 ## Screen sync (`screen.sync`, version 1)
 

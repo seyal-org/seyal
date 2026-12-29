@@ -9,7 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, getpgid, getpgrp};
+use rustix::{
+    io::{Errno, FdFlags, fcntl_setfd, ioctl_fionbio},
+    net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket},
+    process::{Pid, getpgid, getpgrp},
+};
 
 pub(crate) const ENV: &str = "SEYAL_MANAGED_SERVICE";
 const START_TIMEOUT: Duration = Duration::from_secs(15);
@@ -66,7 +70,7 @@ pub(crate) fn wait_for_restart(child: &mut Child, public: &Path) -> io::Result<(
         if child.try_wait()?.is_some() {
             return Err(io::Error::other("replacement exited before listening"));
         }
-        if let Ok(conn) = UnixStream::connect(public)
+        if let Ok(conn) = probe(public)
             && crate::peer::peer_uid_of(&conn) == Some(crate::platform::sys::uid())
             && crate::peer::peer_pid_of(&conn) == Some(child.id())
             && in_service_group(child.id())
@@ -85,21 +89,40 @@ pub(crate) fn wait_for_restart(child: &mut Child, public: &Path) -> io::Result<(
     }
 }
 
+fn probe(public: &Path) -> Result<UnixStream, Errno> {
+    let fd = socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
+    ioctl_fionbio(&fd, true)?;
+    connect(&fd, &SocketAddrUnix::new(public)?)?;
+    Ok(fd.into())
+}
+
 fn replacement(public: &Path, previous: u32) -> anyhow::Result<Option<Pid>> {
     // Live handoff and managed cold restart bind the successor before the old daemon exits.
-    if let Ok(conn) = UnixStream::connect(public) {
-        let pid = crate::peer::peer_pid_of(&conn).filter(|pid| *pid != previous);
-        if crate::peer::peer_uid_of(&conn) == Some(crate::platform::sys::uid())
-            && let Some(pid) = pid.filter(|pid| in_service_group(*pid))
-        {
-            return Ok(i32::try_from(pid).ok().and_then(Pid::from_raw));
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        match probe(public) {
+            Ok(conn) => {
+                let pid = crate::peer::peer_pid_of(&conn).filter(|pid| *pid != previous);
+                if crate::peer::peer_uid_of(&conn) == Some(crate::platform::sys::uid())
+                    && let Some(pid) = pid.filter(|pid| in_service_group(*pid))
+                {
+                    return Ok(i32::try_from(pid).ok().and_then(Pid::from_raw));
+                }
+                anyhow::bail!(
+                    "public socket is not served by another daemon in the managed service"
+                );
+            }
+            Err(Errno::AGAIN | Errno::INPROGRESS | Errno::INTR) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => break,
         }
-        anyhow::bail!("public socket is not served by another daemon in the managed service");
     }
     match std::fs::symlink_metadata(public) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
-        Ok(_) => anyhow::bail!("managed daemon exited with its public socket still present"),
+        Ok(_) => anyhow::bail!("managed daemon exited with an unusable public socket"),
     }
 }
 
