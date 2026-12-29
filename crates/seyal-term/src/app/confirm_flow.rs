@@ -182,6 +182,17 @@ impl App {
 
     /// The question for an action the registry says needs confirmation.
     pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
+        self.open_generic_confirm_as(name, params, None);
+    }
+
+    /// Opens a generic question, optionally submitting it through a different action. Only the
+    /// unreadable running-state quit fallbacks use the alternate completion action.
+    pub(super) fn open_generic_confirm_as(
+        &mut self,
+        name: &str,
+        params: Value,
+        accepted_action: Option<&str>,
+    ) {
         self.pending_action = None;
         self.param_fields.clear();
         self.param_values.clear();
@@ -191,6 +202,12 @@ impl App {
             return;
         }
         let mut card = confirm_generic::generic(name, &params, entry.as_ref());
+        // An unreadable running-state fallback uses the window action so its completion closes a
+        // remote window after stopping. Ordinary Core actions keep their own action and params.
+        if let Some(action) = accepted_action {
+            card.action = action.to_owned();
+            card.confirm_value = Some(json!(true));
+        }
         if let Some((action, words)) = self.row_item_words.take()
             && action == name
         {
@@ -278,10 +295,12 @@ impl App {
     /// running would be lost, with Stop focused because ending everything is what was asked for;
     /// with only idle shells it just ends them.
     pub(super) fn request_end_all(&mut self) {
-        let running = self
-            .rt
-            .call("session.running", json!({}))
-            .unwrap_or_default();
+        let Some(running) = self.read_running() else {
+            // The explicit request to stop all shells still needs a conscious confirmation when
+            // the service cannot report what will be lost. Never interpret a failed read as idle.
+            self.open_generic_confirm_as("core.stop", json!({}), Some("app.quit_all"));
+            return;
+        };
         if running["items"].as_array().is_none_or(Vec::is_empty) {
             self.launch_action("app.quit_all".into(), json!({"confirm": true}));
             return;

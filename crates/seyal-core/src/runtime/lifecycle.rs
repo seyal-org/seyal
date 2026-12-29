@@ -36,6 +36,8 @@ pub const SHUTDOWN_BOUND: Duration = Duration::from_secs(5);
 const RUNNING: u8 = 0;
 const DRAINING: u8 = 1;
 const CLOSED: u8 = 2;
+const HANDOFF: u8 = 3;
+const HANDED_OFF: u8 = 4;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -64,9 +66,6 @@ pub struct ShutdownReport {
 pub(crate) struct Lifecycle {
     id: u64,
     phase: AtomicU8,
-    /// Stops fresh request admissions during the reversible live-handoff window. This is
-    /// independent of shutdown: rollback can reopen admission without changing lifecycle phase.
-    handoff_paused: AtomicBool,
     in_flight: AtomicUsize,
     /// Leaf lock for sleeps and drain waits; the data is the notification epoch.
     signal: Mutex<()>,
@@ -84,7 +83,6 @@ impl Lifecycle {
         Arc::new(Lifecycle {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             phase: AtomicU8::new(RUNNING),
-            handoff_paused: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             signal: Mutex::new(()),
             cv: Condvar::new(),
@@ -100,7 +98,7 @@ impl Lifecycle {
 
     /// True once shutdown has begun: no new work is admitted and waiters should return.
     pub(crate) fn stopping(&self) -> bool {
-        self.phase.load(Ordering::SeqCst) != RUNNING
+        matches!(self.phase.load(Ordering::SeqCst), DRAINING | CLOSED)
     }
 
     /// Counts one unit of work in. Fails with `shutting_down` once shutdown has begun.
@@ -108,15 +106,16 @@ impl Lifecycle {
         // Increment first, then look at the phase: shutdown sets the phase, then reads the count,
         // so one of the two sides always sees the other.
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-        if self.stopping() || self.handoff_paused.load(Ordering::SeqCst) {
+        let phase = self.phase.load(Ordering::SeqCst);
+        if phase != RUNNING {
             self.leave();
-            return Err(if self.stopping() {
+            return Err(if phase == HANDOFF || phase == HANDED_OFF {
+                err("busy", "live handoff is in progress; retry this request")
+            } else {
                 err(
                     "shutting_down",
                     "the runtime is shutting down; no new work is admitted",
                 )
-            } else {
-                err("busy", "live handoff is in progress; retry this request")
             });
         }
         Ok(Admission { life: self.clone() })
@@ -124,7 +123,7 @@ impl Lifecycle {
 
     /// Pauses fresh request admissions for the top-level handoff call and drains every other
     /// admitted unit. The ambient call itself is the one remaining admission. Nested handoff
-    /// calls fail because only the first one can claim `handoff_paused`.
+    /// calls fail because only the first one can claim the lifecycle phase.
     pub(crate) fn pause_for_handoff(
         self: &Arc<Self>,
         deadline: Instant,
@@ -135,20 +134,18 @@ impl Lifecycle {
                 "live handoff must run as an admitted runtime call",
             ));
         }
-        if self.stopping() {
-            return Err(err("shutting_down", "the runtime is shutting down"));
-        }
-        self.handoff_paused
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map_err(|_| err("busy", "another live handoff is already in progress"))?;
+        self.phase
+            .compare_exchange(RUNNING, HANDOFF, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|phase| {
+                if phase == HANDOFF || phase == HANDED_OFF {
+                    err("busy", "another live handoff is already in progress")
+                } else {
+                    err("shutting_down", "the runtime is shutting down")
+                }
+            })?;
         let mut g = self.signal.locked();
         loop {
             if self.in_flight.load(Ordering::SeqCst) == 1 {
-                if self.stopping() {
-                    self.handoff_paused.store(false, Ordering::SeqCst);
-                    self.cv.notify_all();
-                    return Err(err("shutting_down", "the runtime is shutting down"));
-                }
                 return Ok(HandoffPause {
                     life: self.clone(),
                     keep_paused: false,
@@ -156,7 +153,7 @@ impl Lifecycle {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                self.handoff_paused.store(false, Ordering::SeqCst);
+                self.phase.store(RUNNING, Ordering::SeqCst);
                 self.cv.notify_all();
                 return Err(err("busy", "runtime work did not drain for live handoff"));
             }
@@ -170,7 +167,7 @@ impl Lifecycle {
 
     fn leave(&self) {
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        if self.stopping() || self.handoff_paused.load(Ordering::SeqCst) {
+        if self.stopping() || self.phase.load(Ordering::SeqCst) == HANDOFF {
             let _g = self.signal.locked();
             self.cv.notify_all();
         }
@@ -215,17 +212,6 @@ impl Lifecycle {
     #[cfg(test)]
     pub(crate) fn threads_kept(&self) -> usize {
         self.threads.locked().len()
-    }
-
-    /// Stops admission and wakes every sleeper. True for the caller that began the shutdown.
-    fn begin(&self) -> bool {
-        let first = self
-            .phase
-            .compare_exchange(RUNNING, DRAINING, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok();
-        let _g = self.signal.locked();
-        self.cv.notify_all();
-        first
     }
 
     /// Waits until no admitted work is left or `deadline` passes. True when it drained.
@@ -298,8 +284,40 @@ impl Lifecycle {
         if let Some(done) = &*slot {
             return done.clone();
         }
+        // Handoff and shutdown own the runtime exclusively. A stop requested during handoff
+        // waits: rollback reopens the runtime and lets it proceed, while a committed handoff
+        // exits the old process without closing sessions now owned by its successor.
+        loop {
+            match self.phase.load(Ordering::SeqCst) {
+                RUNNING => {
+                    if self
+                        .phase
+                        .compare_exchange(RUNNING, DRAINING, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                    {
+                        break;
+                    }
+                }
+                DRAINING | CLOSED => {
+                    if let Some(done) = &*slot {
+                        return done.clone();
+                    }
+                    std::thread::yield_now();
+                }
+                HANDOFF | HANDED_OFF => {
+                    let mut g = self.signal.locked();
+                    while matches!(self.phase.load(Ordering::SeqCst), HANDOFF | HANDED_OFF) {
+                        g = self.cv.wait(g).unwrap_or_else(crate::sync::recover);
+                    }
+                }
+                _ => unreachable!("unknown lifecycle phase"),
+            }
+        }
         let start = Instant::now();
-        self.begin();
+        {
+            let _g = self.signal.locked();
+            self.cv.notify_all();
+        }
         let budget = Budget { start, bound };
         let mut report = steps(self, &budget);
         report.elapsed_ms = start.elapsed().as_millis() as u64;
@@ -373,14 +391,22 @@ pub(crate) struct HandoffPause {
 
 impl HandoffPause {
     pub(crate) fn commit(&mut self) {
+        self.life.phase.store(HANDED_OFF, Ordering::SeqCst);
         self.keep_paused = true;
+        let _g = self.life.signal.locked();
+        self.life.cv.notify_all();
     }
 }
 
 impl Drop for HandoffPause {
     fn drop(&mut self) {
         if !self.keep_paused {
-            self.life.handoff_paused.store(false, Ordering::SeqCst);
+            let _ = self.life.phase.compare_exchange(
+                HANDOFF,
+                RUNNING,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
             let _g = self.life.signal.locked();
             self.life.cv.notify_all();
         }
@@ -549,5 +575,69 @@ pub(crate) fn admit_ambient() -> Result<Option<(Admission, bool)>, ErrorBody> {
         }
         Some((l, false)) => l.admit().map(|a| Some((a, false))),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn shutdown_waits_for_handoff_rollback_then_runs() {
+        let life = Lifecycle::new();
+        let admission = life.admit().unwrap();
+        let _scope = admission.enter();
+        let pause = life
+            .pause_for_handoff(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(life.phase.load(Ordering::SeqCst), HANDOFF);
+        assert!(matches!(life.admit(), Err(ref error) if error.code == "busy"));
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let shutdown_life = life.clone();
+        let shutdown = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            shutdown_life.run_shutdown(Duration::from_secs(1), |_, _| {
+                done_tx.send(()).unwrap();
+                ShutdownReport::default()
+            });
+        });
+        started_rx.recv().unwrap();
+        let lock_deadline = Instant::now() + Duration::from_secs(1);
+        while life.report.try_lock().is_ok() && Instant::now() < lock_deadline {
+            std::thread::yield_now();
+        }
+        assert!(
+            life.report.try_lock().is_err(),
+            "shutdown did not reach its lifecycle serialization lock"
+        );
+        assert_eq!(life.phase.load(Ordering::SeqCst), HANDOFF);
+        assert!(done_rx.recv_timeout(Duration::from_millis(50)).is_err());
+
+        drop(pause);
+        done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        shutdown.join().unwrap();
+        assert_eq!(life.phase.load(Ordering::SeqCst), CLOSED);
+    }
+
+    #[test]
+    fn committed_handoff_keeps_shutdown_from_claiming_the_runtime() {
+        let life = Lifecycle::new();
+        let admission = life.admit().unwrap();
+        let _scope = admission.enter();
+        let mut pause = life
+            .pause_for_handoff(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        pause.commit();
+
+        assert_eq!(life.phase.load(Ordering::SeqCst), HANDED_OFF);
+        assert!(matches!(life.admit(), Err(ref error) if error.code == "busy"));
+        assert!(
+            life.phase
+                .compare_exchange(RUNNING, DRAINING, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        );
     }
 }

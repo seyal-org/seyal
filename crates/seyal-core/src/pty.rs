@@ -111,6 +111,10 @@ pub fn spawn(
         command.env("LANG", utf8);
     }
     crate::childenv::clean_pty(&mut command);
+    #[cfg(unix)]
+    if argv.is_empty() {
+        validate_login_shell_interpreter(&command.get_shell())?;
+    }
     let child = pair.slave.spawn_command(command)?;
     // Keeping the slave open would stop the reader ever seeing end of file.
     drop(pair.slave);
@@ -125,6 +129,86 @@ pub fn spawn(
         writer,
         child,
     })
+}
+
+/// A login shell can be an executable script. On some platforms the PTY child launcher reports
+/// that script as started even when the kernel cannot load its shebang interpreter. Check that
+/// interpreter before publishing a session so cold restore can keep the pane and report failure.
+/// This does not inspect or reinterpret the user's shell command.
+#[cfg(unix)]
+fn validate_login_shell_interpreter(shell: &str) -> Result<()> {
+    use std::{
+        ffi::OsStr,
+        io::BufRead,
+        os::unix::{
+            ffi::OsStrExt,
+            fs::{OpenOptionsExt, PermissionsExt},
+        },
+    };
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(shell)
+    {
+        Ok(file) => file,
+        Err(_) => return Ok(()), // `spawn_command` returns the authoritative error below.
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_file())
+    {
+        return Ok(());
+    }
+    let mut line = Vec::with_capacity(128);
+    if std::io::BufReader::new(file)
+        .take(256)
+        .read_until(b'\n', &mut line)
+        .is_err()
+    {
+        return Ok(());
+    }
+    if !line.starts_with(b"#!") {
+        return Ok(());
+    }
+    if line.len() == 256 && line.last() != Some(&b'\n') {
+        return Ok(());
+    }
+    let command = line[2..]
+        .iter()
+        .copied()
+        .skip_while(u8::is_ascii_whitespace)
+        .collect::<Vec<_>>();
+    let interpreter = command
+        .split(u8::is_ascii_whitespace)
+        .find(|part| !part.is_empty())
+        .unwrap_or_default();
+    if interpreter.is_empty() || !interpreter.starts_with(b"/") {
+        return Ok(());
+    }
+    let path = Path::new(OsStr::from_bytes(interpreter));
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!(
+                "login shell interpreter {:?} does not exist",
+                path.display()
+            );
+        }
+        Err(_) => return Ok(()),
+    };
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        anyhow::bail!(
+            "login shell interpreter {:?} is not executable",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn validate_login_shell_interpreter(_shell: &str) -> Result<()> {
+    Ok(())
 }
 
 impl Pty {
