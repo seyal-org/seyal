@@ -741,6 +741,94 @@ fn return_on_a_dropdown_or_the_disclosure_opens_it_and_saves_nothing() {
     assert_eq!(acted(&app), ["host.add", "remote.open_session"]);
 }
 
+#[test]
+fn new_host_select_all_replaces_or_clears_the_focused_field() {
+    use winit::keyboard::Key;
+
+    fn select_all(app: &mut App) {
+        press_key(app, primary_mod(), Key::Character("a".into()), None);
+    }
+    fn field(app: &App, ctl: Ctl) -> String {
+        super::new_host::value(&app.cx.sheets.add, ctl)
+    }
+
+    let mut app = form(stub(), None);
+    app.cx_text("qa-host");
+    select_all(&mut app);
+    let mut scene = crate::app::gpu::UiScene::default();
+    let [_, _, w, h] = app.geometry().viewport;
+    super::super::view::draw(&app, &mut scene, w, h);
+    let address = scene
+        .texts()
+        .into_iter()
+        .find(|row| row.text == "qa-host")
+        .unwrap();
+    assert!(!address.caret, "a selected field does not draw a caret");
+    let colors = app.chrome_colors();
+    let color = crate::app::tokens::accent_tint(
+        crate::app::tokens::popover_fill(colors.dark),
+        colors.accent,
+    );
+    assert_eq!(crate::app::tokens::is_dark(color), colors.dark);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|shape| shape.rect == address.rect && shape.fill == color)
+    );
+    press_key(
+        &mut app,
+        ModifiersState::empty(),
+        Key::Character("q".into()),
+        Some("q"),
+    );
+    assert_eq!(field(&app, Ctl::Address), "q");
+
+    named(&mut app, NamedKey::Tab);
+    app.cx_text("qa-name");
+    select_all(&mut app);
+    // IME commits and clipboard pastes enter through cx_text.
+    app.cx_text(&"x".repeat(600));
+    assert_eq!(field(&app, Ctl::Name), "qa-name");
+    app.cx_text("qa-stage");
+    assert_eq!(field(&app, Ctl::Name), "qa-stage");
+
+    named(&mut app, NamedKey::Tab); // More
+    named(&mut app, NamedKey::Space);
+    named(&mut app, NamedKey::Tab); // User
+    named(&mut app, NamedKey::Tab); // Port
+    assert_eq!(app.cx.sheets.focus, Some(Ctl::Port));
+    app.cx_text("2222");
+    select_all(&mut app);
+    app.cx_text("22");
+    assert_eq!(field(&app, Ctl::Port), "22");
+    select_all(&mut app);
+    named(&mut app, NamedKey::Delete);
+    assert!(field(&app, Ctl::Port).is_empty());
+
+    app.cx_text("22");
+    select_all(&mut app);
+    named(&mut app, NamedKey::ArrowLeft);
+    app.cx_text("1");
+    assert_eq!(field(&app, Ctl::Port), "122");
+
+    select_all(&mut app);
+    named(&mut app, NamedKey::Tab);
+    press_key(
+        &mut app,
+        ModifiersState::SHIFT,
+        Key::Named(NamedKey::Tab),
+        None,
+    );
+    assert_eq!(app.cx.sheets.focus, Some(Ctl::Port));
+    app.cx_text("2");
+    assert_eq!(
+        field(&app, Ctl::Port).len(),
+        4,
+        "changing fields clears selection"
+    );
+}
+
 /// Nothing a person pastes into New Host is cut to fit and then saved.
 #[test]
 fn new_host_never_saves_a_cut_line() {

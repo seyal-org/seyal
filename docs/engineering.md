@@ -70,13 +70,23 @@ refusal with `common::code`, so that a pack refusal shows its name.
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
 Linux and macOS, protocol tests on Windows, the Linux soak smoke test and the core-only run. The hosted suite omits
-the reference-machine timing benchmarks: Core's startup and flood budgets remain in
-`make test-full`, and the Settings window's click and frame budgets in `make test` and
-`make test-full`. Manual runs can also
+the reference-machine timing benchmarks. Core's startup and flood budgets run in
+`make test-full`. The Settings window budgets and the [palette timing test](perf-core.md#command-palette-at-scale-145)
+run serially after the functional tests in `make test` and `make test-full`. Manual runs can also
 build and verify packages for all four Linux and macOS targets. Package artifacts expire after
 three days. Standard public runners are used throughout, with at most two native matrix jobs or
 two packaging jobs from one extended run at a time. Native jobs share the Zig, Linux package,
 and Rust cache setup in [setup-native](../.github/actions/setup-native/action.yml).
+
+The terminal flood tests exercise real PTY draining and cleanup, scrollback eviction, memory
+growth and history reflow. They can take substantially longer in debug builds. For an isolated
+recheck, run `heavy_output_is_bounded_and_drop_cleans_up` and
+`scrollback_is_bounded_and_stays_put_during_output` in the Core library,
+`fed_forever_memory_stays_bounded` in `fuzz_terminal`, and
+`history_is_bounded_reflows_on_resize_and_the_alternate_screen_has_none` in `terminal_fixtures`.
+Run each filter through `scripts/test.sh --release --locked -p seyal-core` with `--lib` or
+`--test <binary>` so each test starts with private state. PTY allocation failures from the host
+are separate from assertions about scrollback or cleanup.
 
 `make audit` runs the local supply-chain and advisory checks. `make soak` includes the flood
 leak soak, and `make fuzz` runs the longer deterministic fuzz campaign. Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):

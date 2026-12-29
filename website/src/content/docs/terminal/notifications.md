@@ -15,7 +15,7 @@ On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 
-Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
+Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
 
 ![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -27,7 +27,7 @@ In release 2026.12.16, the background service sends a system notification when a
 
 On the development branch, Core suppresses an agent’s alerts when a focused window shows its tab, even if another pane in that tab has keyboard focus. This applies before in-app or system delivery. (**Not in release 2026.12.16**)
 
-The development default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately. (**Not in release 2026.12.16**)
+The development default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. On macOS, if no window is attached, the service sends a desktop notification for an approval, a question, or an agent failure. The service waits for the configured delay and only uses the desktop fallback while the alert is unread and no window can show it. If a window shows the alert first, the service skips the fallback. After the fallback, the item stays in the inbox when you reopen the window. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately. (**Not in release 2026.12.16**)
 
 When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue. (**Not in release 2026.12.16**)
 
@@ -52,6 +52,8 @@ An action approval covers the specific action and parameters presented to you.
 A pop-up appears only when you must act or something you asked for did not happen. A failure is titled with the action (for example **Couldn't paste**), and the same failure again is one pop-up with a count (**×5**), not five. It has no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
 Some results need no pop-up and get none. Opening a link or revealing a folder is its own confirmation, and so is the broadcast badge on each pane. Closing a pane with only an idle shell in it says nothing. Closing a pane that runs a program raises one pop-up that names it, for example “build closed · npm test keeps running for 10 s, then ends”, with **Undo**. **Edit › Reopen Closed Pane** also stays in the menu.
+
+On the development branch, the close prompt and **Undo** pop-up show the current **Reopen Closed Pane** shortcut when one is available. (**Not in release 2026.12.16**)
 
 A short result you cannot otherwise see (**Copied**, the font size, “No agent is waiting for you”) shows as a brief hint for two seconds plus 60 milliseconds per character, at least five seconds with Reduce Motion on. It is never counted on the bell.
 

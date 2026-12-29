@@ -940,7 +940,10 @@ fn composed_paths_run_as_the_initiating_caller_flow_script_subscription_bridge_a
     )
     .unwrap_err();
     assert_eq!(e.code, "denied", "{e:?}");
-    assert!(e.message.contains("limited to sessions"), "{}", e.message);
+    assert_eq!(
+        e.message,
+        "This connection can't use session.close outside its permitted targets"
+    );
     // a privileged action cannot be bridged at all: the bridgeable check refuses it first
     let e = as_caller(
         "host.api",

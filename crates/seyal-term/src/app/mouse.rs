@@ -498,8 +498,8 @@ impl App {
             self.pane_drag_start = None;
             self.drop_preview = None;
             self.action("pane.focus", json!({"pane":source}));
-            if from_content && let Some(url) = self.pending_link.take() {
-                self.activate_link(&url);
+            if from_content && let Some(link) = self.pending_link.take() {
+                self.activate_link_click(link);
             }
             self.pending_link = None;
             self.sync();
@@ -935,8 +935,9 @@ impl App {
             if let Some((x, y)) = cell
                 && !pressed_here
             {
-                // Once it is a drag, releasing in the press cell must not move the shell cursor.
+                // A drag neither moves the shell cursor nor counts toward a multi-click.
                 self.click_to_move = None;
+                self.last_mouse_click = None;
                 let _ = self.rt.call(
                     "session.select",
                     json!({"session":session,"select":{"Extend":{"x":x,"y":y}}}),

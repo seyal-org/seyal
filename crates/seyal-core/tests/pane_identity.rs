@@ -9,17 +9,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use seyal_core::runtime::Runtime;
+use seyal_core::{access, runtime::Runtime};
 
-fn row_when(rt: &Arc<Runtime>, pane: &str, ok: impl Fn(&Value) -> bool) -> Value {
+fn pane_row_when(rt: &Arc<Runtime>, pane: &str, ok: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let state = rt.call("panel.state", json!({})).unwrap();
         let rows = state["rows"].as_array().unwrap();
         if let Some(row) = rows.iter().find(|r| r["pane"] == pane)
-            && ok(&row["identity"])
+            && ok(row)
         {
-            return row["identity"].clone();
+            return row.clone();
         }
         assert!(
             Instant::now() < deadline,
@@ -27,6 +27,10 @@ fn row_when(rt: &Arc<Runtime>, pane: &str, ok: impl Fn(&Value) -> bool) -> Value
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn row_when(rt: &Arc<Runtime>, pane: &str, ok: impl Fn(&Value) -> bool) -> Value {
+    pane_row_when(rt, pane, |row| ok(&row["identity"]))["identity"].clone()
 }
 
 fn shell(rt: &Arc<Runtime>, dir: Option<&std::path::Path>) -> (String, String) {
@@ -77,6 +81,14 @@ fn shell_prompt_then_a_job_then_the_prompt_again() {
     );
     assert!(id["program"].is_null(), "a prompt names no program: {id}");
     assert_eq!(id["stale"], false);
+    let state = rt.call("panel.state", json!({"processes":true})).unwrap();
+    let shell_row = state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["pane"] == pane)
+        .unwrap();
+    assert!(shell_row["process_argv"].is_null(), "{shell_row}");
 
     // A long-running job in front of the shell.
     type_line(&rt, &session, "sleep 30");
@@ -89,6 +101,68 @@ fn shell_prompt_then_a_job_then_the_prompt_again() {
     row_when(&rt, &pane, |i| {
         i["connection_basis"] == "shell_prompt" && i["program"].is_null()
     });
+}
+
+#[test]
+fn a_direct_foreground_tool_keeps_its_executable_name_and_arguments() {
+    let rt = Runtime::new();
+    let long = common::root().join(format!(
+        "long-process-path-{}-{}",
+        common::unique_id(),
+        "a".repeat(70)
+    ));
+    std::fs::create_dir(&long).unwrap();
+    let cargo = long.join("cargo");
+    std::fs::rename(stand_in("cargo"), &cargo).unwrap();
+    let workspace = rt
+        .call("workspace.create", json!({"name":"icon audit"}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": workspace["workspace"], "argv": [cargo, "30"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap();
+    let row = pane_row_when(&rt, pane, |row| row["process_argv"].is_array());
+    assert_eq!(row["process"], "cargo", "{row}");
+    assert_eq!(row["process_argv"], json!(["cargo", "30"]));
+
+    let mut reader = access::Caller::full();
+    reader.scopes = vec!["read".into()];
+    let scoped = access::with_caller(Some(reader.clone()), || {
+        rt.call("panel.state", json!({"processes":true})).unwrap()
+    });
+    let row = scoped["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["pane"] == pane)
+        .unwrap();
+    assert_eq!(row["process"], "cargo", "{row}");
+    assert!(row["process_argv"].is_null(), "{row}");
+
+    rt.call(
+        "agent.start",
+        json!({"name": "registered-tool", "kind": "shell", "placement": "tab", "argv": [cargo, "30"]}),
+    )
+    .unwrap();
+    let managed = rt
+        .call("agent.get", json!({"agent": "registered-tool"}))
+        .unwrap();
+    let pane = managed["pane"].as_str().unwrap();
+    let row = pane_row_when(&rt, pane, |row| {
+        row["process"] == "cargo" && row["agent"]["kind"] == "shell"
+    });
+    assert!(row["process_argv"].is_null(), "{row}");
+
+    let (pane, session) = shell(&rt, None);
+    type_line(&rt, &session, "sleep 30");
+    let row = access::with_caller(Some(reader), || {
+        pane_row_when(&rt, &pane, |row| row["process_argv"].is_array())
+    });
+    assert_eq!(row["process"], "sleep", "{row}");
+    assert_eq!(row["process_argv"], json!(["sleep", "30"]));
 }
 
 #[test]

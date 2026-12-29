@@ -567,7 +567,12 @@ impl Runtime {
         stored.iter().try_for_each(|k| require_consent(k))
     }
 
-    pub(crate) fn settings_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+    pub(crate) fn settings_call(
+        self: &Arc<Self>,
+        method: &str,
+        p: Value,
+        file_origin: Option<crate::runtime::scripting::ConfigSource>,
+    ) -> CallResult {
         match method {
             "settings.list" => {
                 let q: Query = params(p)?;
@@ -748,6 +753,14 @@ impl Runtime {
                         }
                         None => {
                             let old = s.values.insert(a.key.clone(), a.value.clone());
+                            if !a.config {
+                                let mut sources = self.sx.config_keys.locked();
+                                if let Some(origin) = file_origin {
+                                    sources.insert(a.key.clone(), origin);
+                                } else if let Some(entry) = sources.get_mut(&a.key) {
+                                    entry.active = false;
+                                }
+                            }
                             // A person's own change is the new approved value.
                             s.consent.approve(d.key, &a.value);
                             s.renew_opt_in();
@@ -869,6 +882,9 @@ impl Runtime {
                                 }
                             }
                             None => {
+                                if let Some(entry) = self.sx.config_keys.locked().get_mut(*k) {
+                                    entry.active = false;
+                                }
                                 if s.values.remove(*k).is_some() {
                                     changed.push(*k);
                                 }

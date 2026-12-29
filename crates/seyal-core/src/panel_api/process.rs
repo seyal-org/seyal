@@ -31,8 +31,9 @@ const ARGV_WORD_CHARS: usize = 64;
 
 /// The first words of the foreground group leader's command line, so a client can see what a
 /// launcher (`uv run`, `sudo`, `npx`) runs. The line is untrusted: credentials are masked, every
-/// word is printable and bounded, and the list is short. It is for resolving a program only;
-/// clients must not display it.
+/// word is printable and bounded, and the list is short. Keep the executable's basename so a
+/// long installation path does not hide its name. It is for resolving a program only; clients must
+/// not display it.
 pub(super) fn foreground_argv(
     table: &[crate::activity::Row],
     group: i32,
@@ -44,7 +45,15 @@ pub(super) fn foreground_argv(
     crate::activity::redact(&row.args)
         .split_whitespace()
         .take(ARGV_WORDS)
-        .map(|word| crate::activity::plain(word, ARGV_WORD_CHARS))
+        .enumerate()
+        .map(|(index, word)| {
+            let word = if index == 0 {
+                word.rsplit('/').next().unwrap_or(word)
+            } else {
+                word
+            };
+            crate::activity::plain(word, ARGV_WORD_CHARS)
+        })
         .collect()
 }
 

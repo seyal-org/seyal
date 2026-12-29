@@ -3,6 +3,7 @@
 
 use super::keyboard::KeyInput;
 use super::*;
+use winit::keyboard::ModifiersState;
 
 /// A workspace with a tab running `sleep` (a program), a tab with an idle shell, and a split
 /// idle shell beside the program, so closing never empties the tab or the workspace.
@@ -197,6 +198,61 @@ fn closing_a_running_pane_without_asking_raises_one_undo_toast_naming_the_progra
         "{}",
         toast.toast.body
     );
+}
+
+#[test]
+fn the_undo_toast_and_close_strip_use_the_rebound_leader_sequence() {
+    let (mut app, busy, _) = app_with_panes();
+    let chord = "ctrl+g p";
+    let bound = app.call(
+        "keys.bind",
+        json!({"chord":chord, "action":"pane.reopen", "params":{}}),
+    );
+    assert!(bound.get("error").is_none(), "{bound}");
+    app.apply_events(json!([{"kind":"keys.changed"}]));
+    let expected = kit::format_chord(chord, kit::MAC);
+
+    app.request_pane_close(&busy);
+    let strip = app.strip.as_ref().unwrap();
+    assert_eq!(strip.hint.as_ref().unwrap().chord, expected);
+    named(&mut app, NamedKey::Tab);
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.toast_layout().unwrap().undo_chord.as_deref(),
+        Some(expected.as_str())
+    );
+
+    let closed = pane_count(&mut app);
+    for (key, modifiers) in [
+        ("g", ModifiersState::CONTROL),
+        ("p", ModifiersState::empty()),
+    ] {
+        app.modifiers = modifiers;
+        app.handle_key(&KeyInput {
+            logical: WinitKey::Character(key.into()),
+            bare: WinitKey::Character(key.into()),
+            text: Some(key.into()),
+            repeat: false,
+        });
+    }
+    assert_eq!(pane_count(&mut app), closed + 1);
+}
+
+#[test]
+fn the_undo_button_omits_the_shortcut_when_the_default_is_claimed() {
+    let (mut app, busy, _) = app_with_panes();
+    let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None).unwrap();
+    let chord = palette_rows::chord_string(mods, key);
+    let bound = app.call(
+        "keys.bind",
+        json!({"chord":chord, "action":"pane.zoom_toggle", "replace":true, "params":{}}),
+    );
+    assert!(bound.get("error").is_none(), "{bound}");
+    app.apply_events(json!([{"kind":"keys.changed"}]));
+    close_busy_without_asking(&mut app, &busy);
+    let layout = app.toast_layout().unwrap();
+    assert!(layout.undo.is_some());
+    assert!(layout.undo_chord.is_none());
 }
 
 #[test]
