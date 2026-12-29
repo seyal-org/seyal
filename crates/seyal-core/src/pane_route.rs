@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::{client::ClientError, runtime::Runtime};
 
 pub(crate) const ENV: &str = "SEYAL_PANE_ROUTE";
-const FILE: &str = "pane-service.json";
+pub(crate) const FILE: &str = "pane-service.json";
 const MAX_BYTES: u64 = 4096;
 
 /// Pane environments store UTF-8 strings. Preserve a non-UTF-8 local descriptor path without

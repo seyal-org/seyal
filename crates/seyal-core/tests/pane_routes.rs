@@ -56,6 +56,25 @@ read -r hold
                 "dir": "right"}),
         )
         .unwrap();
+    let descriptor = root.join("pane-service.json");
+    let contents = std::fs::read(&descriptor).unwrap();
+    let alternate_name = root.join("route-file-link.json");
+    std::fs::hard_link(&descriptor, &alternate_name).unwrap();
+    for path in [&descriptor, &alternate_name] {
+        let preview = owner
+            .call("files.preview", json!({"path": path}))
+            .unwrap_err();
+        assert_eq!(preview.kind(), Some(seyal_protocol::ErrorCode::Denied));
+        let capture = owner
+            .call(
+                "capture.start",
+                json!({"session": pane["session"], "path": path, "overwrite": true}),
+            )
+            .unwrap_err();
+        assert_eq!(capture.kind(), Some(seyal_protocol::ErrorCode::Denied));
+    }
+    assert_eq!(std::fs::read(descriptor).unwrap(), contents);
+
     let cli = wait_until(|| value(&root.join("cli.json")));
     assert_eq!(cli["applied"], true, "{cli}");
     let mcp = wait_until(|| value(&root.join("mcp.json")));
