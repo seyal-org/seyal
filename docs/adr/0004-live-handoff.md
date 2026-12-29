@@ -17,7 +17,7 @@ Keep the public inspection snapshot (`seyal.handoff/1`) separate from the privat
 
 ## Failure and evidence
 
-Before socket takeover, a refusal leaves the incumbent serving. If it released the state claim, it attempts to reacquire it before resuming. After takeover, a missing final release is an error. The incumbent exits and the successor cannot resume the PTYs without that release. Cold restart remains an explicit choice.
+The incumbent keeps a private hard link to its listener while the handoff is tentative. A compatible successor that supports rollback marks its own listener before replacing the public socket. On failure before the complete PTY release frame, Core reaps the successor and retakes the state claim. It can then restore the original listener at the public path without replacing an unrecognized listener. If the state claim cannot be retaken, the incumbent keeps requests and terminal I/O paused. An earlier successor may omit the listener marker, in which case Core cannot confirm that a replacement pathname belongs to that successor. Once PTY ownership has been released, Core has no rollback guarantee. Cold restart remains an explicit choice.
 
 `handoff.plan` reports service capability and the effects of a cold restart. `handoff.snapshot` records process, screen, generation and layout evidence. Its `claims.live_handoff` field is false because inspection does not transfer ownership.
 

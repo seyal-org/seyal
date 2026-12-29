@@ -32,6 +32,10 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
+#[path = "live_socket.rs"]
+mod socket_rollback;
+use socket_rollback::SocketRollback;
+
 const SCHEMA: &str = "seyal.handoff.live/4";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
@@ -44,6 +48,20 @@ pub struct PendingAdoption {
     conn: UnixStream,
     msg: Value,
     fds: Vec<OwnedFd>,
+}
+
+impl PendingAdoption {
+    pub(crate) fn rollback_marker(&self, public: &Path) -> std::io::Result<Option<PathBuf>> {
+        self.msg
+            .get("socket_rollback")
+            .map(|value| {
+                let name = value
+                    .as_str()
+                    .ok_or_else(|| std::io::Error::other("invalid handoff rollback directory"))?;
+                socket_rollback::marker(public, name)
+            })
+            .transpose()
+    }
 }
 
 struct SessionFence {
@@ -288,6 +306,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     if let Some(why) = rt.packs.handoff_blockers(rt).first() {
         return Err(err("busy", why.clone()));
     }
+    let rollback = SocketRollback::prepare(&public)
+        .map_err(|e| bad(format!("could not prepare public socket rollback: {e}")))?;
     let mut parts = vec![];
     let mut sessions = vec![];
     let live: Vec<(String, Arc<crate::session::Session>)> = rt
@@ -355,7 +375,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let body = serde_json::to_vec(
         &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
-        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history}),
+        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
+        "socket_rollback": rollback.name()}),
     )
     .map_err(|e| bad(e.to_string()))?;
     if body.len() > MAX_MSG {
@@ -469,38 +490,50 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let verification = verification.cloned();
         write_msg(&mut conn, &json!({"go": true})).map_err(|e| e.to_string())?;
         let r = read_msg(&mut conn).map_err(|e| format!("successor never started serving: {e}"))?;
-        if r["serving"] == true {
-            Ok(verification)
-        } else {
-            Err("successor failed to take over the socket".into())
+        if r["serving"] != true {
+            return Err("successor failed to take over the socket".into());
         }
+        write_msg(&mut conn, &json!({"release": true}))
+            .map_err(|e| format!("could not release PTY ownership to the successor: {e}"))?;
+        Ok(verification)
     })();
     let verification = match go {
         Ok(verification) => verification,
         Err(why) => {
-            let _ = write_msg(&mut conn, &json!({"go": false}));
-            return Err(abort(
-                &mut child,
-                format!("{why}; this daemon keeps running and no process was touched"),
-            ));
+            // Reap the tentative owner before retaking state or making a pathname reachable.
+            let _ = child.kill();
+            if let Err(e) = child.wait() {
+                cleanup();
+                // The child may still take the socket or state. Keep admission and I/O fenced.
+                relock.1 = false;
+                admission_pause.commit();
+                session_fence.commit();
+                return Err(bad(format!("{why}; could not reap successor: {e}")));
+            }
+            relock.1 = false;
+            rt.retake_state_lock();
+            if rt.state_lock_status() != "held" {
+                cleanup();
+                admission_pause.commit();
+                session_fence.commit();
+                return Err(bad(format!(
+                    "{why}; could not retake the state directory; the predecessor remains paused"
+                )));
+            }
+            let restored = rollback.restore();
+            cleanup();
+            return Err(bad(match restored {
+                Ok(()) => format!("{why}; this daemon keeps running on the public socket"),
+                Err(e) => format!("{why}; could not restore the predecessor's public socket: {e}"),
+            }));
         }
     };
-    cleanup();
-    // The successor owns the state directory now; this process only exits.
+    // A complete release frame commits PTY ownership. The predecessor must not resume I/O
+    // after this point, even if the successor subsequently dies.
     relock.1 = false;
     admission_pause.commit();
     session_fence.commit();
-    if let Err(e) = write_msg(&mut conn, &json!({"release": true})) {
-        // Socket takeover already happened and all rollback is disarmed. The old process cannot
-        // continue as a service without a socket, so leave an honest error and exit promptly.
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(150));
-            std::process::exit(1);
-        });
-        return Err(bad(format!(
-            "successor did not receive PTY ownership release; predecessor exits: {e}"
-        )));
-    }
+    cleanup();
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
