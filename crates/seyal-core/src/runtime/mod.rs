@@ -389,14 +389,21 @@ impl Runtime {
         Self::with_state(None)
     }
 
-    /// Where the standard runtime keeps its layout (settings and other state sit beside it).
+    /// Where the standard runtime keeps its layout, without creating or changing the directory.
+    pub fn default_state_path() -> std::path::PathBuf {
+        Self::default_state_dir().join("terminal-runtime.json")
+    }
+
+    /// The default layout path, preparing its parent for the caller to write.
     pub fn default_state_file() -> std::path::PathBuf {
-        let dir = Self::default_state_dir();
-        let _ = crate::private::create_dir(&dir);
-        if std::env::var_os("SEYAL_STATE_DIR").is_none() {
-            let _ = crate::private::tighten_dir(&dir);
+        let path = Self::default_state_path();
+        if let Some(dir) = path.parent() {
+            let _ = crate::private::create_dir(dir);
+            if std::env::var_os("SEYAL_STATE_DIR").is_none() {
+                let _ = crate::private::tighten_dir(dir);
+            }
         }
-        dir.join("terminal-runtime.json")
+        path
     }
 
     pub(crate) fn default_state_dir() -> std::path::PathBuf {
@@ -439,7 +446,16 @@ impl Runtime {
     /// Like `with_default_state`, refused with a typed `busy` error when another live Seyal
     /// process (a service, another window) already owns the state directory.
     pub fn try_with_default_state() -> Result<Arc<Runtime>, ErrorBody> {
-        Self::try_with_state(Some(Self::default_state_file()))
+        let path = Self::default_state_path();
+        // Acquire checks the channel before it creates the directory. Skip even chmod on
+        // rejected paths, including a foreign profile reached by an alias.
+        let rt = Self::try_with_state(Some(path.clone()))?;
+        if std::env::var_os("SEYAL_STATE_DIR").is_none()
+            && let Some(dir) = path.parent()
+        {
+            let _ = crate::private::tighten_dir(dir);
+        }
+        Ok(rt)
     }
 
     /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open
