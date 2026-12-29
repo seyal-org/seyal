@@ -119,6 +119,8 @@ impl App {
         }
         if view != RunView::Reply {
             run.reply_loading = false;
+            run.reply_history_loading = false;
+            run.reply_history_ticket = None;
         }
         run.timeline_inflight = None;
         run.view = view;
@@ -143,6 +145,7 @@ impl App {
             run.reply_loading = true;
             run.reply_error = None;
             run.reply_history_loading = true;
+            run.reply_history_ticket = None;
             run.reply_history_complete = false;
             run.reply_history_error = None;
         }
@@ -172,7 +175,7 @@ impl App {
             run.reply_error = Some("Reply is busy; try again shortly".into());
         }
         if load_reply
-            && !self.start_run_io(&reply_run, &reply_path, None, RunIoOperation::ReplyHistory)
+            && !self.start_run_reply_history_io(&reply_run, &reply_path)
             && let Some(run) = self.panels.run_evidence.as_mut()
         {
             run.reply_history_loading = false;
@@ -296,6 +299,23 @@ impl App {
         true
     }
 
+    pub(super) fn start_run_reply_history_io(&mut self, run_id: &str, checkout: &str) -> bool {
+        let ticket_id = self.panels.run_io_next_ticket.wrapping_add(1);
+        if let Some(run) = self.panels.run_evidence.as_mut().filter(|run| {
+            run.run_id == run_id && run.path == checkout && run.view == RunView::Reply
+        }) {
+            run.reply_history_ticket = Some(ticket_id);
+        }
+        let started = self.start_run_io(run_id, checkout, None, RunIoOperation::ReplyHistory);
+        if !started
+            && let Some(run) = self.panels.run_evidence.as_mut()
+            && run.reply_history_ticket == Some(ticket_id)
+        {
+            run.reply_history_ticket = None;
+        }
+        started
+    }
+
     pub(in crate::app) fn run_io_finished(&mut self, reply: RunIoReply) {
         let is_update = reply.ticket.operation == RunIoOperation::Update;
         let is_reply_read = matches!(
@@ -337,8 +357,13 @@ impl App {
         let active_run = active_run || selected_reply_detail;
         let focus_matches = (reply.ticket.tab == self.tab && reply.ticket.pane == self.focused)
             || selected_reply_detail;
-        let history_selection_changed =
-            reply.ticket.operation == RunIoOperation::ReplyHistory && selected_reply_detail;
+        let history_selection_changed = reply.ticket.operation == RunIoOperation::ReplyHistory
+            && selected_reply_detail
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.reply_history_ticket == Some(reply.ticket.id));
         if reply.ticket.connection_epoch != self.rt.restarts()
             || !focus_matches
             || (!history_selection_changed
@@ -431,9 +456,11 @@ impl App {
             RunIoOperation::Reply { turn } => {
                 self.apply_run_reply(reply.ticket.run_id.as_str(), turn, reply.result)
             }
-            RunIoOperation::ReplyHistory => {
-                self.apply_run_reply_history(reply.ticket.run_id.as_str(), reply.result)
-            }
+            RunIoOperation::ReplyHistory => self.apply_run_reply_history(
+                reply.ticket.id,
+                reply.ticket.run_id.as_str(),
+                reply.result,
+            ),
             RunIoOperation::Refresh { worktree } => {
                 self.refresh_run_evidence_finished(&reply.ticket, worktree, reply.result);
             }
@@ -608,6 +635,7 @@ impl App {
         run.turns = row["turns"].as_u64();
         run.submission_generation = row["submission_generation"].as_u64();
         run.submission_settled = row["submission_settled"].as_bool();
+        run.turn_started_ms = row["turn_started_ms"].as_u64();
         run.tools = row["tools"].as_u64();
         run.task_count = row["task_count"].as_u64().map(|n| n as usize);
         run.repo_count = row["repo_count"].as_u64().map(|n| n as usize);
@@ -678,7 +706,8 @@ impl App {
             && run.reply_selected_turn.is_some()
             && (before.turns != run.turns
                 || before.submission_generation != run.submission_generation
-                || before.submission_settled != run.submission_settled);
+                || before.submission_settled != run.submission_settled
+                || before.turn_started_ms != run.turn_started_ms);
         let reply_run_id = run.run_id.clone();
         let reply_path = run.path.clone();
         let _ = run;
@@ -1010,6 +1039,7 @@ impl App {
             reply_refresh_pending: false,
             reply_history_refresh_pending: false,
             reply_history_loading: false,
+            reply_history_ticket: None,
             reply_history_complete: false,
             reply_history_gap: timeline["gap"] == true,
             reply_history_error: None,
@@ -1075,6 +1105,7 @@ impl App {
             turns: run["turns"].as_u64(),
             submission_generation: run["submission_generation"].as_u64(),
             submission_settled: run["submission_settled"].as_bool(),
+            turn_started_ms: run["turn_started_ms"].as_u64(),
             tools: run["tools"].as_u64(),
             task_count,
             repo_count,

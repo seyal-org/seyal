@@ -83,6 +83,7 @@ fn reply_reads_finish_after_focus_moves_but_stale_detail_reads_do_not() {
         reply_selected_turn: Some(3),
         reply_loading: true,
         reply_history_loading: true,
+        reply_history_ticket: Some(91),
         ..Default::default()
     });
     let connection_epoch = app.rt.restarts();
@@ -566,7 +567,13 @@ fn historical_reply_coalesces_turn_history_updates_without_losing_selection() {
             "data":{"generation":generation,"state":"idle","stop_reason":"end_turn","settled":true}
         }))
         .collect::<Vec<_>>();
+    app.panels
+        .run_evidence
+        .as_mut()
+        .unwrap()
+        .reply_history_ticket = Some(1);
     app.apply_run_reply_history(
+        1,
         "run-historical-refresh",
         json!({"run_id":"run-historical-refresh","complete":true,"gap":false,"interior_gap":false,"items":items}),
     );
@@ -770,6 +777,7 @@ fn run_reply_view_keeps_only_exact_run_untrusted_reply_and_matching_prompt_gener
             settled: Some(true),
         }],
         reply_selected_turn: Some(9),
+        reply_history_ticket: Some(1),
         prompt_excerpts: vec![(8, "previous prompt".into()), (9, "matching prompt".into())],
         ..Default::default()
     });
@@ -971,9 +979,11 @@ fn reply_history_allows_adjacent_turns_after_only_leading_retention_truncation()
         view: crate::app::panels::RunView::Reply,
         reply_follow_latest: true,
         reply_selected_turn: Some(9),
+        reply_history_ticket: Some(1),
         ..Default::default()
     });
     app.apply_run_reply_history(
+        1,
         "run-leading-history",
         json!({
             "run_id":"run-leading-history",
