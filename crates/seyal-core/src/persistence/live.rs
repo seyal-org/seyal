@@ -368,17 +368,22 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
         .map_err(|e| bad(e.message))?;
+    let grant_work =
+        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
+            .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
 
     let history = super::restore::history_to_wire(rt);
-    let body = serde_json::to_vec(
-        &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
+    let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
         "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
-        "socket_rollback": rollback.name()}),
-    )
-    .map_err(|e| bad(e.to_string()))?;
+        "socket_rollback": rollback.name()});
+    if !grant_work.is_empty() {
+        envelope["grant_work"] =
+            serde_json::to_value(&grant_work).map_err(|e| bad(e.to_string()))?;
+    }
+    let body = serde_json::to_vec(&envelope).map_err(|e| bad(e.to_string()))?;
     if body.len() > MAX_MSG {
         return Err(bad(format!(
             "live handoff envelope exceeds {MAX_MSG} bytes"
@@ -447,6 +452,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             format!("successor does not support {SCHEMA}"),
+        ));
+    }
+    if !grant_work.is_empty() && hello["grant_work"] != true {
+        return Err(abort(
+            &mut child,
+            "successor does not preserve grant-owned work".into(),
         ));
     }
     // The compatibility probe is complete while this process still owns state. Only now may a
@@ -594,7 +605,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         let _ = write_msg(conn, &json!({"error": why}));
         anyhow::Error::msg(why.to_owned())
     };
-    write_msg(&mut conn, &json!({"hello": SCHEMA}))?;
+    write_msg(&mut conn, &json!({"hello": SCHEMA, "grant_work": true}))?;
     let mut h = [0u8; 4];
     let (n, fds) = recv_with_fds(&conn, &mut h)?;
     if n != 4 {
@@ -709,6 +720,12 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             .ok_or_else(|| fail(&mut conn, "agent adoption receipt is missing".into()))?,
     )
     .map_err(|_| fail(&mut conn, "agent adoption receipt is invalid".into()))?;
+    if let Some(grant_work) = msg.get("grant_work") {
+        serde_json::from_value::<crate::grant_work::handoff::HandoffWork>(grant_work.clone())
+            .map_err(|_| fail(&mut conn, "grant ownership receipt is invalid".into()))?
+            .restore(rt, &adopted, &agent_adoption)
+            .map_err(|e| fail(&mut conn, e.message))?;
+    }
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
         .map_err(|e| fail(&mut conn, e.message))?;
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
