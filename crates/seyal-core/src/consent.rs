@@ -507,11 +507,14 @@ impl Runtime {
         let mut out = vec![];
         for (k, p) in &s.consent.pending {
             let (label, _) = label_of(k);
-            out.push(json!({"line": p.line, "field": k, "source": src(p), "held": "approval",
-                "request": p.request,
+            let mut issue = json!({"line": p.line, "field": k, "source": src(p), "held": "approval",
                 "message": format!("held for approval: the config file sets \u{201c}{label}\u{201d} to {}; the current value stays until it is approved{}",
                     if p.reset { "its default".to_owned() } else { shown(&p.value) },
-                    if p.request.is_empty() { " (it will ask again shortly)".to_owned() } else { format!(" (request {})", p.request) })}));
+                    if p.request.is_empty() { " (it will ask again shortly)".to_owned() } else { format!(" (request {})", p.request) })});
+            if !p.request.is_empty() {
+                issue["request"] = json!(p.request);
+            }
+            out.push(issue);
         }
         for (k, v) in &s.consent.denied {
             let (label, _) = label_of(k);
