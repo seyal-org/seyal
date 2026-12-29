@@ -53,18 +53,12 @@ fn path_from(
 
 /// Protect the other apps' managed configuration directories, including through symlinks.
 pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorBody> {
-    fn resolve(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| {
-            path.parent()
-                .zip(path.file_name())
-                .and_then(|(parent, name)| {
-                    std::fs::canonicalize(parent).ok().map(|dir| dir.join(name))
-                })
-                .unwrap_or_else(|| path.to_path_buf())
-        })
-    }
-
-    let resolved = resolve(path);
+    let resolved = crate::statelock::resolve(path).map_err(|error| {
+        crate::proto::ErrorBody::new(
+            "invalid_config_path",
+            format!("{}: {error}", path.display()),
+        )
+    })?;
     let roots = [
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")),
@@ -76,7 +70,7 @@ pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorB
     {
         for channel in ["seyal", "seyal-beta", "seyal-dev"] {
             if channel != seyal_client::channel::DIR
-                && resolved.starts_with(resolve(&base.join(channel)))
+                && crate::statelock::within_managed(&resolved, &base.join(channel))
             {
                 return Err(crate::proto::ErrorBody::new(
                     "foreign_channel",

@@ -220,6 +220,8 @@ pub(super) fn connect_to_service(
     session: Option<&str>,
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Result<App, String> {
+    #[cfg(feature = "embedded")]
+    Runtime::claim_default_state_channel().map_err(|error| error.to_string())?;
     let socket = service::ensure(session)?;
     let wake = proxy.clone();
     let name = session.map(str::to_owned);

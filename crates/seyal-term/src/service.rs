@@ -138,7 +138,6 @@ fn state_file_for(name: Option<&str>) -> PathBuf {
                 .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
                 .join("sessions")
                 .join(name);
-            let _ = std::fs::create_dir_all(&dir);
             dir.join("terminal-runtime.json")
         }
     }
@@ -475,13 +474,16 @@ fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> 
     Runtime::claim_default_state_channel().map_err(|error| error.to_string())?;
     let log = log_file_for(name);
     // Keep the log bounded: start a fresh one when it has grown large.
-    if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1 << 20) {
+    if std::fs::symlink_metadata(&log).is_ok_and(|m| m.is_file() && m.len() > 1 << 20) {
         let _ = std::fs::remove_file(&log);
     }
     let io = |e: std::io::Error| e.to_string();
+    use std::os::unix::fs::OpenOptionsExt;
     let out = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&log)
         .map_err(io)?;
     let exe = service_executable(&current_role_exe().map_err(io)?);
@@ -608,22 +610,29 @@ pub(crate) fn list() -> Vec<(String, &'static str)> {
             eprintln!("saved sessions unavailable: {error}");
             return rows;
         }
-        let sessions = Runtime::default_state_file()
-            .parent()
-            .map(|d| d.join("sessions"));
+        let default = Runtime::default_state_path();
+        let sessions = default.parent().map(|d| d.join("sessions")).filter(|dir| {
+            std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_dir())
+        });
         let saved = sessions
             .and_then(|d| std::fs::read_dir(d).ok())
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().join("terminal-runtime.json").is_file())
+            .filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|e| {
+                std::fs::symlink_metadata(e.path().join("terminal-runtime.json"))
+                    .is_ok_and(|meta| meta.file_type().is_file())
+            })
             .map(|e| e.file_name().to_string_lossy().into_owned());
         for name in saved {
             if !rows.iter().any(|(n, _)| *n == name) {
                 rows.push((name, "saved"));
             }
         }
-        if !rows.iter().any(|(n, _)| n == "default") && Runtime::default_state_file().is_file() {
+        if !rows.iter().any(|(n, _)| n == "default")
+            && std::fs::symlink_metadata(default).is_ok_and(|meta| meta.file_type().is_file())
+        {
             rows.push(("default".into(), "saved"));
         }
     }

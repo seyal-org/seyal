@@ -97,7 +97,7 @@ pub(crate) fn managed_state_roots() -> impl Iterator<Item = (&'static str, PathB
 }
 
 /// Resolve an existing alias and retain any final components that have yet to be created.
-fn resolve(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> std::io::Result<PathBuf> {
     let path = std::path::absolute(if path.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -116,11 +116,9 @@ fn resolve(path: &Path) -> std::io::Result<PathBuf> {
                 if fs::symlink_metadata(ancestor).is_ok() {
                     return Err(e);
                 }
-                missing.push(
-                    ancestor.file_name().ok_or_else(|| {
-                        std::io::Error::other("state path has an unresolved parent")
-                    })?,
-                );
+                missing.push(ancestor.file_name().ok_or_else(|| {
+                    std::io::Error::other("profile path has an unresolved parent")
+                })?);
                 ancestor = ancestor.parent().ok_or(e)?;
             }
             Err(e) => return Err(e),
@@ -128,7 +126,7 @@ fn resolve(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-fn within_managed(dir: &Path, root: &Path) -> bool {
+pub(crate) fn within_managed(dir: &Path, root: &Path) -> bool {
     if resolve(root).is_ok_and(|resolved| dir.starts_with(resolved)) {
         return true;
     }
