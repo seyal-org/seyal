@@ -605,11 +605,39 @@ mod handoff_tests {
             });
         });
         started_rx.recv().unwrap();
+        let lock_deadline = Instant::now() + Duration::from_secs(1);
+        while life.report.try_lock().is_ok() && Instant::now() < lock_deadline {
+            std::thread::yield_now();
+        }
+        assert!(
+            life.report.try_lock().is_err(),
+            "shutdown did not reach its lifecycle serialization lock"
+        );
+        assert_eq!(life.phase.load(Ordering::SeqCst), HANDOFF);
         assert!(done_rx.recv_timeout(Duration::from_millis(50)).is_err());
 
         drop(pause);
         done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         shutdown.join().unwrap();
         assert_eq!(life.phase.load(Ordering::SeqCst), CLOSED);
+    }
+
+    #[test]
+    fn committed_handoff_keeps_shutdown_from_claiming_the_runtime() {
+        let life = Lifecycle::new();
+        let admission = life.admit().unwrap();
+        let _scope = admission.enter();
+        let mut pause = life
+            .pause_for_handoff(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        pause.commit();
+
+        assert_eq!(life.phase.load(Ordering::SeqCst), HANDED_OFF);
+        assert!(matches!(life.admit(), Err(ref error) if error.code == "busy"));
+        assert!(
+            life.phase
+                .compare_exchange(RUNNING, DRAINING, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        );
     }
 }

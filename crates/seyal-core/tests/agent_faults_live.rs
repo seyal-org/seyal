@@ -261,8 +261,7 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
-/// The handoff socket is created after the snapshot and before the state lock is released. Session
-/// creation is refused in that exact interval, and rollback reopens admission.
+/// Session creation is refused after the live snapshot and rollback reopens admission.
 #[test]
 fn a_failed_handoff_blocks_session_creation_and_reopens_admission() {
     let dir = tmp("handoff-admission");
