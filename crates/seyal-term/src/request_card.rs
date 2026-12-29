@@ -256,10 +256,10 @@ fn agent_prompt(review: &Value) -> Option<(bool, bool, String)> {
     let can_deny = review["can_deny"].as_bool()? && !churning;
     review["can_approve"].as_bool()?;
     let lines = review["prompt"].as_array()?;
-    if lines.len() > 6
+    if lines.len() > 14
         || lines
             .iter()
-            .any(|line| line.as_str().is_none_or(|s| s.len() > 1024))
+            .any(|line| line.as_str().is_none_or(|s| s.len() > 200))
     {
         return None;
     }
@@ -289,6 +289,14 @@ fn compress_separator_line(line: &str) -> String {
     }
 }
 
+fn compress_prompt_text(detail: &str) -> String {
+    detail
+        .split('\n')
+        .map(compress_separator_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn schema(value: &Value) -> Schema {
     Schema {
         ty: value["type"].as_str().unwrap_or("string").to_owned(),
@@ -309,7 +317,7 @@ impl Card {
                 }
                 None => (
                     Kind::Unknown("agent_prompt".to_owned()),
-                    text(request, "detail"),
+                    compress_prompt_text(&text(request, "detail")),
                 ),
             };
             return Self {
@@ -430,14 +438,14 @@ impl Card {
         }
     }
 
-    /// The pane "Open pane" goes to: the verified asker for an approval, the pane the question
-    /// was asked from otherwise.
+    /// The pane "Open pane" goes to: the verified asker for an approval, or the routed pane for
+    /// a question or agent permission prompt.
     pub(super) fn pane(&self) -> Option<String> {
         match &self.kind {
             Kind::Approve(Some(f)) => f.asker_pane.clone(),
             Kind::Approve(None) => self.return_pane.clone(),
             Kind::AgentPrompt { .. } => self.return_pane.clone(),
-            Kind::Unknown(kind) if kind == "agent_prompt" => None,
+            Kind::Unknown(kind) if kind == "agent_prompt" => self.return_pane.clone(),
             _ => self.return_pane.clone(),
         }
     }
@@ -476,6 +484,9 @@ impl Card {
             Kind::AgentPrompt { .. } => {
                 "Review and answer this permission prompt in its pane".to_owned()
             }
+            Kind::Unknown(kind) if kind == "agent_prompt" => {
+                "Review this agent permission prompt in its pane".to_owned()
+            }
             Kind::Unknown(_) => "A request Seyal cannot show".to_owned(),
             _ => self.title.clone(),
         }
@@ -498,6 +509,7 @@ impl Card {
             },
             Kind::Approve(None) => "A request without a safety review",
             Kind::AgentPrompt { .. } => "Agent permission prompt",
+            Kind::Unknown(kind) if kind == "agent_prompt" => "Agent permission prompt",
             Kind::Pick => "Choose one",
             Kind::Multi { .. } => "Choose several",
             Kind::Prompt(_) => "Type an answer",

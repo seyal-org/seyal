@@ -80,6 +80,9 @@ impl App {
         match &card.kind {
             Kind::AgentPrompt { .. } if card.pane().is_some() => Target::OpenPane,
             Kind::AgentPrompt { .. } => Target::NotNow,
+            Kind::Unknown(kind) if kind == "agent_prompt" && card.pane().is_some() => {
+                Target::OpenPane
+            }
             Kind::Unknown(kind) if kind == "agent_prompt" => Target::NotNow,
             Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
             _ => Target::Send,
@@ -219,7 +222,7 @@ impl App {
             Target::OpenPane => {
                 if let Some(pane) = card.pane() {
                     self.set_aside(&id);
-                    self.action("pane.focus", json!({"pane": pane}));
+                    self.reveal_pane(pane);
                     self.sync();
                 }
             }

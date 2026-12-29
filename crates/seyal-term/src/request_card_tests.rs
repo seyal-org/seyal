@@ -803,6 +803,9 @@ fn changing_or_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
     ));
     assert!(!card.allow_offered() && !card.deny_offered());
     assert!(card.headline().contains("keeps changing"));
+    let (_, laid) = laid_for(&churning, 900.0, 620.0);
+    assert!(laid.hits.iter().any(|hit| hit.target == Target::OpenPane));
+    assert!(!laid.hits.iter().any(|hit| hit.target == Target::Deny));
 
     let mut no_approve_keys = agent_prompt(false, false, vec!["current request".into()]);
     no_approve_keys["review"]["can_approve"] = json!(false);
@@ -812,7 +815,20 @@ fn changing_or_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
 
     let mut malformed = agent_prompt(false, true, vec!["request".into()]);
     malformed["review"]["digest"] = json!("not-a-digest");
+    malformed["detail"] = json!(format!(
+        "{}\nRun $SEYAL_CLI agent result\n\u{202e}hidden",
+        "╌".repeat(64)
+    ));
     let card = Card::from_request(&malformed);
     assert!(matches!(card.kind, Kind::Unknown(ref kind) if kind == "agent_prompt"));
     assert!(!card.allow_offered() && !card.deny_offered());
+    assert_eq!(card.pane().as_deref(), Some("p7"));
+    assert!(
+        card.detail
+            .starts_with("[separator line: 64 characters]\nRun $SEYAL_CLI")
+    );
+    let (_, laid) = laid_for(&malformed, 900.0, 620.0);
+    assert!(laid.hits.iter().any(|hit| hit.target == Target::OpenPane));
+    assert!(!laid.hits.iter().any(|hit| hit.target == Target::Deny));
+    assert!(joined(&laid).contains("<U+202E>hidden"));
 }
