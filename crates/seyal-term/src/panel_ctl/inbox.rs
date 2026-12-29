@@ -284,24 +284,15 @@ impl App {
                             self.reveal_pane(pane);
                         }
                     }
-                    Some("mail") => {
-                        if let (Some(agent), Some(session), Some(pane)) =
-                            (row["agent"].as_str(), row["session"].as_str(), pane)
-                        {
-                            self.action(
-                                "agent.focus",
-                                json!({"agent":agent,"session":session,"pane":pane}),
-                            );
-                        }
-                    }
                     _ => {
                         if let (Some(agent), Some(session), Some(pane)) =
                             (row["agent"].as_str(), row["session"].as_str(), pane)
                         {
-                            self.action(
-                                "agent.focus",
-                                json!({"agent":agent,"session":session,"pane":pane}),
-                            );
+                            self.change_focus(super::super::dispatch::FocusTarget::Agent {
+                                agent: agent.to_owned(),
+                                session: session.to_owned(),
+                                pane,
+                            });
                         }
                     }
                 }
