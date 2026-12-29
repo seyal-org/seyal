@@ -20,7 +20,7 @@ redraw throttling and reduced motion (client features).
 
 ## Command palette at scale (#145)
 
-Test: `the_palette_stays_responsive_with_many_panes_and_many_rows` in `crates/seyal-term/src/app/palette_flow_tests.rs` (in-process Core, no window or GPU; `scripts/test.sh -p seyal-term --bin seyal-term -- many_panes --nocapture`).
+Run the palette timing test on a quiet host with `scripts/test.sh --release --locked -p seyal-term --bin seyal-term -- --ignored --exact app::palette_flow_tests::the_palette_stays_responsive_with_many_panes_and_many_rows --nocapture`. It uses in-process Core without a window or GPU.
 
 | Measure | macOS arm64 (M5 Pro), 2026-12-22 | Budget |
 |---|---|---|
