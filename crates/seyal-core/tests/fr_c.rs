@@ -163,7 +163,9 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
 
     let mut later = snap;
     later["sessions"][0]["generation"] = json!(generation + 100);
-    let gap = c.call("handoff.verify", json!({"snapshot": later})).unwrap();
+    let gap = c
+        .call("handoff.verify", json!({"snapshot": later}))
+        .unwrap();
     assert_ne!(gap["verdict"], "continuous", "{gap}");
     assert_eq!(gap["sessions"][0]["attached_to_same_pid"], true);
     assert_eq!(gap["sessions"][0]["output_continues"], false);
