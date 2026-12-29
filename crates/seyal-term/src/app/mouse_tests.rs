@@ -1037,6 +1037,54 @@ fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() 
 }
 
 #[test]
+fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    let mut clipboard = crate::clipboard::FakeClipboard {
+        text: None,
+        image: None,
+    };
+    type_line(
+        &mut app,
+        "stty -icanon -echo; printf '\\033[?1049h\\033[?1002h\\033[?1006h\\033[2;1Hselection-fixture'; cat -v",
+    );
+    wait_for(&mut app, "the reporting program's alternate screen", |a| {
+        a.rt.screen(&session)
+            .is_some_and(|(screen, _)| screen.mouse && screen.alt_screen)
+            && has_line(a, "selection-fixture")
+    });
+
+    app.modifiers = ModifiersState::SHIFT;
+    mv!(app, cell_point(&app, &pane, 0, 1));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, 8, 1));
+    release(&mut app);
+    app.modifiers = ModifiersState::empty();
+    expect_selection(&mut app, &session, "selection");
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("selection"));
+    assert!(!screen_text_of(&app).contains("[<"));
+
+    mv!(app, cell_point(&app, &pane, 4, 3));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, 8, 3));
+    release(&mut app);
+    wait_for(
+        &mut app,
+        "the program's press, motion and release reports",
+        |a| {
+            let text = screen_text_of(a);
+            text.contains("[<0;5;4M") && text.contains("[<32;9;4M") && text.contains("[<0;9;4m")
+        },
+    );
+    expect_selection(&mut app, &session, "");
+    clipboard.text = Some("untouched".into());
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("untouched"));
+}
+
+#[test]
 fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
     let mut wheel = mouse::WheelRemainder::default();
     let terminal = mouse::WheelDestination::Terminal("s1".into());

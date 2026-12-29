@@ -86,7 +86,7 @@ The palette's row actions key (`palette.actions_key`; ⌘K or Ctrl+K) and `palet
 
 - A plain click (no drag, no Shift) on the shell's command line moves the text cursor there by sending cursor keys, counting characters (wide characters, tabs, wrapped rows). It needs the prompt marks the shell integration reports (zsh, bash, fish 4) and does nothing on output rows, the prompt's own text, a full-screen program or a program that asked for the mouse; `terminal.click_to_move_cursor` (default on) turns it off. Core action: `session.click_cursor`. Shells in vi mode need their own bindings for the cursor keys.
 - Click for a cell, double-click a word (wide characters next to each other, such as Japanese text, count as one word), triple-click a line; drag selects; Shift+click extends.
-- Programs that ask for the mouse (vim `mouse=a`, htop, less) get clicks, drags and the wheel with their modifiers; hold **Shift** to select text instead.
+- Programs that ask for the mouse (vim `mouse=a`, htop, less) get clicks, drags and the wheel with their modifiers; hold **Shift** to select text instead. A plain left press forwarded to a program clears Seyal’s selection in that pane.
 - Wheel scrolls the pane under the pointer.
 - Hold ⌘ (Linux Ctrl) over an OSC 8 hyperlink, plain address, or inline Markdown link. The link is underlined and the pointer becomes a hand when it can be followed. A click opens HTTP or HTTPS in the browser, or reveals a safe local file or folder in the file manager. Relative paths use the verified working directory of a local pane. Missing paths and refused targets explain why the link could not be followed (`link.validate` / `session.link_at`).
 - Drag a tab along the tab strip to reorder it; an accent bar shows where it lands.
