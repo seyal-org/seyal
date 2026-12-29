@@ -308,6 +308,7 @@ fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, S
 }
 
 /// `path` as one POSIX shell word, safe to paste whatever characters it holds.
+#[cfg(any(feature = "embedded", test))]
 fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
@@ -367,11 +368,9 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         }
 
         crate::trace::mark("service_legacy_workspace_schema");
+        #[cfg(feature = "embedded")]
         if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
-            #[cfg(feature = "embedded")]
             let exe = current_role_exe();
-            #[cfg(not(feature = "embedded"))]
-            let exe = std::env::current_exe();
             let exe = exe.map_err(|e| ServiceError(e.to_string()))?;
             return Err(ServiceError(manual_restart_guidance(&exe, name)));
         }
@@ -429,6 +428,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
     Ok(started)
 }
 
+#[cfg(any(feature = "embedded", test))]
 fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
     format!(
         "this stable macOS release cannot hand off the running service. Save or finish work in its terminals, then stop only this service with `{}{} --ctl core.stop '{{}}'` and relaunch Seyal. The saved layout will reopen with fresh shells; the old shell processes and jobs end when the service stops.",
