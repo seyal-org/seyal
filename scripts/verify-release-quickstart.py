@@ -5,11 +5,13 @@ released Seyal artifact (issues #154 and #159).
 It never installs, uninstalls or modifies anything outside a throwaway directory:
 - the app runs with a private HOME, so state, config and the socket are isolated;
 - the terminal content is synthetic (`/bin/sh`, a generated Git fixture);
-- the checks never pass an unknown flag to `seyal-term` (that opens a window).
+- the checks pass unknown launch flags only when --expect-top-level-cli identifies an
+  artifact with the new argument handling. Older builds open a window on those flags.
 
 Usage:
   verify-release-quickstart.py --release 2026.12.16 --app /path/Seyal.app [--zip FILE --sha256 HEX]
-                               [--docs website/src/content/docs] [--ui] [--window] [--report out.json]
+                               [--docs website/src/content/docs] [--ui] [--window]
+                               [--expect-top-level-cli] [--report out.json]
   verify-release-quickstart.py --release 2026.12.16 --docs-only [--sha256 HEX] [--docs website/src/content/docs]
   verify-release-quickstart.py --release 2026.12.16 --self-test --sha256 HEX
 
@@ -351,6 +353,25 @@ def artifact_checks(release: str, app: Path, zip_path: Path | None, sha256: str 
            "ad-hoc signature, no TeamIdentifier" if adhoc else "a non-ad-hoc signature is present; update the docs")
     assess = subprocess.run(["/usr/sbin/spctl", "-a", "-vv", str(app)], capture_output=True, text=True)
     record("artifact: Gatekeeper assessment (informational)", "INFO", (assess.stderr or assess.stdout).strip().splitlines()[0])
+
+
+def top_level_cli_checks(box: Sandbox, release: str) -> None:
+    def launch(flag: str) -> subprocess.CompletedProcess:
+        return subprocess.run([box.bin, flag], env=box.env, capture_output=True, text=True, timeout=10)
+
+    version = launch("--version")
+    check("app CLI: --version prints the tagged release", version.returncode == 0
+          and version.stdout.strip() == f"seyal {release}", version.stdout.strip())
+    help_result = launch("--help")
+    modes = ("--service", "--ctl", "--mcp", "--stop-all", "--snapshot", "--window-size")
+    check("app CLI: --help lists the launch modes", help_result.returncode == 0
+          and all(mode in help_result.stdout for mode in modes))
+    unknown = launch("--unknown-launch-option-for-verification")
+    check("app CLI: unrecognized flags exit 2 and point to help",
+          unknown.returncode == 2 and "--help" in unknown.stderr and not unknown.stdout,
+          unknown.stderr.strip())
+    check("app CLI: informational and invalid arguments leave the service stopped",
+          box.ctl("core.info", timeout=5).returncode == 3)
 
 
 def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) -> None:
@@ -783,6 +804,8 @@ def main() -> int:
     parser.add_argument("--docs", type=Path, default=Path("website/src/content/docs"))
     parser.add_argument("--docs-only", action="store_true")
     parser.add_argument("--self-test", action="store_true", help="prove the static checks fail on broken docs")
+    parser.add_argument("--expect-top-level-cli", action="store_true",
+                        help="replay seyal --help, --version and an invalid flag on an artifact with those commands")
     parser.add_argument("--window", action="store_true")
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--keep", action="store_true", help="keep the throwaway directory for inspection")
@@ -815,6 +838,10 @@ def main() -> int:
         try:
             artifact_checks(args.release, args.app, args.zip, args.sha256)
             box = Sandbox(args.app, args.keep)
+            if args.expect_top_level_cli:
+                top_level_cli_checks(box, args.release)
+            else:
+                skip("app CLI: top-level help, version and invalid flag", "requires --expect-top-level-cli on a build with those commands")
             runtime_checks(box, args.release, docs, args.window)
             if args.ui:
                 ui_checks(box, args.app)
