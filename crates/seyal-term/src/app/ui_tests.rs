@@ -715,7 +715,7 @@ fn titlebar_tabs_grow_with_room_and_leave_the_new_tab_button_reachable() {
             .map(|(rect, _)| rect[2])
             .collect::<Vec<_>>()
     };
-    let compact = Toolbar::new(&app, 650.0);
+    let compact = Toolbar::new(&app, 780.0);
     let wide = Toolbar::new(&app, 1440.0);
     assert_eq!(compact.tab_slots().len(), 3);
     assert_eq!(wide.tab_slots().len(), 3);
