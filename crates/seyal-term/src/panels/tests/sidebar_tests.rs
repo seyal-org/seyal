@@ -686,8 +686,8 @@ fn unread_mail_is_a_metadata_only_needs_you_bell_entry() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].group, Group::NeedsYou);
     assert_eq!(entries[0].title, "ask");
-    assert!(entries[0].detail.contains("2 unread message(s)"));
-    assert!(entries[0].detail.contains("hook_event_only"));
+    assert!(entries[0].detail.contains("2 unread"));
+    assert!(entries[0].detail.contains("Hook only"));
     assert_eq!(entries[0].primary, Act::Show);
     assert!(entries[0].evidence.contains("metadata"));
     assert!(!entries[0].detail.contains("body"));

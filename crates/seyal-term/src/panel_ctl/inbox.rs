@@ -34,6 +34,9 @@ impl App {
             .flatten()
             .filter(|agent| {
                 agent["state"] != "blocked"
+                    && agent["session"].is_string()
+                    && agent["run_id"].is_string()
+                    && agent["pane"].is_string()
                     && crate::app::panels::mail_summary(&agent["mail"])
                         .is_some_and(|mail| mail.unwoken > 0)
             })
