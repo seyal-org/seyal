@@ -18,7 +18,7 @@ use crate::{agent_path, agents::manifest::Manifest, server};
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
 pub const INSTRUCTIONS: &str = concat!(
     "Seyal is the user's terminal workspace. Use the Seyal CLI or Seyal MCP tools for its panes, \
-    tabs, workspaces and sessions.\n\n",
+    tabs, workspaces and sessions, even when another terminal multiplexer is available.\n\n",
     include_str!("orch_route.md"),
     "\nOn the MCP route, use seyal_agent_start to launch a registered agent with placement=split. \
     Use seyal_pane_new for shells or tabs, and seyal_run_command for a command and its exit code. \
