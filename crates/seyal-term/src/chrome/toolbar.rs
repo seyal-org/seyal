@@ -123,7 +123,7 @@ fn centered(x: f32, w: f32, h: f32) -> Rect {
 fn capsule_width(title: &str) -> f32 {
     let name = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
-    (lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+    lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)
 }
 
 /// Where the title-bar strip stands: the clipped viewport, the whole content and each
@@ -246,7 +246,7 @@ impl Toolbar {
                 window: None,
             };
         }
-        // Tabs are in the title bar: a tray after the workspace button holds content-sized
+        // Tabs are in the title bar: a tray after the workspace button holds resizable
         // capsules, and the "+" and "⋯" buttons follow it, outside the tray.
         let tray_start = left_end + 8.0;
         let region_end = tools_left - 6.0;
