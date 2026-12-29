@@ -25,7 +25,9 @@ own helper service, socket, configuration, state and MCP registration. Productio
 paths used by earlier releases. Betas that still ship as `Seyal.app` use those legacy paths.
 The first isolated beta starts with a fresh layout and does not move sockets, live shells,
 credentials or saved data. You can copy settings from the old config file if needed.
-Explicit socket, state and config overrides still apply. Configure distinct override
-paths for each channel if using them.
+`make run` uses the selected channel’s paths even when the calling shell has a Seyal
+socket, state or config override. The installed commands and direct app executables
+accept explicit overrides. Configure distinct override paths if using them.
+Use the target channel’s CLI from outside Seyal or from that channel’s own pane.
 
 Sessions: `./seyal-term --session NAME` opens a named session, `./seyal-term session list` lists running and saved ones, `./seyal-term --stop-all` ends every service. In the release palette, select `app.quit_all` and confirm. On the development branch, search for and select **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card. (**Not in release 2026.12.16** applies to the development command.) See [service behavior](service.md).

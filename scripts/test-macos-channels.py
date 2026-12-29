@@ -82,18 +82,21 @@ def run_in_shell(bin_path, env, command, expected):
     while time.monotonic() < deadline:
         text = ctl(bin_path, env, "session.read", {"session": session})["text"]
         if expected in text:
-            return text
+            return
         time.sleep(0.05)
     raise RuntimeError(f"{bin_path}: missing {expected!r} in shell output: {text}")
 
 
 def verify_refusal(bin_path, env, command):
     nonce = uuid.uuid4().hex[:12]
-    # The nonce is unique to this invocation and split from the exit code in the echo.
-    text = run_in_shell(bin_path, env, f"{command}; printf '\\n%s:%s\\n' '{nonce}' $?", f"{nonce}:")
-    result_line = next(line for line in text.splitlines() if line.startswith(nonce + ":"))
-    assert int(result_line.split(":", 1)[1]) != 0, text
-    assert "different Seyal channel" in text, text
+    # Check the complete error before the terminal can wrap it. The marker cannot
+    # match the shell's echo of the printf arguments.
+    check = (
+        f"output=$({command} 2>&1); status=$?; "
+        """if [ $status -ne 0 ] && printf '%s' "$output" | grep -Fq 'different Seyal channel'; """
+        f"""then printf '\\n%s:%s\\n' refused '{nonce}'; else printf '%s\\n' "$output"; fi"""
+    )
+    run_in_shell(bin_path, env, check, f"refused:{nonce}")
 
 
 def verify_shell(bin_path, env, directory):
