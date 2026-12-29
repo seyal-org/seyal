@@ -798,7 +798,7 @@ mod endpoint_tests {
     use super::*;
 
     #[test]
-    fn a_reported_verification_mismatch_cannot_advance_to_takeover() {
+    fn a_reported_handoff_verification_mismatch_cannot_advance_to_takeover() {
         let rt = Runtime::new();
         let created = rt
             .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
