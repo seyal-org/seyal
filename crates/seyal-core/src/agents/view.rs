@@ -21,6 +21,7 @@ impl Runtime {
         name: &str,
     ) -> Result<(Value, Option<String>), ErrorBody> {
         let (mut view, current_dir) = self.agent_json_for_list_with_current_dir(name, None)?;
+        view["mail_unread"] = json!(0);
         if let Some(session) = view["session"].as_str()
             && let Some(mail) = self.packs.mail_facts(self, name, session)
         {
@@ -81,6 +82,7 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
+        view["mail_unread"] = json!(0);
         if let Some(session) = view["session"].as_str()
             && let Some(mail) = self.packs.mail_facts(self, name, session)
         {
