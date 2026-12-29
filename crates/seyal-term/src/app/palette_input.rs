@@ -116,7 +116,6 @@ impl App {
         let proxy = self.proxy.clone();
         self.palette_pending = self.palette_dispatch.as_ref().is_some_and(|queue| {
             queue.submit(move |worker| {
-                std::thread::sleep(Duration::from_millis(75));
                 // A newer keystroke already replaced this one: do not trouble the service.
                 if latest.load(Ordering::Acquire) != seq {
                     return;
