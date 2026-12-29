@@ -606,3 +606,183 @@ fn handoff_refuses_legacy_position_based_history_before_adoption() {
         assert!(check_compat(&offer).unwrap_err().contains("history format"));
     }
 }
+
+#[test]
+fn live_handoff_refuses_session_and_layout_changes_after_the_snapshot() {
+    let dir = tmp("admit");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut client = Client::connect(&sock).unwrap();
+    let session = echo_tab(&mut client);
+    wait_text(&sock, &session, "UP-");
+    let pid = session_pid(&mut client, &session);
+    old.extra.push(pid);
+    let layout = client.call("layout.get", json!({})).unwrap()["model"].clone();
+    let ready = dir.join("ready");
+    let release = dir.join("release");
+    // The production predecessor starts the launcher after taking the session snapshot. Keep
+    // the successor at this gate so the calls below finish before the compatibility hello.
+    let wrapper = successor_script(
+        &dir,
+        &format!(
+            ": > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done",
+            ready.display(),
+            release.display()
+        ),
+        &dir.join("successor.log"),
+    );
+    let handoff = std::thread::spawn(move || client.call("handoff.live", json!({"exe": wrapper})));
+    wait_for("the successor launcher gate", 10, || ready.exists());
+    let mut during = Client::connect(&sock).unwrap();
+    let session_result = during.call("session.create", json!({"argv": ["/bin/cat"]}));
+    let layout_result = during.call("workspace.create", json!({"name": "racing workspace"}));
+    std::fs::write(release, b"").unwrap();
+    let result = handoff.join().unwrap().unwrap();
+    old.extra.push(result["successor_pid"].as_i64().unwrap());
+    let _ = old.wait();
+
+    assert!(session_result.unwrap_err().to_string().starts_with("busy"));
+    assert!(layout_result.unwrap_err().to_string().starts_with("busy"));
+    let mut successor = Client::connect(&sock).unwrap();
+    let rows = successor.call("session.list", json!({})).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(rows[0]["session"], session);
+    assert_eq!(session_pid(&mut successor, &session), pid);
+    let after = &successor.call("layout.get", json!({})).unwrap()["model"];
+    assert_eq!(after["workspaces"], layout["workspaces"]);
+    assert_eq!(after["panes"].as_array().unwrap().len(), 1);
+    assert_eq!(after["panes"][0]["id"], layout["panes"][0]["id"]);
+    assert_eq!(after["panes"][0]["session"], session);
+    successor
+        .call(
+            "session.send_text",
+            json!({"session": session, "text": "after-gate\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &session, "GOT:after-gate");
+    let _ = successor.call("core.stop", json!({}));
+}
+
+#[test]
+fn live_handoff_preserves_the_owner_of_a_local_grant_session() {
+    let dir = tmp("grants");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut admin = Client::connect(&sock).unwrap();
+    let unrelated = echo_tab(&mut admin);
+    old.extra.push(session_pid(&mut admin, &unrelated));
+    let grant = admin
+        .call(
+            "token.issue",
+            json!({"label": "local-work", "kind": "agent", "subject": "local-test",
+                "scopes": ["read", "task", "control"], "ttl_secs": 600}),
+        )
+        .unwrap();
+    let mut restricted = Client::connect(&sock).unwrap();
+    restricted
+        .call("core.auth", json!({"token": grant["token"]}))
+        .unwrap();
+    let created = restricted
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "echo OWNED-READY; exec /bin/cat"]}),
+        )
+        .unwrap();
+    let session = created["session"].as_str().unwrap();
+    wait_text(&sock, session, "OWNED-READY");
+    let pid = session_pid(&mut admin, session);
+    old.extra.push(pid);
+
+    let result = admin.call("handoff.live", json!({})).unwrap();
+    old.extra.push(result["successor_pid"].as_i64().unwrap());
+    let _ = old.wait();
+    let mut successor = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut successor, session), pid);
+    let mut limited = Client::connect(&sock).unwrap();
+    let authority = limited
+        .call("core.auth", json!({"token": grant["token"]}))
+        .unwrap();
+    assert_eq!(authority["scopes"], json!(["read", "task", "control"]));
+    assert!(
+        limited
+            .call("session.read", json!({"session": session}))
+            .is_ok()
+    );
+    assert!(
+        limited
+            .call("token.revoke", json!({"token_id": grant["token_id"]}))
+            .unwrap_err()
+            .to_string()
+            .starts_with("denied")
+    );
+    let revoked = successor
+        .call("token.revoke", json!({"token_id": grant["token_id"]}))
+        .unwrap();
+    assert_eq!(revoked["stopped"]["sessions_closed"], json!([session]));
+    assert!(
+        successor
+            .call("session.read", json!({"session": session}))
+            .is_err()
+    );
+    wait_for("the revoked grant's process to exit", 10, || !alive(pid));
+    successor
+        .call(
+            "session.send_text",
+            json!({"session": unrelated, "text": "unaffected\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &unrelated, "GOT:unaffected");
+    let _ = successor.call("core.stop", json!({}));
+}
+
+#[test]
+fn live_handoff_preserves_the_owner_of_an_adopted_idle_agent() {
+    let dir = tmp("grant-agent");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut admin = Client::connect(&sock).unwrap();
+    let grant = admin
+        .call(
+            "token.issue",
+            json!({"label": "agent-work", "kind": "agent", "subject": "agent-owner",
+                "scopes": ["read", "task", "control", "spawn"], "ttl_secs": 600}),
+        )
+        .unwrap();
+    let mut restricted = Client::connect(&sock).unwrap();
+    restricted
+        .call("core.auth", json!({"token": grant["token"]}))
+        .unwrap();
+    let agent = restricted
+        .call(
+            "agent.start",
+            json!({"name": "suite", "kind": "standin", "placement": "tab",
+                "argv": ["/bin/sh", "-c", "echo agent-ready; printf '> '; exec /bin/cat"]}),
+        )
+        .unwrap();
+    let session = agent["session"].as_str().unwrap();
+    let pid = session_pid(&mut admin, session);
+    old.extra.push(pid);
+    wait_for("a verified idle prompt", 10, || {
+        admin
+            .call("agent.get", json!({"agent": "suite"}))
+            .is_ok_and(|view| view["state"] == "idle" && view["source"] == "observed")
+    });
+
+    let result = admin.call("handoff.live", json!({})).unwrap();
+    old.extra.push(result["successor_pid"].as_i64().unwrap());
+    let _ = old.wait();
+    let mut successor = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut successor, session), pid);
+    assert_eq!(
+        successor
+            .call("agent.get", json!({"agent": "suite"}))
+            .unwrap()["session"],
+        session
+    );
+    let result = successor
+        .call("token.revoke", json!({"token_id": grant["token_id"]}))
+        .unwrap();
+    assert_eq!(result["stopped"]["agents_closed"], json!(["suite"]));
+    wait_for("the revoked grant's agent to exit", 10, || !alive(pid));
+    let _ = successor.call("core.stop", json!({}));
+}

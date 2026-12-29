@@ -23,6 +23,14 @@ pub(crate) struct LiveAgentAdoption {
     agents: Vec<AdoptedAgent>,
 }
 
+impl LiveAgentAdoption {
+    pub(crate) fn contains(&self, name: &str, session: &str) -> bool {
+        self.agents
+            .iter()
+            .any(|agent| agent.name == name && agent.session == session)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AdoptedAgent {
