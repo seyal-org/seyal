@@ -21,6 +21,16 @@ use crate::{
 
 /// The config file location: `$SEYAL_CONFIG`, else `$XDG_CONFIG_HOME` or `~/.config` + `seyal/config.toml`.
 pub fn path() -> Option<PathBuf> {
+    configured_path().filter(|path| check_channel_path(path).is_ok())
+}
+
+pub(crate) fn check_configured_channel() -> Result<(), crate::proto::ErrorBody> {
+    configured_path()
+        .as_deref()
+        .map_or(Ok(()), check_channel_path)
+}
+
+fn configured_path() -> Option<PathBuf> {
     path_from(
         std::env::var_os("SEYAL_CONFIG"),
         std::env::var_os("XDG_CONFIG_HOME"),
@@ -39,6 +49,49 @@ fn path_from(
     }
     let base = abs(xdg).or_else(|| abs(home).map(|h| h.join(".config")))?;
     Some(base.join(seyal_client::channel::DIR).join("config.toml"))
+}
+
+/// Protect the other apps' managed configuration directories, including through symlinks.
+pub(crate) fn check_channel_path(path: &Path) -> Result<(), crate::proto::ErrorBody> {
+    let resolved = seyal_client::channel::resolve_profile_path(path).map_err(|error| {
+        crate::proto::ErrorBody::new(
+            "invalid_config_path",
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    let spelled = std::path::absolute(path).map_err(|error| {
+        crate::proto::ErrorBody::new(
+            "invalid_config_path",
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    let roots = [
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")),
+    ];
+    for base in roots
+        .into_iter()
+        .flatten()
+        .filter(|path| path.is_absolute())
+    {
+        for channel in ["seyal", "seyal-beta", "seyal-dev"] {
+            let root = base.join(channel);
+            if channel != seyal_client::channel::DIR
+                && [&resolved, &spelled]
+                    .into_iter()
+                    .any(|path| seyal_client::channel::profile_contains(path, &root))
+            {
+                return Err(crate::proto::ErrorBody::new(
+                    "foreign_channel",
+                    format!(
+                        "{} belongs to {channel}; choose a separate config file for this Seyal channel",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn is_toml(p: &Path) -> bool {

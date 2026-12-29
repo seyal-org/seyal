@@ -7,7 +7,9 @@ set -euo pipefail
 : "${APPLE_ID:?missing Apple ID}"
 : "${APPLE_APP_SPECIFIC_PASSWORD:?missing notarization password}"
 : "${RELEASE_VERSION:?missing release version}"
-: "${CASK_CHANNEL:?missing channel}"
+: "${RELEASE_CHANNEL:?missing channel}"
+. "$(dirname "$0")/macos-channel.sh"
+macos_channel "$RELEASE_CHANNEL"
 umask 077
 # Retain the runner search list and restore it even when signing fails.
 original_keychains=$(security list-keychains -d user)
@@ -72,7 +74,7 @@ keychain_step "locate imported private key" security find-key -t private "$keych
 keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -t private -k "$keychain_password" "$keychain"
 archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
 ditto -x -k "dist/$archive" "$work"
-app="$work/Seyal.app"
+app="$work/$app_file"
 helper="$app/Contents/Helpers/SeyalService.app"
 test -x "$app/Contents/MacOS/seyal-term"
 test -x "$app/Contents/MacOS/seyalctl"
@@ -112,8 +114,8 @@ spctl --assess --type execute --verbose=4 "$app"
 rm "dist/$archive"
 ditto -c -k --keepParent "$app" "dist/$archive"
 (cd dist && shasum -a 256 "$archive" > SHA256SUMS)
-if [ "$CASK_CHANNEL" != alpha ]; then
-  python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+if [ "$RELEASE_CHANNEL" != alpha ]; then
+  python3 -I scripts/homebrew-cask.py "dist/$archive" --channel "$RELEASE_CHANNEL" > dist/seyal.rb
 fi
 
 # The release job uses this result only after independently checking the final ZIP.

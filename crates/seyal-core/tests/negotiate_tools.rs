@@ -46,7 +46,11 @@ fn stand_in(name: &str, min: u32, max: u32) -> StandIn {
                             .and_then(|hello| {
                                 version::negotiate(&offer, &hello).map_err(ErrorBody::from)
                             })
-                            .map(|v| json!({"negotiated": v}))
+                            .map(
+                                |v| json!({"negotiated": v, "channel": seyal_client::channel::DIR}),
+                            )
+                    } else if q.method == "core.info" {
+                        Ok(json!({"channel": seyal_client::channel::DIR}))
                     } else {
                         o.fetch_add(1, Ordering::SeqCst);
                         match q.method.as_str() {
@@ -315,30 +319,30 @@ fn seyal_mcp_negotiates_once_per_connection_against_a_matching_service() {
 }
 
 #[test]
-fn dev_cli_never_sends_a_new_foreign_panes_token() {
-    if seyal_client::channel::RELEASE {
-        common::skipped("this channel-separation check needs a development build");
-        return;
-    }
+fn cli_refuses_a_marked_foreign_pane_before_connecting() {
+    let other = if seyal_client::channel::RELEASE {
+        "seyal-beta"
+    } else {
+        "seyal"
+    };
     let s = stand_in("foreign-pane", 1, version::VERSION);
-    let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("SEYAL_SOCKET", &s.path)
-        .env("SEYAL_SESSION", "s1")
-        .env("SEYAL_PANE_CHANNEL", "seyal")
-        .env("SEYAL_PANE_ROUTE", s.dir.join("pane-service.json"))
-        .env("SEYAL_PANE_TOKEN", "fixture-foreign-token")
-        .args(["--json", "session.list"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(s.hellos.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        s.others.load(Ordering::SeqCst),
-        1,
-        "only session.list is sent, without a core.auth request"
-    );
+    for args in [
+        &["--json", "session.list"][..],
+        &["--json", "config", "path"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("SEYAL_SOCKET", &s.path)
+            .env("SEYAL_SESSION", "s1")
+            .env("SEYAL_PANE_CHANNEL", other)
+            .env("SEYAL_PANE_ROUTE", s.dir.join("pane-service.json"))
+            .env("SEYAL_PANE_TOKEN", "fixture-foreign-token")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8_lossy(&output.stdout);
+        assert!(message.contains("different Seyal channel"), "{message}");
+    }
+    assert_eq!(s.hellos.load(Ordering::SeqCst), 0);
+    assert_eq!(s.others.load(Ordering::SeqCst), 0);
 }

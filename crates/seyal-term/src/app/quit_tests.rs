@@ -342,7 +342,10 @@ fn the_dialog_names_itself_to_a_screen_reader() {
     let (mut app, _) = app_with(1, 0, None);
     app.request_quit(quit::Verb::Quit);
     let dialog = app.quit.as_ref().expect("dialog");
-    assert_eq!(dialog.title(), "Quit Seyal?");
+    assert_eq!(
+        dialog.title(),
+        format!("Quit {}?", seyal_client::channel::APP_NAME)
+    );
     assert!(dialog.summary().contains("1 thing is running right now"));
 }
 

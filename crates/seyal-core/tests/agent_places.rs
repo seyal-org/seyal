@@ -101,7 +101,7 @@ fn a_headless_reader_sees_the_home_and_the_repositories_entered_once_each() {
     assert_eq!(listed["repos"], json!([canon(&home), canon(&away)]));
     let refs = Command::new("git")
         .current_dir(&home)
-        .args(["for-each-ref", "refs/seyal/runs"])
+        .args(["for-each-ref", &common::channel_ref("runs")])
         .output()
         .unwrap();
     assert!(refs.status.success());

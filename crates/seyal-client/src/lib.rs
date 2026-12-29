@@ -236,17 +236,7 @@ pub trait Calls {
         Self: Sized,
     {
         let reply: Value = self.call("core.hello", json!(hello))?;
-        let reply =
-            HelloReply::from_result(&reply).map_err(|e| ClientError::Malformed(e.message))?;
-        // A service that does not list a feature the client requires has not agreed to it.
-        if let Some(f) = hello.require.iter().find(|f| !reply.features.contains(f)) {
-            return Err(NegotiationError {
-                code: ErrorCode::MissingFeature,
-                message: format!("service did not confirm required feature {f}"),
-            }
-            .into());
-        }
-        Ok(reply.selected_for(hello.min_protocol, hello.protocol)?)
+        validate_hello(hello, &reply)
     }
 
     /// Polls events from the cursor's acknowledged position, in either wire form (the embedded
@@ -260,6 +250,19 @@ pub trait Calls {
         let v = self.call("events.poll", cursor.resume_params(timeout_ms, limit))?;
         Ok(EventPoll::from_wire(&v, cursor.last)?)
     }
+}
+
+fn validate_hello(hello: &Hello, reply: &Value) -> Result<u32, ClientError> {
+    let reply = HelloReply::from_result(reply).map_err(|e| ClientError::Malformed(e.message))?;
+    // A service that does not list a feature the client requires has not agreed to it.
+    if let Some(f) = hello.require.iter().find(|f| !reply.features.contains(f)) {
+        return Err(NegotiationError {
+            code: ErrorCode::MissingFeature,
+            message: format!("service did not confirm required feature {f}"),
+        }
+        .into());
+    }
+    Ok(reply.selected_for(hello.min_protocol, hello.protocol)?)
 }
 
 #[cfg(test)]

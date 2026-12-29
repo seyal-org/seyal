@@ -115,8 +115,16 @@ pub(crate) fn run() {
         }
         return;
     }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--stop-all" | "session")
+    ) && let Some(message) = seyal_client::channel::foreign_pane_refusal()
+    {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
     if args.first().is_some_and(|arg| arg == "--stop-all") {
-        let stopped = service::stop_all();
+        let stopped = service::stop_all().unwrap_or_else(|error| fatal("stop services", error));
         println!("{stopped} service(s) stopped");
         return;
     }
@@ -265,6 +273,10 @@ pub(super) fn connect_to_service(
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Result<App, String> {
     let socket = service::ensure(session)?;
+    // A compatible legacy service can still own the unmarked default profile.
+    // Only service startup and actual diagnostic writes claim ownership.
+    #[cfg(feature = "embedded")]
+    Runtime::check_default_state_channel().map_err(|error| error.to_string())?;
     let wake = proxy.clone();
     let name = session.map(str::to_owned);
     let stopped = proxy.clone();

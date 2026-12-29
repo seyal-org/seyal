@@ -404,7 +404,12 @@ pub(crate) fn pids() -> Option<Vec<i32>> {
 /// pane's `SEYAL_CLI`, which may belong to another install, so its own `seyalctl` comes first.
 pub(crate) fn cli_path() -> Option<String> {
     let given = std::env::var_os("SEYAL_CLI").map(PathBuf::from);
-    let sibling = std::env::current_exe().ok().and_then(|exe| {
+    let exe = std::env::current_exe().ok();
+    let bundled = exe.as_ref().is_some_and(|path| {
+        path.ends_with("Contents/MacOS/seyal-term")
+            || path.ends_with("Contents/MacOS/seyal-term-service")
+    });
+    let sibling = exe.and_then(|exe| {
         let dir = exe.parent()?;
         // Test and bench binaries live one level down (`deps/`).
         [Some(dir), dir.parent()]
@@ -416,7 +421,7 @@ pub(crate) fn cli_path() -> Option<String> {
     let from_pane = std::env::var_os("SEYAL_SESSION").is_some();
     // Another app's client talks to that app's service: never hand it to our panes.
     let given = given.filter(|_| !seyal_client::channel::in_foreign_pane());
-    choose_cli(given, sibling, from_pane)
+    choose_cli(given, sibling, from_pane || bundled)
 }
 
 fn choose_cli(given: Option<PathBuf>, sibling: Option<PathBuf>, from_pane: bool) -> Option<String> {

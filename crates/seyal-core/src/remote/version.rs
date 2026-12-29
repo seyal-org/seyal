@@ -21,7 +21,7 @@ pub const FEATURES: &[&str] = &[
 
 pub fn info() -> Value {
     json!({"name":"seyal-core","version":env!("CARGO_PKG_VERSION"),"protocol":VERSION,
-        "min_protocol":MIN_PROTOCOL,"features":FEATURES,
+        "min_protocol":MIN_PROTOCOL,"features":FEATURES,"channel":seyal_client::channel::DIR,
         "trust_boundary":"same-user","isolation":crate::access::isolation_status(),
         "trust_note":"any process of this user that can open the socket holds every scope; scopes and targets bind only connections that narrow themselves. Use execution isolation (isolation.run) to confine untrusted programs"})
 }

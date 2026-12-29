@@ -3,12 +3,25 @@
 //! same directory (a `--local` window beside the service, two services) is refused instead of
 //! racing it for the same files. The lock belongs to the open file, so the operating system
 //! releases it when the process ends, however it ends: a stale lock file never blocks anyone.
+//! A separate durable marker binds the directory to its Seyal channel even between runs.
 
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
 
 use crate::proto::ErrorBody;
+use seyal_client::channel::{profile_contains as within_managed, resolve_profile_path as resolve};
 
 const NAME: &str = "state.lock";
+pub(crate) const CHANNEL_FILE: &str = ".seyal-channel";
+const MANAGED_DIRS: [(&str, &str); 3] = [
+    ("seyal", "seyal-next"),
+    ("seyal-beta", "seyal-beta-next"),
+    ("seyal-dev", "seyal-dev-next"),
+];
 /// How long a lock that looks taken is retried before the directory is declared in use.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -48,8 +61,139 @@ pub fn acquire(dir: &Path) -> Result<Claim, ErrorBody> {
 
 /// [`acquire`] with the override given (FLT-04).
 pub fn acquire_with(dir: &Path, allow_unprotected: bool) -> Result<Claim, ErrorBody> {
-    // Private like every directory Seyal creates (0700).
-    let _ = crate::private::create_dir(dir);
+    acquire_for_channel(dir, allow_unprotected, seyal_client::channel::DIR)
+}
+
+fn channel_error(path: &Path, why: &str) -> ErrorBody {
+    ErrorBody::new(
+        "state_channel_mismatch",
+        format!(
+            "cannot use state in {}: {why}; choose a separate state directory for this Seyal channel",
+            path.display()
+        ),
+    )
+}
+
+fn check_channel(path: &Path, channel: &str) -> Result<bool, ErrorBody> {
+    match crate::private::read_owned_regular(path, 64) {
+        Ok(owner) if owner == channel.as_bytes() => Ok(true),
+        Ok(_) => Err(channel_error(path, "the state belongs to another channel")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(channel_error(path, "the channel marker cannot be read")),
+    }
+}
+
+pub(crate) fn managed_state_roots() -> impl Iterator<Item = (&'static str, PathBuf)> {
+    [
+        Some(crate::runtime::Runtime::default_state_parent()),
+        crate::runtime::Runtime::home_state_parent(),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|parent| {
+        MANAGED_DIRS
+            .into_iter()
+            .map(move |(owner, name)| (owner, parent.join(name)))
+    })
+}
+
+fn check_location(dir: &Path, channel: &str) -> Result<bool, ErrorBody> {
+    let resolved =
+        resolve(dir).map_err(|_| channel_error(dir, "the state directory cannot be resolved"))?;
+    let mut managed = false;
+    for (owner, root) in managed_state_roots() {
+        if within_managed(&resolved, &root) {
+            if owner != channel {
+                return Err(channel_error(
+                    dir,
+                    "this is another channel's managed state directory",
+                ));
+            }
+            managed = true;
+        }
+    }
+    // Check both sides of an alias: entering a marked profile through a symlink, or
+    // reaching a named session through a symlink inside that profile, retains its owner.
+    let spelled = (dir != resolved)
+        .then_some(dir)
+        .into_iter()
+        .flat_map(|path| path.ancestors().skip(1));
+    for ancestor in resolved.ancestors().skip(1).chain(spelled) {
+        check_channel(&ancestor.join(CHANNEL_FILE), channel)?;
+    }
+    Ok(managed)
+}
+
+fn check_profile(dir: &Path, channel: &str) -> Result<(), ErrorBody> {
+    let managed = check_location(dir, channel)?;
+    if check_channel(&dir.join(CHANNEL_FILE), channel)? || managed {
+        return Ok(());
+    }
+    Err(channel_error(
+        dir,
+        "this custom profile has no channel marker",
+    ))
+}
+
+pub(crate) fn check_profile_channel(dir: &Path) -> Result<(), ErrorBody> {
+    check_profile(dir, seyal_client::channel::DIR)
+}
+
+pub(crate) fn claim_profile_channel(dir: &Path) -> Result<(), ErrorBody> {
+    let channel = seyal_client::channel::DIR;
+    check_location(dir, channel)?;
+    let marker = dir.join(CHANNEL_FILE);
+    if check_channel(&marker, channel)? {
+        // A named service may share its root with a running default instance of this channel.
+        return Ok(());
+    }
+    match acquire(dir) {
+        Ok(Claim::Held(_)) => Ok(()),
+        Ok(_) => Err(channel_error(
+            dir,
+            "cannot claim the profile channel without its state lock",
+        )),
+        Err(error) => {
+            // A same-channel default runtime may have claimed the profile while we waited.
+            if check_channel(&marker, channel)? {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+fn allow_unavailable_state(
+    dir: &Path,
+    marker: &Path,
+    channel: &str,
+    managed: bool,
+) -> Result<(), ErrorBody> {
+    if check_channel(marker, channel)? || (channel == "seyal" && managed) {
+        return Ok(());
+    }
+    Err(channel_error(
+        dir,
+        "cannot verify an unmarked state's channel without its state lock",
+    ))
+}
+
+fn acquire_for_channel(
+    dir: &Path,
+    allow_unprotected: bool,
+    channel: &str,
+) -> Result<Claim, ErrorBody> {
+    // Resolve legacy aliases before creating any directories, including named session children
+    // that do not exist yet. Then check any durable marker even for read-only or optional locks.
+    let mut managed = check_location(dir, channel)?;
+    let channel_path = dir.join(CHANNEL_FILE);
+    check_channel(&channel_path, channel)?;
+    if !dir.is_dir() {
+        let _ = crate::private::create_dir(dir);
+        // Resolve the actual directory after creation, including on case-insensitive volumes.
+        managed = check_location(dir, channel)?;
+    }
     let path = dir.join(NAME);
     let mut file = match fs::OpenOptions::new()
         .create(true)
@@ -76,6 +220,7 @@ pub fn acquire_with(dir: &Path, allow_unprotected: bool) -> Result<Claim, ErrorB
                     ),
                 });
             }
+            allow_unavailable_state(dir, &channel_path, channel, managed)?;
             let why = format!("unavailable: cannot open {NAME} ({:?})", e.kind());
             eprintln!("seyal: state directory is not protected against a second writer: {why}");
             return Ok(Claim::Unavailable(why));
@@ -94,6 +239,13 @@ pub fn acquire_with(dir: &Path, allow_unprotected: bool) -> Result<Claim, ErrorB
     };
     match locked {
         Ok(()) => {
+            // Recheck under the lock in case another channel initialized the directory while
+            // we were waiting. Old unmarked directories are claimed by the first lock holder.
+            if !check_channel(&channel_path, channel)? {
+                crate::private::write_durable(&channel_path, channel.as_bytes()).map_err(|_| {
+                    channel_error(&channel_path, "cannot record the channel marker")
+                })?;
+            }
             // For the message a later refused process shows; the lock, not this text, is the truth.
             let _ = file.set_len(0);
             let _ = write!(file, "{}", std::process::id());
@@ -114,6 +266,7 @@ pub fn acquire_with(dir: &Path, allow_unprotected: bool) -> Result<Claim, ErrorB
         }
         // A filesystem without locks: run as before rather than refuse to start, and say so.
         Err(fs::TryLockError::Error(e)) => {
+            allow_unavailable_state(dir, &channel_path, channel, managed)?;
             let why = format!(
                 "unavailable: the filesystem refused the lock ({:?})",
                 e.kind()
@@ -148,6 +301,104 @@ mod tests {
         );
     }
 
+    #[test]
+    fn root_check_reads_only_and_a_marked_root_needs_no_idle_runtime() {
+        let dir = crate::test_support::unique_dir("profile-channel");
+        assert_eq!(
+            check_profile_channel(&dir).unwrap_err().code,
+            "state_channel_mismatch"
+        );
+        assert!(!dir.join(NAME).exists());
+        claim_profile_channel(&dir).unwrap();
+        let _held = acquire(&dir).unwrap();
+        check_profile_channel(&dir).unwrap();
+        claim_profile_channel(&dir).unwrap();
+        let foreign = check_profile(&dir, "foreign").unwrap_err();
+        assert_eq!(foreign.code, "state_channel_mismatch");
+    }
+
+    #[test]
+    fn a_custom_profile_owner_applies_to_new_descendants_through_aliases() {
+        let root = crate::test_support::unique_dir("profile-ancestor-channel");
+        let profile = root.join("custom");
+        let _held = acquire_for_channel(&profile, false, "seyal").unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&profile, &alias).unwrap();
+        let child = alias.join("sessions").join("named");
+        let refusal = acquire_for_channel(&child, false, "seyal-beta").unwrap_err();
+        assert_eq!(refusal.code, "state_channel_mismatch");
+        assert!(!alias.join("sessions").exists());
+        assert!(matches!(
+            acquire_for_channel(&child, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
+    }
+
+    #[test]
+    fn a_named_path_keeps_its_owner_when_a_child_links_out_of_the_profile() {
+        let root = crate::test_support::unique_dir("profile-child-channel");
+        let profile = root.join("custom");
+        let _held = acquire_for_channel(&profile, false, "seyal").unwrap();
+        let external = root.join("external");
+        fs::create_dir(&external).unwrap();
+        std::os::unix::fs::symlink(&external, profile.join("sessions")).unwrap();
+        let child = profile.join("sessions").join("named");
+        let refusal = acquire_for_channel(&child, false, "seyal-beta").unwrap_err();
+        assert_eq!(refusal.code, "state_channel_mismatch");
+        assert!(!external.join("named").exists());
+        assert!(matches!(
+            acquire_for_channel(&child, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
+    }
+
+    #[test]
+    fn a_claim_binds_legacy_state_to_its_channel_across_restarts() {
+        let dir = crate::test_support::unique_dir("state-channel");
+        assert!(matches!(
+            acquire_for_channel(&dir, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
+        assert_eq!(fs::read(dir.join(CHANNEL_FILE)).unwrap(), b"seyal");
+        let refused = acquire_for_channel(&dir, true, "seyal-beta").unwrap_err();
+        assert_eq!(refused.code, "state_channel_mismatch");
+        assert!(matches!(
+            acquire_for_channel(&dir, false, "seyal").unwrap(),
+            Claim::Held(_)
+        ));
+    }
+
+    #[test]
+    fn a_managed_legacy_directory_keeps_its_owner_through_aliases() {
+        let root = crate::test_support::unique_dir("managed-state-channel");
+        let state = root.join("seyal-next").join("sessions").join("test");
+        fs::create_dir_all(&state).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&state, &alias).unwrap();
+        let managed = root.join("seyal-next");
+        let pending = resolve(&alias.join("missing")).unwrap();
+        assert!(within_managed(&pending, &managed));
+        assert!(!alias.join("missing").exists());
+
+        // A user can move a default profile onto a different volume with a symlink. The
+        // physical destination is still owned by that default, even without its own alias.
+        let moved = crate::test_support::unique_dir("moved-state-channel");
+        std::os::unix::fs::symlink(&moved, root.join("seyal-beta-next")).unwrap();
+        assert!(within_managed(&moved, &root.join("seyal-beta-next")));
+        assert!(!within_managed(&root, &root.join("seyal-beta-next")));
+    }
+
+    #[test]
+    fn an_untrusted_channel_marker_is_refused_even_without_a_lock() {
+        let dir = crate::test_support::unique_dir("state-channel-marker");
+        let target = dir.join("other");
+        fs::write(&target, "seyal").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(CHANNEL_FILE)).unwrap();
+        let refused = acquire_for_channel(&dir, true, "seyal").unwrap_err();
+        assert_eq!(refused.code, "state_channel_mismatch");
+        assert!(!dir.join(NAME).exists());
+    }
+
     /// A leftover file from a process that is gone does not block (the lock is on the open file).
     #[test]
     fn a_stale_lock_file_does_not_block() {
@@ -168,6 +419,10 @@ mod tests {
             e.message.contains(NAME) && e.message.contains(OVERRIDE_ENV),
             "{e:?}"
         );
+        let unmarked = acquire_with(&d, true).unwrap_err();
+        assert_eq!(unmarked.code, "state_channel_mismatch");
+        crate::private::write(&d.join(CHANNEL_FILE), seyal_client::channel::DIR.as_bytes())
+            .unwrap();
         assert!(matches!(
             acquire_with(&d, true).unwrap(),
             Claim::Unavailable(_)
@@ -178,6 +433,8 @@ mod tests {
     fn an_unwritable_directory_runs_without_a_lock() {
         use std::os::unix::fs::PermissionsExt;
         let d = crate::test_support::unique_dir("f19-statelock-ro");
+        crate::private::write(&d.join(CHANNEL_FILE), seyal_client::channel::DIR.as_bytes())
+            .unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
         let r = acquire(&d);
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();

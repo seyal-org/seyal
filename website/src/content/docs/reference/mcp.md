@@ -9,6 +9,11 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, matching `seyalctl setup`; if that manifest is unavailable or invalid, it stops without using bundled profiles. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
 
+On builds with [channel isolation](/start/install/#run-channels-side-by-side), Beta and
+Dev use manual setup so starting a preview build leaves your provider settings alone.
+Use the channel's command with `--ctl setup` or register its bundled executable with
+`--mcp` under `seyal-dev` or `seyal-beta`.
+
 For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
 With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview registration commands without running the profile’s list or add command. **Not in release 2026.12.16**

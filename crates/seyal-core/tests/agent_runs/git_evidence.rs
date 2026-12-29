@@ -57,7 +57,11 @@ fn launch(rt: &Arc<Runtime>, cwd: &Path, name: &str) -> Value {
 fn list_refs(dir: &Path) -> String {
     git(
         dir,
-        &["for-each-ref", "--format=%(refname)", "refs/seyal/runs/"],
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            &common::channel_ref("runs/"),
+        ],
     )
 }
 
@@ -110,7 +114,10 @@ fn baseline_and_final_tree_survive_branch_move_removal_and_service_restart() {
     let refs = list_refs(&main);
     for leaf in ["base", "initial", "end", "head"] {
         assert!(
-            refs.contains(&format!("refs/seyal/runs/{}/{leaf}", id.as_str().unwrap())),
+            refs.contains(&common::channel_ref(format_args!(
+                "runs/{}/{leaf}",
+                id.as_str().unwrap()
+            ))),
             "{refs}"
         );
     }
@@ -263,7 +270,7 @@ fn a_displaced_private_ref_invalidates_cleanup_and_preserves_the_whole_record() 
     let preview = call(&rt, "run.prune", json!({"run_id":id}));
     fs::write(repo.join("tracked"), "after closing\n").unwrap();
     git(&repo, &["commit", "-qam", "later"]);
-    let private = format!("refs/seyal/runs/{}/base", id.as_str().unwrap());
+    let private = common::channel_ref(format_args!("runs/{}/base", id.as_str().unwrap()));
     git(&repo, &["update-ref", &private, "HEAD"]);
     let apply = rt
         .call("run.prune", json!({"run_id":id,"digest":preview["digest"]}))

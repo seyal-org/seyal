@@ -164,7 +164,9 @@ fn own_socket(path: &std::path::Path) -> Result<(), ErrorBody> {
             "window socket must be your own socket",
         ));
     }
-    Ok(())
+    Client::connect_local(path)
+        .map(|_| ())
+        .map_err(|e| error("invalid_params", format!("window socket: {e}")))
 }
 
 /// Registers the window actions on the service's runtime.
@@ -235,7 +237,7 @@ pub(crate) fn install(rt: &Arc<Runtime>) -> Result<Arc<Windows>, ErrorBody> {
             let socket = w
                 .render_target()
                 .ok_or_else(|| error("unavailable", "no window is attached to this service"))?;
-            let mut client = Client::connect(&socket)
+            let mut client = Client::connect_local(&socket)
                 .map_err(|e| error("unavailable", format!("window not reachable: {e}")))?;
             client
                 .call_checked("ui.screenshot", p)
@@ -322,7 +324,7 @@ impl Reporter {
                         }
                     };
                     if client.is_none() {
-                        client = Client::connect(&service).ok();
+                        client = Client::connect_local(&service).ok();
                     }
                     let Some(c) = client.as_mut() else {
                         if closing {

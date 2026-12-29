@@ -247,7 +247,7 @@ class Sandbox:
         self.bin = str(app / "Contents/MacOS/seyal-term")
         self.keep = keep
         base = Path(tempfile.gettempdir())
-        probe = base / "sq-xxxxxx/Library/Application Support/seyal/core.sock.lock"
+        probe = base / "sq-xxxxxx/Library/Application Support/seyal-beta/core.sock.lock"
         if len(str(probe)) > 100:  # the Unix socket path limit is 104 bytes
             base = Path("/tmp")
         self.home = Path(tempfile.mkdtemp(prefix="sq-", dir=base))
@@ -798,7 +798,7 @@ def main() -> int:
     parser.add_argument("--release", help="release number, e.g. 2026.12.16")
     parser.add_argument("--from-docs", action="store_true",
                         help="take the release number and archive digest the pages claim (for the pull-request gate)")
-    parser.add_argument("--app", type=Path, help="path to the unpacked Seyal.app")
+    parser.add_argument("--app", type=Path, help="path to the unpacked Seyal app bundle")
     parser.add_argument("--zip", type=Path, help="the downloaded archive, for the checksum check")
     parser.add_argument("--sha256", help="the expected archive SHA-256")
     parser.add_argument("--docs", type=Path, default=Path("website/src/content/docs"))

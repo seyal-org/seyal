@@ -143,10 +143,12 @@ Zig 0.15.2 fails to link against the macOS SDK that ships with Xcode or the Comm
 
 ## Development and release channels
 
-`SEYAL_CHANNEL` is read at compile time (`crates/seyal-client/src/channel.rs`): `release`, or `dev`
-(the default). Every per-user location and the app's identity come from that file, so a new one
-belongs there too. Only release and packaging steps set `release`. Tests run on `dev` and must take
-directory names from `seyal_client::channel`, not spell them out.
+`SEYAL_CHANNEL` is read at compile time in `crates/seyal-client/src/channel.rs`.
+It accepts `release` (production identity), `beta` and `dev` (default). The release
+workflow maps contributor-only alpha to the existing production identity. Bundling builds
+both executables for the selected channel in their own target directory. A beta tag
+requires a beta build. See [running the channels locally](term-product-README.md).
+Tests use the compiled channel for path names and a private profile for all runtime checks.
 
 ## Supply chain
 

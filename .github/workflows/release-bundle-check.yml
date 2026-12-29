@@ -22,7 +22,7 @@ jobs:
           - os: macos-26
             xcode: '26.3'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -33,5 +33,10 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
         run: |
           test -d "$DEVELOPER_DIR"
-          make bundle
-          codesign --verify --strict target/Seyal.app
+          . scripts/macos-channel.sh
+          for channel in release beta dev; do
+            macos_channel "$channel"
+            make bundle CHANNEL="$build_channel"
+            codesign --verify --deep --strict "target/$app_file"
+          done
+          python3 -I scripts/test-macos-channels.py

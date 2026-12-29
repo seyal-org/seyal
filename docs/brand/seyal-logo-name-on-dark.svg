@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 548 160" width="548" height="160" role="img" aria-label="Seyal">
+<title>Seyal</title>
+<g transform="scale(0.177557) translate(-61.44 -61.44)">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#181c2a"/><stop offset="1" stop-color="#2a3048"/></linearGradient></defs>
+<rect x="61.44" y="61.44" width="901.12" height="901.12" rx="225.28" fill="url(#g)"/>
+<path d="M602.112 232.653L331.776 412.877" fill="none" stroke="#ffffff" stroke-width="112.64" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M331.776 412.877L602.112 602.112L331.776 791.347" fill="none" stroke="#78dcaa" stroke-width="112.64" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M656.179 791.347L800.358 791.347" fill="none" stroke="#78dcaa" stroke-width="112.64" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="211" y="114" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="112" font-weight="600" textLength="337" lengthAdjust="spacingAndGlyphs" fill="#ececf0">seyal</text>
+</svg>

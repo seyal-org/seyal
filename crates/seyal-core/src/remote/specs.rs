@@ -199,7 +199,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.copy_to",
-        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/ (the remote home). A file over the remote.transfer_max_bytes setting is refused (too_large). Progress arrives as host.transfer events; transfer_id lets host.copy_cancel stop it, leaving the resumable .seyal-part file",
+        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/ (the remote home). A file over the remote.transfer_max_bytes setting is refused (too_large). Progress arrives as host.transfer events; transfer_id lets host.copy_cancel stop it, leaving the channel-specific resumable partial file",
         "control",
         "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
     ),

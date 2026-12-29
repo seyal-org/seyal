@@ -341,8 +341,14 @@ pub fn ensure_running(
         .map_err(|e| e.to_string())?;
     let dir = dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let app = app
-        .or_else(|| std::env::var_os("SEYAL_APP").map(PathBuf::from))
-        .or_else(|| Some(dir.join("seyal-term")).filter(|p| p.exists()));
+        .or_else(|| Some(dir.join("seyal-term")).filter(|p| p.is_file()))
+        .or_else(|| {
+            // An inherited app override may name a different install. Preview tools
+            // autostart only the app bundled with them or their build's sibling binary.
+            seyal_client::channel::RELEASE
+                .then(|| std::env::var_os("SEYAL_APP").map(PathBuf::from))
+                .flatten()
+        });
     let mut started = None;
     if let Some(app) = app
         && crate::childenv::command(&app)

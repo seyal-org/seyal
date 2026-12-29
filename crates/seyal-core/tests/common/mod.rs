@@ -387,7 +387,9 @@ fn isolate(root: &Path, adopted: bool) {
     set("XDG_CONFIG_HOME", root.join("cfg"));
     set(
         "SEYAL_CONFIG",
-        root.join("cfg").join("seyal").join("config.toml"),
+        root.join("cfg")
+            .join(seyal_client::channel::DIR)
+            .join("config.toml"),
     );
     // The user's own git config (identity, includes, helpers) neither helps nor hurts a test.
     set("GIT_CONFIG_GLOBAL", PathBuf::from("/dev/null"));
@@ -487,4 +489,21 @@ pub fn report_ok(
     params: serde_json::Value,
 ) -> serde_json::Value {
     report_as(rt, params).unwrap_or_else(|e| panic!("agent.report: {} {}", e.code, e.message))
+}
+
+/// A private Git ref written by the build channel under test.
+pub fn channel_ref(name: impl std::fmt::Display) -> String {
+    format!("refs/{}/{name}", seyal_client::channel::DIR)
+}
+
+/// The default checkout location, including the channel directory for local builds.
+pub fn channel_worktree(repo: &Path, name: &str) -> PathBuf {
+    let worktrees = repo.join("worktrees");
+    if seyal_client::channel::RELEASE {
+        worktrees.join(name)
+    } else {
+        worktrees
+            .join(format!(".{}", seyal_client::channel::DIR))
+            .join(name)
+    }
 }

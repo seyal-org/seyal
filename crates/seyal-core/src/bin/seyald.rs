@@ -157,6 +157,7 @@ fn main() -> anyhow::Result<()> {
         .first()
         .map(Into::into)
         .unwrap_or_else(server::default_socket);
+    seyal_client::socket::check_channel_path(&path)?;
     let state = path.with_file_name("layout.json");
     // One writer per state directory: another live process on it (a service, a window's own
     // runtime) refuses this start with a clear message instead of racing it for the files.

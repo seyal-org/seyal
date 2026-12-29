@@ -1,6 +1,9 @@
 //! The socket client.
 
-use std::{os::unix::net::UnixStream, path::Path};
+use std::{
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 use seyal_protocol::{
@@ -26,6 +29,7 @@ pub fn reply_deadline(method: &str, params: &Value) -> std::time::Duration {
 
 pub struct Client {
     conn: UnixStream,
+    path: PathBuf,
     next: u64,
     /// `None`: derive each call's deadline ([`REPLY_DEADLINE`] plus the call's own wait); `Some`:
     /// the caller's fixed read timeout from [`Client::set_reply_timeout`].
@@ -35,6 +39,8 @@ pub struct Client {
     broken: bool,
     /// `core.hello` succeeded on this connection ([`Client::ensure_negotiated`]).
     agreed: bool,
+    advertised_channel: Option<Value>,
+    local_verified: bool,
 }
 
 impl Client {
@@ -47,11 +53,65 @@ impl Client {
     pub fn connect(path: &Path) -> Result<Client, ClientError> {
         Ok(Client {
             conn: socket::connect_verified(path).map_err(ClientError::Connect)?,
+            path: path.to_path_buf(),
             next: 0,
             fixed_timeout: None,
             broken: false,
             agreed: false,
+            advertised_channel: None,
+            local_verified: false,
         })
+    }
+
+    /// Opens a local app service and verifies its channel on this connection.
+    pub fn connect_local(path: &Path) -> Result<Self, ClientError> {
+        let mut client = Self::connect(path)?;
+        client.verify_local_channel()?;
+        Ok(client)
+    }
+
+    /// Before sending credentials or actions to a local service, verify the channel on the
+    /// opened connection. Old services have no marker and are accepted only at a managed
+    /// socket for this channel. Custom sockets require an explicit channel in the reply.
+    pub fn verify_local_channel(&mut self) -> Result<(), ClientError> {
+        if self.local_verified {
+            return Ok(());
+        }
+        if !self.agreed {
+            let previous = self.fixed_timeout;
+            let timeout = previous
+                .flatten()
+                .unwrap_or(std::time::Duration::from_secs(1));
+            self.fixed_timeout = Some(Some(timeout.min(std::time::Duration::from_secs(1))));
+            let info = self.call("core.info", serde_json::json!({}));
+            self.fixed_timeout = previous;
+            self.advertised_channel = info?.get("channel").cloned();
+        }
+        match &self.advertised_channel {
+            Some(channel) if channel.as_str() == Some(crate::channel::DIR) => {}
+            None if socket::managed_channel(&self.path) == Some(crate::channel::DIR) => {}
+            Some(_) => {
+                return Err(ClientError::Service(ErrorBody::new(
+                    "foreign_channel",
+                    format!(
+                        "{} belongs to a different Seyal channel than {}",
+                        self.path.display(),
+                        crate::channel::APP_NAME
+                    ),
+                )));
+            }
+            None => {
+                return Err(ClientError::Service(ErrorBody::new(
+                    "unverified_channel",
+                    format!(
+                        "{} does not identify a Seyal channel; update that service or use its default channel socket",
+                        self.path.display()
+                    ),
+                )));
+            }
+        }
+        self.local_verified = true;
+        Ok(())
     }
 
     /// Connects and negotiates the protocol before any other request. A service that does not
@@ -69,7 +129,9 @@ impl Client {
     /// Negotiates once per connection: a no-op after the first success.
     pub fn ensure_negotiated(&mut self, hello: &seyal_protocol::Hello) -> Result<(), ClientError> {
         if !self.agreed {
-            Calls::hello(self, hello)?;
+            let reply = self.call("core.hello", serde_json::json!(hello))?;
+            crate::validate_hello(hello, &reply)?;
+            self.advertised_channel = reply.get("channel").cloned();
             self.agreed = true;
         }
         Ok(())
