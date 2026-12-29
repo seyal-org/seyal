@@ -202,7 +202,7 @@ fn run_on_socket(
     adopt: Option<PathBuf>,
 ) -> Result<(), ServiceError> {
     if adopt.is_some() && seyal_protocol::release_policy::manual_service_restart_for_this_build() {
-        return Err("stable macOS releases do not accept live handoff adoption".into());
+        return Err("A service restart is required for stable macOS releases. Live handoff adoption is unavailable.".into());
     }
     if let Some(name) = &name
         && !valid_name(name)
@@ -431,7 +431,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
 #[cfg(any(feature = "embedded", test))]
 fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
     format!(
-        "Stable macOS releases do not perform live handoff. Save or finish work in this service's terminals. To stop only this service, run this command:\n\n{}{} --ctl core.stop '{{}}'\n\nStopping ends the service's shell processes and jobs. Relaunch Seyal to reopen the saved layout with fresh shells.",
+        "This stable macOS release needs a service restart to open the workspace. Save or finish work in its terminals. Run the following command to stop only this service.\n\n{}{} --ctl core.stop '{{}}'\n\nStopping ends this service's shell processes and jobs. Relaunch Seyal to reopen the saved layout with fresh shells.",
         shell_quote(exe),
         session.map_or_else(String::new, |name| format!(" --session {name}"))
     )
@@ -845,7 +845,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("Stopping ends the service's shell processes and jobs."),
+            text.contains("Stopping ends this service's shell processes and jobs."),
             "{text}"
         );
     }
