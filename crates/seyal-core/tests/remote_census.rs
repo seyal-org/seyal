@@ -174,7 +174,7 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "connections_activity.rs",
         "host.install_key",
         2,
-"classifies key-install outcomes and names the recorded action on the Activity page (calls nothing)",
+        "classifies key-install outcomes and names the recorded action on the Activity page (calls nothing)",
     ),
     (
         "connections_activity.rs",
