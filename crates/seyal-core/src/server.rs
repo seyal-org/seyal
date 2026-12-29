@@ -780,7 +780,12 @@ fn handle_inner(
         } else if req.method == "core.auth" {
             // Bind this connection to a token's grant. Only ever narrows.
             'bind: {
-                match rt.call("core.auth", req.params.clone()) {
+                let mut params = req.params;
+                if let Some(fields) = params.as_object_mut() {
+                    // This hint belongs to the socket, not the Core authentication action.
+                    fields.remove("notice_for");
+                }
+                match rt.call("core.auth", params) {
                     Ok(v) => {
                         // A valid token is the grant, from anywhere: inside a pane it replaces the
                         // cap that applies to a client with no token, and its scopes are exactly
