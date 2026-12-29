@@ -54,7 +54,7 @@ pub struct Writer {
     /// limit while rewrites kept failing: after `MAX_FILE / 4` of them another attempt is made, so
     /// a disk that recovers is used again.
     skipped: u64,
-    /// Test seam: faults injected into every rewrite (`None` writes normally).
+    /// Test seam: faults injected into rewrites and finalization (`None` writes normally).
     #[cfg(test)]
     inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
@@ -231,22 +231,42 @@ impl Writer {
         self.compactions
     }
 
-    pub fn finish(&mut self, job: &Job) {
+    pub fn finish(&mut self, job: &Job) -> std::io::Result<()> {
         // What was held back is complete now: written under sequence numbers no read used.
         let mut rest: Vec<(&'static str, String)> = self.carry.drain().collect();
         rest.sort();
         for (i, (stream, text)) in rest.into_iter().enumerate() {
-            let _ = self.file.write_all(&line(
+            #[cfg(test)]
+            self.finish_gate(crate::private::Step::Write)?;
+            self.file.write_all(&line(
                 &json!({"seq": job.next_seq + 1 + i as u64, "ts_ms": job.finished_ms, "stream": stream, "text": scrub(&text, &self.literals)}),
-            ));
+            ))?;
         }
         let end = json!({"end": true, "exit": job.exit, "signal": job.signal, "cancelled": job.cancelled,
             "finished_ms": job.finished_ms, "dropped": job.dropped.saturating_add(
                 job.chunks.iter().filter(|c| c.seq < self.first_seq).map(|c| c.data.len() as u64).sum(),
             ), "total": job.dropped.saturating_add(job.kept as u64),
             "survivors": job.cancel.as_ref().map(|c| c.survivors.clone())});
-        let _ = self.file.write_all(&line(&end));
-        let _ = self.file.sync_all();
+        #[cfg(test)]
+        self.finish_gate(crate::private::Step::Write)?;
+        self.file.write_all(&line(&end))?;
+        #[cfg(test)]
+        self.finish_gate(crate::private::Step::Sync)?;
+        self.file.sync_all()
+    }
+
+    #[cfg(test)]
+    fn finish_gate(&self, step: crate::private::Step) -> std::io::Result<()> {
+        use crate::private::Fault;
+        match self
+            .inject
+            .as_ref()
+            .and_then(|inject| inject.at(step, &self.path))
+        {
+            None => Ok(()),
+            Some(Fault::Fail(kind)) => Err(kind.into()),
+            Some(Fault::Crash) => Err(std::io::Error::other("injected crash during finalization")),
+        }
     }
 }
 
@@ -529,7 +549,7 @@ mod redaction_tests {
         job2.chunks.push_back(chunk(12, "out", b));
         let next = job2.chunks.back().unwrap();
         w.append(&job2, next);
-        w.finish(&job2);
+        w.finish(&job2).unwrap();
         let text = spooled(&file(&d, "j1"));
         assert!(
             !text.contains(S),
@@ -570,7 +590,7 @@ mod redaction_tests {
             let c = job.chunks.back().unwrap();
             w.append(&job, c);
         }
-        w.finish(&job);
+        w.finish(&job).unwrap();
         // Per stream, as a reader of that stream sees it.
         let mut out = String::new();
         for l in fs::read_to_string(file(&d, "j1")).unwrap().lines() {
@@ -614,7 +634,7 @@ mod redaction_tests {
                 w.append(&job, c);
             }
             job.finished_ms = Some(1);
-            w.finish(&job);
+            w.finish(&job).unwrap();
             let live: Vec<(u64, usize)> =
                 job.chunks.iter().map(|c| (c.seq, c.data.len())).collect();
             let (_, back) = load(&d, 2).into_iter().next().expect("the spool reloads");
@@ -685,6 +705,53 @@ mod compaction_tests {
         Some(std::sync::Arc::new(FailAt(step)))
     }
 
+    #[test]
+    fn finalization_failures_report_unconfirmed_durability_separately_from_exit() {
+        use crate::runtime::Runtime;
+        use crate::sync::LockExt;
+        use std::sync::{Arc, Condvar, Mutex};
+
+        for (step, interrupted) in [(Step::Write, true), (Step::Sync, false)] {
+            let dir = crate::test_support::root().join(format!("spool-finish-{step:?}"));
+            let rt = Runtime::new();
+            rt.call("job.list", json!({})).unwrap();
+            let jobs = rt.packs.automation().jobs_for_test().unwrap();
+
+            let mut job = Job {
+                retain_secs: 3600,
+                finished: Some(Instant::now()),
+                finished_ms: Some(1),
+                exit: Some(0),
+                ..Job::default()
+            };
+            let mut writer = Writer::create(&dir, "j1", header("j1", &job), vec![]).unwrap();
+            writer.inject = fail_at(step);
+            job.spool = Some(writer);
+            job.finish_spool();
+            jobs.locked()
+                .map
+                .insert("j1".into(), Arc::new((Mutex::new(job), Condvar::new())));
+
+            let live = rt.call("job.get", json!({"job": "j1"})).unwrap();
+            assert_eq!(live["state"], "succeeded");
+            assert_eq!(live["exit"], 0);
+            let health = rt.call("core.health", json!({})).unwrap();
+            assert!(
+                health["write_failures"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!({"store": "job_log", "error": "WriteFailed", "jobs": 1}))
+            );
+
+            // A sync failure can leave the complete end record visible. A failed write
+            // leaves no end record, so recovery cannot establish the exit result.
+            let (_, restored) = load(&dir, 2).into_iter().next().unwrap();
+            assert_eq!(restored.interrupted, interrupted);
+            assert_eq!(restored.exit, if interrupted { None } else { Some(0) });
+            crate::test_support::remove_own(&dir).unwrap();
+        }
+    }
+
     /// #16: a rewrite whose rename landed but whose directory sync failed has replaced the file.
     /// The writer must keep appending to the file now at the path, not to the unlinked old one,
     /// or the rest of the output and the end record never reach the log a restart reads.
@@ -711,7 +778,7 @@ mod compaction_tests {
         let mut w = job.spool.take().unwrap();
         assert_eq!(w.compactions(), 1);
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         let text = fs::read_to_string(file(&d, "j1")).unwrap();
         assert!(
             text.contains("LAST-CHUNK-AFTER-REWRITE"),
@@ -753,7 +820,7 @@ mod compaction_tests {
         let mut w = job.spool.take().unwrap();
         let rewrites = w.compactions();
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         // About one rewrite per MiB of escaped output kept; the old behaviour was one per read.
         assert!(
             rewrites <= 40,
@@ -791,7 +858,7 @@ mod compaction_tests {
         let mut w = job.spool.take().unwrap();
         assert!(w.compactions() >= 1);
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         let (_, back) = load(&d, 2).into_iter().next().unwrap();
         assert_eq!(back.kept, job.kept);
         assert_eq!(back.dropped, job.dropped);
@@ -815,7 +882,7 @@ mod compaction_tests {
         }
         let mut w = job.spool.take().unwrap();
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         let (_, back) = load(&d, 2).into_iter().next().unwrap();
         assert_eq!(back.kept, job.kept, "a restart lost output that fit");
         assert_eq!(back.dropped, job.dropped);
@@ -842,7 +909,7 @@ mod compaction_tests {
         let mut w = job.spool.take().unwrap();
         let tries = w.compactions();
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         let size = fs::metadata(file(&d, "j1")).unwrap().len();
         assert!(size <= 2 * MAX_FILE + 4096, "file grew to {size} B");
         // One attempt per MAX_FILE / 4 of escaped output (about 48 MiB here), not one per read (512).
@@ -879,7 +946,7 @@ mod compaction_tests {
         }
         let mut w = job.spool.take().unwrap();
         job.finished_ms = Some(1);
-        w.finish(&job);
+        w.finish(&job).unwrap();
         let (_, back) = load(&d, 2).into_iter().next().unwrap();
         assert_eq!(
             back.chunks.back().map(|c| c.seq),
