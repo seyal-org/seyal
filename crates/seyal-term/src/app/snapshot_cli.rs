@@ -1,4 +1,4 @@
-use super::gpu::UiColor;
+use super::gpu::{FrameTexture, UiColor};
 use super::panels::{PanelFocus, RunView};
 use super::*;
 use crate::lock::LockExt;

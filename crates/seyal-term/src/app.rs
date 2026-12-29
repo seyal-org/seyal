@@ -328,8 +328,7 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene,
-    WindowGpu,
+    FrameAnimation, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
