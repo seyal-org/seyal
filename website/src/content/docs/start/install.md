@@ -68,6 +68,10 @@ If an earlier beta was installed with Homebrew, upgrade that beta cask before in
 stable so the old cask no longer manages the shared app path. Use a separate path per
 channel for any custom socket, state directory or configuration override. To control a
 channel’s service, use its CLI from outside Seyal or from a pane in that same channel.
+An explicit socket must reach a service that identifies itself as part of the same channel.
+Earlier services that do not identify their channel can still be reached through the default
+socket paths. Seyal’s saved checkpoints, worktree records, and pasted-image files use separate
+channel paths. You can still open the same project files or use the system clipboard in any channel.
 
 ## Confirm it works
 

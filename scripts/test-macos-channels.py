@@ -129,6 +129,20 @@ def main():
             verify_shell(bin_path, env, directory)
 
         for origin, (bin_path, _) in services.items():
+            for destination, (_, destination_proc) in services.items():
+                if origin == destination:
+                    continue
+                foreign = runtime / destination / "core.sock"
+                override = dict(env, SEYAL_SOCKET=str(foreign))
+                result = call(bin_path, override, "--ctl", "config.path", check=False)
+                assert result.returncode != 0 and "different Seyal channel" in result.stderr, result
+                result = call(bin_path, override, "--ctl", "core.stop", check=False)
+                assert result.returncode != 0 and "different Seyal channel" in result.stderr, result
+                result = call(bin_path, override, "--stop-all", check=False)
+                assert result.returncode != 0, result
+                assert destination_proc.poll() is None and foreign.is_socket()
+
+        for origin, (bin_path, _) in services.items():
             for destination, (other, _) in services.items():
                 if origin != destination:
                     command = f"{shlex.quote(str(other))} --ctl config.path"
