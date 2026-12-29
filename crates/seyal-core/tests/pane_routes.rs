@@ -12,7 +12,7 @@ use std::{
 use serde_json::json;
 use seyal_core::client::Client;
 
-fn wait_until<T>(check: impl Fn() -> Option<T>) -> T {
+fn wait_until<T>(mut check: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(value) = check() {
@@ -141,7 +141,8 @@ set -eu
 test -n "${SEYAL_SESSION:-}"
 test -z "${SEYAL_PANE_TOKEN:-}${SEYAL_PANE:-}${SEYAL_SOCKET:-}"
 echo resumed-on-this-service
-"$1" --json session.read "{"session":"$SEYAL_SESSION"}" > "$2"
+params=$(printf '{"session":"%s","contains":"resumed-on-this-service","timeout_ms":10000}' "$SEYAL_SESSION")
+"$1" --json session.wait "$params" > "$2"
 read -r hold
 "#;
     let resumed = owner
@@ -153,6 +154,13 @@ read -r hold
         .unwrap();
     assert_eq!(resumed["origin"], "resumed", "{resumed}");
     let output = wait_until(|| {
+        let screen = owner
+            .call("session.read", json!({"session": session}))
+            .unwrap();
+        assert_ne!(
+            screen["exited"], true,
+            "the resumed program exited: {screen}"
+        );
         assert!(
             matches!(decoy.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
             "the resumed session's CLI contacted the default service",
