@@ -102,7 +102,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "handoff.live" => {
             if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
-                return Err(err("unsupported", "stable macOS releases require an explicit cold service restart; live handoff is unavailable"));
+                return Err(err(
+                    "unsupported",
+                    "stable macOS releases require an explicit cold service restart; live handoff is unavailable",
+                ));
             }
             let exe = p["exe"].as_str().map(std::path::PathBuf::from);
             crate::persistence::live::start(rt, exe)
