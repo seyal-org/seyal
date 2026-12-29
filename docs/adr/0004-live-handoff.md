@@ -21,4 +21,11 @@ Before socket takeover, a refusal leaves the incumbent serving. If it released t
 
 `handoff.snapshot` records process, screen, generation and layout evidence. `handoff.verify` checks that the same live children are attached and their output generations have not moved backwards. It reports screen differences separately. This check cannot establish task success.
 
+The public `seyal.handoff/1` snapshot's `claims.live_handoff: false` and
+`claims.pids_survive: "unverified"` are evidence-only fields, not a statement that the separate
+private `/4` transfer is unavailable. `handoff.plan.live_handoff.supported` reports whether this
+build and service have the capability; it does not preflight session eligibility or guarantee a
+successful transfer. `handoff.verify` observes process and screen continuity and cannot prove that
+ownership was transferred or that output was lossless.
+
 Full scrollback, mouse mode and adopted child exit codes are outside the transfer contract. Tests in `tests/fr_c.rs` cover live input, refusal, rollback and history compatibility. `tests/agent_faults_live.rs` covers pane credentials, concurrent admission and bracketed paste in both settings.

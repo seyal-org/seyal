@@ -1,7 +1,8 @@
-//! Live handoff design surface (STATE-009/025, ADR-0004): a versioned snapshot of what a
-//! successor daemon would have to take over, and a verifier that compares a snapshot with the
-//! running state. Live PTY handoff itself is NOT implemented; nothing here claims it. Cold
-//! restart (runtime::state) stays the supported path and is reported as distinct.
+//! Evidence and planning surface for restart and live handoff (STATE-009/025, ADR-0004). The
+//! snapshot and verifier describe observed continuity; neither performs nor certifies a transfer.
+//! `handoff.plan.live_handoff.supported` reports build/service capability, not per-session
+//! eligibility or preflight. The separate `persistence::live` path performs eligible Unix `/4`
+//! transfers. Stable macOS releases require an explicit cold service restart.
 
 use crate::sync::LockExt;
 use std::sync::Arc;
@@ -17,25 +18,25 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err};
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "handoff.plan",
-        description: "What a daemon upgrade would do here: live handoff support (none yet), which processes a cold restart ends, and the warnings to show first",
+        description: "Report build/service live-handoff capability, processes and jobs ended by cold restart, and warnings. Capability is not per-session eligibility or preflight",
         scope: "read",
         params: "{}",
     },
     ActionSpec {
         name: "handoff.live",
-        description: "Live upgrade: start a successor seyald (this build, or exe:/absolute/path), pass every running terminal to it so processes keep their pids, then exit. Refused while jobs run; on any failure this daemon keeps serving",
+        description: "Attempt an eligible Unix /4 live transfer to a successor seyald (this build, or exe:/absolute/path). Refused for blockers. A pre-takeover refusal keeps the incumbent serving; after takeover, failure to receive final PTY release is an error",
         scope: "admin",
         params: "{exe?}",
     },
     ActionSpec {
         name: "handoff.snapshot",
-        description: "Versioned snapshot (seyal.handoff/1) of sessions, process ids, screen digests and layout revision; write:true stores it. Evidence for a handoff, not a handoff",
+        description: "Versioned observation snapshot (seyal.handoff/1) of sessions, process ids, screen digests and layout revision; write:true stores it. Claims are evidence metadata, not proof of transfer",
         scope: "admin",
         params: "{write?}",
     },
     ActionSpec {
         name: "handoff.verify",
-        description: "Compare a snapshot (inline or the stored one) with the running state: process ids alive and unchanged, screen continuity, version compatibility. Says which recovery applies",
+        description: "Compare a snapshot (inline or stored) with running state for process identity, attachment, screen continuity and version compatibility. Observes continuity; does not prove a handoff occurred",
         scope: "read",
         params: "{snapshot?}",
     },
@@ -72,6 +73,8 @@ fn snapshot(rt: &Arc<Runtime>) -> Value {
     json!({"schema": "seyal.handoff", "version": SCHEMA_VERSION, "taken_ms": now_ms(),
         "daemon": {"version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "pid": std::process::id(), "boot": rt.st.boot},
         "platform": std::env::consts::OS, "layout_revision": rt.layout_revision(), "sessions": sessions(rt),
+        // This snapshot schema records an evidence-only claim. Keep the field and its false value
+        // for compatibility. Live ownership transfer is performed separately by persistence::live.
         "claims": {"live_handoff": false, "pids_survive": "unverified"}})
 }
 

@@ -7,7 +7,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 |---|---|---|
 | restore | history.*, resume.* | STATE-003/005/006/007/024 |
 | sched, script | job.match, background.summary, schedule.*, script.* | STATE-013/016/017, SCRIPT-009/010/011 |
-| handoff | handoff.plan/snapshot/verify | STATE-009/025 (design only, ADR-0004) |
+| handoff | handoff.plan/snapshot/verify | STATE-009/025 (capability, observation and recovery evidence; live transfer is `handoff.live`, ADR-0004) |
 | integ | integration.*, adapter.*, agents.mode, thread.*, context.* | AGT-018/019/020/036/037/038 |
 | attrib | attribution.changes, gate.* | AGT-031/032 |
 | flow, dispatch | context.pack, flow.run, files.*, repo.identity, federation.arbitrate, dispatch.*, publish.* | WORK-014/015/019/023/025/026/027/030 |
@@ -20,7 +20,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 - Resume: only allowlisted executables, flags and unexpired records; no OSC 7577 parser (reports
   arrive as the `resume.report` action); live agent resume was not run against real providers.
 - Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches.
-- Live handoff is not implemented (ADR-0004). No Lua (ADR-0003); block plugins deferred.
+- `handoff.plan.live_handoff.supported` reports build/service capability, not whether this session can transfer. `handoff.snapshot` records evidence metadata and `handoff.verify` observes process and screen continuity; neither proves that a transfer occurred. Eligible Unix `/4` transfer runs through `handoff.live`; pre-takeover refusal leaves the incumbent serving, while a missing final release after socket takeover is an error (ADR-0004). No Lua (ADR-0003); block plugins deferred.
 - Attribution lists candidates, never writers. Gates are not merge authority.
 - Dispatch launches through `agent.start`; real providers and hosts other than local are untested.
 - Isolation: macOS `sandbox-exec` (writes + network) verified here; Linux `unshare` path not run.
