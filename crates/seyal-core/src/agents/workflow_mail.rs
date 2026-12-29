@@ -341,10 +341,7 @@ impl Runtime {
             })?;
         let (newly, unread) = self.mail_mark(name, &sid, &ids)?;
         if newly > 0 {
-            self.emit(
-                "agent.mail_ack",
-                json!({"agent": name, "unread_count": unread}),
-            );
+            self.emit("agent.mail_ack", json!({"agent": name, "unread": unread}));
         }
         Ok(json!({"agent": name, "marked": newly}))
     }
