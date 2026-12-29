@@ -57,7 +57,11 @@ with socket.socket(socket.AF_UNIX) as conn, socket.socket(socket.AF_UNIX) as lis
         os.link(pending, directory / "successor")
     os.replace(pending, public)
     Path(published).write_text(str(public.stat().st_ino), encoding="ascii")
-    if mode == "crash":
+    if mode == "state-lost":
+        lock = public.parent / "state.lock"
+        os.replace(lock, lock.with_name("test-original-state.lock"))
+        lock.mkdir()
+    if mode in ("crash", "state-lost"):
         os.kill(os.getpid(), signal.SIGKILL)
     assert mode == "timeout"
     signal.pause()

@@ -442,7 +442,7 @@ fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
     wrapper
 }
 
-fn a_failed_post_bind_handoff_keeps_the_predecessor(mode: &str) {
+fn a_failed_post_bind_handoff(mode: &str) {
     use std::os::unix::fs::MetadataExt;
 
     if !Command::new("python3")
@@ -492,6 +492,27 @@ fn a_failed_post_bind_handoff_keeps_the_predecessor(mode: &str) {
         other_inode, incumbent_inode,
         "the successor had swapped the socket"
     );
+    if mode == "state-lost" {
+        old.extra.push(pid);
+        assert!(
+            error
+                .to_string()
+                .contains("could not retake the state directory"),
+            "{error}"
+        );
+        assert_eq!(std::fs::metadata(&sock).unwrap().ino(), other_inode);
+        let refused = c
+            .call(
+                "session.send_text",
+                json!({"session": s, "text": "must-not-write\n"}),
+            )
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("live handoff is in progress"),
+            "{refused}"
+        );
+        return;
+    }
     assert_eq!(std::fs::metadata(&sock).unwrap().ino(), incumbent_inode);
 
     let mut fresh = Client::connect(&sock).unwrap();
@@ -519,12 +540,17 @@ fn a_failed_post_bind_handoff_keeps_the_predecessor(mode: &str) {
 
 #[test]
 fn live_handoff_restores_the_public_socket_after_a_post_bind_crash() {
-    a_failed_post_bind_handoff_keeps_the_predecessor("crash");
+    a_failed_post_bind_handoff("crash");
 }
 
 #[test]
 fn live_handoff_restores_the_public_socket_after_a_post_bind_timeout() {
-    a_failed_post_bind_handoff_keeps_the_predecessor("timeout");
+    a_failed_post_bind_handoff("timeout");
+}
+
+#[test]
+fn live_handoff_leaves_admission_fenced_when_the_state_claim_is_lost() {
+    a_failed_post_bind_handoff("state-lost");
 }
 
 /// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken

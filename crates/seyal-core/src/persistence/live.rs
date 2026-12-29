@@ -512,13 +512,15 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             }
             relock.1 = false;
             rt.retake_state_lock();
-            let restored = if rt.state_lock_status() == "held" {
-                rollback.restore()
-            } else {
-                Err(std::io::Error::other(
-                    "could not retake the state directory",
-                ))
-            };
+            if rt.state_lock_status() != "held" {
+                cleanup();
+                admission_pause.commit();
+                session_fence.commit();
+                return Err(bad(format!(
+                    "{why}; could not retake the state directory; the predecessor remains paused"
+                )));
+            }
+            let restored = rollback.restore();
             cleanup();
             return Err(bad(match restored {
                 Ok(()) => format!("{why}; this daemon keeps running on the public socket"),

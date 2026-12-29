@@ -63,8 +63,9 @@ impl SocketRollback {
         self.directory.join("incumbent")
     }
 
-    /// Call after reaping the successor and retaking the state claim. An unrecognized public
-    /// inode may belong to another server, so report the failure and leave it alone.
+    /// Call after reaping the successor and retaking the state claim. The private socket
+    /// directory excludes other users and the state claim excludes a second writer for this
+    /// service during the inode check and rename. Leave any unrecognized public inode alone.
     pub(super) fn restore(&self) -> io::Result<()> {
         let previous = self.previous();
         if identity(&previous)? != self.incumbent {
