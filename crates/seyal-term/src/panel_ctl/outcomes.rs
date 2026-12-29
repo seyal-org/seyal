@@ -131,9 +131,12 @@ impl App {
                 }
                 let mail = crate::app::panels::mail_summary(&agent["mail"])?;
                 let name = agent["agent"].as_str()?;
+                let session = agent["session"].as_str().filter(|s| !s.is_empty())?;
+                let run_id = agent["run_id"].as_str().filter(|s| !s.is_empty())?;
+                let pane = agent["pane"].as_str().filter(|s| !s.is_empty())?;
                 Some(json!({
                     "type":"mail", "agent":name, "pane":agent["pane"],
-                    "session":agent["session"], "run_id":agent["run_id"],
+                    "session":session, "run_id":run_id, "pane":pane,
                     "kind":agent["kind"], "workspace":agent["workspace"],
                     "mail":agent["mail"], "source":"mail",
                     "state":if mail.unwoken > 0 { "blocked" } else { "working" }

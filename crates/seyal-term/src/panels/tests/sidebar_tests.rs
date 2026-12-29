@@ -685,7 +685,7 @@ fn unread_mail_is_a_metadata_only_needs_you_bell_entry() {
     let entries = inbox_entries(&rows, &std::collections::HashMap::new());
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].group, Group::NeedsYou);
-    assert_eq!(entries[0].title, "Mail for ask");
+    assert_eq!(entries[0].title, "ask");
     assert!(entries[0].detail.contains("2 unread message(s)"));
     assert!(entries[0].detail.contains("hook_event_only"));
     assert_eq!(entries[0].primary, Act::Show);

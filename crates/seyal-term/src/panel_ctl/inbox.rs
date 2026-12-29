@@ -271,10 +271,13 @@ impl App {
                         }
                     }
                     _ => {
-                        let agent = row["agent"].clone();
-                        self.action("agent.focus", json!({"agent": agent}));
-                        if let Some(pane) = pane {
-                            self.reveal_pane(pane);
+                        if let (Some(agent), Some(session), Some(pane)) =
+                            (row["agent"].as_str(), row["session"].as_str(), pane)
+                        {
+                            self.action(
+                                "agent.focus",
+                                json!({"agent":agent,"session":session,"pane":pane}),
+                            );
                         }
                     }
                 }
