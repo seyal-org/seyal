@@ -366,6 +366,9 @@ missing|missing-and-failed)
     rm "$SEYAL_SKIP_LOG"
     if [ "$2" = missing-and-failed ]; then exit 7; fi
     ;;
+failed)
+    exit 7
+    ;;
 esac
 ''')
         rustc.chmod(0o700)
@@ -392,7 +395,13 @@ esac
             assert missing.returncode == status and "cannot read skip log" in missing.stderr, missing
             assert "SEYAL-TEST-SKIPPED-TOTAL:" not in missing.stdout, missing
         assert not list((root / "target").iterdir()), "wrapper left a skip log behind"
-    print("selftest ok: overlapping test wrappers keep separate skip counts and reject missing logs")
+        remover = root / "rm"
+        remover.write_text("#!/bin/sh\nexit 9\n")
+        remover.chmod(0o700)
+        for name, status in (("second", 1), ("failed", 7)):
+            stuck = subprocess.run([*cmd, name], **capture, timeout=10)
+            assert stuck.returncode == status and "cannot remove skip log" in stuck.stderr, stuck
+    print("selftest ok: overlapping test wrappers keep separate skip counts and report skip log errors")
     return 0
 
 

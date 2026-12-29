@@ -31,7 +31,10 @@ summary() {
         echo "scripts/test.sh: cannot read skip log $SEYAL_SKIP_LOG" >&2
         if [ "$rc" -eq 0 ]; then rc=1; fi
     fi
-    rm -f "$SEYAL_SKIP_LOG"
+    if ! rm -f "$SEYAL_SKIP_LOG"; then
+        echo "scripts/test.sh: cannot remove skip log $SEYAL_SKIP_LOG" >&2
+        if [ "$rc" -eq 0 ]; then rc=1; fi
+    fi
     exit "$rc"
 }
 trap summary EXIT
