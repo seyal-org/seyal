@@ -173,10 +173,15 @@ pub(crate) fn draw_kind(
         ..UiShape::default()
     });
     gloss(scene, [x, y, size, size], radius);
+    // Give the key and the two logomarks more room inside the same tile.
+    let glyph_ratio = match icon.glyph.as_str() {
+        "git" | "rust" | "ssh" => 0.75,
+        _ => 0.56,
+    };
     super::process_glyph::draw(
         scene,
         [x + size * 0.5, y + size * 0.5],
-        (size * 0.56).max(8.0),
+        (size * glyph_ratio).max(8.0),
         &icon.glyph,
         [255; 4],
     );
