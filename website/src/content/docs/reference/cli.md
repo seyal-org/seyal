@@ -50,6 +50,16 @@ seyal --ctl --session work session.list
 
 For `seyalctl`, set `SEYAL_SOCKET` to the socket path when selecting a specific service. A CLI process launched inside a Seyal pane can inherit a token that restricts its calls to that pane and its session.
 
+## Use Seyal from an agent pane
+
+From an agent that can run local commands in its pane, prefer the CLI supplied by Seyal:
+
+```sh
+"$SEYAL_CLI" --json core.info
+```
+
+The CLI uses the pane's existing access. A client can use an already configured [MCP connection](/reference/mcp/) to the same service when local command execution is unavailable. After an action or credential refusal, show the reason and ask the person to review access before retrying. Keep the original connection's grant in effect.
+
 ## Use results in scripts
 
 Use `--json` for compact JSON and check the exit status before using a result. With generic action calls, the CLI reports these exit statuses.
@@ -67,4 +77,4 @@ Some subcommands have their own exit behavior. For example, `seyal --ctl run --w
 
 To follow events from a running service, use `seyal --ctl events`. Pass a known event sequence number after `events` to resume from that point. If continuity is lost, read the current state again. See [Socket API](/reference/socket-api/) for event cursors.
 
-If a command times out or reports `outcome_uncertain`, look up the actual state before retrying a write. See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.
+With `--json`, generic action connection and request errors include `error.outcome` and `error.mcp_fallback`. The value `true` indicates the local socket was unavailable before the request was sent. An authorization refusal, a socket identity failure, or an incompatible service keeps this value false. If the outcome is `unknown` or the service reports `outcome_uncertain`, look up the actual state before retrying a write. (**Not in release 2026.12.16**) See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.

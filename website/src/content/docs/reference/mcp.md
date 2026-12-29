@@ -3,7 +3,7 @@ title: MCP reference
 description: Register Seyal as a stdio MCP server, give a client access, and verify or revoke the grant.
 ---
 
-An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents can also run normally in panes without MCP.
+An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents with local shell tools should use the [pane CLI](/reference/cli/#use-seyal-from-an-agent-pane) first. Use an already configured MCP connection to the same service when local execution or transport is unavailable. If either route denies an action, review the grant before trying again. If a call could have run before losing its reply, verify the current state before repeating it.
 
 ## Register the server
 

@@ -49,7 +49,14 @@ fn stand_in(name: &str, min: u32, max: u32) -> StandIn {
                             .map(|v| json!({"negotiated": v}))
                     } else {
                         o.fetch_add(1, Ordering::SeqCst);
-                        Ok(json!({"ok": true, "sessions": []}))
+                        match q.method.as_str() {
+                            "test.lost_reply" => return,
+                            "test.refused" => Err(ErrorBody {
+                                code: "denied".into(),
+                                message: "target is outside the grant".into(),
+                            }),
+                            _ => Ok(json!({"ok": true, "sessions": []})),
+                        }
                     };
                     let r = match reply {
                         Ok(v) => Response::success(q.id, v),
@@ -77,8 +84,12 @@ impl Drop for StandIn {
 }
 
 fn ctl(s: &StandIn, args: &[&str]) -> (i32, String, String) {
+    ctl_at(&s.path, args)
+}
+
+fn ctl_at(path: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("SEYAL_SOCKET", &s.path)
+        .env("SEYAL_SOCKET", path)
         .env_remove("SEYAL_PANE_TOKEN")
         .args(args)
         .output()
@@ -111,6 +122,30 @@ fn seyalctl_exits_6_naming_which_side_to_upgrade_and_sends_nothing_else() {
             "{name}: a request got through"
         );
     }
+}
+
+#[test]
+fn seyalctl_json_only_allows_mcp_fallback_for_an_unavailable_local_socket() {
+    let s = stand_in("fallback", 1, version::VERSION);
+    let unavailable = ctl_at(&s.dir.join("absent.sock"), &["--json", "agent.start"]);
+    let refused = ctl(&s, &["--json", "test.refused"]);
+    let lost = ctl(&s, &["--json", "test.lost_reply"]);
+    let newer = stand_in("fallback-newer", NEWER.0, NEWER.1);
+    let incompatible = ctl(&newer, &["--json", "agent.start"]);
+
+    for ((status, out, err), expected_status, outcome, fallback) in [
+        (unavailable, 3, "not_dispatched", true),
+        (refused, 4, "service_error", false),
+        (lost, 1, "unknown", false),
+        (incompatible, 6, "not_dispatched", false),
+    ] {
+        assert_eq!(status, expected_status, "{out} {err}");
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["error"]["outcome"], outcome);
+        assert_eq!(value["error"]["mcp_fallback"], fallback);
+    }
+    assert_eq!(s.others.load(Ordering::SeqCst), 2);
+    assert_eq!(newer.others.load(Ordering::SeqCst), 0);
 }
 
 #[test]

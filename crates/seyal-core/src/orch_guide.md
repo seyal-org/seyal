@@ -1,7 +1,3 @@
-# Orchestrating other agents with Seyal
-
-Use this when you run in a Seyal pane and the person asks you to start, drive or watch other agents or panes. It works for any agent that can run shell commands. Nothing here depends on one agent program.
-
 ## Where you are
 
 - `echo $SEYAL_PANE` is your pane. If it is empty you are not in a Seyal pane: stop and tell the person.

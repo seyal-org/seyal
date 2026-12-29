@@ -16,16 +16,18 @@ use crate::{agent_path, agents::manifest::Manifest, server};
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
-pub const INSTRUCTIONS: &str = "Seyal is the user's terminal workspace. When the user says seyal \
-(a seyal pane, tab, terminal, window or session), use these seyal_* tools; do not use any other terminal \
-multiplexer or pane tool you may be running inside for that request. For a new Seyal pane running an \
-installed coding agent, use seyal_agent_start with the agent's kind and placement=split. \
-Open a shell pane or tab: seyal_pane_new \
-(can run a program, or type a command with text + submit=true, never put \\n in text). Run a command and get its output and exit code: seyal_run_command. \
-Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
-seyal_agent_prompt, seyal_agent_wait, seyal_agent_task (then seyal_agent_await), seyal_agent_handover. Anything else: find it with \
-seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
-the shared MCP profile is off: ask the user whether they want to turn it on (Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`; no restart needed); do not change it for them.";
+pub const INSTRUCTIONS: &str = concat!(
+    "Seyal is the user's terminal workspace. Use the Seyal CLI or Seyal MCP tools for its panes, \
+    tabs, workspaces and sessions.\n\n",
+    include_str!("orch_route.md"),
+    "\nOn the MCP route, use seyal_agent_start to launch a registered agent with placement=split. \
+    Use seyal_pane_new for shells or tabs, and seyal_run_command for a command and its exit code. \
+    Do not put a newline in seyal_pane_new text. Use seyal_session_read to inspect a pane and \
+    seyal_session_wait to wait for output or exit. Use seyal_agent_prompt, seyal_agent_wait, \
+    seyal_agent_task, seyal_agent_await and seyal_agent_handover for agents. Discover other actions \
+    through seyal_actions_search and call them with seyal_call. Results distinguish observations \
+    from agent claims.",
+);
 
 /// The tool server program next to this one, if there is one.
 pub(crate) fn mcp_program() -> Option<PathBuf> {

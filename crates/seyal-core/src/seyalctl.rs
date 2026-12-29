@@ -2,7 +2,11 @@
 //! app's `--ctl` mode run the same code. `seyalctl <action> [json-params]` calls any action. `seyalctl <action> [json-params]` calls any action.
 //!
 //! Exit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found.
-use crate::{client::Client, runtime::scripting, server};
+use crate::{
+    client::{Client, ClientError},
+    runtime::scripting,
+    server,
+};
 use serde_json::Value;
 
 const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall <kind> [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found, 6 incompatible service (upgrade seyalctl or seyald)";
@@ -436,7 +440,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 std::process::exit(2);
             };
             let message = (rest.len() > 1).then(|| rest[1..].join(" "));
-            let mut c = connect_with(&socket, None, false);
+            let mut c = connect_with(&socket, None, false, false);
             return match c.call(
                 "pane.report",
                 serde_json::json!({"pane": pane, "state": state, "message": message}),
@@ -480,7 +484,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
             // front of the model).
             let begun = std::time::Instant::now();
-            let mut c = connect_with(&socket, Some(HOOK_DEADLINE), false);
+            let mut c = connect_with(&socket, Some(HOOK_DEADLINE), false, false);
             let left = || {
                 HOOK_DEADLINE
                     .saturating_sub(begun.elapsed())
@@ -537,7 +541,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     std::process::exit(2);
                 }
             };
-            let mut c = connect_with(&socket, None, false);
+            let mut c = connect_with(&socket, None, false, false);
             return match c.call(
                 "pane.subagent",
                 serde_json::json!({"pane": pane, "event": event, "id": hook.agent_id, "kind": hook.agent_type}),
@@ -679,7 +683,7 @@ fn run_action(
         },
         None => Value::Object(Default::default()),
     };
-    let mut c = connect(socket);
+    let mut c = connect_with(socket, None, true, json);
     if let Some(limits) = limits {
         use crate::remote::host_calls::{LIMITS_HELD, NOT_CALLED, narrow};
         if let Err(e) = narrow(&mut c, limits) {
@@ -702,17 +706,13 @@ fn run_action(
             Ok(())
         }
         Err(e) => {
-            let msg = e.to_string();
-            if json {
-                let (code, m) = msg.split_once(": ").unwrap_or(("error", &msg));
-                println!(
-                    "{}",
-                    serde_json::json!({"error": {"code": code, "message": m}})
-                );
+            let message = e.to_string();
+            let outcome = if matches!(e, ClientError::Service(_)) {
+                "service_error"
             } else {
-                eprintln!("{}", printable(&msg));
-            }
-            std::process::exit(code_for(&msg));
+                "unknown"
+            };
+            exit_action_error(json, &message, code_for(&message), outcome, false);
         }
     }
 }
@@ -721,7 +721,7 @@ fn run_action(
 const HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn connect(socket: &std::path::Path) -> Client {
-    connect_with(socket, None, true)
+    connect_with(socket, None, true, false)
 }
 
 /// Connects. `negotiate` sends `core.hello` first (once; it is the first request on the
@@ -731,6 +731,7 @@ fn connect_with(
     socket: &std::path::Path,
     reply: Option<std::time::Duration>,
     negotiate: bool,
+    json: bool,
 ) -> Client {
     let opened = if negotiate {
         crate::client::connect_negotiated(socket)
@@ -739,14 +740,18 @@ fn connect_with(
     };
     let mut c = opened.unwrap_or_else(|e| {
         if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
-            eprintln!("{}", printable(&message));
-            std::process::exit(INCOMPATIBLE)
+            exit_action_error(json, &message, INCOMPATIBLE, "not_dispatched", false);
         }
-        eprintln!(
-            "cannot reach seyald at {}: {e} (start it with `seyald`)",
+        let fallback = matches!(
+            &e,
+            ClientError::Connect(io)
+                if matches!(io.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+        );
+        let message = format!(
+            "connection_failed: cannot reach seyald at {}: {e} (start it with seyald)",
             socket.display()
         );
-        std::process::exit(3)
+        exit_action_error(json, &message, 3, "not_dispatched", fallback);
     });
     if reply.is_some() {
         let _ = c.set_reply_timeout(reply);
@@ -756,10 +761,30 @@ fn connect_with(
         && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
         && !seyal_client::channel::refused_elsewhere(&token, &e)
     {
-        eprintln!("{e}");
-        std::process::exit(4)
+        exit_action_error(json, &e.to_string(), 4, "not_dispatched", false);
     }
     c
+}
+
+fn exit_action_error(
+    json: bool,
+    message: &str,
+    status: i32,
+    outcome: &str,
+    mcp_fallback: bool,
+) -> ! {
+    if json {
+        let (code, detail) = message.split_once(": ").unwrap_or(("error", message));
+        println!(
+            "{}",
+            serde_json::json!({"error": {
+                "code": code, "message": detail, "outcome": outcome, "mcp_fallback": mcp_fallback
+            }})
+        );
+    } else {
+        eprintln!("{}", printable(message));
+    }
+    std::process::exit(status)
 }
 
 /// One action against an in-process runtime: no socket is bound, no daemon is started.
