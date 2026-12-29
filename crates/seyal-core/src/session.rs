@@ -429,6 +429,7 @@ impl Session {
         }: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
+        let shell_pid = login_shell.then(|| spawned.child.process_id()).flatten();
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
         // First in the queue, ahead of anything the program prints.
         if let Some(t) = theme {
@@ -516,7 +517,7 @@ impl Session {
                                         &state,
                                         &wake,
                                         (&engine_stop, &engine_interest, &engine_pty),
-                                        (cols.max(1), rows.max(1)),
+                                        (cols.max(1), rows.max(1), login_shell, shell_pid),
                                     );
                                 }));
                             if let Err(payload) = ran {

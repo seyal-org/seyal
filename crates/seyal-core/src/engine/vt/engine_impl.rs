@@ -53,6 +53,32 @@ impl VtEngine {
         self.terminal.enable_default_cursor_blink(blink)?;
         Ok(())
     }
+
+    /// Drops alternate-screen and mouse modes left behind when the local login shell has
+    /// resumed. The caller verifies shell ownership through the PTY foreground process group.
+    pub(crate) fn recover_shell_modes(&mut self) {
+        if !matches!(
+            self.shell_phase,
+            ShellPhase::Prompt | ShellPhase::Completed(_)
+        ) {
+            return;
+        }
+        if matches!(self.terminal.is_mouse_tracking(), Ok(true)) {
+            self.feed(b"\x1b[?9;1000;1001;1002;1003;1005;1006;1015;1016l");
+        }
+        if matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate)) {
+            self.feed(b"\x1b[?47;1047;1049l");
+        }
+    }
+
+    /// A cheap gate before asking the PTY which process group owns the terminal.
+    pub(crate) fn shell_modes_may_need_recovery(&self) -> bool {
+        matches!(
+            self.shell_phase,
+            ShellPhase::Prompt | ShellPhase::Completed(_)
+        ) && (matches!(self.terminal.is_mouse_tracking(), Ok(true))
+            || matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate)))
+    }
 }
 
 impl Engine for VtEngine {

@@ -9,7 +9,7 @@ pub(super) fn run(
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
     (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
-    (cols, rows): (u16, u16),
+    (cols, rows, login_shell, shell_pid): (u16, u16, bool, Option<u32>),
 ) {
     let mut done = false;
     let mut carried = false;
@@ -56,10 +56,22 @@ pub(super) fn run(
                 Msg::Output(bytes, received_at, owned) => {
                     output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
+                    let prompt_starts = engine.prompt_starts();
                     if owned {
                         engine.feed_history(&bytes);
                     } else {
                         engine.feed(&bytes);
+                    }
+                    if login_shell
+                        && engine.prompt_starts() != prompt_starts
+                        && engine.shell_modes_may_need_recovery()
+                        && shell_pid.is_some_and(|pid| {
+                            i32::try_from(pid)
+                                .ok()
+                                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+                        })
+                    {
+                        engine.recover_shell_modes();
                     }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {

@@ -113,6 +113,7 @@ pub struct VtEngine {
     status: Vec<String>,
     last_exit: Option<i32>,
     commands_finished: u64,
+    prompt_starts: u64,
     shell_phase: ShellPhase,
     kube_front: Option<bool>,
     /// A report came after the last command started (OSC 133;C).
@@ -261,6 +262,7 @@ impl VtEngine {
             status: Vec::new(),
             last_exit: None,
             commands_finished: 0,
+            prompt_starts: 0,
             shell_phase: ShellPhase::Unknown,
             kube_front: None,
             kube_fresh: false,
@@ -282,6 +284,7 @@ impl VtEngine {
                 }
             }
             Event::PromptStart => {
+                self.prompt_starts = self.prompt_starts.wrapping_add(1);
                 if !matches!(self.shell_phase, ShellPhase::Completed(_)) {
                     self.shell_phase = ShellPhase::Prompt;
                 }
@@ -320,6 +323,10 @@ impl VtEngine {
 
     pub(crate) fn shell_phase(&self) -> ShellPhase {
         self.shell_phase
+    }
+
+    pub(crate) fn prompt_starts(&self) -> u64 {
+        self.prompt_starts
     }
 
     fn prompt_start(&mut self) {
