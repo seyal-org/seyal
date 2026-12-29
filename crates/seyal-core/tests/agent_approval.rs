@@ -133,6 +133,32 @@ fn handover_cannot_take_the_name_of_the_caller_pane() {
     refuse_the_caller_pane_name(true);
 }
 
+#[test]
+fn handover_uses_the_explicit_name_instead_of_the_alias() {
+    let rt = Runtime::new();
+    let socket = tmp_sock(rt.clone());
+    let (pane, mut orchestrator) = orchestrator(&rt, &socket);
+    let pane_name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let handover = |name: &str, alias: &str| {
+        json!({"task": "Inspect this", "access": "read",
+            "new": {"name": name, "agent_name": alias, "kind": "standin", "placement": "split",
+                "argv": ["/bin/sh", "-c", "printf 'NAME:%s\n' \"$SEYAL_AGENT_NAME\"; sleep 600"],
+                "focus": false}})
+    };
+    let refusal = orchestrator
+        .call("agent.handover", handover(&pane_name, "child"))
+        .expect_err("the explicit name is already reserved");
+    assert_eq!(refusal.kind().unwrap().as_str(), "conflict", "{refusal}");
+
+    let started = orchestrator
+        .call("agent.handover", handover("child", &pane_name))
+        .unwrap();
+    assert_eq!(started["to"], "child");
+    assert_eq!(started["from"], pane_name);
+    wait_text(&rt, "child", "NAME:child");
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
 fn start_child(c: &mut Client, name: &str, kind: &str, script: &str) {
     c.call(
         "agent.start",

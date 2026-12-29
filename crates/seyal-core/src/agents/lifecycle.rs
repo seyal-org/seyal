@@ -321,12 +321,21 @@ impl Runtime {
                 "cwd must be an existing absolute directory",
             ));
         }
+        // From here on the name used for placement, reporting and publication must agree.
+        let alias = p
+            .as_object_mut()
+            .and_then(|object| object.remove("agent_name"));
+        if p["name"].is_null()
+            && let Some(alias) = alias
+        {
+            p["name"] = alias;
+        }
         let from_caller = self.caller_agent();
         let caller_name = from_caller.as_ref().map(|caller| caller.name.as_str());
         // A plain pane's occupant may only be registered when its first child is published.
         // Its name is already reserved for the parent of that launch.
         if let Some(name) = caller_name
-            && p["agent_name"].as_str().or_else(|| p["name"].as_str()) == Some(name)
+            && p["name"].as_str() == Some(name)
         {
             return Err(err(
                 "conflict",
@@ -367,9 +376,6 @@ impl Runtime {
             let prog = p["argv"][0].as_str().unwrap_or("agent");
             let base = prog.rsplit('/').next().unwrap_or("agent").to_lowercase();
             p["kind"] = json!(base);
-        }
-        if p["name"].is_null() && !p["agent_name"].is_null() {
-            p["name"] = p["agent_name"].clone();
         }
         if p["name"].as_str().is_none_or(str::is_empty) {
             // Named after the worktree it asks for, when it names one, else after its kind.
