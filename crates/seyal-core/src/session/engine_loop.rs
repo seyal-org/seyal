@@ -355,7 +355,7 @@ pub(super) fn run(
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
-            s.generation += 1;
+            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.

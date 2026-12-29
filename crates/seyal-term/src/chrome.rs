@@ -9,7 +9,7 @@ use super::{
         Point, Rect, TITLE_HEIGHT, contains, pane_control_count,
     },
     tab_jump, tabstrip,
-    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
+    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
     tokens, workspaces,
 };
 use seyal_protocol::screen::Rgb;

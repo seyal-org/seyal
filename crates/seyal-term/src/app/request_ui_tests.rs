@@ -238,7 +238,7 @@ fn render_synthetic_agent_permission_card_before_and_after_when_requested() {
         app.open_attention(true);
         app.sync();
         let frame = app
-            .render_snapshot(&mut painter)
+            .render_snapshot(&mut painter, 0.0)
             .expect("render synthetic request card");
         let pixels = frame
             .readback(painter.device(), painter.queue())
@@ -1236,6 +1236,21 @@ fn an_in_app_alert_toasts_by_kind_and_ui_toasts() {
     );
     // Nothing of it is in the notification centre.
     assert_eq!(app.notices.recent().count(), 0);
+}
+
+#[test]
+fn only_alerts_already_attempted_on_the_desktop_skip_in_app_toasts() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    app.apply_events(json!([
+        {"seq": 1, "kind":"alert.new","replayed":true,"desktop_attempted":true,"data":alert("request", "a")},
+        {"seq": 2, "kind":"alert.new","desktop_attempted":true,"data":alert("failed", "b")},
+    ]));
+    assert!(app.popup_layout().is_empty());
+    app.apply_events(
+        json!([{"seq": 3, "kind":"alert.new","replayed":true,"data":alert("request", "a")}]),
+    );
+    assert_eq!(app.popup_layout().len(), 1);
 }
 
 #[test]

@@ -179,6 +179,13 @@ pub(super) fn state_text(state: &str) -> &'static str {
 pub(super) struct Card {
     pub title: String,
     pub detail: String,
+    attention: Option<String>,
+}
+
+impl Card {
+    fn visible_detail(&self) -> &str {
+        self.attention.as_deref().unwrap_or(&self.detail)
+    }
 }
 
 fn status_text(status: &str, delivery: &str) -> &'static str {
@@ -193,6 +200,21 @@ fn status_text(status: &str, delivery: &str) -> &'static str {
     }
 }
 
+fn handover_attention(handover: &Value) -> Option<String> {
+    let status = handover["status"].as_str().unwrap_or("");
+    let attention = &handover["needs_attention"];
+    if matches!(status, "queued" | "running")
+        && matches!(
+            attention["kind"].as_str(),
+            Some("approval" | "rate_limited")
+        )
+        && let Some(reason) = attention["reason"].as_str()
+    {
+        return Some(format!("needs attention · {reason}"));
+    }
+    None
+}
+
 /// Cards for handovers still in flight, and for finished ones for a short while.
 pub(super) fn cards(handovers: &Value) -> Vec<Card> {
     let mut out: Vec<Card> = handovers
@@ -205,6 +227,7 @@ pub(super) fn cards(handovers: &Value) -> Vec<Card> {
             None => false,
         })
         .map(|h| Card {
+            attention: handover_attention(h),
             title: format!(
                 "{} → {}  ·  {}",
                 h["from"].as_str().unwrap_or("?"),
@@ -255,7 +278,7 @@ pub(super) fn draw_cards(
         label(
             scene,
             [x + 12.0, y + 21.0, w - 24.0, 15.0],
-            &card.detail,
+            card.visible_detail(),
             11.0,
             super::tokens::text_secondary(colors.dark),
             false,
@@ -267,6 +290,25 @@ pub(super) fn draw_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_cards_show_the_reason_a_person_is_needed() {
+        let handovers = json!([
+            {"status": "queued", "needs_attention": {"kind": "approval", "reason": "Trust this folder?"}},
+            {"status": "running", "delivery": "delivered", "needs_attention": {
+                "kind": "rate_limited", "reason": "You’ve hit your usage limit. Try again at 9:30 PM."
+            }},
+        ]);
+        let cards = cards(&handovers);
+        assert_eq!(
+            cards[0].visible_detail(),
+            "needs attention · Trust this folder?"
+        );
+        assert_eq!(
+            cards[1].visible_detail(),
+            "needs attention · You’ve hit your usage limit. Try again at 9:30 PM."
+        );
+    }
 
     #[test]
     fn a_handover_is_sent_by_the_agent_in_front() {

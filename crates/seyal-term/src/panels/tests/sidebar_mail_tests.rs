@@ -41,4 +41,15 @@ fn an_unwoken_mail_row_names_its_recipient_reason_and_only_opens_the_agent() {
     );
     assert_eq!(active[0].group, Group::NeedsYou);
     assert!(active[0].detail.contains("Wake disabled"));
+
+    let failed = inbox_entries(
+        &[json!({
+            "agent":"worker", "state":"failed", "pane":"p-work", "source":"observed",
+            "mail":{"unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"}
+        })],
+        &Default::default(),
+    );
+    assert_eq!(failed[0].group, Group::NeedsYou);
+    assert_eq!(failed[0].state, "failed");
+    assert!(failed[0].detail.starts_with("Failed"));
 }

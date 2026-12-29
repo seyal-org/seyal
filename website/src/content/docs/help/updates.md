@@ -33,6 +33,8 @@ The development window checks the running service's `workspace.create` schema. I
 
 On a compatible handoff, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Full scrollback and mouse mode do not transfer.
 
+When both builds support verification, the successful `handoff.live` reply includes `verification` for the successor's check of process IDs and output generations. Use `handoff.verify` with a previous snapshot to compare the visible screens as well. (**Not in release 2026.12.16**.)
+
 Active jobs, pending approvals, drafts, unsupported terminals and unfinished orchestration work can delay a live handoff. If the service refuses an update, it keeps the existing terminals running and the window reports the reason. Stop the service manually only when ending its shells is acceptable. (**Not in release 2026.12.16**.)
 
 Stable macOS releases leave a compatible running service in place, so the updated Core becomes active after a service restart. Save or finish work, choose **Quit Seyal and End All Shells** from the command palette, confirm, and relaunch Seyal. The saved layout reopens with fresh shells. The old shell processes and jobs end when the service stops. If an older service prevents the window from opening, the startup alert leaves it running and gives a command scoped to that service. See [session restore behavior](/terminal/session-state/). (**Not in release 2026.12.16**.)

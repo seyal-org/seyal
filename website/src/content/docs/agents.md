@@ -13,7 +13,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 **Unreleased.** Search the command palette for **New Agent Task…**. Describe the work, choose an installed agent and check its folder. In a Git repository, Seyal proposes a new branch and worktree. Choose **This folder** to stay in the current checkout. The agent opens in a tab and appears in the sidebar.
 
-The picker uses `seyal --ctl agent.presets`. If a profile declares a launch command and no approval modes, the agent keeps its own defaults. Sign in and review prompts in its terminal. **Unknown** means that Seyal hasn’t recognized a ready screen. Starting the program can succeed while the task is still waiting.
+The picker uses `seyal --ctl agent.presets` and offers every installed agent with a launch profile unless its profile opts out. **Installed** means Seyal found the executable. Sign in and review prompts in the agent’s terminal. A profile without approval modes has no **Approvals** field and starts with the agent’s own defaults. If Seyal hasn’t recognized a ready screen, the task waits and the window says it is waiting for the agent to be ready.
 
 For a task queued at launch, run `seyal --ctl agent.get '{"agent":"review"}'` with the name shown in the sidebar. The `initial_prompt` receipt belongs to that session and run. `waiting` means the prompt is still queued. `delivered` means Seyal wrote the prompt, which doesn’t establish that the work finished. `undelivered` means the wait ended without sending it. If the receipt says `uncertain`, check the pane and the files before trying again. The receipt contains a reason and no task text.
 

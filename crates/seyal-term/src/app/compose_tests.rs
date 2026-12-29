@@ -700,7 +700,9 @@ fn each_clock_driven_animation_forces_rebuilds_while_active_once_after_then_none
             app.tray_at = Some(at);
         }),
         ("a tooltip arriving", |app, at, _, _| {
-            app.hints.tip.set(Some(chrome::Tool::NewTab), at);
+            app.hints
+                .tip
+                .set(Some(hints::Tip::Control(chrome::Tool::NewTab)), at);
             app.hints.tip.tick(Duration::ZERO, at);
         }),
         ("an inbox row sliding out", |app, at, _, entry| {

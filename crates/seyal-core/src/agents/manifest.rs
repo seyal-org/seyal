@@ -15,6 +15,7 @@ use super::{now_ms, sha_hex};
 mod active_marker;
 mod cursor_detection;
 pub(crate) use active_marker::ActiveMarker;
+pub use cursor_detection::Detection;
 #[cfg(test)]
 #[path = "manifest/cursor_detection_tests.rs"]
 mod cursor_detection_tests;
@@ -39,7 +40,7 @@ pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
-    /// blocked | working | idle
+    /// blocked | working | idle | failed (live composer only)
     pub state: String,
     /// Every string must appear (lower-case compare) in the tail. May be empty when `last_line`
     /// is not.
@@ -67,6 +68,9 @@ pub struct Rule {
     /// Declare `input` for a question that is safe to answer with text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<HookWait>,
+    /// Optional user-facing reason for a blocked screen. Errors use the observed banner text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 impl Rule {
     /// Digest of everything that decides what the rule matches and types; a user rule or grant is
@@ -532,9 +536,29 @@ impl Manifest {
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;
-                if !matches!(rule.state.as_str(), "blocked" | "working" | "idle") {
+                if !matches!(
+                    rule.state.as_str(),
+                    "blocked" | "working" | "idle" | "failed"
+                ) {
                     return Err(format!(
-                        "{k}/{}: state must be blocked|working|idle",
+                        "{k}/{}: state must be blocked|working|idle|failed",
+                        rule.id
+                    ));
+                }
+                if let Some(detail) = &rule.detail {
+                    s(detail, "screen wait detail")?;
+                    if rule.state != "blocked" || detail.trim().is_empty() {
+                        return Err(format!("{k}/{}: detail is for blocked rules", rule.id));
+                    }
+                }
+                if rule.state == "failed"
+                    && (rule.contains.is_empty()
+                        || rule.wait.is_some()
+                        || !rule.approve_keys.is_empty()
+                        || !rule.deny_keys.is_empty())
+                {
+                    return Err(format!(
+                        "{k}/{}: failed rules need a banner match without answer keys or wait",
                         rule.id
                     ));
                 }
@@ -1258,28 +1282,6 @@ impl Store {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Detection {
-    pub state: &'static str,
-    pub rule: Option<Rule>,
-    pub scope: &'static str,
-    pub evidence: Vec<String>,
-    pub fingerprint: String,
-}
-
-impl Detection {
-    /// The lifecycle state this reads as: `Unknown` when no rule matched.
-    pub fn observed(&self) -> crate::agent::State {
-        use crate::agent::State;
-        match self.state {
-            "blocked" => State::Blocked,
-            "working" => State::Working,
-            "idle" => State::Idle,
-            _ => State::Unknown,
-        }
-    }
-}
-
 /// Replaces secret-looking words so evidence and reads do not leak them.
 pub fn redact(s: &str) -> (String, usize) {
     const KEYS: &[&str] = &[
@@ -1379,13 +1381,17 @@ impl Loaded {
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
     /// it can be explained.
     pub fn detect(&self, kind: &str, text: &str) -> Detection {
+        self.detect_states(kind, text, &["blocked", "working", "idle"])
+    }
+
+    fn detect_states(&self, kind: &str, text: &str, states: &[&'static str]) -> Detection {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
         let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
         // The same tails in screen order with each row's spaces collapsed, joined at the row ends
         // with nothing and with a space: a narrow pane wraps a marker over rows.
         let mut joined: Vec<(usize, String, String, String)> = Vec::new();
-        for want in ["blocked", "working", "idle"] {
+        for &want in states {
             for (scope, rule) in self
                 .manifest
                 .rules_for(kind)
@@ -1481,11 +1487,6 @@ impl Loaded {
                 rule_hits(rule, (&joined, &rows.join(""), &rows.join(" ")), last)
             })
             .count()
-    }
-
-    /// Whether `screen` shows a person's unsent text on the input line of `kind`.
-    pub fn draft(&self, kind: &str, screen: &seyal_protocol::screen::Screen) -> Draft {
-        read_draft(screen, &self.manifest.input_for(kind))
     }
 
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {

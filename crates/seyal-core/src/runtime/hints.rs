@@ -20,6 +20,12 @@ pub(super) fn hint_kind(token: &str) -> Option<&'static str> {
 }
 
 const HINT_TRIM: &str = ",.;:()[]{}<>\"";
+const MAX_HINT_BYTES: usize = 2048;
+
+fn trim_leading(c: char) -> bool {
+    // Keep the dot in ./ and ../. Removing it changes what file the token names.
+    c != '.' && HINT_TRIM.contains(c)
+}
 
 /// Hints in plain text (no geometry): typed, bounded and deduplicated.
 #[cfg(test)]
@@ -27,8 +33,10 @@ pub(super) fn extract_hints(text: &str) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut items = Vec::new();
     for raw in text.split_whitespace() {
-        let token = raw.trim_matches(|c: char| HINT_TRIM.contains(c));
-        if token.is_empty() || token.len() > 2048 {
+        let token = raw
+            .trim_start_matches(trim_leading)
+            .trim_end_matches(|c: char| HINT_TRIM.contains(c));
+        if token.is_empty() || token.len() > MAX_HINT_BYTES {
             continue;
         }
         let Some(kind) = hint_kind(token) else {
@@ -61,17 +69,53 @@ pub(super) fn hint_labels(n: usize) -> Vec<String> {
 /// Hints on a screen with where each one is: soft-wrapped rows are joined first, so a path that
 /// runs over a row break is one hint, shown as one rectangle per row it covers.
 pub(super) fn screen_hints(screen: &crate::engine::api::Screen) -> Vec<Value> {
+    screen_hints_in(screen, false)
+}
+
+/// Links under a pointer keep repeated occurrences and recognize the literal inline link syntax
+/// printed by agents. The keyboard hint picker keeps its existing typed tokens.
+pub(crate) fn screen_links(screen: &crate::engine::api::Screen) -> Vec<Value> {
     screen_hints_in(screen, true)
 }
 
-/// `screen_hints`, optionally keeping every occurrence of a repeated token (to find the one
-/// under a given cell).
-pub(crate) fn screen_hints_in(screen: &crate::engine::api::Screen, dedup: bool) -> Vec<Value> {
+type CellText = (char, u16, u16);
+
+/// A literal `[label](destination)`, with spaces allowed in the label and balanced parentheses in
+/// an unquoted destination. The target and the complete visible span are separate ranges.
+fn markdown_at(line: &[CellText], start: usize) -> Option<(std::ops::Range<usize>, usize)> {
+    let window = &line[start..line.len().min(start + MAX_HINT_BYTES)];
+    if window.first()?.0 != '[' {
+        return None;
+    }
+    let label_end = window
+        .iter()
+        .position(|cell| matches!(cell.0, ']' | '\n'))?;
+    if label_end < 2 || window.get(label_end + 1)?.0 != '(' {
+        return None;
+    }
+    let target_start = label_end + 2;
+    let mut depth = 0;
+    for (i, (c, _, _)) in window.iter().enumerate().skip(target_start) {
+        match c {
+            ')' if depth == 0 && i > target_start => {
+                return Some((start + target_start..start + i, start + i + 1));
+            }
+            ')' if depth == 0 => return None,
+            ')' => depth -= 1,
+            '(' => depth += 1,
+            c if c.is_control() || c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn screen_hints_in(screen: &crate::engine::api::Screen, links: bool) -> Vec<Value> {
     // Logical lines: each character with its screen position.
-    let mut lines: Vec<Vec<(char, u16, u16)>> = Vec::new();
+    let mut lines: Vec<Vec<CellText>> = Vec::new();
     let mut carry = false;
     for (y, row) in screen.rows.iter().enumerate() {
-        let mut chars: Vec<(char, u16, u16)> = Vec::new();
+        let mut chars: Vec<CellText> = Vec::new();
         let mut skip = false;
         for (x, c) in row.iter().enumerate() {
             if std::mem::take(&mut skip) && c.text.is_empty() {
@@ -99,26 +143,46 @@ pub(crate) fn screen_hints_in(screen: &crate::engine::api::Screen, dedup: bool) 
                 i += 1;
                 continue;
             }
-            let start = i;
-            while i < line.len() && !line[i].0.is_whitespace() {
-                i += 1;
-            }
-            // Trim punctuation off both ends, as text hints do.
-            let (mut s, mut e) = (start, i);
-            while s < e && HINT_TRIM.contains(line[s].0) {
-                s += 1;
-            }
-            while e > s && HINT_TRIM.contains(line[e - 1].0) {
-                e -= 1;
-            }
-            let token: String = line[s..e].iter().map(|c| c.0).collect();
-            if token.is_empty() || token.len() > 2048 {
+            let markdown = links.then(|| markdown_at(line, i)).flatten();
+            let (target, s, e) = if let Some((target, end)) = &markdown {
+                let start = i;
+                i = *end;
+                (target.clone(), start, i)
+            } else {
+                let start = i;
+                while i < line.len() && !line[i].0.is_whitespace() {
+                    i += 1;
+                }
+                let (mut s, mut e) = (start, i);
+                while s < e && trim_leading(line[s].0) {
+                    s += 1;
+                }
+                while e > s && HINT_TRIM.contains(line[e - 1].0) {
+                    e -= 1;
+                }
+                (s..e, s, e)
+            };
+            let token: String = line[target].iter().map(|c| c.0).collect();
+            if token.is_empty() || token.len() > MAX_HINT_BYTES {
                 continue;
             }
-            let Some(kind) = hint_kind(&token) else {
+            let (kind, source) = if markdown.is_some() {
+                let kind = hint_kind(&token).filter(|kind| *kind != "hash").unwrap_or(
+                    if token.contains(':') || token.starts_with('#') {
+                        "url"
+                    } else {
+                        "path"
+                    },
+                );
+                (kind, Some("markdown"))
+            } else if links && token.starts_with("file://") {
+                ("url", None)
+            } else if let Some(kind) = hint_kind(&token) {
+                (kind, None)
+            } else {
                 continue;
             };
-            if dedup && !seen.insert((kind, token.clone())) {
+            if !links && !seen.insert((kind, token.clone())) {
                 continue;
             }
             // One rectangle per screen row the token touches.
@@ -134,7 +198,11 @@ pub(crate) fn screen_hints_in(screen: &crate::engine::api::Screen, dedup: bool) 
                 j = k + 1;
             }
             let id = format!("h{}", items.len() + 1);
-            items.push(json!({"id": id, "kind": kind, "text": token, "wrapped": spans.len() > 1, "spans": spans}));
+            let mut item = json!({"id": id, "kind": kind, "text": token, "wrapped": spans.len() > 1, "spans": spans});
+            if let Some(source) = source {
+                item["source"] = json!(source);
+            }
+            items.push(item);
             if items.len() >= 128 {
                 break;
             }
@@ -164,6 +232,7 @@ mod tests {
         assert_eq!(hints[0]["text"], "https://example.test/a");
         assert_eq!(hints[1]["kind"], "path");
         assert_eq!(hints[2]["kind"], "hash");
+        assert_eq!(hints[3]["text"], "./relative");
     }
 
     #[test]

@@ -120,13 +120,14 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - Arrow keys and Enter; right-click gives the existing workspace context menu.
 - **Tabs:** one list with three placements (§7).
   - **Sidebar row:** tile, name, `path · process`, status chip. The active tab's panes are nested below it.
+  - **Agent row:** agent tile, task name, state glyph, and available workspace, branch and directory. A hover card gives the title, written state, agent, workspace, tab, pane and location. The row itself opens that pane.
   - **Rail item:** tile, short label, status dot.
   - **Title-bar capsule:** tile and name inside a tray.
   - The selected item is shown by the lens in every placement.
 - **Pane card:** header with tile, name, location chip, status chip and the existing four controls (split right, split down, zoom, close). The controls show on hover and focus. The focused pane has the accent ring: a 1.5 pt line at 75 % accent, a 14 % halo band and a soft glow outside it. The plain card edge is a 0.5 pt hairline ring (half of `ui.border_width`). A pane that needs you or failed takes the status colour on its edge, with no header tint. An unfocused working pane shows a 1 pt top line inside its corners; the focused pane hides it. A production target adds a 3 pt red leading edge and a "production" chip (§9).
 - **Chips:** `Needs input`, `Approval`, `Running`, `Failed` (text plus dot, never colour alone). Location chips: host, or Kubernetes context · namespace.
 - **Bell and inbox:** a title-bar bell with a count of items that need you.
-  - The inbox popover has three groups: **Needs you** (Review / Reject / Show), **Working**, and **Done** (with age). The sidebar has no Agents section; the inbox replaces it, and the bell count equals the Needs-you entries.
+  - The inbox popover has four groups: **Needs you** (Review / Reject / Show), **Working**, **Failed**, and **Done** (with age). The sidebar has no Agents section; the inbox replaces it, and the bell count equals the Needs-you entries.
   - An approval is allowed only on the full request card (the 500 ms rule), so the inbox button is **Review**, which opens that card; **Reject** answers no inline.
   - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals; ⌘⇧B opens the inbox.
 - **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
@@ -156,6 +157,7 @@ Rules:
 - Layout snaps immediately; the PTY resize uses the final rect. Only the lens and the ring interpolate toward the new rect, on their own layer, so text never animates.
 - No frames while idle. Every tween ends with one final frame at rest.
 - Motion is allowed only when `term.animations` is on, `term.reduced_motion` is off, and the OS reduce-motion and increase-contrast settings are off. Otherwise every transition is instant and pulses become static.
+- The expanded sidebar's agent glyphs use the same GPU clock. Activity bars and the background clock sweep while their work continues. The approval ring, input bubble, failure cross, completion check, pause bars and question mark pulse on entry and settle after 2.5 seconds. At most eight visible agent icons animate in a focused window.
 - Input and PTY I/O are never delayed by animation.
 
 ## 7. Layout and placement

@@ -24,8 +24,7 @@ fn agent_choice(preset: &Value) -> Choice {
     let mut choice = Choice::new(kind, kind);
     choice.disabled = !installed;
     if installed {
-        choice.detail = Some("Detected on this computer".into());
-        choice.badge = Some("Ready".into());
+        choice.badge = Some("Installed".into());
     } else {
         choice.detail = Some(NOT_INSTALLED.into());
         choice.badge = Some("Not installed".into());
@@ -503,7 +502,14 @@ mod tests {
         let agent = &form.fields[at(&form, "kind")];
         assert!(matches!(agent.control, Control::Pick(_)));
         assert_eq!(agent.options().len(), 6);
-        assert!(agent.options()[5].disabled);
+        for choice in &agent.options()[..5] {
+            assert!(!choice.disabled);
+            assert_eq!(choice.badge.as_deref(), Some("Installed"));
+        }
+        let missing = &agent.options()[5];
+        assert!(missing.disabled);
+        assert_eq!(missing.badge.as_deref(), Some("Not installed"));
+        assert!(field(&form, "permission").is_none());
     }
 
     #[test]

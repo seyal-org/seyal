@@ -30,6 +30,10 @@ case "$host" in
 esac
 if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
   printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
+  if [ "$host" = route-links.example ]; then
+    cd "$D" || exit 1
+    printf '%s\n' '[Remote reference](./route-link.txt)' "[Explicit local](file://$D/route-link.txt)" '[Web](https://example.test)'
+  fi
   exec cat
 fi
 # `host_cancel.rs`: wait for `release.<host>` before the master is up (`slow.`), once it is up

@@ -631,6 +631,35 @@
    "rules": [
     {
      "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "trust this folder?",
+      "trust and continue",
+      "back to agent command center"
+     ],
+     "deny_keys": [],
+     "detail": "Trust this folder?",
+     "id": "trust-folder",
+     "last_line": [
+      "enter continue · esc back · ⌃c quit"
+     ],
+     "state": "blocked",
+     "tail": 200
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "■ you’ve hit your usage limit.",
+      "try again at"
+     ],
+     "deny_keys": [],
+     "id": "usage-limit",
+     "state": "failed",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "› ask ",

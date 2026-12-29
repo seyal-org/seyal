@@ -230,6 +230,7 @@ impl Runtime {
             .collect();
         let approvals = self.panes_awaiting_approval();
         let inspect = a.processes.unwrap_or(true);
+        let personal = crate::access::acts_for_person(&crate::access::current());
         let background = a
             .processes
             .unwrap_or_else(|| self.setting_str("ui.sidebar") != "hidden");
@@ -399,41 +400,44 @@ impl Runtime {
                         .and_then(crate::platform::process::argv)
                         .and_then(|argv| Some((typed_ssh::parse(&argv)?, argv)));
                     }
-                    // Only a program that is not the shell can be a launcher.
-                    if foreground
-                        .zip(child)
-                        .is_some_and(|(g, c)| i64::from(g) != i64::from(c))
-                        && let (Some(group), Some(rows)) = (foreground, table)
-                    {
-                        let argv = process::foreground_argv(
-                            rows,
-                            group,
-                            members.get().and_then(|m| m.get(&group)).copied(),
-                        );
-                        if argv.len() > 1 {
-                            row["process_argv"] = json!(argv);
-                        }
-                    }
                 }
-                // The shell holds the terminal: the login shell, or a pane's own command that is
-                // a shell (by its executable) not running a command (`sh -c`). Any other program
-                // started as the pane's command is the program, not a prompt.
+                // A directly launched tool can also be a launcher or take a subcommand.
+                // Initial arguments can carry private text. Only the person's own client needs
+                // them for a tool tile, and an identified agent already has its own tile.
+                let initial_foreground = foreground
+                    .zip(child)
+                    .is_some_and(|(group, pid)| i64::from(group) == i64::from(pid));
+                let initial_shell = initial_foreground
+                    && row["process"]
+                        .as_str()
+                        .is_some_and(crate::activity::is_shell);
                 let front = foreground
                     .zip(child)
                     .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
                     .and_then(|(g, _)| u32::try_from(g).ok());
+                if (front.is_some()
+                    || (personal && initial_foreground && !initial_shell && pane_agent.is_none()))
+                    && row["process"].is_string()
+                    && let (Some(group), Some(rows)) = (foreground, table)
+                {
+                    let argv = process::foreground_argv(
+                        rows,
+                        group,
+                        members.get().and_then(|m| m.get(&group)).copied(),
+                    );
+                    if argv.len() > 1 {
+                        row["process_argv"] = json!(argv);
+                    }
+                }
+                // A pane's initial process can hold the terminal without being a shell prompt.
                 kube.mark(&mut row, sid, front, Some(&session));
-                at_prompt = foreground
-                    .zip(child)
-                    .is_some_and(|(g, c)| i64::from(g) == i64::from(c))
+                at_prompt = initial_foreground
                     && (session.is_login_shell()
-                        || row["process"].as_str().is_some_and(|name| {
-                            crate::activity::is_shell(name)
-                                && !table.into_iter().flatten().any(|r| {
-                                    Some(r.pid as i64) == child.map(i64::from)
-                                        && crate::activity::shell_wrapper(&r.args)
-                                })
-                        }));
+                        || (initial_shell
+                            && !table.into_iter().flatten().any(|r| {
+                                Some(r.pid as i64) == child.map(i64::from)
+                                    && crate::activity::shell_wrapper(&r.args)
+                            })));
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) = lifecycle_status(
                     (shell, exit),

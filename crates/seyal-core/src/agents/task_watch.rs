@@ -187,6 +187,25 @@ impl Runtime {
         false
     }
 
+    /// A startup decision may hold up delivery itself. Only explicit observed reasons are
+    /// carried here, so a queued task never inherits a rate limit from an earlier submission.
+    pub(super) fn track_queued_attention(self: &Arc<Self>, id: &str, view: &Value) {
+        let Some(ext) = self.x_team(|team| {
+            team.tasks
+                .get(id)
+                .filter(|task| task.status == "queued")?
+                .ext
+                .clone()
+        }) else {
+            return;
+        };
+        if view["state"] == "blocked" && observed_reason(&view["wait"]).is_some() {
+            self.track_attention(id, &ext, view, false);
+        } else if ext.attention.is_some() {
+            self.track_attention(id, &ext, &Value::Null, false);
+        }
+    }
+
     /// Records, and raises once, that the child needs a person: a question or approval (a wait of
     /// kind input or approval) or a rate limit (a failed turn whose error wait names one). The
     /// task row shows `needs_attention` with the kind and reason; a task of its own kind also
@@ -252,7 +271,7 @@ impl Runtime {
                 self.persist_task(id);
                 self.emit(
                     "agent.task_attention",
-                    json!({"task": id, "agent": child, "kind": kind}),
+                    json!({"task": id, "agent": child, "kind": kind, "reason": reason}),
                 );
                 let live = !parent_session.is_empty()
                     && self
@@ -511,7 +530,10 @@ fn attention_of(view: &Value) -> Option<(&'static str, String)> {
         (_, other) => other,
     };
     match (state, wait["kind"].as_str()) {
-        ("blocked", Some("approval")) => Some(("approval", "waiting for an approval".into())),
+        ("blocked", Some("approval")) => Some((
+            "approval",
+            observed_reason(wait).unwrap_or_else(|| "waiting for an approval".into()),
+        )),
         ("blocked", _) => Some(("input", "waiting for an answer".into())),
         ("failed", Some("error")) => {
             let detail = wait["detail"].as_str().unwrap_or("");
@@ -526,10 +548,22 @@ fn attention_of(view: &Value) -> Option<(&'static str, String)> {
             ]
             .iter()
             .any(|m| lower.contains(m))
-            .then(|| ("rate_limited", super::sanitize(detail, 120, false)))
+            .then(|| {
+                (
+                    "rate_limited",
+                    observed_reason(wait).unwrap_or_else(|| super::sanitize(detail, 120, false)),
+                )
+            })
         }
         _ => None,
     }
+}
+
+fn observed_reason(wait: &Value) -> Option<String> {
+    (wait["source"] == "observed")
+        .then(|| wait["detail"].as_str())
+        .flatten()
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
