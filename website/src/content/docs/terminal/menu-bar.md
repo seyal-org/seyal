@@ -36,6 +36,8 @@ With **Show Seyal in the menu bar** on (Settings > General > Menu bar, on by def
 
 The menu lists agents, their state and workspace when known, and recent notices. **Jump to Agent That Needs You** is enabled when a blocked agent has a pane. **Mark All as Read** needs unread notices, and **Clear All Notices** needs at least one notice. Choosing an agent brings the window forward and shows its pane when it has one. The menu also includes Show Notifications, Keep Mac Awake, New Workspace, Open Seyal, Settings… and Quit.
 
+With [channel isolation](/start/install/#run-channels-side-by-side), opening, hiding and quitting name the running app, including Seyal Beta and Seyal Dev.
+
 The icon belongs to the window: when you close the window and choose to keep Seyal running in the background, only the service stays, and the icon goes with the window.
 
 ## Keep Mac Awake
