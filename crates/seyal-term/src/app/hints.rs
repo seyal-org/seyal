@@ -694,10 +694,18 @@ mod tests {
     #[test]
     fn hovering_an_agent_row_reveals_its_title_and_status_after_the_delay() {
         let mut app = super::super::ui_tests::app_with_tabs(1);
-        let title = "Review desktop tab sizing at narrow widths";
+        let title = format!(
+            "{}Confirm that the close control stays reachable",
+            "Review how title-bar tabs resize on compact and wide displays. ".repeat(3)
+        );
         app.panels.activity = panels::parse_activity(&json!({
-            "activity": {"agents": [{"agent": title, "state": "working"}]}
+            "activity": {"agents": [{
+                "agent": "codex-1234", "kind": "codex", "state": "working", "pane": "p0"
+            }]}
         }));
+        app.panels.replace_pane_rows(panels::pane_rows(&json!({
+            "rows": [{"pane": "p0", "title": title, "title_source": "manual"}]
+        })));
         let geometry = app.geometry();
         let layout = app.panels.sidebar_view(geometry.left_panel.unwrap());
         let (row, _) = layout.agents.rows[0];

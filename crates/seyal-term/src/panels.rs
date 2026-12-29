@@ -519,16 +519,21 @@ fn pane_environment(row: &Value) -> Option<super::environment_tag::EnvTag> {
 }
 
 pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
+    // The runtime accepts pane titles up to 256 bytes. Keep the supported title for hover
+    // details and accessibility, and let narrow rows shorten it when drawn.
+    const TITLE_CHARS: usize = 256;
     state["rows"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
-            let real = opt(&row["title"], 120).filter(|title| title != &pane);
+            let real = opt(&row["title"], TITLE_CHARS).filter(|title| title != &pane);
             let titled = real.is_some() && row["title_source"].as_str() != Some("none");
             let title = real.unwrap_or_else(|| "Terminal".into());
-            let agent_title = row["agent_title"].as_str().map(|title| plain(title, 120));
+            let agent_title = row["agent_title"]
+                .as_str()
+                .map(|title| plain(title, TITLE_CHARS));
             // The general row fallback is its title. For a cleaned agent title, that would
             // put the terminal's spinner or repeated location back during disambiguation.
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| {
