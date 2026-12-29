@@ -615,6 +615,9 @@ impl Runtime {
                 let mut evidence = None;
                 let idle = match rt.x_state_in_session(&agent, Some(&session)) {
                     Ok((view, _)) => {
+                        if let Some(task) = task.as_deref() {
+                            rt.track_queued_attention(task, &view);
+                        }
                         evidence = rt.readiness_evidence(&view);
                         last_state = view["lifecycle_state"]
                             .as_str()

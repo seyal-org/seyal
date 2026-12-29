@@ -211,6 +211,7 @@ mod tests {
             deny_keys: deny.iter().map(|s| s.to_string()).collect(),
             auto,
             wait: None,
+            detail: None,
         }
     }
     fn grant(id: &str, holder: &str, rule: &ScreenRule, secs: u64) -> Grant {

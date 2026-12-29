@@ -25,6 +25,20 @@ use seyal_protocol::ErrorBody;
 #[cfg(feature = "embedded")]
 use super::{diagnostics, notify, windows};
 
+/// The alert client ID for this window's process, also used by its detach reporter.
+pub(crate) fn alert_focus_client() -> String {
+    format!("term-{}", std::process::id())
+}
+
+pub(crate) const ALERT_CLAIM_ACTION: &str = "window.alerts";
+
+/// Urgent in-app notifications have a desktop fallback on macOS when no window is attached.
+pub(crate) fn has_notification_fallback(alert: &serde_json::Value) -> bool {
+    cfg!(target_os = "macos")
+        && alert["channel"] == "in_app"
+        && matches!(alert["kind"].as_str(), Some("request" | "failed"))
+}
+
 #[cfg(all(target_os = "macos", feature = "embedded"))]
 const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-term-service";
 

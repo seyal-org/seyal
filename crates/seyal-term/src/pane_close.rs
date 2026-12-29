@@ -334,7 +334,9 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         let secs = f.undo_secs;
         rows.push((
             "Reopen".to_owned(),
-            if secs > 0 {
+            if secs > 0 && f.reopen_key.is_empty() {
+                format!("You can reopen it for {secs} seconds, then it stops for good.")
+            } else if secs > 0 {
                 format!(
                     "{} brings it back for {secs} seconds, then it stops for good.",
                     f.reopen_key
@@ -811,11 +813,11 @@ pub(crate) struct ToastLayout {
     pub dismiss: UiRect,
     pub body: Vec<String>,
     /// The reopen chord the Undo button shows, formatted for the platform.
-    pub undo_chord: String,
+    pub undo_chord: Option<String>,
 }
 
 impl ToastLayout {
-    pub(crate) fn new(workspace: UiRect, can_undo: bool, body: &str) -> Self {
+    pub(crate) fn new(workspace: UiRect, can_undo: bool, body: &str, chord: Option<&str>) -> Self {
         let w = (workspace[2] - 32.0).clamp(0.0, 360.0);
         // The message wraps: the reopen key and the seconds are never cut off.
         let body_lines = wrap(body, (w - TOAST_TEXT_X - TOAST_RIGHT_INSET).max(40.0), 6.2);
@@ -827,17 +829,18 @@ impl ToastLayout {
             h,
         ];
         let y = rect[1] + h - 13.0 - 30.0;
-        let chord = super::keys::default_chord(super::kit::MAC, "pane.reopen", None)
-            .map(|(mods, key)| {
-                super::kit::join_labels(
-                    &super::keys::chord_labels(super::kit::MAC, mods, key),
-                    super::kit::MAC,
-                )
-            })
-            .unwrap_or_default();
-        let undo_w = super::kit::button_width("Undo", Some(&chord), false);
-        let undo = can_undo.then(|| [rect[0] + TOAST_TEXT_X, y, undo_w, 30.0]);
         let dismiss_w = super::kit::button_width("Dismiss", None, false);
+        let chord = chord.filter(|chord| {
+            can_undo
+                && super::kit::button_width("Undo", Some(chord), false)
+                    + dismiss_w
+                    + 8.0
+                    + TOAST_TEXT_X
+                    + TOAST_RIGHT_INSET
+                    <= w
+        });
+        let undo_w = super::kit::button_width("Undo", chord, false);
+        let undo = can_undo.then(|| [rect[0] + TOAST_TEXT_X, y, undo_w, 30.0]);
         let dismiss = [
             rect[0] + TOAST_TEXT_X + if can_undo { undo_w + 8.0 } else { 0.0 },
             y,
@@ -849,7 +852,7 @@ impl ToastLayout {
             undo,
             dismiss,
             body: body_lines,
-            undo_chord: chord,
+            undo_chord: chord.map(str::to_owned),
         }
     }
 
@@ -1259,14 +1262,14 @@ mod tests {
     #[test]
     fn the_toast_buttons_are_found_and_undo_is_absent_when_it_cannot_be_offered() {
         let ws = [370.0, 60.0, 900.0, 700.0];
-        let with = ToastLayout::new(ws, true, "");
+        let with = ToastLayout::new(ws, true, "", Some("Ctrl+G P"));
         let mid = |r: UiRect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         assert_eq!(
             with.hit(mid(with.undo.expect("undo"))),
             Some(ToastButton::Undo)
         );
         assert_eq!(with.hit(mid(with.dismiss)), Some(ToastButton::Dismiss));
-        let without = ToastLayout::new(ws, false, "");
+        let without = ToastLayout::new(ws, false, "", None);
         assert!(without.undo.is_none());
         assert!(without.contains(mid(without.dismiss)));
     }
