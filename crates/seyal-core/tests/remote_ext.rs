@@ -621,7 +621,7 @@ fn tokens_are_scoped_hashed_expiring_revocable_and_bound_to_sessions() {
         .unwrap_err()
         .to_string();
     assert!(
-        wrong.starts_with("denied") && wrong.contains("limited to sessions"),
+        wrong.starts_with("denied") && wrong.contains("outside its permitted targets"),
         "{wrong}"
     );
     // Events are filtered to the token's sessions: no cross-session event leak.
