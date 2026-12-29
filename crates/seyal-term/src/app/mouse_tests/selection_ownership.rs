@@ -47,3 +47,47 @@ fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
     app.copy_selection(&mut clipboard);
     assert_eq!(clipboard.text.as_deref(), Some("untouched"));
 }
+
+#[test]
+fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() {
+    let runtime = Runtime::new();
+    let workspace = runtime
+        .call("workspace.create", json!({"name":"Mouse test"}))
+        .unwrap()["workspace"]
+        .clone();
+    // Start the fixture directly so input cannot arrive before a login shell is ready.
+    runtime
+        .call(
+            "tab.create",
+            json!({"workspace": workspace, "argv": [
+                "/bin/sh", "-c", "stty -icanon -echo && printf '\\033[?1000h\\033[?1006h' && exec cat -v"
+            ]}),
+        )
+        .unwrap();
+    let mut app = window_on(&serve_for_window_tests(runtime));
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    wait_for(&mut app, "mouse reporting on", |a| {
+        a.rt.screen(&session)
+            .is_some_and(|(screen, _)| screen.mouse)
+    });
+    mv!(app, cell_point(&app, &pane, 4, 3));
+    press(&mut app);
+    assert!(app.mouse_drag.is_some());
+    assert!(app.selecting.is_none());
+    release(&mut app);
+    assert!(app.mouse_drag.is_none());
+    // The program echoes the press and the release it was sent, at the clicked cell.
+    wait_for(&mut app, "the press report", |a| {
+        let text = screen_text_of(a);
+        text.contains("[<0;5;4M") && text.contains("[<0;5;4m")
+    });
+    // With Shift held the terminal keeps the click for its own selection.
+    app.modifiers = ModifiersState::SHIFT;
+    mv!(app, cell_point(&app, &pane, 4, 1));
+    press(&mut app);
+    assert!(app.mouse_drag.is_none());
+    assert!(app.selecting.is_some());
+    release(&mut app);
+    app.modifiers = ModifiersState::empty();
+}
