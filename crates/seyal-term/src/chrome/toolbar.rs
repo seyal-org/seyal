@@ -343,11 +343,14 @@ impl Toolbar {
             ]
         });
         let mut at = tray.map_or(tray_start, |t| t[0] + t[2] + TRAY_BUTTONS_GAP);
-        if at + BUTTON <= region_end {
+        // The strip already reserved these slots. Rebuilding the coordinates can round an
+        // exactly filled strip a fraction of a pixel past its budget at fractional scales.
+        let button_fits = |at: f32| at + BUTTON <= region_end + 0.01;
+        if button_fits(at) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::NewTab));
             at += BUTTON;
         }
-        if scrolls && at + BUTTON <= region_end {
+        if scrolls && button_fits(at) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::Sessions));
         }
         Self {

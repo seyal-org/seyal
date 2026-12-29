@@ -1,4 +1,5 @@
-//! The card that lists a tab's panes while the pointer rests on its sidebar row or title-bar
+//! Hover details for agent rows and for tabs. The tab card lists a tab's panes while the
+//! pointer rests on its sidebar row or title-bar
 //! capsule (`ui.tab_hover_delay_ms`): the tab's name, how many panes it has, and for each pane its
 //! tile, name, folder and status. A projection of Core's layout and the pane rows the sidebar
 //! already reads; it owns no state, takes no input and goes when the pointer leaves or clicks.
@@ -134,6 +135,55 @@ fn place(anchor: Rect, below: bool, size: [f32; 2], viewport: Rect) -> Rect {
         .min(viewport[1] + viewport[3] - size[1] - 8.0)
         .max(viewport[1] + 4.0);
     [x, y, size[0], size[1]]
+}
+
+/// The unelided agent label and its current state, beside the sidebar row.
+pub(super) fn draw_agent(
+    scene: &mut UiScene,
+    row: Rect,
+    viewport: Rect,
+    title: &str,
+    (word, status): (String, Status),
+    colors: ChromeColors,
+) -> Point {
+    const MAX_WIDTH: f32 = 320.0;
+    const TEXT_SIZE: f32 = 13.0;
+    const LINE: f32 = 18.0;
+    const STATUS_GAP: f32 = 8.0;
+    const STATUS_HEIGHT: f32 = 18.0;
+
+    let width = MAX_WIDTH.min((viewport[2] - 16.0).max(0.0));
+    let inner = (width - 2.0 * PAD).max(0.0);
+    let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT;
+    let max_lines = ((viewport[3] - 16.0 - chrome_height) / LINE).max(1.0) as usize;
+    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, max_lines);
+    let title_height = lines.len() as f32 * LINE;
+    let bounds = place(row, false, [width, chrome_height + title_height], viewport);
+    let [x, y, _, _] = bounds;
+    kit::popover_surface(scene, bounds, Radius::HoverCard, colors);
+    for (index, line) in lines.iter().enumerate() {
+        chrome::label(
+            scene,
+            [x + PAD, y + PAD + index as f32 * LINE, inner, LINE],
+            line,
+            TEXT_SIZE,
+            colors.text,
+            true,
+        );
+    }
+    chrome::status_pill_words(
+        scene,
+        [
+            x + PAD,
+            y + PAD + title_height + STATUS_GAP,
+            panels::agents::tag_width(&word).min(inner),
+            STATUS_HEIGHT,
+        ],
+        status,
+        &word,
+        colors,
+    );
+    [x, y]
 }
 
 pub(super) fn draw(

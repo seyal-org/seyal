@@ -723,14 +723,18 @@ fn titlebar_tabs_grow_with_room_and_leave_the_new_tab_button_reachable() {
         assert!(wide_width > compact_width);
     }
 
-    for half_points in (1300..=2880).step_by(7) {
-        let width = half_points as f32 * 0.5;
+    for pixels in (813..=1800).step_by(7) {
+        let width = pixels as f32 / 1.25;
         let bar = Toolbar::new(&app, width);
         let add = bar.control_rect(&Tool::NewTab).expect("new tab fits");
         assert!(matches!(
             bar.hit([add[0] + add[2] / 2.0, add[1] + add[3] / 2.0]),
             Some(Tool::NewTab)
         ));
+        let with_jump = Toolbar::build(&app, width, true);
+        if with_jump.has_jump() && with_jump.strip().is_some_and(|strip| !strip.scrolls) {
+            assert!(bar.has_jump(), "search and tabs fit at {width} pt");
+        }
     }
 }
 

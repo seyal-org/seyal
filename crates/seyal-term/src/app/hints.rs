@@ -1,9 +1,9 @@
 //! Things that appear after a pause: the shortcut badges shown while the command key is held
-//! alone (`ui.shortcut_hints`), the tooltips on the title-bar buttons, and the card that lists a
-//! tab's panes (`hover_card.rs`). Each is a dwell: a target the person is on, the moment they
+//! alone (`ui.shortcut_hints`), control tooltips, and hover cards for agents and tabs
+//! (`hover_card.rs`). Each is a dwell: a target the person is on, the moment they
 //! got there, and a deadline. Nothing polls; the event loop wakes at the next deadline, and with
 //! no target pending an idle window draws no frames. Any other input, a click or leaving the
-//! window ends them. They appear without animation, so reduced motion changes nothing.
+//! window ends them. Their entry animations honor reduced motion.
 
 use super::chrome::{Tool, Toolbar};
 use super::keys::Command;
@@ -11,7 +11,7 @@ use super::scene::{TITLE_HEIGHT, contains};
 use super::*;
 use winit::keyboard::ModifiersState;
 
-/// How long the pointer rests on a title-bar button before its tooltip shows.
+/// How long the pointer rests on a control or agent row before its details show.
 pub(super) const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
 pub(super) const DEFAULT_HINT_DELAY_MS: u64 = 450;
 pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
@@ -95,10 +95,16 @@ impl<T: PartialEq> Dwell<T> {
     }
 }
 
+#[derive(PartialEq)]
+pub(super) enum Tip {
+    Control(Tool),
+    Agent(String),
+}
+
 pub(super) struct Hints {
     /// The command key is held alone.
     pub hold: Dwell<()>,
-    pub tip: Dwell<Tool>,
+    pub tip: Dwell<Tip>,
     /// The tab (by id) the pointer rests on.
     pub card: Dwell<String>,
     /// `ui.shortcut_hints`.
@@ -227,7 +233,7 @@ impl App {
     }
 
     /// What the pointer rests on, for the tooltip and the card.
-    fn dwell_targets(&self) -> (Option<Tool>, Option<String>) {
+    fn dwell_targets(&self) -> (Option<Tip>, Option<String>) {
         if self.overlay != Overlay::None
             || self.cx_open()
             || self.pane_drag.is_some()
@@ -244,14 +250,16 @@ impl App {
         if point[1] < TITLE_HEIGHT {
             return match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(id)) => (None, Some(id.clone())),
-                Some(tool) if tool_tip(self, tool).is_some() => (Some(tool.clone()), None),
+                Some(tool) if tool_tip(self, tool).is_some() => {
+                    (Some(Tip::Control(tool.clone())), None)
+                }
                 _ => (None, None),
             };
         }
         if let Some(rect) = geometry.left_panel.filter(|rect| contains(*rect, point)) {
             let layout = self.panels.sidebar_view(rect);
             if layout.host[2] > 0.0 && contains(layout.host, point) {
-                return (Some(Tool::HostChip), None);
+                return (Some(Tip::Control(Tool::HostChip)), None);
             }
             if self.panels.rail_shown()
                 && layout
@@ -259,21 +267,24 @@ impl App {
                     .empty
                     .is_some_and(|tile| contains(tile, point))
             {
-                return (Some(Tool::RailEmpty), None);
+                return (Some(Tip::Control(Tool::RailEmpty)), None);
             }
-        }
-        let tab = geometry
-            .left_panel
-            .filter(|rect| contains(*rect, point) && !self.panels.rail_shown())
-            .and_then(|rect| {
-                let layout = self.panels.sidebar_view(rect);
-                let (_, index) = layout.rows.iter().find(|(row, _)| contains(*row, point))?;
-                match self.panels.navigator.get(*index)? {
+            if let Some((_, index)) = agent_row_at(&layout.agents, point)
+                && let Some(agent) = self.panels.activity.agents.get(index)
+            {
+                return (Some(Tip::Agent(agent.name.clone())), None);
+            }
+            let tab = layout
+                .rows
+                .iter()
+                .find(|(row, _)| !self.panels.rail_shown() && contains(*row, point))
+                .and_then(|(_, index)| match self.panels.navigator.get(*index)? {
                     panels::NavigatorRow::Tab(tab) => Some(tab.id.clone()),
                     panels::NavigatorRow::Pane(_) | panels::NavigatorRow::Workspace(_) => None,
-                }
-            });
-        (None, tab)
+                });
+            return (None, tab);
+        }
+        (None, None)
     }
 
     /// The pointer moved: follow what it rests on.
@@ -342,21 +353,10 @@ impl App {
                 kit::hint_badge(scene, center, &chord, geometry.viewport);
             }
         }
-        if let Some(tool) = self.hints.tip.shown()
-            && let Some(rect) = self.tip_rect(toolbar, geometry, tool)
-            && let Some((text, chord)) = tool_tip(self, tool)
+        let start = scene.len();
+        if let Some(tip) = self.hints.tip.shown()
+            && let Some(at) = self.draw_tip(scene, toolbar, geometry, tip, colors)
         {
-            let start = scene.len();
-            // The rail's tiles sit at the window's edge: their tip opens beside them. The
-            // sidebar's chip is at its foot: the tip opens above it.
-            let at = if matches!(tool, Tool::HostChip) && !self.panels.rail_shown() {
-                [rect[0], rect[1] - 25.5 - 6.0]
-            } else if matches!(tool, Tool::RailEmpty | Tool::HostChip) {
-                [rect[0] + rect[2] + 8.0, rect[1] + (rect[3] - 25.5) * 0.5]
-            } else {
-                [rect[0], rect[1] + rect[3] + 6.0]
-            };
-            kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
             // `tipin`: 140 ms ease, rising 3 pt while it fades in.
             if let Some(age) = self
                 .hints
@@ -371,6 +371,51 @@ impl App {
         }
         if let Some(tab) = self.hints.card.shown() {
             hover_card::draw(self, scene, toolbar, geometry, tab, colors);
+        }
+    }
+
+    fn draw_tip(
+        &self,
+        scene: &mut UiScene,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+        tip: &Tip,
+        colors: ChromeColors,
+    ) -> Option<Point> {
+        match tip {
+            Tip::Control(tool) => {
+                let rect = self.tip_rect(toolbar, geometry, tool)?;
+                let (text, chord) = tool_tip(self, tool)?;
+                // Rail tips open to the right. The host chip at the foot of a full sidebar
+                // opens upward. Title-bar controls open downward.
+                let at = if matches!(tool, Tool::HostChip) && !self.panels.rail_shown() {
+                    [rect[0], rect[1] - 25.5 - 6.0]
+                } else if matches!(tool, Tool::RailEmpty | Tool::HostChip) {
+                    [rect[0] + rect[2] + 8.0, rect[1] + (rect[3] - 25.5) * 0.5]
+                } else {
+                    [rect[0], rect[1] + rect[3] + 6.0]
+                };
+                kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
+                Some(at)
+            }
+            Tip::Agent(name) => {
+                let layout = self.panels.sidebar_view(geometry.left_panel?);
+                let (row, index) = agent_row_at(&layout.agents, self.logical_pointer())?;
+                let agent = self.panels.activity.agents.get(index)?;
+                // Activity updates can reorder rows even while the pointer is still.
+                if agent.name != *name {
+                    return None;
+                }
+                let title = self.panels.agent_labels().into_iter().nth(index)?;
+                Some(hover_card::draw_agent(
+                    scene,
+                    row,
+                    geometry.viewport,
+                    &title,
+                    panels::agents::chip_word(agent),
+                    colors,
+                ))
+            }
         }
     }
 
@@ -486,6 +531,17 @@ impl App {
         let slot = model["workspaces"].get(active)?["quick_slot"].as_u64()?;
         u8::try_from(slot).ok().filter(|n| (1..=9).contains(n))
     }
+}
+
+fn agent_row_at(layout: &panels::agents::AgentsLayout, point: Point) -> Option<(Rect, usize)> {
+    if layout.rail {
+        return None;
+    }
+    layout
+        .rows
+        .iter()
+        .find(|(row, _)| contains(*row, point))
+        .map(|&(row, item)| (row, item.0))
 }
 
 /// How far left of the bell's right edge its hint ends: the count badge starts 16 points in
@@ -633,6 +689,44 @@ mod tests {
         dwell.set(Some(2), t0 + delay * 3);
         assert!(dwell.deadline(delay).is_some(), "a new target starts again");
         assert!(!dwell.set(None, t0 + delay * 3), "nothing was showing");
+    }
+
+    #[test]
+    fn hovering_an_agent_row_reveals_its_title_and_status_after_the_delay() {
+        let mut app = super::super::ui_tests::app_with_tabs(1);
+        let title = "Review desktop tab sizing at narrow widths";
+        app.panels.activity = panels::parse_activity(&json!({
+            "activity": {"agents": [{"agent": title, "state": "working"}]}
+        }));
+        let geometry = app.geometry();
+        let layout = app.panels.sidebar_view(geometry.left_panel.unwrap());
+        let (row, _) = layout.agents.rows[0];
+        let scale = f64::from(app.scale);
+        let before_hover = Instant::now();
+        app.move_pointer((
+            f64::from(row[0] + row[2] / 2.0) * scale,
+            f64::from(row[1] + row[3] / 2.0) * scale,
+        ));
+        let due = app
+            .hints_tick(before_hover)
+            .expect("the tooltip is pending");
+        assert!(app.hints.tip.shown().is_none());
+        app.hints_tick(due);
+
+        let draw = |app: &App| {
+            let mut scene = UiScene::default();
+            let bar = Toolbar::new(app, geometry.viewport[2]);
+            app.draw_hints(&mut scene, &bar, &geometry, app.chrome_colors());
+            scene
+        };
+        let shown = draw(&app);
+        let text: Vec<_> = shown.texts().iter().map(|row| row.text.as_str()).collect();
+        let (status, title_rows) = text.split_last().expect("the card has text");
+        assert_eq!(*status, "Working");
+        assert_eq!(title_rows.join(" "), title);
+
+        app.move_pointer((f64::from(row[0] + row[2] + 30.0) * scale, 0.0));
+        assert!(draw(&app).texts().is_empty(), "moving away hides the card");
     }
 
     #[test]
