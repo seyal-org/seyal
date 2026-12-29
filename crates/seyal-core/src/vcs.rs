@@ -1,5 +1,5 @@
 //! Worktrees, change review and checkpoints on top of the git CLI (an established tool).
-//! Checkpoints never touch the real index or branches: they are commits under `refs/seyal/`.
+//! Checkpoints never touch the real index or branches: they are commits in the channel’s private Git refs.
 
 pub(crate) mod run_refs;
 pub mod worktree;
@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 type R<T> = Result<T, String>;
 
 pub(crate) const MAX_DIFF: usize = 256 * 1024;
+
+/// The production namespace stays at `refs/seyal/` for existing repository data.
+pub(crate) fn private_ref(name: impl std::fmt::Display) -> String {
+    format!("refs/{}/{name}", seyal_client::channel::DIR)
+}
 
 /// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
 /// nothing the repository defines is run. A detached head shows its short commit.
@@ -120,7 +125,7 @@ pub struct Worktree {
     pub baseline: String,
 }
 
-/// Creates `<repo>/worktrees/<name>` on branch `seyal/<name>` and records the baseline commit.
+/// Creates a worktree in the channel’s default directory and branch and records the baseline.
 /// See `vcs::worktree::create` for explicit branch and path options.
 pub fn worktree_create(repo: &Path, name: &str, base: Option<&str>) -> R<Worktree> {
     let m = crate::vcs::worktree::create(
@@ -171,13 +176,10 @@ pub(crate) fn baseline_of(path: &Path, baseline: Option<&str>) -> R<String> {
     match baseline {
         Some(b) => resolve(path, b),
         None => {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            git(
-                path,
-                &["rev-parse", &format!("refs/seyal/base/{name}")],
-                None,
-            )
-            .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
+            if let Some(recorded) = worktree::recorded_baseline(path) {
+                return Ok(recorded);
+            }
+            git(path, &["rev-parse", "HEAD"], None)
         }
     }
 }
@@ -331,7 +333,7 @@ pub fn checkpoint_create_noted(path: &Path, label: &str, note: &str) -> R<String
     let id = format!("{label}-{stamp}");
     git(
         &root,
-        &["update-ref", &format!("refs/seyal/cp/{id}"), &commit],
+        &["update-ref", &private_ref(format_args!("cp/{id}")), &commit],
         None,
     )?;
     Ok(id)
@@ -343,7 +345,7 @@ pub fn checkpoint_list(path: &Path) -> R<Vec<String>> {
         &[
             "for-each-ref",
             "--format=%(refname:strip=3)",
-            "refs/seyal/cp/",
+            &private_ref("cp/"),
         ],
         None,
     )?;
@@ -464,7 +466,7 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
         return Err(io_err("invalid id"));
     }
     let root = root_of(path)?;
-    let target = git(&root, &["rev-parse", &format!("refs/seyal/cp/{id}")], None)
+    let target = git(&root, &["rev-parse", &private_ref(format_args!("cp/{id}"))], None)
         .map_err(|_| io_err(format!("no checkpoint {id}")))?;
     check_same_root(&root, &target)?;
     let safety = checkpoint_create(&root, "pre-restore").map_err(io_err)?;
@@ -475,7 +477,7 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
     };
     let current = git(
         &root,
-        &["rev-parse", &format!("refs/seyal/cp/{safety}")],
+        &["rev-parse", &private_ref(format_args!("cp/{safety}"))],
         None,
     )
     .map_err(after)?;
@@ -734,7 +736,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            git(d, &["update-ref", "refs/seyal/cp/old-1", &c], None).unwrap();
+            git(d, &["update-ref", &private_ref("cp/old-1"), &c], None).unwrap();
         };
         legacy(&r);
         checkpoint_restore(&r, "old-1").unwrap();

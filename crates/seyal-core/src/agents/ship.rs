@@ -136,7 +136,7 @@ impl Runtime {
             &[
                 "rev-parse",
                 "--verify",
-                &format!("refs/seyal/cp/{cp}^{{commit}}"),
+                &crate::vcs::private_ref(format_args!("cp/{cp}^{{commit}}")),
             ],
         )
         .map_err(|_| err("not_found", format!("no checkpoint {cp}")))

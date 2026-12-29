@@ -108,7 +108,7 @@ pub(crate) fn file_section(diff: &str, file: &str) -> String {
 
 fn private_diff_file() -> Result<(PathBuf, std::fs::File), ErrorBody> {
     let uid = crate::platform::sys::euid();
-    let dir = std::env::temp_dir().join(format!("seyal-diff-{uid}"));
+    let dir = std::env::temp_dir().join(format!("{}-diff-{uid}", seyal_client::channel::DIR));
     let io = |e: std::io::Error| err("io", e.to_string());
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}

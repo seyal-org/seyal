@@ -254,7 +254,7 @@ impl Runtime {
 
     fn browser_dir(&self) -> PathBuf {
         let base = self.st.dir.clone().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("seyal-{}", crate::remote::hosts::current_uid()))
+            std::env::temp_dir().join(format!("{}-{}", seyal_client::channel::DIR, crate::remote::hosts::current_uid()))
         });
         base.join("browser")
     }
