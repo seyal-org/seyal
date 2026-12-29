@@ -18,11 +18,17 @@ The listing shows plugin names, versions, descriptions, and manifest checksums. 
 
 ## Install and activate a plugin
 
-Choose a name from the list. Seyal stages the first index entry with that name. The CLI rejects string values for `version`, including `"1.0.0"`, so use the name alone.
+Choose a name from the list. Seyal stages the first index entry with that name when you omit the version.
 
 ```sh
 seyal --ctl market.install '{"name":"example"}'
 ```
+
+On the development branch, pass the exact version string from the index to choose a specific entry. A missing version match returns `not_found`. (**Not in release 2026.12.16**)
+
+| Choose a version | Availability |
+| --- | --- |
+| `seyal --ctl market.install '{"name":"example","version":"1.0.0"}'` | **Not in release 2026.12.16** |
 
 Seyal verifies the entry's manifest and stages the plugin. Open the pending approval, review the requested actions, and approve it if you want to proceed. Then activate the staged plugin with `seyal --ctl plugin.activate '{"name":"example"}'`.
 

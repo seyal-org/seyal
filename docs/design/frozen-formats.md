@@ -34,3 +34,9 @@
 | Settings namespaces `runs.*`, `agents.*`, `packs.*`, `policy.*`, `relay.*`, `budget.*`, `state.*` (`state.backup_days`), `env.*` (`env.refused_names`) | `agents.*` partly in use; `budget.<level>_tokens` and `budget.<level>_enforce` (run, team, day) in use | settings | Reserved prefixes; unknown keys under them preserved | built in part | [core-packs.md](core-packs.md) |
 
 **Enforcement (A3):** `crates/seyal-core/tests/compat_baseline.rs` checks the committed snapshot `crates/seyal-core/tests/fixtures/compat-baseline.json` (protocol range and features, frame and `core.hello` fields, error codes, the `disabled` detail, event kinds, every action's parameter names, types and required flags from `api.schema`, store schema numbers, marker texts). Removing, renaming or re-typing fails it; additions pass. Change it deliberately with a design note, then `SEYAL_UPDATE_COMPAT_BASELINE=1`. `seyalctl` exit codes are frozen too: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found, 6 incompatible service. The window, `seyalctl`, `seyal-mcp` and `seyald` control flags send `core.hello` on every connection and refuses a service it shares no major with (`incompatible_protocol`, `missing_feature`). Not frozen: result shapes (typed as `json`), event `data` bodies, descriptions.
+
+## Marketplace version input
+
+[Issue #422](https://github.com/seyal-org/seyal/issues/422) changes the optional `market.install.version` schema type from `any` to `string`. Older services reject strings and can stage the first matching entry when given an integer. The new service selects the exact version string or returns `not_found`, and rejects integers before staging. Calls that omit `version` select the first matching entry on both services.
+
+The changed input descriptor changes the `api.schema` revision. The wire protocol major stays the same. Clients that support older services can check the published input type before offering version selection.
