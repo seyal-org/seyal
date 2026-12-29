@@ -9,6 +9,10 @@ The Unix socket API exposes the runtime's typed actions. Use the [CLI](/referenc
 
 The service uses an owner-only Unix socket. Use the socket path configured for the service you mean to reach. Default discovery checks `SEYAL_SOCKET`, then the per-user runtime directory, then a per-user data directory. These are the common socket paths.
 
+Each local app checks the channel reported by the service before using it. A custom socket
+must reach a service reporting the same channel. Legacy services without a channel field are
+accepted at their channel’s usual socket paths on builds with channel isolation.
+
 | Context | Candidate |
 | --- | --- |
 | Runtime directory | `$XDG_RUNTIME_DIR/seyal/core.sock` |
