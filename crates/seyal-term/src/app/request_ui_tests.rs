@@ -913,9 +913,15 @@ fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
 }
 
 #[test]
-fn all_twenty_five_pending_requests_can_be_reached_from_the_inbox() {
+fn all_pending_requests_can_be_reached_from_the_inbox() {
+    for count in [25, 85] {
+        walk_pending_requests_in_inbox(count);
+    }
+}
+
+fn walk_pending_requests_in_inbox(count: usize) {
     let mut app = fresh();
-    for i in 0..25 {
+    for i in 0..count {
         create(
             &app,
             json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
@@ -924,19 +930,19 @@ fn all_twenty_five_pending_requests_can_be_reached_from_the_inbox() {
     app.refresh_pending();
     app.run_command(keys::Command::ToggleInbox);
     assert_eq!(app.overlay, Overlay::Bell);
-    assert_eq!(app.pending_total, 25);
-    assert_eq!(app.attention_count(), 25);
+    assert_eq!(app.pending_total, count);
+    assert_eq!(app.attention_count(), count);
 
     let entries = app.inbox_entries();
-    assert_eq!(entries.len(), 25);
+    assert_eq!(entries.len(), count);
     let layout = |app: &App| {
         let [_, _, width, height] = app.geometry().viewport;
         super::panels::inbox_layout(width, height, &entries, app.inbox_first)
     };
     let initial = layout(&app);
-    assert_eq!(initial.heads[0].2, 25);
-    assert!(initial.shown < 25, "the fixture must require scrolling");
-    for target in 1..25 {
+    assert_eq!(initial.heads[0].2, count);
+    assert!(initial.shown < count, "the fixture must require scrolling");
+    for target in 1..count {
         app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
         assert_eq!(app.selected, target);
         assert!(
@@ -945,7 +951,7 @@ fn all_twenty_five_pending_requests_can_be_reached_from_the_inbox() {
         );
     }
 
-    let last = app.panels.bell[entries[24].source]["request_id"].clone();
+    let last = app.panels.bell[entries[count - 1].source]["request_id"].clone();
     app.bell_key(&WinitKey::Named(NamedKey::Enter));
     assert_eq!(app.overlay, Overlay::Attention);
     assert_eq!(app.eligible_request().unwrap()["id"], last);
