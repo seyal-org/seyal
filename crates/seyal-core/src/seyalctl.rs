@@ -206,7 +206,9 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 Err(e) => return Err(e.into()),
             };
             if let Some(c) = client.as_mut()
-                && let Some(token) = std::env::var("SEYAL_TOKEN").ok().or_else(crate::client::pane_token)
+                && let Some(token) = std::env::var("SEYAL_TOKEN")
+                    .ok()
+                    .or_else(crate::client::pane_token)
                 && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
                 && !seyal_client::channel::refused_elsewhere(&token, &e)
             {

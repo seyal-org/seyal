@@ -1,7 +1,10 @@
 //! A bounded, owner-facing signal for recoverable socket access failures.
 
 use crate::runtime::Runtime;
-use std::{sync::Mutex, time::{Duration, Instant}};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use serde_json::json;
 

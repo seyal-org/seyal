@@ -111,7 +111,8 @@ pub fn is_socket_var(name: &OsStr) -> bool {
 }
 
 fn is_pane_route_var(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|n| n.eq_ignore_ascii_case(crate::pane_route::ENV))
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::pane_route::ENV))
 }
 
 fn inherited_socket_vars() -> Vec<std::ffi::OsString> {
