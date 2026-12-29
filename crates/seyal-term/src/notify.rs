@@ -333,8 +333,10 @@ mod tests {
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");
 
-        let socket = crate::test_support::unique_socket("notify-window");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // Window reports verify that the callback answers on the service's channel.
+        let bridge_runtime = Runtime::new();
+        let bridge = super::super::SnapshotSocket::start_private(bridge_runtime.clone()).unwrap();
+        let socket = &bridge.path;
         call(
             "window.report",
             json!({"id":"test-window","socket":socket,"focused":true,"session":session}),
@@ -370,6 +372,7 @@ mod tests {
             );
         }
         call("window.detach", json!({"id":"test-window"}));
+        let _ = bridge_runtime.shutdown(Duration::from_secs(1));
         call(
             "settings.set",
             json!({"key":"notify.channel","value":"in_app"}),
