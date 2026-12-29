@@ -72,16 +72,17 @@ fn check_channel(path: &Path, channel: &str) -> Result<bool, ErrorBody> {
     }
 }
 
-fn managed_owner(dir: &Path, parent: &Path) -> Option<&'static str> {
-    let parent = fs::canonicalize(parent).ok()?;
-    let dir = fs::canonicalize(dir).ok()?;
-    let name = dir.strip_prefix(parent).ok()?.iter().next()?.to_str()?;
-    match name.strip_suffix("-next")? {
-        "seyal" => Some("seyal"),
-        "seyal-beta" => Some("seyal-beta"),
-        "seyal-dev" => Some("seyal-dev"),
-        _ => None,
-    }
+fn is_foreign_managed(dir: &Path, parent: &Path, channel: &str) -> bool {
+    let Ok(dir) = fs::canonicalize(dir) else {
+        return false;
+    };
+    ["seyal", "seyal-beta", "seyal-dev"]
+        .into_iter()
+        .filter(|&owner| owner != channel)
+        .any(|owner| {
+            fs::canonicalize(parent.join(format!("{owner}-next")))
+                .is_ok_and(|managed| dir.starts_with(managed))
+        })
 }
 
 fn acquire_for_channel(
@@ -99,7 +100,7 @@ fn acquire_for_channel(
     ]
     .into_iter()
     .flatten()
-    .any(|parent| managed_owner(dir, &parent).is_some_and(|owner| owner != channel))
+    .any(|parent| is_foreign_managed(dir, &parent, channel))
     {
         return Err(channel_error(dir, "this is another channel's managed state directory"));
     }
@@ -236,8 +237,16 @@ mod tests {
         fs::create_dir_all(&state).unwrap();
         let alias = root.join("alias");
         std::os::unix::fs::symlink(&state, &alias).unwrap();
-        assert_eq!(managed_owner(&alias, &root), Some("seyal"));
-        assert_eq!(managed_owner(&root, &root), None);
+        assert!(is_foreign_managed(&alias, &root, "seyal-beta"));
+        assert!(!is_foreign_managed(&alias, &root, "seyal"));
+        assert!(!is_foreign_managed(&root, &root, "seyal-beta"));
+
+        // A user can move a default profile onto a different volume with a symlink. The
+        // physical destination is still owned by that default, even without its own alias.
+        let moved = crate::test_support::unique_dir("moved-state-channel");
+        std::os::unix::fs::symlink(&moved, root.join("seyal-beta-next")).unwrap();
+        assert!(is_foreign_managed(&moved, &root, "seyal"));
+        assert!(!is_foreign_managed(&moved, &root, "seyal-beta"));
     }
 
     #[test]
