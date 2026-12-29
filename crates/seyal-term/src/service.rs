@@ -431,7 +431,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
 #[cfg(any(feature = "embedded", test))]
 fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
     format!(
-        "this stable macOS release cannot hand off the running service. Save or finish work in its terminals, then stop only this service with `{}{} --ctl core.stop '{{}}'` and relaunch Seyal. The saved layout will reopen with fresh shells; the old shell processes and jobs end when the service stops.",
+        "Stable macOS releases do not perform live handoff. Save or finish work in this service's terminals. To stop only this service, run this command:\n\n{}{} --ctl core.stop '{{}}'\n\nStopping ends the service's shell processes and jobs. Relaunch Seyal to reopen the saved layout with fresh shells.",
         shell_quote(exe),
         session.map_or_else(String::new, |name| format!(" --session {name}"))
     )
@@ -837,10 +837,17 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("saved layout will reopen with fresh shells"),
+            text.contains("\n\n'/Applications/Seyal.app/Contents/MacOS/seyal-term' --session work --ctl core.stop '{}'\n\n"),
             "{text}"
         );
-        assert!(text.contains("old shell processes and jobs end"), "{text}");
+        assert!(
+            text.contains("Relaunch Seyal to reopen the saved layout with fresh shells."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Stopping ends the service's shell processes and jobs."),
+            "{text}"
+        );
     }
 
     #[test]
