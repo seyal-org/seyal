@@ -427,7 +427,6 @@ fn near(p: [u8; 3], token: [u8; 3]) -> bool {
 /// layout (`{"layout": path}`) dumped beside each capture.
 struct FocusPair {
     tag: String,
-    dark: bool,
     scale: f64,
     adapter: String,
     /// A hardware adapter: token values and contrast are checked only there (a software
@@ -512,7 +511,6 @@ fn focus_pairs() -> &'static Result<Vec<FocusPair>, String> {
                     (image, layout)
                 };
                 pairs.push(FocusPair {
-                    dark: theme == "dark",
                     scale: scale.parse().unwrap(),
                     adapter: capture.adapter.clone(),
                     hardware: capture.hardware,
@@ -710,17 +708,13 @@ impl RingSide {
     }
 }
 
-/// The weakest focus ring contrast against `surface.window` that the light finishes reach today
-/// (Porcelain measured 2.65–2.82:1 on the reference Mac). It is below the 3:1 of WCAG 1.4.11; the
-/// owner kept the approved ring (2026-12-22, #527) and this floor stops it getting weaker.
-const LIGHT_RING_FLOOR: f64 = 2.6;
-/// WCAG 1.4.11 non-text contrast, met by the dark finishes.
+/// WCAG 1.4.11 non-text contrast.
 const RING_CONTRAST: f64 = 3.0;
 
 /// Focus never rests on hue alone: with colour removed, every side of the focused card changes
 /// brightness along at least 80% of its straight length when focus moves to it, in both finishes,
 /// at 1× and 2×, with focus on either pane. The ring's contrast against `surface.window` is
-/// reported per side and must reach 3:1 on dark finishes (the light floor is above). The share
+/// reported per side and must reach 3:1 in both finishes. The share
 /// check runs on any adapter, software ones included; contrast is checked on hardware adapters.
 #[test]
 fn focus_is_visible_in_greyscale() {
@@ -736,11 +730,6 @@ fn focus_is_visible_in_greyscale() {
             ));
         }
         let window = pair.token("surface.window");
-        let wanted = if pair.dark {
-            RING_CONTRAST
-        } else {
-            LIGHT_RING_FLOOR
-        };
         for (shot, which) in [(0, "focus left"), (1, "focus right")] {
             for side in ring_sides(pair, shot) {
                 let mut moved = 0;
@@ -761,13 +750,13 @@ fn focus_is_visible_in_greyscale() {
                 let median = contrasts[contrasts.len() / 2];
                 let share = moved as f64 / side.across.len() as f64;
                 let line = format!(
-                    "{} {which} {}: {:.0}% of the side changed brightness, ring {median:.2}:1 against surface.window (wanted {wanted}:1)",
+                    "{} {which} {}: {:.0}% of the side changed brightness, ring {median:.2}:1 against surface.window (wanted {RING_CONTRAST}:1)",
                     pair.tag,
                     side.name,
                     share * 100.0
                 );
                 eprintln!("{line}");
-                if share < 0.8 || (pair.hardware && median < wanted) {
+                if share < 0.8 || (pair.hardware && median < RING_CONTRAST) {
                     failures.push(line);
                 }
             }
