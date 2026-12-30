@@ -6,7 +6,11 @@
 //! branch; restoring rewrites the working directory after a safety snapshot).
 
 use std::{
-    os::unix::fs::MetadataExt,
+    collections::HashMap,
+    os::{
+        fd::AsFd,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Path, PathBuf},
 };
 
@@ -87,18 +91,28 @@ fn same_place(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The provenance record of the worktree at `path`, found by scanning the records rather than
-/// guessing a file name from the folder's name. The newest record of that exact path answers.
-fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
-    records(common)
-        .into_iter()
-        .map(|(_, v)| v)
-        .filter(|v| {
-            v["path"]
-                .as_str()
-                .is_some_and(|p| same_place(Path::new(p), path))
-        })
-        .max_by_key(|v| v["created_ms"].as_u64())
+fn resolved_or_literal(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The newest provenance record at each checkout path, even when the checkout's folder name
+/// differs from the recorded name. Index once for listings rather than reopening every record
+/// for each listed checkout.
+fn provenance_by_path(common: &Path) -> HashMap<PathBuf, Value> {
+    let mut index: HashMap<PathBuf, Value> = HashMap::new();
+    for (_, record) in records(common) {
+        let Some(path) = record["path"].as_str() else {
+            continue;
+        };
+        let path = resolved_or_literal(Path::new(path));
+        if index
+            .get(&path)
+            .is_none_or(|old| record["created_ms"].as_u64() >= old["created_ms"].as_u64())
+        {
+            index.insert(path, record);
+        }
+    }
+    index
 }
 
 /// The baseline commit recorded for the worktree at `path`, found by matching its canonical path
@@ -108,7 +122,7 @@ fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
 pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
     let top = top_of(path, &[]).ok()?;
     let common = common_dir(&top).ok()?;
-    let rec = prov_by_path(&common, &top)?;
+    let rec = provenance_by_path(&common).remove(&resolved_or_literal(&top))?;
     let name = rec["name"].as_str()?;
     git(
         &top,
@@ -209,6 +223,7 @@ pub fn list(repo: &Path, trust: &[PathBuf]) -> R<Value> {
     let common = common_dir(&top)?;
     let out = git(&top, &["worktree", "list", "--porcelain"], None)?;
     let mut entries: Vec<Value> = vec![];
+    let mut provenance = None;
     for (i, block) in out
         .split("\n\n")
         .filter(|b| !b.trim().is_empty())
@@ -250,7 +265,14 @@ pub fn list(repo: &Path, trust: &[PathBuf]) -> R<Value> {
         // Match provenance by the worktree's path, not the folder's basename: a custom path, or
         // two worktrees whose folders share a name, would otherwise read the wrong record (and so
         // the wrong baseline). The base checkout (i == 0) carries no Seyal record.
-        let prov = (i > 0).then(|| prov_by_path(&common, &p)).flatten();
+        let prov = (i > 0)
+            .then(|| {
+                provenance
+                    .get_or_insert_with(|| provenance_by_path(&common))
+                    .get(&resolved_or_literal(&p))
+                    .cloned()
+            })
+            .flatten();
         entries.push(
             json!({"path": path, "name": name, "is_base": i == 0, "head": head, "branch": branch,
             "detached": detached, "bare": bare, "locked": locked, "prunable": prunable,
@@ -383,6 +405,98 @@ fn has_content(path: &Path) -> bool {
     }
 }
 
+/// Find a nested Git checkout even when it belongs to another repository. Scan a bounded number
+/// of entries through held directory descriptors and refuse if an entry cannot be checked.
+fn nested_checkout(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
+
+    const MAX_ENTRIES: usize = 250_000;
+    const MAX_DEPTH: usize = 64;
+    const FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+
+    fn find(
+        dir: impl AsFd,
+        path: &Path,
+        depth: usize,
+        remaining: &mut usize,
+    ) -> std::io::Result<Option<PathBuf>> {
+        if depth > MAX_DEPTH {
+            return Err(std::io::Error::other("directory scan depth limit reached"));
+        }
+        for entry in Dir::read_from(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let bytes = name.to_bytes();
+            if matches!(bytes, b"." | b"..") {
+                continue;
+            }
+            if *remaining == 0 {
+                return Err(std::io::Error::other("directory scan entry limit reached"));
+            }
+            *remaining -= 1;
+            if bytes.eq_ignore_ascii_case(b".git") {
+                if depth > 0 {
+                    return Ok(Some(path.to_path_buf()));
+                }
+                continue; // The outer checkout's own metadata is expected.
+            }
+            let kind = entry.file_type();
+            let kind = if kind == FileType::Unknown {
+                FileType::from_raw_mode(statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode)
+            } else {
+                kind
+            };
+            if kind == FileType::Directory {
+                let child = openat(&dir, name, FLAGS, Mode::empty())?;
+                let child_path = path.join(std::ffi::OsStr::from_bytes(bytes));
+                if let Some(inner) = find(child, &child_path, depth + 1, remaining)? {
+                    return Ok(Some(inner));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    let dir = open(path, FLAGS, Mode::empty())?;
+    let mut remaining = MAX_ENTRIES;
+    find(dir, path, 0, &mut remaining)
+}
+
+fn refuse_nested_checkout(top: &Path, path: &Path) -> R<()> {
+    let inconclusive = |error: &dyn std::fmt::Display| {
+        format!(
+            "nested_worktree: cannot confirm {} has no worktree nested inside it ({error}); refusing to remove",
+            path.display()
+        )
+    };
+    // Retain the registration check in case it still names a checkout whose metadata is missing.
+    let listing =
+        git(top, &["worktree", "list", "--porcelain"], None).map_err(|e| inconclusive(&e))?;
+    let canon = resolved_or_literal(path);
+    let registered = listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(|other| resolved_or_literal(Path::new(other)))
+        .find(|other| {
+            other != &canon && other.starts_with(&canon) && other.try_exists().unwrap_or(true)
+        });
+    let inner = match registered {
+        Some(other) => Some(other),
+        None => nested_checkout(path).map_err(|e| inconclusive(&e))?,
+    };
+    if let Some(inner) = inner {
+        return Err(format!(
+            "nested_worktree: {} contains another worktree ({}); remove the inner one first",
+            path.display(),
+            inner.display()
+        ));
+    }
+    Ok(())
+}
+
 /// What one create has done so far, so that a failure undoes that and nothing else.
 struct Attempt<'a> {
     top: &'a Path,
@@ -408,7 +522,11 @@ impl Attempt<'_> {
     fn undo(&self, name: &str, error: String) -> String {
         let path = self.path.to_string_lossy();
         let left = if self.added {
-            // Never forced: anything written there since is kept.
+            // Never forced: anything written there since is kept. Ignored nested checkouts need
+            // the same protection here as on an explicit removal.
+            if let Err(why) = refuse_nested_checkout(self.top, self.path) {
+                return format!("{error}; the unfinished checkout stays at {path}: {why}");
+            }
             git(self.top, &["worktree", "remove", &path], None).is_err()
         } else {
             // A failed `add` cleans up after itself; a stopped one cannot. A registration that
@@ -641,35 +759,8 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
             path.display()
         ));
     }
-    // A worktree created from inside another lands at `<outer>/worktrees/<name>`, which the
-    // `/worktrees/` exclude hides from the outer worktree's status. `git worktree remove` deletes
-    // the directory recursively, so the inner checkout and its uncommitted work would be lost
-    // unseen, even on a non-force remove. Refuse while a registered worktree lives under this one;
-    // the inner one must be removed first (this guard holds even with force).
-    // Fail closed: if we cannot list the worktrees we cannot prove there is no nested checkout,
-    // so refuse rather than let `git worktree remove` recursively delete unseen inner work.
-    let listing = git(&top, &["worktree", "list", "--porcelain"], None).map_err(|e| {
-        format!(
-            "nested_worktree: cannot confirm {} has no worktree nested inside it ({e}); refusing to remove",
-            path.display()
-        )
-    })?;
-    {
-        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        for other in listing.lines().filter_map(|l| l.strip_prefix("worktree ")) {
-            let other = PathBuf::from(other);
-            let other_c = std::fs::canonicalize(&other).unwrap_or(other);
-            // A registration whose folder is gone has nothing left to lose.
-            let there = other_c.try_exists().unwrap_or(true);
-            if there && other_c != canon && other_c.starts_with(&canon) {
-                return Err(format!(
-                    "nested_worktree: {} contains another worktree ({}); remove the inner one first",
-                    path.display(),
-                    other_c.display()
-                ));
-            }
-        }
-    }
+    // Ignored files are still removed recursively, including nested worktrees.
+    refuse_nested_checkout(&top, &path)?;
     let branch = git(&path, &["rev-parse", "--abbrev-ref", "HEAD"], None).unwrap_or_default();
     if !force {
         let dirty = git(&path, &["status", "--porcelain", "--ignored=no"], None)?;
