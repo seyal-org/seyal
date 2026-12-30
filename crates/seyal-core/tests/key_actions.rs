@@ -565,10 +565,17 @@ fn activity_ignore_defaults_to_language_servers_and_a_set_value_replaces_it() {
         .call("settings.get", json!({"key":"activity.ignore"}))
         .unwrap();
     let list = default["value"].as_str().unwrap_or_default();
-    for name in ["rust-analyzer", "gopls", "clangd"] {
+    for name in ["rust-analyzer", "gopls", "clangd", "lua-language-server"] {
         assert!(list.split(',').any(|n| n == name), "{name} in {list}");
     }
-    for shell in ["sh", "bash", "zsh", "node"] {
+    for shell in [
+        "sh",
+        "bash",
+        "zsh",
+        "node",
+        "pyright-langserver",
+        "typescript-language-server",
+    ] {
         assert!(
             !list.split(',').any(|n| n == shell),
             "{shell} must stay visible"
