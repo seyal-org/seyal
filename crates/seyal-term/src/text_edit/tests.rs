@@ -339,6 +339,9 @@ fn both_platforms_map_the_letter_shortcuts() {
         }
         assert_eq!(command(ch("Z"), chord | SHIFT, p), Some(C::Redo));
         assert_eq!(command(ch("q"), chord, p), None);
+        for window in ["a", "c", "p"] {
+            assert_eq!(command(ch(window), chord | SHIFT, p), None, "{window}");
+        }
         assert_eq!(command(ch("a"), chord | ALT, p), None, "AltGr types");
     }
     assert_eq!(command(ch("y"), CTRL, Platform::Linux), Some(C::Redo));
@@ -426,7 +429,7 @@ fn vertical_moves_follow_visual_lines_and_keep_the_column() {
     assert_eq!((e.caret(), e.upstream()), (9, true), "stays on this line");
     assert!(e.apply_in(EditCommand::Move(Motion::LineStart), &l));
     assert_eq!(e.caret(), 0);
-    assert!(e.apply_in(EditCommand::Move(Motion::LineUp), &l) == false);
+    assert!(!e.apply_in(EditCommand::Move(Motion::LineUp), &l));
 }
 
 #[test]

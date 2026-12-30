@@ -32,6 +32,8 @@ pub(crate) enum Motion {
     PageDown,
 }
 
+// Part of this is the API an inline composer uses; a form field needs less of it.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditCommand {
     /// Move the caret, dropping the selection (which a plain Left or Right collapses to).
@@ -161,10 +163,11 @@ pub(crate) fn edit_command(
             if !chord || alt {
                 return None;
             }
+            // With Shift these letters are the window's own shortcuts (the inbox is one).
             match c.as_str() {
-                "a" => Some(C::SelectAll),
-                "c" => Some(C::Copy),
-                "x" => Some(C::Cut),
+                "a" if !shift => Some(C::SelectAll),
+                "c" if !shift => Some(C::Copy),
+                "x" if !shift => Some(C::Cut),
                 "v" => Some(C::Paste),
                 "z" if shift => Some(C::Redo),
                 "z" => Some(C::Undo),
@@ -287,6 +290,8 @@ fn line_range(text: &str, at: usize) -> Range<usize> {
     start..end
 }
 
+// Part of this is the API an inline composer uses; a form field needs less of it.
+#[allow(dead_code)]
 impl TextEdit {
     /// An editor holding `text` as it is, the caret at its end. `max_bytes` bounds what may be
     /// typed or pasted into it.
@@ -691,6 +696,8 @@ pub(crate) struct Draw {
     pub wash: UiColor,
 }
 
+// Part of this is the API an inline composer uses; a form field needs less of it.
+#[allow(dead_code)]
 impl EditLayout {
     /// `text` wrapped to `width` points (`None`: broken at newlines only).
     pub(crate) fn new(text: &str, width: Option<f32>, line_height: f32, face: Face) -> Self {
