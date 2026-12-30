@@ -91,3 +91,22 @@ fn a_check_that_gets_no_answer_drops_nothing() {
     assert!(took < Duration::from_secs(6), "reads waited {took:?}");
     call(&r, "forward.close", json!({"forward_id": id}));
 }
+
+#[test]
+fn connecting_when_the_control_check_gets_no_answer_keeps_the_forward() {
+    let (r, h) = connected("connect-silent.example", 48632);
+    let forward = call(&r, "forward.list", json!({"host_id": h}))[0]["forward_id"].clone();
+    let hang = fake_dir().join("hang-connect-silent.example");
+    std::fs::write(&hang, "").unwrap();
+    let error = r.call("host.connect", json!({"host_id": h})).unwrap_err();
+    assert_eq!(error.code, "unavailable");
+    std::fs::remove_file(hang).unwrap();
+    assert_eq!(
+        call(&r, "host.status", json!({"host_id": h}))["state"],
+        "connected"
+    );
+    assert_eq!(
+        call(&r, "forward.list", json!({"host_id": h}))[0]["forward_id"],
+        forward
+    );
+}
