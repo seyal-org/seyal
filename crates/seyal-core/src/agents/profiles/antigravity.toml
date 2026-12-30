@@ -1,7 +1,7 @@
 # Built-in profile for the `antigravity` kind (ADR-0006).
 
 id = "antigravity"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Antigravity"
 order = 10
@@ -77,6 +77,21 @@ tail = 12
 contains = ["run this command?", "> 4. no, cancel", "tab amend"]
 
 [[detect.rules]]
+id = "file-edit-accept-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["Accept this file edit?", "> 1. Yes, accept this change", "2. No, reject this change", "Navigate · f full diff", "esc to cancel"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-edit"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["Accept this file edit?", "1. Yes, accept this change", "2. No, reject this change", "Navigate · f full diff", "esc to cancel"]
+
+[[detect.rules]]
 id = "generating"
 state = "working"
 tail = 6
@@ -85,12 +100,12 @@ contains = ["generating...", "esc to cancel", "────────"]
 [[detect.rules]]
 id = "composer"
 state = "idle"
-tail = 5
+tail = 6
 contains = ["? for shortcuts", "────────", ">"]
 
 [input]
 marks = [">"]
-placeholders = ["Plan mode: research & plan only (shift+tab to cycle)"]
+placeholders = ["Plan mode: research & plan only (shift+tab to cycle)", "Auto mode: edits & safe commands auto-approved"]
 
 [launch]
 command = ["agy"]
@@ -116,3 +131,8 @@ command = ["agy", "acp"]
 register = ["agy", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["agy", "mcp", "list"]
 remove = ["agy", "mcp", "remove", "{name}"]
+
+# The native .gemini/config/hooks.json needs a named-event installer.
+# SessionStart attaches transcriptPath and PreInvocation reports working.
+# Stop reports failure when terminationReason is ERROR. A successful Stop
+# reports background when fullyIdle is false, and completion when it is true.

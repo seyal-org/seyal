@@ -1,14 +1,14 @@
 # Built-in profile for the `amp` kind (ADR-0006). Edit a copy in <config>/agents/amp.toml to override it.
 
 id = "amp"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Amp"
 
 order = 5
 
 [detect]
-
+drop_rules = ["*"]
 
 [[detect.rules]]
 id = "amp-sign-in"
@@ -18,8 +18,36 @@ tail = 2
 contains = ["No API key found. Starting login flow..."]
 last_line = ["Would you like to log in to Amp? [(y)es, (n)o]:"]
 
+[[detect.rules]]
+id = "allow-once-selected"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+approve_keys = ["Enter"]
+
+[[detect.rules]]
+id = "tool-permission"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+
+[[detect.rules]]
+id = "connecting"
+state = "working"
+tail = 6
+contains = ["╰ ≋ Connecting", "╭──────", "│"]
+
+[[detect.rules]]
+id = "running-tools"
+state = "working"
+tail = 6
+contains = ["╰ ≈ Running Tools", "╭──────", "│"]
+
 [launch]
 command = ["amp"]
+resume = ["amp", "threads", "continue", "{session}"]
 
 [mcp]
 register = ["amp", "mcp", "add", "{name}", "--", "{launch...}"]

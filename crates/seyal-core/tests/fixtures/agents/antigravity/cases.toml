@@ -90,17 +90,77 @@ state = "unknown"
 file = "1.6.6-version.txt"
 origin = "no-account"
 
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-approval-create-80.txt"
+origin = "account"
+cursor = [17, 3]
+
+[[case]]
+state = "input"
+file = "account-input-question-80.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-trust-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-idle-80.txt"
+origin = "account"
+cursor = [17, 3]
+
+[[case]]
+state = "unknown"
+file = "account-draft-80.txt"
+origin = "account"
+cursor = [19, 20]
+
+[[case]]
+state = "idle"
+file = "account-after-deny-80.txt"
+origin = "account"
+cursor = [19, 3]
+
+[[case]]
+state = "idle"
+file = "account-resume-80.txt"
+origin = "account"
+cursor = [22, 3]
+
 [limits.failed]
 status = "partial"
-reason = "The local HTTP error produced a Stop hook with terminationReason ERROR. The native hook format is not supported by the Seyal installer."
+reason = "The signed-in failure has a gray Error ID between its red error lines and the composer. A native ERROR Stop was observed with the local stand-in, but the named hook installer is pending."
 
 [limits.done]
 status = "partial"
-reason = "The native Stop hook reported a completed turn with fullyIdle true. The native hook format is not supported by the Seyal installer."
+reason = "The local stand-in produced a native Stop with fullyIdle true. Signed-in background Stop also has terminationReason NO_TOOL_CALL, so the Boolean is needed to distinguish them."
 
 [limits.background]
 status = "partial"
-reason = "The CLI reported a running shell after the turn and Stop reported fullyIdle false. The payload has no task array for Seyal to map."
+reason = "The account Stop with fullyIdle false and its screen report a running task. The hook profile cannot yet read a Boolean predicate or emit background without a task array."
 
 [actions.access]
 status = "tested"
@@ -120,7 +180,7 @@ evidence = "1.6.6-handover.json"
 
 [actions.hooks]
 status = "partial"
-reason = "The CLI emitted native hook payloads. Its named top-level hook definitions need an installer format that Seyal does not support."
+reason = "PreInvocation means working. Stop with terminationReason ERROR means failed, fullyIdle false means background, and a clean fullyIdle true means done. The named hook installer and Boolean mapping are pending."
 
 [actions.mail]
 status = "tested"
@@ -140,7 +200,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.resume]
 status = "tested"
-evidence = "1.6.6-resume.txt"
+evidence = "account-resume-80.txt"
 
 [actions.start]
 status = "tested"
@@ -148,7 +208,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.transcript]
 status = "partial"
-reason = "The CLI wrote JSONL and reported its path in native hooks. Seyal needs native hook installation to attach the transcript."
+reason = "A signed-in PLANNER_RESPONSE text record and native transcriptPath were recorded. Attaching the transcript needs named hook installation."
 
 [actions.wait]
 status = "tested"
