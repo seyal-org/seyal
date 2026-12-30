@@ -257,7 +257,6 @@
      ],
      "confidence": "high",
      "contains": [
-      "Up next (",
       "Approval Required",
       "│ ‣ Allow Once",
       "│   Reject with feedback",
@@ -270,8 +269,9 @@
      ],
      "footer_count": {
       "menu_footer": "Enter select · Esc cancel",
-      "offset": 6,
+      "offset": 0,
       "prefix": "Up next (",
+      "queue_rows": 8,
       "suffix": ")"
      },
      "id": "running-allow-once-selected",
@@ -279,14 +279,13 @@
       "╰ ≈ Running T"
      ],
      "state": "blocked",
-     "tail": 24,
+     "tail": 48,
      "wait": "approval"
     },
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
-      "Up next (",
       "Approval Required",
       "Allow Once",
       "Reject with feedback",
@@ -297,8 +296,9 @@
      "deny_keys": [],
      "footer_count": {
       "menu_footer": "Enter select · Esc cancel",
-      "offset": 6,
+      "offset": 0,
       "prefix": "Up next (",
+      "queue_rows": 8,
       "suffix": ")"
      },
      "id": "running-tool-permission",
@@ -306,7 +306,7 @@
       "╰ ≈ Running T"
      ],
      "state": "blocked",
-     "tail": 24,
+     "tail": 48,
      "wait": "approval"
     },
     {

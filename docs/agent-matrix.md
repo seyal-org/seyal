@@ -27,7 +27,7 @@
 | codex | S | ✔ M | S | ✔ M | ✔ A | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | gemini | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | opencode | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| amp | L A | ✔ A | S | ✔ A | ✔ A · L A | ✔ A · L A | S | ✔ A · L A | ◐ | ✔ A · L A | ✔ N | S | S | S |
+| amp | L A | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
 | pi | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
 | copilot | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
@@ -51,17 +51,17 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 
 ## Live runs
 
-- **amp, hooks** passed (A). CLI `unrecorded`, Seyal `85c8d9c1`, evidence `account-live-error-events.jsonl`.
+- **amp, hooks** partial (A). CLI version unrecorded, Seyal `85c8d9c1`, evidence `account-live-error-events.json`. The raw events record the error hook, but the CLI version was not retained for this run.
 - **amp, start** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
-- **amp, handover** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
-- **amp, result** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
-- **amp, transcript** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
+- **amp, handover** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `handover-t1.raw.json`. The coordinator observed delivery. The retained receipt was restored and lists the task as orphaned.
+- **amp, result** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `handover-t1.raw.json`. The restored receipt contains the claimed result handed and still marks it pending settlement.
+- **amp, transcript** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`. The coordinator observed an export-backed reply. The raw transcript response from this run was not retained.
 - **droid, start** passed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-no-plan.cells.json`.
 - **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
 - **antigravity, start** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
-- **antigravity, answer** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
-- **antigravity, handover** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
-- **antigravity, result** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **antigravity, answer** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `antigravity-answers.json`. The driver retained both approval with Enter and denial with Escape.
+- **antigravity, handover** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `handover-t3.raw.json`. The second handover was also delivered before denial. Its receipt is handover-t4.raw.json.
+- **antigravity, result** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `handover-t3.raw.json`. The result was claimed by the agent and reached result_ready. The denied task has no result.
 
 ## Limits
 

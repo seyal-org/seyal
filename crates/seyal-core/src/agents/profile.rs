@@ -106,6 +106,7 @@ const RULE: &[(&str, N)] = &[
         T(&[
             ("offset", Leaf),
             ("menu_footer", Leaf),
+            ("queue_rows", Leaf),
             ("prefix", Leaf),
             ("suffix", Leaf),
         ]),

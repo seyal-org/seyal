@@ -18,7 +18,8 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct Record {
     action: String,
-    cli_version: String,
+    cli_version: Option<String>,
+    limitation: Option<String>,
     origin: String,
     seyal_commit: String,
     outcome: Outcome,
@@ -74,14 +75,21 @@ impl Live {
                     .or_default()
                     .insert(origin);
             }
+            let version = record.cli_version.as_ref().map_or_else(
+                || "CLI version unrecorded".into(),
+                |version| format!("CLI `{version}`"),
+            );
             live.details += &format!(
-                "- **{kind}, {}** {} ({origin}). CLI `{}`, Seyal `{}`, evidence `{}`.\n",
+                "- **{kind}, {}** {} ({origin}). {version}, Seyal `{}`, evidence `{}`.",
                 record.action,
                 record.outcome.label(),
-                record.cli_version,
                 record.seyal_commit,
                 record.evidence,
             );
+            if let Some(limitation) = record.limitation {
+                live.details += &format!(" {limitation}");
+            }
+            live.details.push('\n');
         }
         live
     }
@@ -106,8 +114,26 @@ fn validate(folder: &Path, text: &str) -> Result<Vec<Record>, String> {
         if !["account", "model", "stub-model", "no-account"].contains(&record.origin.as_str()) {
             return Err(format!("unknown origin {}", record.origin));
         }
-        if record.cli_version.trim().is_empty() || record.cli_version.contains(['`', '\n', '\r']) {
-            return Err(format!("{} needs a CLI version", record.action));
+        let valid_limitation = record.limitation.as_deref().is_some_and(|limitation| {
+            !limitation.trim().is_empty() && !limitation.contains(['\n', '\r'])
+        });
+        if record.limitation.is_some() && !valid_limitation {
+            return Err(format!(
+                "{} needs a nonempty single-line limitation",
+                record.action
+            ));
+        }
+        match &record.cli_version {
+            Some(version)
+                if version.bytes().any(|byte| byte.is_ascii_digit())
+                    && !version.contains(['`', '\n', '\r']) => {}
+            None if record.outcome != Outcome::Passed && valid_limitation => {}
+            _ => {
+                return Err(format!(
+                    "{} needs a CLI version containing a digit",
+                    record.action
+                ));
+            }
         }
         if !(7..=40).contains(&record.seyal_commit.len())
             || !record
@@ -155,6 +181,7 @@ evidence = "approval.json"
     fs::write(root.join("approval.json"), []).unwrap();
     assert!(validate(&root, record).is_err());
     fs::write(root.join("approval.json"), "recorded approval").unwrap();
+    assert!(validate(&root, &record.replace("1.2.3", "unrecorded")).is_err());
     assert_eq!(validate(&root, record).unwrap()[0].outcome, Outcome::Passed);
     assert!(validate(&root, &record.replace("approval.json", "../approval.json")).is_err());
     assert!(validate(&root, &record.replace("abcdef123", "unknown")).is_err());
@@ -165,6 +192,15 @@ evidence = "approval.json"
     let result = Live::from_records("fixture", validate(&root, &partial).unwrap());
     assert_eq!(result.mark("answer"), None);
     assert!(result.details.contains("partial"));
+    let without_version = record.replace("cli_version = \"1.2.3\"\n", "");
+    assert!(validate(&root, &without_version).is_err());
+    let unknown_partial = without_version.replace("passed", "partial");
+    assert!(validate(&root, &unknown_partial).is_err());
+    let qualified = format!("{unknown_partial}limitation = \"Version unavailable.\"\n");
+    let result = Live::from_records("fixture", validate(&root, &qualified).unwrap());
+    assert_eq!(result.mark("answer"), None);
+    assert!(result.details.contains("CLI version unrecorded"));
+    assert!(result.details.contains("Version unavailable."));
     let result = Live::from_records("fixture", validate(&root, record).unwrap());
     assert_eq!(result.mark("answer").as_deref(), Some("L M"));
     super::common::remove_own(&root).unwrap();

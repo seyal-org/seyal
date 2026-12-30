@@ -95,18 +95,23 @@ masked evidence file alongside the kind's other fixtures and record the exact CL
 Seyal revision. Record loopback model runs with `origin = "stub-model"`. The test and shell
 stand-in fixtures above are separate from these reports.
 
+Store raw live event and answer streams as `.json` arrays. The replay suite treats other
+top-level `.jsonl` files as scenario recordings and expects a recording header.
+
 ```toml
 [[record]]
 action = "answer"
-cli_version = "1.2.3"
+cli_version = "1.2.3"             # must contain a digit when supplied
 origin = "stub-model"              # account | stub-model | no-account
 seyal_commit = "abcdef123456"
 outcome = "passed"                 # passed | partial | blocked | failed
 evidence = "live/answer.json"      # nonempty file within this kind's fixture directory
+# limitation = "One sentence explaining the limits of this evidence."
 ```
 
-Only a passed run earns the L mark. The matrix lists all recorded outcomes with their provenance
-and evidence path.
+Only a passed run earns the L mark. A passed run needs a CLI version. When the version was not
+recorded, omit it in a non-passed record and explain the gap in `limitation`. The matrix lists
+all recorded outcomes with their provenance, evidence path, and any limitation.
 
 
 `hook-process-chains.jsonl` records ordered executable basenames and the classifier’s

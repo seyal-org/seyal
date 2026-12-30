@@ -57,9 +57,9 @@ id = "running-allow-once-selected"
 state = "blocked"
 wait = "approval"
 last_line_contains = ["╰ ≈ Running T"]
-footer_count = { offset = 6, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
-tail = 24
-contains = ["Up next (", "Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+footer_count = { queue_rows = 8, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+tail = 48
+contains = ["Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
@@ -68,9 +68,9 @@ id = "running-tool-permission"
 state = "blocked"
 wait = "approval"
 last_line_contains = ["╰ ≈ Running T"]
-footer_count = { offset = 6, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
-tail = 24
-contains = ["Up next (", "Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+footer_count = { queue_rows = 8, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+tail = 48
+contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 
 [[detect.rules]]
 id = "choice-question"

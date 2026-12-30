@@ -60,6 +60,7 @@ impl Loaded {
         // The same tails in screen order with each row's spaces collapsed, joined at the row ends
         // with nothing and with a space: a narrow pane wraps a marker over rows.
         let mut joined: Vec<(usize, String, String, String)> = Vec::new();
+        let input = std::cell::OnceCell::new();
         for &want in states {
             for (scope, rule) in self
                 .manifest
@@ -82,6 +83,15 @@ impl Loaded {
                 if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
                     continue;
                 }
+                let Some(has_keys) = rule.footer_count.as_ref().map_or(Some(true), |footer| {
+                    footer.match_tail(
+                        &joined[at].1,
+                        input.get_or_init(|| self.manifest.input_for(kind)),
+                        &rule.contains,
+                    )
+                }) else {
+                    continue;
+                };
                 // The rows the rule matched on; a marker wrapped over rows is on none alone, so
                 // its rows are the ones it spans (the fingerprint then ignores what scrolls by).
                 let mut show: Vec<usize> = (0..n)
@@ -109,7 +119,7 @@ impl Loaded {
                     .collect();
                 let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
                 let mut rule = rule.clone();
-                if rule.selected.is_some() {
+                if !has_keys || rule.selected.is_some() {
                     rule.approve_keys.clear();
                     rule.deny_keys.clear();
                 }

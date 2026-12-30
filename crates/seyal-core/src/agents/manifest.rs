@@ -34,6 +34,8 @@ const MAX_TAIL: usize = 200;
 /// The entry whose rules every kind shares.
 pub const GENERIC: &str = "generic";
 
+mod footer;
+pub use footer::FooterCount;
 mod input;
 mod integration_validation;
 use integration_validation::{
@@ -96,15 +98,6 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FooterCount {
-    /// Physical rows above the last nonblank line.
-    pub offset: u8,
-    pub menu_footer: String,
-    pub prefix: String,
-    pub suffix: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundRow {
     /// A signed physical row offset from the composer. Zero is the last nonblank row.
@@ -1038,7 +1031,7 @@ impl Manifest {
                     s(c, "rule string")?;
                 }
                 if let Some(count) = &rule.footer_count {
-                    if rule.state != "blocked" || usize::from(count.offset) + 1 >= rule.tail {
+                    if rule.state != "blocked" || !count.valid_position(rule.tail) {
                         return Err(format!(
                             "{k}/{}: footer_count must be within a blocked rule's tail",
                             rule.id
@@ -1397,33 +1390,23 @@ pub fn redact(s: &str) -> (String, usize) {
 /// lower-cased, trimmed last non-empty line. The one matcher for detection and for counting how
 /// many rules match (an ambiguous screen is never answered automatically).
 fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool {
-    let (joined, glued, spaced) = tail;
-    rule.contains.iter().all(|c| {
-        let c = c.to_lowercase();
-        let w = collapse(&c);
-        joined.contains(&c) || glued.contains(&w) || spaced.contains(&w)
-    }) && (rule.last_line.is_empty()
-        || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+    markers_hit(&rule.contains, tail)
+        && (rule.last_line.is_empty()
+            || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
         && (rule.last_line_contains.is_empty()
             || last.is_some_and(|line| {
                 rule.last_line_contains
                     .iter()
                     .any(|part| line.contains(&part.to_lowercase()))
             }))
-        && rule.footer_count.as_ref().is_none_or(|spec| {
-            let mut rows = joined.lines().skip_while(|line| line.trim().is_empty());
-            let count = rows.nth(usize::from(spec.offset)).and_then(|line| {
-                line.trim()
-                    .strip_prefix(&spec.prefix.to_lowercase())?
-                    .strip_suffix(&spec.suffix.to_lowercase())
-            });
-            count.is_some_and(|count| {
-                count.bytes().all(|byte| byte.is_ascii_digit())
-                    && count.parse::<u32>().is_ok_and(|n| n > 0)
-            }) && rows
-                .next()
-                .is_some_and(|line| line.contains(&spec.menu_footer.to_lowercase()))
-        })
+}
+
+fn markers_hit(markers: &[String], (joined, glued, spaced): (&str, &str, &str)) -> bool {
+    markers.iter().all(|marker| {
+        let marker = marker.to_lowercase();
+        let compact = collapse(&marker);
+        joined.contains(&marker) || glued.contains(&compact) || spaced.contains(&compact)
+    })
 }
 
 /// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker
@@ -1472,6 +1455,7 @@ impl Loaded {
             .take(MAX_TAIL)
             .map(str::to_lowercase)
             .collect();
+        let input = std::cell::OnceCell::new();
         self.manifest
             .rules_for(kind)
             .filter(|(_, r)| r.state == "blocked")
@@ -1481,6 +1465,15 @@ impl Loaded {
                 let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
                 let rows: Vec<String> = low[..n].iter().rev().map(|l| collapse(l)).collect();
                 rule_hits(rule, (&joined, &rows.join(""), &rows.join(" ")), last)
+                    && rule.footer_count.as_ref().is_none_or(|footer| {
+                        footer
+                            .match_tail(
+                                &joined,
+                                input.get_or_init(|| self.manifest.input_for(kind)),
+                                &rule.contains,
+                            )
+                            .is_some()
+                    })
             })
             .count()
     }

@@ -701,31 +701,116 @@ fn review_running_and_idle_rails_do_not_arm_a_quoted_approval() {
         let found = manifest.detect(kind, positive);
         assert_eq!(found.rule.unwrap().approve_keys, ["Enter"]);
     }
-    for (state, composer) in [("working", running), ("idle", idle)] {
-        let footer = composer
-            .trim_end()
-            .lines()
-            .rev()
-            .take(5)
-            .collect::<Vec<_>>();
-        let quoted = format!(
-            "{}\n{}",
-            dialog.trim_end(),
-            footer.iter().rev().copied().collect::<Vec<_>>().join("\n")
+    let working_box = running.trim_end().lines().rev().take(5).collect::<Vec<_>>();
+    let working_box = working_box.into_iter().rev().collect::<Vec<_>>().join("\n");
+    let idle_box = idle.trim_end().lines().rev().take(5).collect::<Vec<_>>();
+    let idle_box = idle_box.into_iter().rev().collect::<Vec<_>>().join("\n");
+
+    // Synthetic history is separated by ordinary output that puts its footer outside the
+    // queue scan. A nearby menu without a provable queue holds the pane without answering it.
+    let old_output = "Ordinary tool output\n".repeat(12);
+    for (wanted, text) in [
+        (
+            "working",
+            format!("{}\n{old_output}{working_box}", dialog.trim_end()),
+        ),
+        ("idle", format!("{}\n{idle_box}", dialog.trim_end())),
+        ("blocked", format!("{}\n{working_box}", dialog.trim_end())),
+        (
+            "blocked",
+            format!("Up next (1)\n{}\n{working_box}", dialog.trim_end()),
+        ),
+    ] {
+        let found = manifest.detect(kind, &text);
+        assert_eq!(found.state, wanted, "{:?}", found.rule);
+        let rule = found.rule.unwrap();
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    }
+}
+
+#[test]
+fn synthetic_running_approval_queue_tracks_composer_and_fails_closed() {
+    let manifest = Store::default().active;
+    let kind = "amp";
+    for (cols, file, size, taller) in [
+        (80, "account-approval-80.txt", 2, false),
+        (80, "account-approval-80.txt", 3, true),
+        (48, "account-approval-create-48.txt", 3, true),
+    ] {
+        let capture = std::fs::read_to_string(dir(kind).join(file)).unwrap();
+        let mut rows: Vec<_> = capture.trim_end().lines().map(str::to_owned).collect();
+        let queue = rows
+            .iter()
+            .position(|row| row.trim_start().starts_with("Up next ("))
+            .unwrap();
+        rows[queue] = format!("  Up next ({size})");
+        rows.splice(
+            queue + 2..queue + 2,
+            (3..=size + 1).map(|index| format!("  {index}. Approval Required")),
         );
-        for screen in [
-            quoted.clone(),
-            format!("Up next (1)\n{quoted}"),
-            quoted.replacen(
-                "╯\n╭",
-                "╯\n  Up next (draft agenda)\n  2. Approval Required\n╭",
-                1,
-            ),
-        ] {
-            let detected = manifest.detect(kind, &screen);
-            assert_eq!(detected.state, state, "{:?}", detected.rule);
-            assert!(detected.rule.unwrap().approve_keys.is_empty());
+        if taller {
+            let draft_line = |text: &str| format!("│  {text:<width$}│", width = cols - 4);
+            let lower = rows.len() - 1;
+            rows.splice(
+                lower..lower,
+                [
+                    draft_line("first draft line"),
+                    draft_line("second draft line"),
+                ],
+            );
         }
+        let screen = |lines: &[String]| Screen {
+            cols: cols as u16,
+            rows: lines
+                .iter()
+                .map(|line| {
+                    line.chars()
+                        .map(|c| Cell {
+                            text: c.to_string(),
+                            ..Cell::default()
+                        })
+                        .chain(std::iter::repeat_with(Cell::default))
+                        .take(cols)
+                        .collect()
+                })
+                .collect(),
+            ..Screen::default()
+        };
+        let found = manifest.detect_live(kind, &screen(&rows));
+        assert_eq!(
+            found.state, "blocked",
+            "{file}, queue={size}, taller={taller}"
+        );
+        let rule = found.rule.unwrap();
+        assert_eq!(rule.approve_keys, ["Enter"]);
+        assert_eq!(rule.deny_keys, ["Escape"]);
+
+        rows[queue] = "  Up next (incomplete)".into();
+        let found = manifest.detect_live(kind, &screen(&rows));
+        assert_eq!(found.state, "blocked");
+        let rule = found.rule.unwrap();
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    }
+}
+
+#[test]
+fn synthetic_running_queue_cannot_take_its_selection_from_an_older_menu() {
+    let manifest = Store::default().active;
+    let read = |file| std::fs::read_to_string(dir("amp").join(file)).unwrap();
+    let old = read("amp-deny-prompt.txt");
+    let current = read("account-approval-80.txt");
+    for option in ["Reject with feedback", "Allow All for Every Session"] {
+        let active = current
+            .replace("│ ‣ Allow Once", "│   Allow Once")
+            .replace(&format!("│   {option}"), &format!("│ ‣ {option}"));
+        let history = format!("{}\n{active}", old.trim_end());
+        let found = manifest.detect("amp", &history);
+        assert_eq!(found.state, "blocked");
+        let rule = found.rule.unwrap();
+        assert!(
+            rule.approve_keys.is_empty() && rule.deny_keys.is_empty(),
+            "{option}"
+        );
     }
 }
 

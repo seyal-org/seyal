@@ -1,6 +1,6 @@
 # Signed-in Amp replay evidence
 
-The coordinator ran Amp in low mode through Seyal build `497edab1`. The fresh pane became idle during the welcome animation. `amp-welcome-80.cells.json` records that composer. `account-live-handover.json` keeps the delivery and result fields from the receipt. The handover used `rule:composer-idle`, and the real CLI returned the claimed result `handed` through `agent result`.
+The coordinator ran Amp in low mode through Seyal build `497edab1`. The fresh pane became idle during the welcome animation. `amp-welcome-80.cells.json` records that composer. The coordinator observed a handover using `rule:composer-idle` and a claimed result of `handed`. The condensed recording `account-live-handover.json` preserves that observation for the PTY replay. The separate raw receipt `handover-t1.raw.json` was retrieved after restoration. It records the claimed result, pending settlement, and lists the task as orphaned.
 
 The coordinator also observed working state, a plugin session ID bound to the target pane, export-backed transcript text `ready`, and a failed state from `agent.end` with status `error`. These observations came from the coordinator's run report. The supplied capture bundle includes no separate raw response for those four observations. Existing working, plugin, and export fixtures record those mechanisms from earlier runs.
 
