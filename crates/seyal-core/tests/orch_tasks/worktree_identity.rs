@@ -65,7 +65,7 @@ fn a_confirmed_worktree_task_binds_the_source_not_the_generated_directory() {
         )
         .unwrap_err();
     assert_eq!(stale.code, "target_changed", "{stale}");
-    assert!(!checkouts(&replacement).join("must-not-create").exists());
+    assert!(!common::channel_worktree(&replacement, "must-not-create").exists());
     assert!(
         rt.call("agent.get", json!({"agent":"stale-worktree-child"}))
             .is_err()
@@ -127,21 +127,10 @@ fn a_replaced_confirmed_worktree_source_closes_only_the_launched_child() {
             .is_err()
     );
     assert!(
-        checkouts(&moved)
-            .join("preserve-this-worktree")
+        common::channel_worktree(&moved, "preserve-this-worktree")
             .join(".git")
             .is_file(),
         "the created checkout is preserved after exact child cleanup"
     );
     assert!(std::fs::metadata(&repo).unwrap().is_dir());
-}
-
-/// Where this build keeps a repository's checkouts: a channel subdirectory unless it is release.
-fn checkouts(repo: &std::path::Path) -> std::path::PathBuf {
-    let parent = repo.join("worktrees");
-    if seyal_client::channel::RELEASE {
-        parent
-    } else {
-        parent.join(format!(".{}", seyal_client::channel::DIR))
-    }
 }
