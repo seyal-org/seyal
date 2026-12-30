@@ -660,7 +660,7 @@ impl App {
                 ));
             }
         }
-        self.draw_focus_ring(&mut underlay, focused_card, colors);
+        let focus_ring = self.draw_focus_ring(&mut underlay, focused_card, colors);
         if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
@@ -886,6 +886,20 @@ impl App {
             let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
+        }
+        if let Some(ring) = focus_ring {
+            let surfaces = [
+                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
+                Some(geometry.status_line()),
+                left,
+                right,
+            ];
+            compose_motion::draw_focus_halo_over(
+                &mut chrome,
+                ring,
+                colors,
+                surfaces.into_iter().flatten(),
+            );
         }
         if let Some(rect) = self.empty_workspace_rect() {
             kit::empty_state(
