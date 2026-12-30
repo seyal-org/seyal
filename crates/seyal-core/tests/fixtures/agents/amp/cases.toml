@@ -1,0 +1,99 @@
+recorded_with = "amp 0.0.1798646444-g22e454"
+
+[[case]]
+state = "input"
+file = "sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "sign-in-120.txt"
+origin = "no-account"
+
+[limits.working]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.approval]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.failed]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.done]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.background]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.idle]
+status = "blocked"
+reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+
+[limits.input]
+status = "partial"
+reason = "Sign-in recorded at both widths. Model questions require sign-in."
+
+[limits.unknown]
+status = "blocked"
+reason = "Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "blocked"
+reason = "No one-time tool approval choice was reachable before sign-in."
+
+[actions.handover]
+status = "blocked"
+reason = "No empty interactive composer was reachable before sign-in."
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp-local.txt"
+
+[actions.resume]
+status = "blocked"
+reason = "amp threads continue enters the Amp login flow."
+
+[actions.transcript]
+status = "blocked"
+reason = "amp threads list requires an Amp API key. No thread transcript was available."
+
+[actions.hooks]
+status = "blocked"
+reason = "Local lifecycle plugin produced no session payload before Amp sign-in. Plugin listing also failed to load global plugins."
+
+[actions.acp]
+status = "none"
+reason = "The installed CLI rejects amp acp as an unknown command."
