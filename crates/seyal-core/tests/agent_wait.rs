@@ -741,12 +741,22 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
         .status()
         .unwrap();
     assert_eq!(installed.code(), Some(0));
-    // A daemon that answers the pane's authentication after 1.9 s and then never answers the
-    // report: one 2 s deadline covers both, so the hook is done in about 2 s, not 3.9 or 4.
+    // A daemon that names its channel at once, answers the pane's authentication after 1.9 s and
+    // then never answers the report: one 2 s deadline covers all of it, so the hook is done in
+    // about 2 s, not 3.9 or 4.
     let stuck = dir.join("stuck.sock");
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
+        // The client checks the channel (`core.info`, capped at 1 s) before it sends a token.
+        if let Some(seyal_protocol::frame::Frame::Request(r)) =
+            seyal_protocol::frame::read_frame_typed(&mut conn).unwrap()
+        {
+            assert_eq!(r.method, "core.info");
+            let info = json!({"channel": seyal_client::channel::DIR});
+            let reply = seyal_protocol::frame::Response::success(r.id, info);
+            seyal_protocol::frame::write_frame(&mut conn, &reply).unwrap();
+        }
         let first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
         thread::sleep(std::time::Duration::from_millis(1900));
         if let Some(seyal_protocol::frame::Frame::Request(r)) = first {
