@@ -227,6 +227,7 @@ fn fixture_files() -> Vec<(String, String, PathBuf)> {
             if name.ends_with(".jsonl")
                 && !name.starts_with("acp-")
                 && !name.starts_with("transcript-")
+                && !name.starts_with("account-transcript-")
             {
                 out.push((
                     kind.file_name().to_string_lossy().into_owned(),

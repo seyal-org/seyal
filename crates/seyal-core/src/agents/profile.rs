@@ -203,6 +203,7 @@ const TOP: &[(&str, N)] = &[
                     ("events", A(EVENT)),
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
+                    ("session_field", Leaf),
                     ("opt_in_events", Leaf),
                     ("matcher_events", Leaf),
                     (
@@ -248,8 +249,12 @@ const TOP: &[(&str, N)] = &[
                     ("footer", Leaf),
                     ("footer_rows", Leaf),
                     ("separators", Leaf),
+                    ("blank", Leaf),
+                    ("footer_gap", Leaf),
+                    ("inverted_hint", Leaf),
                 ]),
             ),
+            ("failure", T(&[("chrome", Leaf), ("notice", Leaf)])),
             (
                 "styled",
                 T(&[
@@ -292,6 +297,7 @@ const TOP: &[(&str, N)] = &[
         "transcript",
         T(&[
             ("roots", Leaf),
+            ("session_path", Leaf),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
                 "text",

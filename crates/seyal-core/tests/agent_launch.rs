@@ -65,6 +65,13 @@ fn a_kind_declared_only_in_data_resolves_and_fails_before_spawning() {
 fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
     let r = rt();
     load_zeta(&r);
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":json!({"version":1,"kinds":{
+        "fixture-no-resume":{"command":[GONE]}
+    }}).to_string()}),
+    );
     for (p, want) in [
         // Hostile or malformed ids are not accepted as one argument.
         (
@@ -75,9 +82,9 @@ fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
             json!({"name": "a", "kind": "zeta", "resume": "a b"}),
             "unsupported",
         ),
-        // A built-in without a resume form never gets one invented.
+        // A declared kind without a resume form never gets one invented.
         (
-            json!({"name": "a", "kind": "amp", "resume": "abc"}),
+            json!({"name": "a", "kind": "fixture-no-resume", "resume": "abc"}),
             "unsupported",
         ),
         (
@@ -113,7 +120,16 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
     assert_eq!(
         kinds,
         [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob"
+            "claude",
+            "codex",
+            "gemini",
+            "opencode",
+            "amp",
+            "pi",
+            "droid",
+            "copilot",
+            "bob",
+            "antigravity"
         ]
     );
     let resume: Vec<(&str, bool)> = inv["harnesses"]
@@ -129,7 +145,16 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
         [
-            "claude", "codex", "gemini", "opencode", "pi", "copilot", "bob"
+            "claude",
+            "codex",
+            "gemini",
+            "opencode",
+            "amp",
+            "pi",
+            "droid",
+            "copilot",
+            "bob",
+            "antigravity"
         ]
     );
     // Every installed or unavailable launch profile appears in the shared preset catalogue.
@@ -143,7 +168,16 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
     assert_eq!(
         names,
         [
-            "amp", "bob", "claude", "codex", "copilot", "droid", "gemini", "opencode", "pi"
+            "amp",
+            "antigravity",
+            "bob",
+            "claude",
+            "codex",
+            "copilot",
+            "droid",
+            "gemini",
+            "opencode",
+            "pi"
         ]
     );
 }

@@ -295,7 +295,6 @@ mod tests {
             l.resume_argv("pi", "x").unwrap(),
             s(&["pi", "--session", "x"])
         );
-        assert!(l.resume_argv("amp", "x").is_none());
         assert!(l.resume_argv("claude", "--evil").is_none());
         assert!(l.resume_argv("claude", "a b").is_none() && l.resume_argv("claude", "").is_none());
     }
@@ -345,7 +344,7 @@ mod tests {
             "invalid_params"
         );
         assert_eq!(
-            l.resolve_launch("amp", None, Some("x")).unwrap_err().code,
+            l.resolve_launch("zeta", None, Some("x")).unwrap_err().code,
             "unsupported"
         );
         assert_eq!(

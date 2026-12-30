@@ -1,0 +1,309 @@
+recorded_with = "codex 0.180.0"
+
+[[case]]
+state = "working"
+file = "0.180.0-working.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "0.180.0-hook-UserPromptSubmit.json"
+origin = "stub-model"
+event = "UserPromptSubmit"
+
+[[case]]
+state = "approval"
+file = "0.180.0-approval-command.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-hook-PermissionRequest.json"
+origin = "stub-model"
+event = "PermissionRequest"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-question.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-trust-folder.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-hooks-review.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-hooks-review-table.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-sign-in.txt"
+origin = "no-account"
+
+[[case]]
+state = "failed"
+file = "0.180.0-failed.txt"
+origin = "stub-model"
+cursor = [21, 3]
+
+[[case]]
+state = "done"
+file = "0.180.0-hook-Stop.json"
+origin = "stub-model"
+event = "Stop"
+
+[[case]]
+state = "idle"
+file = "0.180.0-idle.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-idle-plan-mode.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-idle-quoted-prompt.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-idle-quoted-prompt-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-background-screen.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "0.180.0-help.txt"
+origin = "no-account"
+
+[[case]]
+state = "approval"
+file = "0.180.0-approval-persistent-highlight.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-sign-in-other.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "0.180.0-input-api-key.txt"
+origin = "no-account"
+
+[limits.background]
+status = "partial"
+reason = "The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "0.180.0-resume-verified.txt"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "tested"
+evidence = "0.180.0-answer-approved.txt"
+
+[actions.handover]
+status = "tested"
+evidence = "0.180.0-handover-idle.txt"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "tested"
+evidence = "transcript-observation.txt"
+
+[actions.acp]
+status = "tested"
+evidence = "acp/acp-initialize.jsonl"
+
+[actions.hooks]
+status = "partial"
+reason = "Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open."
+
+[actions.mcp]
+status = "tested"
+evidence = "0.180.0-mcp.txt"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+# Issue 832 recordings.
+# The tested CLI did not expose a native apply_patch tool and rejected that tool call.
+# File edits and creates prompted as escalated commands. The MCP call had its own dialog.
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-cmd-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-cmd-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-read-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-read-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-shell-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-shell-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-shell-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-shell-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-answer-command-persistent.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-answer-command-reject.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-mcp-choice-2.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-mcp-choice-3.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-mcp-choice-4.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-quote-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-shell-edit-approved.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-shell-edit-denied.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-shell-create-approved.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-shell-create-denied.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-mcp-called.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-repeated-edit-same-pane.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "0.180.0-832-create-absent-before-deny.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-quote-complete-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-quote-complete-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-create-denied-absent.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "0.180.0-832-approval-settled.txt"
+origin = "stub-model"

@@ -1203,6 +1203,7 @@ fn recorded_mcp_listings_make_registration_idempotent() {
     for (kind, file, probe) in [
         ("amp", "mcp-local.txt", "fixture-probe"),
         ("bob", "mcp-local.txt", "fixture-probe"),
+        ("antigravity", "1.6.6-mcp.txt", "antigravity-evidence"),
         ("claude", "mcp-list.txt", "fixture-probe"),
         ("codex", "mcp-list.txt", "fixture-probe"),
         ("copilot", "1.0.129-mcp-list.txt", "seyal-dev"),

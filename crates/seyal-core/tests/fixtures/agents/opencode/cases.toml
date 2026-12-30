@@ -83,6 +83,102 @@ origin = "stub-model"
 file = "2.5.1-selection-reject-80.cells.json"
 answer = { approve = [], deny = [] }
 
+# Issue #832 evidence
+
+[[case]]
+state = "approval"
+file = "832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-outside-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-outside-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-proof.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-48.txt"
+origin = "stub-model"
+
+[limits.background]
+status = "partial"
+reason = "The recorded composer footer reports continuing work with no inferred count. The detached-shell plugin event is not a validated task-count report."
+
 [actions.access]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
@@ -110,7 +206,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 [actions.mcp]
 status = "partial"
 evidence = "2.5.1-mcp-list.txt"
-reason = "Registration writes the global entry. The list prefixes names with a status glyph that Seyal’s listing parser does not recognize, and OpenCode has no remove subcommand."
+reason = "Global registration and idempotent listing are tested. The CLI has no remove subcommand and Seyal prints manual removal instructions."
 
 [actions.reply]
 status = "tested"

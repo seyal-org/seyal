@@ -75,7 +75,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     for i in 0..40 {
         payload.insert(format!("a{i:02}"), json!("x"));
     }
-    payload.insert("notification_type".into(), json!("permission_prompt"));
+    payload.insert("notification_type".into(), json!("elicitation_dialog"));
     let payload = Value::Object(payload);
     assert!(!bounded(&payload).1, "the generic bound leaves fields out");
     assert!(bound_fields(&payload).get("notification_type").is_none());
@@ -91,7 +91,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     );
     assert!(report_fits(&report));
     let sent = &report["hook"]["fields"];
-    assert_eq!(sent["notification_type"], "permission_prompt");
+    assert_eq!(sent["notification_type"], "elicitation_dialog");
     let m = map_event(
         &profile,
         "Notification",
@@ -99,7 +99,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     )
     .unwrap();
     assert_eq!(m.state, State::Blocked);
-    assert_eq!(m.wait.unwrap()["kind"], "approval");
+    assert_eq!(m.wait.unwrap()["kind"], "input");
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn the_fields_a_profile_reads_for_an_event_are_listed_once() {
     assert_eq!(unique.len(), got.len());
     assert_eq!(
         fields_read(&profile, "NoSuchEvent"),
-        vec!["transcript_path".to_string()]
+        vec!["transcript_path".to_string(), "session_id".to_string()]
     );
 }
 
@@ -225,7 +225,7 @@ fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
             .unwrap()
             .contains(&"notification_type".to_string())
     );
-    assert_eq!(needs.exact, ["transcript_path"]);
+    assert_eq!(needs.exact, ["transcript_path", "session_id"]);
     // An answer from a daemon that does not name roles: every needed field counts as compared.
     let older: Needs = serde_json::from_value(json!({"applied": false, "needs": ["a"]})).unwrap();
     assert_eq!((older.fields.len(), older.matched), (1, None));
@@ -500,6 +500,7 @@ fn competing_profile() -> HookProfile {
             ),
         ],
         transcript_field: Some("transcript".into()),
+        session_field: None,
     }
 }
 
@@ -659,6 +660,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         }],
         rules,
         transcript_field: None,
+        session_field: None,
     };
     let tasks: Vec<Value> = (0..MAX_TASKS)
         .map(|_| json!({"type": "bash", "status": "running"}))

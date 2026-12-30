@@ -1,5 +1,5 @@
 use super::{Draft, Loaded, Rule, cursor_line};
-use seyal_protocol::screen::{Rgb, Row, Screen, WIDE};
+use seyal_protocol::screen::{Rgb, Screen, WIDE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detection {
@@ -32,7 +32,7 @@ impl Loaded {
 
     /// Detect from one bounded live viewport window. Blocked and working keep priority even
     /// without a usable cursor; idle needs an exact composer anchor.
-    pub(crate) fn detect_live(&self, kind: &str, screen: &Screen) -> Detection {
+    pub fn detect_live(&self, kind: &str, screen: &Screen) -> Detection {
         let unknown = || Detection {
             state: "unknown",
             rule: None,
@@ -81,10 +81,19 @@ impl Loaded {
             return unknown();
         }
         let profile = self.manifest.input_for(kind);
-        if detected.state == "idle"
-            && super::input::rendered_placeholder(screen, &profile).is_some()
-        {
-            return detected;
+        if let Some(editor) = super::input::rendered_composer(screen, &profile) {
+            if detected.state != "idle" || editor.draft.0 != Draft::Absent {
+                return unknown();
+            }
+            return self
+                .detect_failure(
+                    kind,
+                    screen,
+                    editor.upper_separator + usize::from(profile.failure.is_some()),
+                    profile.failure.as_ref(),
+                    40,
+                )
+                .unwrap_or(detected);
         }
         let Some(cursor) = screen.cursor else {
             if let Some(rule) = &detected.rule
@@ -159,6 +168,19 @@ impl Loaded {
                             .any(|s| cursor_prefix.trim().eq_ignore_ascii_case(s)))
             });
         if generic_anchor {
+            if profile.failure.is_some()
+                && cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent)
+            {
+                return self
+                    .detect_failure(
+                        kind,
+                        screen,
+                        cursor_start,
+                        profile.failure.as_ref(),
+                        if profile.failure.is_some() { 40 } else { 12 },
+                    )
+                    .unwrap_or(cursor_detection);
+            }
             return cursor_detection;
         }
         // A manifest-declared contains-only composer can keep its footer below the input row,
@@ -176,40 +198,105 @@ impl Loaded {
                 })
         });
         if composer_empty && composer_rule {
-            if self
-                .manifest
-                .rules_for(kind)
-                .any(|(_, rule)| rule.state == "failed")
-            {
-                let banner = error_banner(&screen.rows[..cursor_start]);
-                if !banner.is_empty() {
-                    let failure = self.detect_states(kind, &banner, &["failed"]);
-                    if failure.rule.is_some() {
-                        return Detection {
-                            evidence: vec![
-                                super::redact(
-                                    &banner.split_whitespace().collect::<Vec<_>>().join(" "),
-                                )
-                                .0,
-                            ],
-                            ..failure
-                        };
-                    }
-                }
-            }
-            return detected;
+            return self
+                .detect_failure(
+                    kind,
+                    screen,
+                    cursor_start,
+                    profile.failure.as_ref(),
+                    if profile.failure.is_some() { 40 } else { 12 },
+                )
+                .unwrap_or(detected);
         }
         unknown()
     }
+
+    fn detect_failure(
+        &self,
+        kind: &str,
+        screen: &Screen,
+        above: usize,
+        layout: Option<&super::input::FailureLayout>,
+        lookback: usize,
+    ) -> Option<Detection> {
+        if !self
+            .manifest
+            .rules_for(kind)
+            .any(|(_, rule)| rule.state == "failed")
+        {
+            return None;
+        }
+        let banner = error_banner(screen, above, layout, lookback)?;
+        let failure = self.detect_states(kind, &banner, &["failed"]);
+        failure.rule.as_ref()?;
+        Some(Detection {
+            evidence: vec![super::redact(&super::collapse(&banner)).0],
+            ..failure
+        })
+    }
 }
 
-/// A contiguous error-coloured banner immediately above the composer. Skip the spacer rows
-/// next to the composer, then stop at the first row from another part of the terminal.
-fn error_banner(rows: &[Row]) -> String {
-    let mut rows = rows
-        .iter()
-        .rev()
-        .take(12)
+/// Read a contiguous error-coloured banner above an empty editor. Only declared chrome and
+/// notice rows, and vertical space adjacent to them, can precede the banner.
+pub(super) fn error_banner(
+    screen: &Screen,
+    above: usize,
+    layout: Option<&super::input::FailureLayout>,
+    lookback: usize,
+) -> Option<String> {
+    let mut rows = (0..above).rev().take(lookback).peekable();
+    let mut notice_color = None;
+    if let Some(spec) = layout {
+        for expected in spec.chrome.iter().rev() {
+            let i = rows.next()?;
+            let matches = if expected.chars().count() == 1 {
+                super::input::full_separator(screen, i, expected)
+            } else {
+                row_text(&screen.rows[i]).trim() == expected
+            };
+            if !matches {
+                return None;
+            }
+        }
+        if let Some(notice) = &spec.notice {
+            while rows
+                .peek()
+                .is_some_and(|i| !row_has_content(&screen.rows[*i]))
+            {
+                rows.next();
+            }
+            let mut seen = String::new();
+            loop {
+                let row = &screen.rows[rows.next()?];
+                let mut visible = row.iter().filter(|cell| !cell.text.trim().is_empty());
+                let color = visible.next()?.fg;
+                if notice_color
+                    .replace(color)
+                    .is_some_and(|previous| color != previous)
+                    || visible.any(|cell| cell.fg != color)
+                {
+                    return None;
+                }
+                let text = super::collapse(&row_text(row));
+                seen = if seen.is_empty() {
+                    text
+                } else {
+                    format!("{text} {seen}")
+                };
+                if &seen == notice {
+                    break;
+                }
+                if !notice
+                    .strip_suffix(&seen)
+                    .is_some_and(|prefix| prefix.ends_with(' '))
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    let mut banner = rows
+        .map(|i| &screen.rows[i])
         .skip_while(|row| !row_has_content(row))
         .take_while(|row| {
             row_has_content(row)
@@ -218,16 +305,13 @@ fn error_banner(rows: &[Row]) -> String {
                     .filter(|cell| !cell.text.trim().is_empty())
                     .all(|cell| {
                         let Rgb(red, green, blue) = cell.fg;
-                        red > green && red > blue
+                        red > green && red > blue && notice_color != Some(cell.fg)
                     })
         })
-        .map(row_text)
+        .map(|row| row_text(row).trim().to_owned())
         .collect::<Vec<_>>();
-    rows.reverse();
-    rows.iter()
-        .map(|row| row.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    banner.reverse();
+    (!banner.is_empty()).then(|| banner.join("\n"))
 }
 
 fn row_text(row: &seyal_protocol::screen::Row) -> String {

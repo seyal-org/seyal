@@ -10,37 +10,67 @@ state = "input"
 file = "sign-in-120.txt"
 origin = "no-account"
 
-[limits.working]
-status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
 
-[limits.approval]
-status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+[[case]]
+state = "approval"
+file = "account-approval-create-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-48.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-tool-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-deny-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "amp-deny-prompt.txt"
+origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "input"
+file = "amp-input-question.txt"
+origin = "account"
 
 [limits.failed]
-status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+status = "partial"
+reason = "The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified."
 
 [limits.done]
 status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+reason = "A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload."
 
 [limits.background]
-status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
+status = "none"
+reason = "No Amp-side signal confirms that background work is active."
 
 [limits.idle]
-status = "blocked"
-reason = "Amp requires its own sign-in before creating a thread, including with custom model routing."
-
-[limits.input]
 status = "partial"
-reason = "Sign-in recorded at both widths. Model questions require sign-in."
-
-[limits.unknown]
-status = "blocked"
-reason = "Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in."
+reason = "The empty three-row composer paints an inverted blank in its first row with no VT cursor or text prompt marker."
 
 [actions.start]
 status = "tested"
@@ -71,28 +101,28 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "blocked"
-reason = "No one-time tool approval choice was reachable before sign-in."
+status = "tested"
+evidence = "amp-deny-after1.txt"
 
 [actions.handover]
-status = "blocked"
-reason = "No empty interactive composer was reachable before sign-in."
+status = "partial"
+reason = "The three-row composer hides the VT cursor and has no unique input mark. Current rules cannot verify an empty composer or protect an unsent draft."
 
 [actions.mcp]
 status = "tested"
 evidence = "mcp-local.txt"
 
 [actions.resume]
-status = "blocked"
-reason = "amp threads continue enters the Amp login flow."
+status = "tested"
+evidence = "account-resume-80.txt"
 
 [actions.transcript]
-status = "blocked"
-reason = "amp threads list requires an Amp API key. No thread transcript was available."
+status = "none"
+reason = "Amp does not store the account thread transcript locally."
 
 [actions.hooks]
 status = "blocked"
-reason = "Local lifecycle plugin produced no session payload before Amp sign-in. Plugin listing also failed to load global plugins."
+reason = "No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload."
 
 [actions.acp]
 status = "none"

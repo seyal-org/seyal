@@ -4,6 +4,9 @@
 kind) against the current runtime with a stand-in process. Each file is one recording in
 format 1 (JSON Lines: a header, numbered events, a footer), written by `scripts/agent-recorder.py`.
 
+`acp-initialize.jsonl` and `acp-no-account.jsonl` are raw ACP wire exchanges. The
+turn replay test omits those files because they have no recorder envelope.
+
 ## What is here today
 
 Only **synthetic** recordings, named `synthetic-<scenario>.jsonl`. A person wrote them by hand from
@@ -46,7 +49,8 @@ state = "approval"               # working approval input failed done background
 file = "1.2.3-approval.txt"      # screen text, or a hook payload when `event` is set
 origin = "account"               # account | stub-model | no-account
 # event = "Stop"                 # the hook event that delivered this JSON payload
-# cursor = [18, 4]               # 1-based row, column: read it live in a pane (needed for `failed`)
+# cursor = [18, 4]               # 1-based row, column: replay plain text in a live pane
+# styled = true                  # alternatively replay recorded session.screen cells and cursor
 
 [limits.background]              # a state with no supporting case
 status = "none"                  # partial | blocked (could not be recorded) | none (no such signal)
@@ -66,5 +70,10 @@ Use empty lists for a selection with no safe keys. A `.cells.json` recording sto
 `cols` and the compact `rows` cells returned by `session.screen`. The approval replay
 paints those cells in a private PTY and checks both actions against `agent.get`.
 A failed pane case with `cursor` sends one fixture turn before painting the screen.
+For ANSI recordings with a hidden cursor, use `cursor = [0, 0]`.
 
 Raw ACP exchanges and provider transcripts use the reserved `acp-` and `transcript-` prefixes when kept next to recorder envelopes.
+
+A styled case uses the `session.screen` JSON fields `cols`, `rows`, `cursor` and `scroll`, preserving
+the viewport geometry and all cell colors and flags. Keep `cursor: null` in the recording when the
+program hides the hardware cursor. Omit the case-level `cursor` and `event` keys for styled replay.

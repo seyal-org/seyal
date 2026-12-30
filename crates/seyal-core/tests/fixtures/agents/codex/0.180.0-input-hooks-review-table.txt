@@ -1,0 +1,24 @@
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+
+  Hooks
+  Lifecycle hooks from config and enabled plugins.
+
+  ⚠ 11 hooks need review before they can run.
+
+  Event                 Installed   Active      Review      Description
+
+› PreToolUse            1           0           1           Before a tool execut
+  PermissionRequest     1           0           1           When permission is r
+  PostToolUse           1           0           1           After a tool execute
+  PreCompact            1           0           1           Before context compa
+  PostCompact           1           0           1           After context compac
+  SessionStart          1           0           1           When a new session s
+  SessionEnd            1           0           1           Right before a sessi
+  UserPromptSubmit      1           0           1           When the user submit
+↓
+
+  t trust all · enter review · esc close

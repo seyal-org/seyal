@@ -147,6 +147,11 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
     }
+    if h.session_field.as_deref().is_some_and(|f| !plain_field(f)) {
+        return Some(format!(
+            "{k}: hooks.session_field must be a plain payload field name"
+        ));
+    }
     if let Some(c) = &h.correlation {
         let declared = |event: &str| {
             h.events
@@ -261,6 +266,9 @@ pub(super) fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<Stri
         || !plain(&t.text.field, false)
     {
         return Some(format!("{k}: bad transcript.text"));
+    }
+    if t.session_path.as_ref().is_some_and(|path| !keys(path)) {
+        return Some(format!("{k}: bad transcript.session_path"));
     }
     if t.reply
         .as_ref()

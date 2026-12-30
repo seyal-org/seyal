@@ -15,6 +15,9 @@
     "amp"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
@@ -40,7 +43,11 @@
    "permissions": [],
    "process_names": [],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "amp",
+    "threads",
+    "continue"
+   ],
    "rules": [
     {
      "approve_keys": [],
@@ -56,6 +63,513 @@
      "state": "blocked",
      "tail": 2,
      "wait": "input"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "Approval Required",
+      "│ ‣ Allow Once",
+      "│   Reject with feedback",
+      "│   Allow All for This Session",
+      "│   Allow All for Every Session",
+      "↑/↓/j/k move · Enter select · Esc cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "allow-once-selected",
+     "state": "blocked",
+     "tail": 24,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Approval Required",
+      "Allow Once",
+      "Reject with feedback",
+      "Allow All for This Session",
+      "Allow All for Every Session",
+      "↑/↓/j/k move · Enter select · Esc cancel"
+     ],
+     "deny_keys": [],
+     "id": "tool-permission",
+     "state": "blocked",
+     "tail": 24,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "╭─ ",
+      "│ ‣ ",
+      "↑/↓/j/k move · Enter select · Esc cancel"
+     ],
+     "deny_keys": [],
+     "id": "choice-question",
+     "state": "blocked",
+     "tail": 13,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "╰ ≋ Connecting",
+      "╭──────",
+      "│"
+     ],
+     "deny_keys": [],
+     "id": "connecting",
+     "state": "working",
+     "tail": 6
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "╰ ≈ Running Tools",
+      "╭──────",
+      "│"
+     ],
+     "deny_keys": [],
+     "id": "running-tools",
+     "state": "working",
+     "tail": 6
+    }
+   ]
+  },
+  "antigravity": {
+   "command": [
+    "agy"
+   ],
+   "default_permission": "default",
+   "drop_rules": [
+    "*"
+   ],
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "SessionStart",
+      "report": "hook"
+     },
+     {
+      "event": "PreInvocation",
+      "report": "hook"
+     },
+     {
+      "event": "PostInvocation",
+      "report": "hook"
+     },
+     {
+      "event": "PostToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "Stop",
+      "report": "hook"
+     }
+    ],
+    "matcher_events": [
+     "PostToolUse"
+    ],
+    "opt_in_events": [
+     "PostToolUse"
+    ],
+    "rules": [
+     {
+      "event": "SessionStart",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "PreInvocation",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "fields": [
+        "error"
+       ],
+       "state": "failed"
+      },
+      "when": {
+       "field": "terminationReason",
+       "values": [
+        "ERROR"
+       ]
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "state": "background"
+      },
+      "when": {
+       "field": "fullyIdle",
+       "values": [
+        false
+       ]
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "fullyIdle",
+       "values": [
+        true
+       ]
+      }
+     }
+    ],
+    "session_field": "conversationId",
+    "settings": [
+     ".gemini",
+     "config",
+     "hooks.json"
+    ],
+    "shape": "named",
+    "transcript_field": "transcriptPath"
+   },
+   "identify": [
+    "antigravity cli"
+   ],
+   "input": {
+    "borders": [],
+    "marks": [
+     ">"
+    ],
+    "placeholders": [
+     "Plan mode: research & plan only (shift+tab to cycle)",
+     "Auto mode: edits & safe commands auto-approved"
+    ]
+   },
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
+   "model_args": [],
+   "models": [],
+   "order": 10,
+   "permissions": [
+    {
+     "about": "Asks for command approval",
+     "args": [],
+     "name": "default",
+     "weakens": false
+    },
+    {
+     "about": "Opens the Plan mode composer",
+     "args": [
+      "--mode",
+      "plan"
+     ],
+     "name": "plan",
+     "weakens": false
+    }
+   ],
+   "process_names": [
+    "antigravity"
+   ],
+   "queue": false,
+   "resume": [
+    "agy",
+    "--conversation"
+   ],
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "you are currently not signed in.",
+      "select login method:",
+      "continue with google",
+      "use enterprise sso"
+     ],
+     "deny_keys": [],
+     "id": "sign-in",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "colorblind-friendly light",
+      "tokyo night",
+      "navigate · enter confirm"
+     ],
+     "deny_keys": [],
+     "id": "color-scheme",
+     "state": "blocked",
+     "tail": 24,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "yes, i agree to help improve antigravity cli",
+      "google privacy policy",
+      "navigate · enter toggle"
+     ],
+     "deny_keys": [],
+     "id": "data-use",
+     "state": "blocked",
+     "tail": 24,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you trust the contents of this project?",
+      "yes, i trust this folder",
+      "no, exit"
+     ],
+     "deny_keys": [],
+     "id": "folder-trust",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "question 1/1:",
+      "write-in...",
+      "enter select · esc skip"
+     ],
+     "deny_keys": [],
+     "id": "question",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "run this command?",
+      "> 1. yes, run command",
+      "4. no, cancel",
+      "tab amend"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "command-allow-once",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "run this command?",
+      "> 2. yes, and always allow in this conversation",
+      "4. no, cancel",
+      "tab amend"
+     ],
+     "deny_keys": [],
+     "id": "command-session-allow-selected",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "run this command?",
+      "> 3. yes, and always allow for commands",
+      "persist to settings.json",
+      "tab amend"
+     ],
+     "deny_keys": [],
+     "id": "command-persistent-allow-selected",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "run this command?",
+      "> 4. no, cancel",
+      "tab amend"
+     ],
+     "deny_keys": [],
+     "id": "command-reject-selected",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "Accept this file edit?",
+      "> 1. Yes, accept this change",
+      "2. No, reject this change",
+      "Navigate · f full diff",
+      "esc to cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-edit-accept-selected",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Accept this file edit?",
+      "1. Yes, accept this change",
+      "2. No, reject this change",
+      "f full diff",
+      "esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "file-edit",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "Allow creation of this file?",
+      "> 1. Yes, allow creation",
+      "2. No, deny creation",
+      "Navigate · f full diff",
+      "esc to cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-creation-selected",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Allow creation of this file?",
+      "1. Yes, allow creation",
+      "2. No, deny creation",
+      "Navigate · f full diff",
+      "esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "file-creation",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "Allow access to this file?",
+      "> 1. Yes, allow access",
+      "2. No, deny access",
+      "Navigate",
+      "esc to cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-read-selected",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Allow access to this file?",
+      "1. Yes, allow access",
+      "2. No, deny access",
+      "Navigate",
+      "esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "file-read",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "generating...",
+      "esc to cancel",
+      "────────"
+     ],
+     "deny_keys": [],
+     "id": "generating",
+     "state": "working",
+     "tail": 6
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "? for shortcuts",
+      "────────",
+      ">"
+     ],
+     "deny_keys": [],
+     "id": "composer",
+     "state": "idle",
+     "tail": 6
     }
    ]
   },
@@ -195,7 +709,10 @@
    "command": [
     "claude"
    ],
-   "default_permission": "default",
+   "default_permission": "manual",
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
@@ -266,19 +783,6 @@
       "event": "Notification",
       "out": {
        "state": "blocked",
-       "wait": "approval"
-      },
-      "when": {
-       "field": "notification_type",
-       "values": [
-        "permission_prompt"
-       ]
-      }
-     },
-     {
-      "event": "Notification",
-      "out": {
-       "state": "blocked",
        "wait": "input"
       },
       "when": {
@@ -311,6 +815,20 @@
        "field": "notification_type",
        "values": [
         "idle_prompt"
+       ]
+      }
+     },
+     {
+      "event": "PermissionRequest",
+      "out": {
+       "detail": "tool_name",
+       "state": "blocked",
+       "wait": "input"
+      },
+      "when": {
+       "field": "tool_name",
+       "values": [
+        "AskUserQuestion"
        ]
       }
      },
@@ -365,6 +883,7 @@
       }
      }
     ],
+    "session_field": "session_id",
     "settings": [
      ".claude",
      "settings.json"
@@ -376,7 +895,15 @@
    ],
    "input": {
     "borders": [],
-    "marks": [],
+    "failure": {
+     "chrome": [
+      "◐ medium · /effort",
+      "─"
+     ]
+    },
+    "marks": [
+     "❯"
+    ],
     "painted_suggestion": {
      "border": "─",
      "plain_foreground": [
@@ -385,7 +912,18 @@
       95
      ]
     },
-    "placeholders": []
+    "placeholders": [
+     "Send a message to try again"
+    ],
+    "rendered_cursor": {
+     "column": 2,
+     "footer": "? for shortcuts",
+     "footer_rows": 1,
+     "inverted_hint": true,
+     "separators": [
+      "─"
+     ]
+    }
    },
    "instructions": {
     "mode": "skill_dir",
@@ -446,13 +984,22 @@
    ],
    "permissions": [
     {
-     "about": "Asks before editing files or running commands",
+     "about": "Uses Claude’s configured mode, which may allow edits and commands automatically",
      "args": [],
      "name": "default",
+     "weakens": true
+    },
+    {
+     "about": "Uses manual approval for tools that require permission",
+     "args": [
+      "--permission-mode",
+      "manual"
+     ],
+     "name": "manual",
      "weakens": false
     },
     {
-     "about": "Reads and plans; changes nothing until you approve",
+     "about": "Uses plan mode. Tool access follows Claude’s permission policy",
      "args": [
       "--permission-mode",
       "plan"
@@ -461,7 +1008,7 @@
      "weakens": false
     },
     {
-     "about": "Edits files without asking; still asks before commands",
+     "about": "Allows file edits and common shell commands without asking",
      "args": [
       "--permission-mode",
       "acceptEdits"
@@ -470,7 +1017,7 @@
      "weakens": true
     },
     {
-     "about": "Never asks: edits files and runs any command",
+     "about": "Disables tool permission checks after Claude’s startup confirmation",
      "args": [
       "--dangerously-skip-permissions"
      ],
@@ -492,25 +1039,296 @@
      "confidence": "high",
      "contains": [
       "quick safety check",
-      "enter to confirm"
+      "yes, i trust this folder"
      ],
-     "deny_keys": [
-      "Escape"
-     ],
+     "deny_keys": [],
      "id": "trust-folder",
+     "last_line": [
+      "enter to confirm · esc to cancel"
+     ],
      "state": "blocked",
-     "tail": 25
+     "tail": 14,
+     "wait": "input"
     },
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
-      "esc to cancel"
+      "choose the text style"
+     ],
+     "deny_keys": [],
+     "id": "first-run-theme",
+     "last_line": [
+      "↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"
+     ],
+     "state": "blocked",
+     "tail": 24,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "detected a custom api key",
+      "do you want to use this api key?"
+     ],
+     "deny_keys": [],
+     "id": "first-run-api-key",
+     "last_line": [
+      "enter to confirm · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "security notes:"
+     ],
+     "deny_keys": [],
+     "id": "first-run-security-notes",
+     "last_line": [
+      "press enter to continue"
+     ],
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select login method:",
+      "claude account with subscription",
+      "anthropic console account"
+     ],
+     "deny_keys": [],
+     "id": "login-method",
+     "state": "blocked",
+     "tail": 10,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "running in bypass permissions mode",
+      "yes, i accept",
+      "no, exit"
+     ],
+     "deny_keys": [],
+     "id": "bypass-confirmation",
+     "last_line": [
+      "enter to confirm · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 20,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "↑/↓ to navigate",
+      "enter to select · esc to cancel"
      ],
      "deny_keys": [],
      "id": "question-dialog",
      "state": "blocked",
-     "tail": 25
+     "tail": 1,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "❯ 1. yes",
+      "yes, and switch to accept edits",
+      "3. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-file-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 13,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "❯ 1. yes",
+      "yes, and always allow access",
+      "4. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-command-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "❯ 1. yes",
+      "yes, allow reading from",
+      "during this session",
+      "3. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-read-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "allow claude to fetch this",
+      "❯ 1. yes",
+      "yes, and don't ask again for",
+      "no, and tell claude what to do differently"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-fetch-once",
+     "last_line": [
+      "enter to confirm · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 13,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "(mcp)",
+      "❯ 1. yes",
+      "yes, and don't ask again for",
+      "3. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-mcp-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 16,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "❯ 2.",
+      "1. yes"
+     ],
+     "deny_keys": [],
+     "id": "permission-choice-2",
+     "last_line": [
+      "tab to amend · esc to cancel",
+      "enter to confirm · esc to cancel",
+      "esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "❯ 3.",
+      "1. yes"
+     ],
+     "deny_keys": [],
+     "id": "permission-choice-3",
+     "last_line": [
+      "tab to amend · esc to cancel",
+      "enter to confirm · esc to cancel",
+      "esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "❯ 4.",
+      "1. yes"
+     ],
+     "deny_keys": [],
+     "id": "permission-choice-4",
+     "last_line": [
+      "tab to amend · esc to cancel",
+      "enter to confirm · esc to cancel",
+      "esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "so this one needs your",
+      "do you want to proceed?",
+      "❯ no"
+     ],
+     "deny_keys": [],
+     "id": "auto-check-unavailable",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc to interrupt"
+     ],
+     "deny_keys": [],
+     "id": "working-footer",
+     "state": "working",
+     "tail": 3
     },
     {
      "approve_keys": [],
@@ -522,7 +1340,18 @@
      "deny_keys": [],
      "id": "composer-idle",
      "state": "idle",
-     "tail": 25
+     "tail": 8
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "api error:"
+     ],
+     "deny_keys": [],
+     "id": "api-error",
+     "state": "failed",
+     "tail": 4
     }
    ],
    "transcript": {
@@ -553,6 +1382,9 @@
     "codex"
    ],
    "default_permission": "workspace-write",
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [
     "-c",
     "model_reasoning_effort={}"
@@ -639,6 +1471,7 @@
       }
      }
     ],
+    "session_field": "session_id",
     "settings": [
      ".codex",
      "hooks.json"
@@ -697,7 +1530,7 @@
    "order": 2,
    "permissions": [
     {
-     "about": "Reads files only; asks before any change",
+     "about": "Blocks writes in the sandbox. Codex can request approval for an escalation",
      "args": [
       "--sandbox",
       "read-only"
@@ -706,7 +1539,7 @@
      "weakens": false
     },
     {
-     "about": "Edits and runs commands inside this folder only",
+     "about": "Allows workspace writes. Codex can request approval for an escalation",
      "args": [
       "--sandbox",
       "workspace-write"
@@ -715,7 +1548,7 @@
      "weakens": false
     },
     {
-     "about": "No sandbox: may change anything on this computer",
+     "about": "Runs commands without filesystem sandbox restrictions",
      "args": [
       "--sandbox",
       "danger-full-access"
@@ -737,6 +1570,56 @@
      "approve_keys": [],
      "confidence": "high",
      "contains": [
+      "choose how you want to use codex",
+      "sign in with chatgpt",
+      "sign in another way"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-method",
+     "last_line": [
+      "press enter to continue"
+     ],
+     "state": "blocked",
+     "tail": 15,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "sign in another way",
+      "use an openai api key",
+      "use a custom provider or gateway"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-other",
+     "last_line": [
+      "press esc to go back"
+     ],
+     "state": "blocked",
+     "tail": 18,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "paste or type your api key below.",
+      "press enter to save"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-api-key",
+     "last_line": [
+      "press esc to go back"
+     ],
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
       "trust this folder?",
       "trust and continue",
       "back to agent command center"
@@ -748,7 +1631,199 @@
       "enter continue · esc back · ⌃c quit"
      ],
      "state": "blocked",
-     "tail": 200
+     "tail": 200,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "hooks need review",
+      "trust all and continue"
+     ],
+     "deny_keys": [],
+     "id": "hooks-review",
+     "last_line": [
+      "enter confirm · esc skip"
+     ],
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "hooks need review before they can run"
+     ],
+     "deny_keys": [],
+     "id": "hooks-review-table",
+     "last_line": [
+      "t trust all · enter review · esc close"
+     ],
+     "state": "blocked",
+     "tail": 20,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [],
+     "deny_keys": [],
+     "id": "question-dialog",
+     "last_line": [
+      "tab to add notes | enter to submit answer | esc to interrupt"
+     ],
+     "state": "blocked",
+     "tail": 3,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "› 1. yes, proceed (y)",
+      "yes, and don't ask again for commands",
+      "no, and tell codex what to do differently"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "approval-command",
+     "last_line": [
+      "press enter to confirm or esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "1. yes, proceed (y)",
+      "› 2. yes, and don't ask again",
+      "no, and tell codex what to do differently"
+     ],
+     "deny_keys": [],
+     "id": "approval-command-persistent",
+     "last_line": [
+      "press enter to confirm or esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "1. yes, proceed (y)",
+      "› 3. no, and tell codex what to do differently"
+     ],
+     "deny_keys": [],
+     "id": "approval-command-reject",
+     "last_line": [
+      "press enter to confirm or esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "mcp server to run tool",
+      "› 1. allow run the tool and continue",
+      "2. allow for this session",
+      "4. cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "approval-mcp-once",
+     "last_line": [
+      "enter to submit | esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "mcp server to run tool",
+      "› 2. allow for this session"
+     ],
+     "deny_keys": [],
+     "id": "approval-mcp-session",
+     "last_line": [
+      "enter to submit | esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "mcp server to run tool",
+      "› 3. always allow"
+     ],
+     "deny_keys": [],
+     "id": "approval-mcp-always",
+     "last_line": [
+      "enter to submit | esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "mcp server to run tool",
+      "› 4. cancel"
+     ],
+     "deny_keys": [],
+     "id": "approval-mcp-cancel",
+     "last_line": [
+      "enter to submit | esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 19,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc to interrupt"
+     ],
+     "deny_keys": [],
+     "id": "working-footer",
+     "state": "working",
+     "tail": 3
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "• working (",
+      "esc to interrupt)"
+     ],
+     "deny_keys": [],
+     "id": "working-status",
+     "state": "working",
+     "tail": 8
     },
     {
      "approve_keys": [],
@@ -766,14 +1841,24 @@
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
+      "■ we’re currently experiencing high demand"
+     ],
+     "deny_keys": [],
+     "id": "server-error",
+     "state": "failed",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
       "› ask ",
-      " to do anything",
-      "for shortcuts"
+      " to do anything"
      ],
      "deny_keys": [],
      "id": "composer-idle",
      "state": "idle",
-     "tail": 25
+     "tail": 8
     }
    ],
    "transcript": {
@@ -988,14 +2073,17 @@
       "do you want to run this command?",
       "│ ❯ 1. yes",
       "│   2. yes, and don't ask again",
-      "│   3. no, and tell copilot"
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
      ],
      "deny_keys": [
       "Escape"
      ],
      "id": "command-allow-once",
      "state": "blocked",
-     "tail": 9,
+     "tail": 11,
      "wait": "approval"
     },
     {
@@ -1004,10 +2092,50 @@
      "contains": [
       "do you want to run this command?",
       "│ ❯ 2. yes, and don't ask again",
-      "│   3. no, and tell copilot"
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
      ],
      "deny_keys": [],
      "id": "command-confirmation",
+     "state": "blocked",
+     "tail": 11,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to run this command?",
+      "│ ❯ 3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "command-reject-selected",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to run this command?",
+      "│ ❯ 1. yes",
+      "│   2. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "command-two-choice-allow-once",
      "state": "blocked",
      "tail": 9,
      "wait": "approval"
@@ -1017,12 +2145,188 @@
      "confidence": "high",
      "contains": [
       "do you want to run this command?",
-      "│ ❯ 3. no, and tell copilot"
+      "│ ❯ 2. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
      ],
      "deny_keys": [],
-     "id": "command-reject-selected",
+     "id": "command-two-choice-reject-selected",
      "state": "blocked",
-     "tail": 9,
+     "tail": 10,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to edit",
+      "│ ❯ 1. yes",
+      "│   2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-edit-allow-once",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to edit",
+      "│ ❯ 2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-edit-persistent-selected",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to edit",
+      "│   2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│ ❯ 3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-edit-reject-selected",
+     "state": "blocked",
+     "tail": 16,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to create",
+      "│ ❯ 1. yes",
+      "│   2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-create-allow-once",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to create",
+      "│ ❯ 2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-create-persistent-selected",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to create",
+      "│   2. yes, and don't ask again for file",
+      "operations when in this directory",
+      "│ ❯ 3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-create-reject-selected",
+     "state": "blocked",
+     "tail": 16,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to use this tool?",
+      "│ ❯ 1. yes",
+      "│   2. yes, and don't ask again for tool",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "mcp-allow-once",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to use this tool?",
+      "│ ❯ 2. yes, and don't ask again for tool",
+      "│   3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "mcp-persistent-selected",
+     "state": "blocked",
+     "tail": 12,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to use this tool?",
+      "│ ❯ 3. no, and tell copilot",
+      "enter to select",
+      "esc to",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "mcp-reject-selected",
+     "state": "blocked",
+     "tail": 13,
      "wait": "approval"
     },
     {
@@ -1105,7 +2409,7 @@
    ],
    "default_permission": null,
    "drop_rules": [
-    "sign-in-to"
+    "*"
    ],
    "effort_args": [],
    "efforts": [],
@@ -1133,6 +2437,10 @@
       "report": "hook"
      },
      {
+      "event": "Notification",
+      "report": "hook"
+     },
+     {
       "event": "Stop",
       "report": "hook"
      }
@@ -1151,6 +2459,34 @@
       }
      },
      {
+      "event": "Notification",
+      "out": {
+       "detail": "message",
+       "state": "blocked",
+       "wait": "approval"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "permission_prompt"
+       ]
+      }
+     },
+     {
+      "event": "Notification",
+      "out": {
+       "detail": "message",
+       "state": "blocked",
+       "wait": "input"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "elicitation_dialog"
+       ]
+      }
+     },
+     {
       "event": "Stop",
       "out": {
        "state": "idle"
@@ -1164,6 +2500,17 @@
     "transcript_field": "transcript_path"
    },
    "identify": [],
+   "input": {
+    "borders": [
+     "│"
+    ],
+    "marks": [
+     ">"
+    ],
+    "placeholders": [
+     "Enter to steer · Ctrl+Enter to queue"
+    ]
+   },
    "mcp_add": [
     "mcp",
     "add",
@@ -1185,7 +2532,10 @@
    "permissions": [],
    "process_names": [],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "droid",
+    "--resume"
+   ],
    "rules": [
     {
      "approve_keys": [],
@@ -1264,6 +2614,64 @@
      "state": "blocked",
      "tail": 8,
      "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "> 1. Trust this folder",
+      "2. Exit without trusting"
+     ],
+     "deny_keys": [],
+     "id": "folder-trust",
+     "last_line": [
+      "Enter to confirm · Esc to exit"
+     ],
+     "state": "blocked",
+     "tail": 5,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Or type your own answer...",
+      "Enter choose · Space/",
+      "Esc stop Droid"
+     ],
+     "deny_keys": [],
+     "id": "question",
+     "state": "blocked",
+     "tail": 10,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│  Yes, allow",
+      "│  Yes, and always allow",
+      "│  No, cancel",
+      "↑↓ navigate   Enter select   Esc cancel"
+     ],
+     "deny_keys": [],
+     "id": "tool-permission",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "Invoking tools...  (Press ESC to stop)",
+      "Enter to steer · Ctrl+Enter to queue",
+      "? for help"
+     ],
+     "deny_keys": [],
+     "id": "invoking-tools",
+     "state": "working",
+     "tail": 8
     }
    ],
    "transcript": {
@@ -1315,6 +2723,7 @@
       }
      }
     ],
+    "session_field": "session_id",
     "settings": [
      ".gemini",
      "settings.json"
@@ -1326,6 +2735,15 @@
    ],
    "input": {
     "borders": [],
+    "failure": {
+     "chrome": [
+      "? for shortcuts",
+      "─",
+      "Shift+Tab to accept edits",
+      "▄"
+     ],
+     "notice": "ℹ This request failed. Press F12 for diagnostics, or run /settings and change \"Error Verbosity\" to full for full details."
+    },
     "marks": [
      ">"
     ],
@@ -1500,6 +2918,17 @@
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
+      "✕ [api error:"
+     ],
+     "deny_keys": [],
+     "id": "api-error",
+     "state": "failed",
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
       "type your message or @path/to/file",
       "workspace (/directory)",
       "sandbox",
@@ -1521,6 +2950,9 @@
       "type"
      ]
     },
+    "session_path": [
+     "sessionId"
+    ],
     "text": {
      "field": "text",
      "item_types": [
@@ -2318,6 +3750,7 @@
      "contains": [
       "△ permission required",
       "allow once   always allow   reject",
+      "ctrl+f fullscreen",
       "⇆ select"
      ],
      "deny_keys": [
@@ -2326,7 +3759,7 @@
      "id": "permission",
      "selected": "allow once",
      "state": "blocked",
-     "tail": 9,
+     "tail": 16,
      "wait": "approval"
     },
     {
@@ -2420,10 +3853,32 @@
       }
      }
     ],
+    "session_field": "session_id",
     "settings": [],
     "transcript_field": "transcript_path"
    },
    "identify": [],
+   "input": {
+    "borders": [],
+    "failure": {
+     "chrome": [
+      "─"
+     ],
+     "notice": "If this looks like a pi bug, use /bug to send a report to the developers."
+    },
+    "marks": [],
+    "placeholders": [],
+    "rendered_cursor": {
+     "blank": true,
+     "column": 0,
+     "footer": "%/",
+     "footer_gap": 1,
+     "footer_rows": 1,
+     "separators": [
+      "─"
+     ]
+    }
+   },
    "mcp_add": [
     "mcp",
     "add",
@@ -2495,6 +3950,29 @@
      "id": "working",
      "state": "working",
      "tail": 5
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "error:"
+     ],
+     "deny_keys": [],
+     "id": "api-error",
+     "state": "failed",
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "────────────────",
+      "%/"
+     ],
+     "deny_keys": [],
+     "id": "composer",
+     "state": "idle",
+     "tail": 5
     }
    ],
    "transcript": {
@@ -2508,6 +3986,9 @@
       "role"
      ]
     },
+    "session_path": [
+     "id"
+    ],
     "text": {
      "field": "text",
      "item_types": [

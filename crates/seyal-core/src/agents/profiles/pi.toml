@@ -31,6 +31,29 @@ state = "working"
 tail = 5
 contains = [" working ────────────"]
 
+[[detect.rules]]
+id = "api-error"
+state = "failed"
+tail = 4
+contains = ["error:"]
+
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 5
+contains = ["────────────────", "%/"]
+
+[input.rendered_cursor]
+blank = true
+column = 0
+footer = "%/"
+footer_rows = 1
+footer_gap = 1
+separators = ["─"]
+[input.failure]
+chrome = ["─"]
+notice = "If this looks like a pi bug, use /bug to send a report to the developers."
+
 [launch]
 command = ["pi"]
 
@@ -77,6 +100,7 @@ export default function (pi) {
 
 [integration.hooks]
 transcript_field = "transcript_path"
+session_field = "session_id"
 
 [[integration.hooks.events]]
 event = "agent_settled"
@@ -87,6 +111,7 @@ event = "agent_settled"
 out = { state = "idle" }
 
 [transcript]
+session_path = ["id"]
 roots = ["~/.pi/agent/sessions"]
 
 [transcript.select]

@@ -44,8 +44,8 @@ contains = ["copilot needs information.", "other (type your answer)", "enter acc
 id = "command-allow-once"
 state = "blocked"
 wait = "approval"
-tail = 9
-contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot"]
+tail = 11
+contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
@@ -53,15 +53,100 @@ deny_keys = ["Escape"]
 id = "command-confirmation"
 state = "blocked"
 wait = "approval"
-tail = 9
-contains = ["do you want to run this command?", "│ ❯ 2. yes, and don't ask again", "│   3. no, and tell copilot"]
+tail = 11
+contains = ["do you want to run this command?", "│ ❯ 2. yes, and don't ask again", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
 
 [[detect.rules]]
 id = "command-reject-selected"
 state = "blocked"
 wait = "approval"
+tail = 12
+contains = ["do you want to run this command?", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "command-two-choice-allow-once"
+state = "blocked"
+wait = "approval"
 tail = 9
-contains = ["do you want to run this command?", "│ ❯ 3. no, and tell copilot"]
+contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. no, and tell copilot", "enter to select", "esc to", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "command-two-choice-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 10
+contains = ["do you want to run this command?", "│ ❯ 2. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "file-edit-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 15
+contains = ["do you want to edit", "│ ❯ 1. yes", "│   2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-edit-persistent-selected"
+state = "blocked"
+wait = "approval"
+tail = 15
+contains = ["do you want to edit", "│ ❯ 2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "file-edit-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 16
+contains = ["do you want to edit", "│   2. yes, and don't ask again for file", "operations when in this directory", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "file-create-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 15
+contains = ["do you want to create", "│ ❯ 1. yes", "│   2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-create-persistent-selected"
+state = "blocked"
+wait = "approval"
+tail = 15
+contains = ["do you want to create", "│ ❯ 2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "file-create-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 16
+contains = ["do you want to create", "│   2. yes, and don't ask again for file", "operations when in this directory", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "mcp-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 12
+contains = ["do you want to use this tool?", "│ ❯ 1. yes", "│   2. yes, and don't ask again for tool", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "mcp-persistent-selected"
+state = "blocked"
+wait = "approval"
+tail = 12
+contains = ["do you want to use this tool?", "│ ❯ 2. yes, and don't ask again for tool", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+
+[[detect.rules]]
+id = "mcp-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 13
+contains = ["do you want to use this tool?", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
 
 [[detect.rules]]
 id = "working"

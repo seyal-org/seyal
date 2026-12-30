@@ -1,0 +1,24 @@
+  Worked for <1s • 11:24 PM
+
+
+› slow please
+
+
+• line 1 of a slow stand-in reply
+  line 2 of a slow stand-in reply
+  line 3 of a slow stand-in reply
+  line 4 of a slow stand-in reply
+  line 5 of a slow stand-in reply
+  line 6 of a slow stand-in reply
+  line 7 of a slow stand-in reply
+  line 8 of a slow stand-in reply
+  line 9 of a slow stand-in reply
+  line 10 of a slow stand-in reply
+  line 11 of a slow stand-in reply
+  line 12 of a slow stand-in reply
+
+
+› Ask Codex to do anything
+
+  stub-model default · ~/work · say hi
+  ← for agents · esc to interrupt                      ⚠ 1 warning · f2 to view

@@ -1,7 +1,7 @@
 # Built-in profile for the `droid` kind (ADR-0006). Edit a copy in <config>/agents/droid.toml to override it.
 
 id = "droid"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Droid"
 
@@ -10,7 +10,7 @@ order = 7
 [detect]
 
 
-drop_rules = ["sign-in-to"]
+drop_rules = ["*"]
 
 [[detect.rules]]
 id = "factory-sign-in"
@@ -42,8 +42,43 @@ selected_rows = { options = ["yes, allow", "yes, and always allow medium impact 
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
+[[detect.rules]]
+id = "folder-trust"
+state = "blocked"
+wait = "input"
+tail = 5
+contains = ["> 1. Trust this folder", "2. Exit without trusting"]
+last_line = ["Enter to confirm · Esc to exit"]
+
+[[detect.rules]]
+id = "question"
+state = "blocked"
+wait = "input"
+tail = 10
+contains = ["Or type your own answer...", "Enter choose · Space/", "Esc stop Droid"]
+
+# The three choices are distinguished by foreground and bold, without a text marker.
+[[detect.rules]]
+id = "tool-permission"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│  Yes, allow", "│  Yes, and always allow", "│  No, cancel", "↑↓ navigate   Enter select   Esc cancel"]
+
+[[detect.rules]]
+id = "invoking-tools"
+state = "working"
+tail = 8
+contains = ["Invoking tools...  (Press ESC to stop)", "Enter to steer · Ctrl+Enter to queue", "? for help"]
+
+[input]
+marks = [">"]
+borders = ["│"]
+placeholders = ["Enter to steer · Ctrl+Enter to queue"]
+
 [launch]
 command = ["droid"]
+resume = ["droid", "--resume", "{session}"]
 
 [mcp]
 register = ["droid", "mcp", "add", "{name}", "--", "{launch...}"]
@@ -78,6 +113,10 @@ event = "PostToolUse"
 report = "hook"
 
 [[integration.hooks.events]]
+event = "Notification"
+report = "hook"
+
+[[integration.hooks.events]]
 event = "Stop"
 report = "hook"
 
@@ -88,6 +127,16 @@ out = { state = "working" }
 [[integration.hooks.rules]]
 event = "PostToolUse"
 out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["permission_prompt"] }
+out = { state = "blocked", wait = "approval", detail = "message" }
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["elicitation_dialog"] }
+out = { state = "blocked", wait = "input", detail = "message" }
 
 [[integration.hooks.rules]]
 event = "Stop"

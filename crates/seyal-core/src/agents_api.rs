@@ -566,6 +566,7 @@ impl Runtime {
         if shell_back {
             ag.transcript = None;
             ag.provider_session = None;
+            ag.observed_provider_session = None;
         }
         if ended && let Some(report) = ag.report.as_mut() {
             report.set_aside = true;
@@ -1084,13 +1085,19 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
-        // Only the unscoped control action can supply the identity. A pane report
-        // forwards state and can name a file but cannot choose the provider session.
+        // A direct control action can change the binding. An authenticated hook from this
+        // pane and kind can establish it once, and cannot replace a different session.
         if let Some(ps) = a.provider_session {
-            if x.provider_session.as_deref() != Some(&ps) {
-                x.transcript = None;
+            if !crate::access::acts_for_person(&crate::access::current()) {
+                return Err(err(
+                    "denied",
+                    "only control can bind a provider session directly",
+                ));
             }
-            x.provider_session = Some(ps);
+            if x.transcript_session() != Some(&ps) {
+                self.clear_hook_join(&x.name, &x.session);
+            }
+            x.bind_control_session(ps);
         }
         // A pane's current occupant can report an initial reply before any managed
         // submission exists. Once a turn is submitted, only its stamp can publish a reply.
@@ -1123,13 +1130,40 @@ impl Runtime {
             work_screen,
             approval_screen,
         );
-        if let Some((_, _, _, Some(named))) = occupant
-            && x.kind == named.kind
-            && x.provider_session
-                .as_deref()
-                .is_some_and(|id| crate::agents::transcript::belongs_to_session(&named, id))
+        if let Some((_, _, _, Some(identity))) = occupant
+            && x.kind == identity.kind
         {
-            x.transcript = Some(named);
+            let mut matches_control = true;
+            if own_pane && let Some(reported) = &identity.session {
+                if let Some(control) = &x.provider_session {
+                    matches_control = reported == control;
+                    if !matches_control {
+                        x.transcript = None;
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                } else if x.observed_provider_session.as_deref() != Some(reported) {
+                    if x.observed_provider_session.is_some() {
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                    x.transcript = None;
+                    x.observed_provider_session.clone_from(&identity.session);
+                }
+            }
+            if matches_control
+                && let Some(named) = identity.transcript
+                && x.transcript_session().is_some_and(|id| {
+                    if x.provider_session.is_none() || identity.header_bound {
+                        own_pane
+                            && identity.session.as_deref() == Some(id)
+                            && (identity.header_bound
+                                || crate::agents::transcript::belongs_to_session(&named, id))
+                    } else {
+                        crate::agents::transcript::belongs_to_session(&named, id)
+                    }
+                })
+            {
+                x.transcript = Some(named);
+            }
         }
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, x, "reported", "reply", text);
@@ -1177,7 +1211,7 @@ impl Runtime {
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "agent.start" => self.start_agent_pty(p, None),
+            "agent.start" => self.start_agent_pty(p, None, None),
             "agent.list" => {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();

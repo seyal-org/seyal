@@ -558,6 +558,7 @@ mod takeover_failure_tests {
             turn_record: TurnRecord::default(),
             conversation: Default::default(),
             provider_session: Some("provider-session".into()),
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,

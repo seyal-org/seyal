@@ -27,6 +27,41 @@ A blocked approval rule can declare `selected = "allow once"` (an option label i
 
 For a vertical menu, `selected_rows = { options = [...], style = "bold" }` lists the labels in row order. They must agree on a column. Only the selected label may use bold. Profiles can instead compare `foreground` or `background` against the common colour of the other labels.
 
+### Painted cursors and failure banners
+
+`[input.rendered_cursor]` can set `blank = true` for a markless editor. `column` is the
+zero-based column of its only inverted blank. The editor sits between matching full-width
+`separators`. The footer row counted by `footer_rows` contains `footer`. `footer_gap`
+counts rows between that row and the lower separator. Text there is a draft, including
+when it spans several rows.
+
+Mark-based editors can set `inverted_hint = true` when the cursor covers an empty cell or
+the first glyph of the placeholder. This form requires full-width rules, a footer fragment,
+and the exact declared placeholder. Its tail uses the recorded faint style or the distinct
+`input.painted_suggestion.plain_foreground`. An ordinary draft with the cursor on its first
+glyph remains a draft.
+
+`[input.failure]` applies to both painted and visible cursors. `chrome` lists rows
+immediately above the input, in screen order, including its upper rule when present.
+A single glyph denotes its full-width rule. An optional `notice` matches the whole notice
+across wraps, with whitespace collapsed. The red banner and notice have distinct
+foregrounds. A banner can settle only a recognized, empty live composer.
+
+### Session-bound transcript headers
+
+`[integration.hooks].session_field` names the claimed provider ID in a declared,
+mapped hook. A pane may update its own observation for the same occupant and kind.
+Switching observations clears the previous transcript before binding an eligible new path.
+An explicit control binding retains control authority. An authenticated hook reporting a
+different session clears its transcript. Only control bindings participate in durable run
+records and live handoff. The live hook observation is exposed separately.
+
+When `[transcript].session_path` is set, the same hook supplies the transcript and ID.
+Core checks the first complete JSONL record against the ID when accepting the path and
+again on the confined descriptor used to read messages. Without `session_path` the
+filename must match. The same roots, ownership checks and symlink restrictions apply.
+
+
 ## Design constraints
 - Detection: one versioned TOML per agent, rules with priority, screen region, `contains`/`any`/
   `not`/`line_regex`, aliases; one engine. Detection stays data-driven.

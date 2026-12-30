@@ -20,9 +20,10 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use seyal_core::engine::api::{Cell, Cursor, Rgb, Screen, ScrollState};
 use seyal_core::{
     agents::{
-        manifest::{GENERIC, HookWait, Loaded, Store},
+        manifest::{Draft, GENERIC, HookWait, Loaded, Store},
         profile,
     },
     hooks::map_event,
@@ -83,6 +84,10 @@ struct Case {
     cursor: Option<[u16; 2]>,
     #[serde(rename = "answer")]
     _answer: Option<toml::Value>,
+
+    /// Replay the recorded session.screen cells directly through live detection.
+    #[serde(default)]
+    styled: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,8 +175,13 @@ fn read_pane(r: &Arc<Runtime>, name: &str, kind: &str, path: &Path, c: &Case) ->
         r.call(m, p)
             .unwrap_or_else(|e| panic!("{m}: {}", e.message))
     };
+    let cursor = if [row, col] == [0, 0] {
+        "\\033[?25l".to_string()
+    } else {
+        format!("\\033[{row};{col}H")
+    };
     let script = format!(
-        "if [ \"$2\" = failed ]; then stty -echo; printf 'fixture ready\n'; IFS= read -r prompt || exit 1; fi; printf '\\033[2J\\033[H'; cat \"$1\"; printf '\\033[{row};{col}H'; sleep 60"
+        "if [ \"$2\" = failed ]; then stty -echo; printf 'fixture ready\n'; IFS= read -r prompt || exit 1; fi; printf '\\033[2J\\033[H'; printf '%s' \"$(cat \"$1\")\"; printf '{cursor}'; sleep 60"
     );
     call(
         "agent.start",
@@ -213,6 +223,39 @@ fn read_pane(r: &Arc<Runtime>, name: &str, kind: &str, path: &Path, c: &Case) ->
     }
 }
 
+fn styled_screen(text: &str) -> Screen {
+    type RecordedCell = (String, u8, u8, u8, u8, u8, u8, u8);
+    #[derive(Deserialize)]
+    struct RecordedScreen {
+        cols: u16,
+        cursor: Option<Cursor>,
+        scroll: ScrollState,
+        rows: Vec<Vec<RecordedCell>>,
+    }
+    let recorded: RecordedScreen =
+        serde_json::from_str(text).expect("recorded session.screen JSON");
+    Screen {
+        cols: recorded.cols,
+        cursor: recorded.cursor,
+        scroll: recorded.scroll,
+        rows: recorded
+            .rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|(text, r, g, b, bg_r, bg_g, bg_b, flags)| Cell {
+                        text,
+                        fg: Rgb(r, g, b),
+                        bg: Rgb(bg_r, bg_g, bg_b),
+                        flags,
+                    })
+                    .collect()
+            })
+            .collect(),
+        ..Screen::default()
+    }
+}
+
 #[test]
 fn a_failed_pane_case_replays_after_a_submission() {
     let r = Runtime::new();
@@ -230,6 +273,7 @@ fn a_failed_pane_case_replays_after_a_submission() {
         event: None,
         cursor: Some([3, 3]),
         _answer: None,
+        styled: false,
     };
     assert_eq!(read_pane(&r, "failure", "codex", &path, &case), "failed");
     common::remove_own(&scratch).unwrap();
@@ -256,18 +300,24 @@ fn every_recorded_case_reads_as_the_state_it_shows() {
             let path = dir(&kind).join(&c.file);
             let text = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let got = match (&c.event, c.cursor) {
-                (Some(event), _) => read_hook(&manifest, &kind, event, &text),
-                (None, Some(_)) => read_pane(&r, &format!("{kind}-{i}"), &kind, &path, c),
-                (None, None) => {
-                    if c.file.ends_with(".cells.json") {
-                        let cells: recorded_cells::RecordedCells = serde_json::from_str(&text)
-                            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                        read_text(&manifest, &kind, &cells.text())
-                    } else {
-                        read_text(&manifest, &kind, &text)
+            let got = match (&c.event, c.cursor, c.styled) {
+                (Some(event), None, false) => read_hook(&manifest, &kind, event, &text),
+                (None, Some(_), false) => read_pane(&r, &format!("{kind}-{i}"), &kind, &path, c),
+                (None, None, false) if c.file.ends_with(".cells.json") => {
+                    let cells: recorded_cells::RecordedCells = serde_json::from_str(&text)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                    read_text(&manifest, &kind, &cells.text())
+                }
+                (None, None, false) => read_text(&manifest, &kind, &text),
+                (None, None, true) => {
+                    let got = manifest.detect_live(&kind, &styled_screen(&text));
+                    match (got.state, got.rule.and_then(|r| r.wait)) {
+                        ("blocked", Some(HookWait::Approval)) => "approval".into(),
+                        ("blocked", Some(HookWait::Input)) => "input".into(),
+                        (state, _) => state.into(),
                     }
                 }
+                _ => panic!("conflicting replay modes in {}", c.file),
             };
             if got != c.state {
                 wrong.push(format!("{kind} {}: wanted {}, read {got}", c.file, c.state));
@@ -275,6 +325,100 @@ fn every_recorded_case_reads_as_the_state_it_shows() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn kind_with_painted_fixture(manifest: &Loaded, file: &str, blank: bool) -> String {
+    kinds()
+        .into_iter()
+        .find(|kind| {
+            dir(kind).join(file).is_file()
+                && manifest
+                    .manifest
+                    .input_for(kind)
+                    .rendered_cursor
+                    .is_some_and(|profile| profile.blank == blank)
+        })
+        .expect("a recorded screen for this painted composer")
+}
+
+#[test]
+fn every_recorded_case_protects_plain_and_wrapped_drafts() {
+    let manifest = Store::default().active;
+    let kind = kind_with_painted_fixture(&manifest, "wrapped80.cells.json", true);
+    for (file, draft, state) in [
+        ("empty80.cells.json", Draft::Absent, "idle"),
+        ("draft80.cells.json", Draft::Present, "unknown"),
+        ("wrapped80.cells.json", Draft::Present, "unknown"),
+    ] {
+        let text = std::fs::read_to_string(dir(&kind).join(file)).unwrap();
+        let screen = styled_screen(&text);
+        assert_eq!(manifest.draft(&kind, &screen), draft, "{file}");
+        assert_eq!(manifest.detect_live(&kind, &screen).state, state, "{file}");
+    }
+}
+
+#[test]
+fn every_recorded_case_requires_current_error_colors_and_an_empty_composer() {
+    let manifest = Store::default().active;
+    for (blank, notice, error, editor) in [
+        (
+            false,
+            "This request failed.",
+            "[API Error:",
+            "Type your message",
+        ),
+        (true, "If this looks like", "Error:", ""),
+    ] {
+        let kind = kind_with_painted_fixture(&manifest, "failed80.cells.json", blank);
+        let text = std::fs::read_to_string(dir(&kind).join("failed80.cells.json")).unwrap();
+        let original = styled_screen(&text);
+        let row_with = |needle: &str| {
+            original
+                .rows
+                .iter()
+                .position(|row| {
+                    row.iter()
+                        .map(|cell| cell.text.as_str())
+                        .collect::<String>()
+                        .contains(needle)
+                })
+                .unwrap()
+        };
+        assert_eq!(manifest.detect_live(&kind, &original).state, "failed");
+
+        let notice_row = row_with(notice);
+        let mut prose = original.clone();
+        for cell in prose.rows[row_with(error)..notice_row].iter_mut().flatten() {
+            cell.fg = Rgb(95, 95, 95);
+        }
+        assert_eq!(manifest.detect_live(&kind, &prose).state, "idle");
+
+        let mut other_notice = original.clone();
+        other_notice.rows[notice_row][0].text = "unrelated output".into();
+        assert_eq!(manifest.detect_live(&kind, &other_notice).state, "idle");
+
+        let edit_row = if editor.is_empty() {
+            original.rows.len() - 4
+        } else {
+            row_with(editor)
+        };
+        let mut newer_output = original.clone();
+        let row = newer_output.rows[notice_row + 1..edit_row - 1]
+            .iter_mut()
+            .find(|row| row.iter().all(|cell| cell.text.trim().is_empty()))
+            .expect("a spacer between the notice and composer");
+        row[0].text = "newer output".into();
+        row[0].fg = Rgb(95, 95, 95);
+        assert_eq!(manifest.detect_live(&kind, &newer_output).state, "idle");
+
+        let mut draft = original.clone();
+        draft.rows[edit_row][0].text = "draft".into();
+        assert_eq!(manifest.detect_live(&kind, &draft).state, "unknown");
+
+        let mut scrolled = original;
+        scrolled.scroll.offset = 1;
+        assert_ne!(manifest.detect_live(&kind, &scrolled).state, "failed");
+    }
 }
 
 /// One table cell and, unless it is fully supported, the note under the table.

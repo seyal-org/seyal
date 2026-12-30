@@ -70,25 +70,100 @@ origin = "account"
 file = "approval.cells.json"
 answer = { approve = ["Enter"], deny = ["Escape"] }
 
-[limits.input]
-status = "partial"
-reason = "Sign-in recorded at both widths. The headless custom-model turn exposed no question tool, and interactive model questions require Factory sign-in."
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-short-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-48.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-trust-80.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-question-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-approve-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-deny-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-hook-permission.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "input"
+file = "account-hook-question.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "done"
+file = "account-hook-stop.json"
+origin = "account"
+event = "Stop"
+
+[[case]]
+state = "working"
+file = "account-hook-submit.json"
+origin = "account"
+event = "UserPromptSubmit"
 
 [limits.failed]
 status = "partial"
-reason = "The local endpoint HTTP 400 appeared as a headless exec error. A live failed screen above a composer needs Factory sign-in."
+reason = "A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer."
 
 [limits.done]
 status = "partial"
-reason = "Stop marks the end of a turn and also fires after provider errors and permission denials. Its payload has no outcome field."
+reason = "Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field."
 
 [limits.background]
 status = "partial"
-reason = "Headless Execute reported a real background process in tool-result text. The hook engine requires a structured task array to report background state."
+reason = "The signed-in composer footer reports a running process. Stop contains no structured task array."
 
 [limits.idle]
-status = "blocked"
-reason = "Headless exec exits after the turn. The interactive CLI requires Factory sign-in even with the local custom model configured."
+status = "partial"
+reason = "The empty composer paints an inverted blank inside a box and hides its VT cursor. The current rendered-cursor rule cannot anchor this geometry."
 
 [actions.start]
 status = "tested"
@@ -119,29 +194,29 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "blocked"
-reason = "No one-time tool approval choice was reachable before sign-in."
+status = "tested"
+evidence = "approval-edit.cells.json"
 
 [actions.handover]
-status = "blocked"
-reason = "No empty interactive composer was reachable before sign-in."
+status = "partial"
+reason = "The bounded Droid prompt marker exposes draft text. The empty box hides the VT cursor and cannot establish lifecycle idle."
 
 [actions.mcp]
 status = "tested"
 evidence = "mcp-local.txt"
 
 [actions.resume]
-status = "partial"
-reason = "Headless exec --session-id continued a real local session. Interactive --resume opened Factory sign-in."
+status = "tested"
+evidence = "account-resume-80.txt"
 
 [actions.transcript]
 status = "tested"
-evidence = "transcript-reply.jsonl"
+evidence = "account-transcript-reply.jsonl"
 
 [actions.hooks]
 status = "tested"
-evidence = "hook-Stop.json"
+evidence = "account-hook-permission.json"
 
 [actions.acp]
-status = "partial"
-reason = "initialize succeeded. session/new required Factory sign-in."
+status = "tested"
+evidence = "acp/signed-in-session.txt"

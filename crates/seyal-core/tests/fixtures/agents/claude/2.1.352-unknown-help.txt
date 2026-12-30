@@ -1,0 +1,24 @@
+  this is usually temporary. Try again in a moment. If it persists,
+  check your inference gateway (127.0.0.1:18741).
+
+❯ /model
+  ⎿  Kept model as Opus 5.5 (default)
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help  General   Commands   Custom commands
+
+  Claude understands your codebase, makes edits with your permission, and runs
+  commands — right from your terminal.
+  Shortcuts
+  ! for shell mode      esc twice to clear input       ctrl+shift+_ to undo
+  / for commands        shift+tab to cycle modes       ctrl+z to suspend
+  @ for file paths      ctrl+o to see full transcript  ctrl+v to paste images
+  /btw for side         ctrl+t to toggle tasks         opt+p to switch model
+  question              shift+enter to add a line      ctrl+s to stash prompt
+  shift+← to select                                    ctrl+g to edit in
+  text                                                 $EDITOR
+  ctrl+] to open the                                   /keybindings to
+  link at the cursor                                   customize
+
+  For more help: https://code.claude.com/docs/en/overview
+
+  ←/→ to switch · esc to close

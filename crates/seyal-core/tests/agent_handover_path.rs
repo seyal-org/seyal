@@ -508,11 +508,11 @@ fn codex_folder_trust_holds_a_queued_handover_for_a_manual_answer() {
         "agent.handover",
         json!({"from": "boss", "to": "trust", "access": "read", "task": "stay queued", "delivery_timeout_secs": 25}),
     );
-    let row = wait_for_attention(&r, &h["task"], "approval");
+    let row = wait_for_attention(&r, &h["task"], "input");
     assert_eq!(row["status"], "queued", "{row}");
     assert_eq!(row["delivered"]["delivered"], false, "{row}");
-    assert_eq!(row["needs_attention"]["reason"], "Trust this folder?");
-    check_alert_reason(&r, "trust", "request", &row["needs_attention"]["reason"]);
+    assert_eq!(row["needs_attention"]["reason"], "waiting for an answer");
+    check_alert_reason(&r, "trust", "request", &json!("Trust this folder?"));
     let prompt = ok(&r, "agent.blocked", json!({"agent": "trust"}));
     assert_eq!(prompt["prompt_detected"], true, "{prompt}");
     assert_eq!(prompt["can_approve"], false, "{prompt}");
@@ -540,7 +540,7 @@ fn codex_usage_limit_needs_attention_on_the_delivered_turn_with_or_without_repor
         let (banner, composer) = CODEX_LIMIT.split_once("› Ask Codex").unwrap();
         let script = format!(
             "stty -echo; prompt() {{ printf '\\033[2J\\033[H\n› \\033[2mAsk Codex%s\\033[0m\\033[2;3H' '{composer}'; }}; \
-             prompt; IFS= read -r line; printf '\\033[2J\\033[Hesc to interrupt\n'; \
+             prompt; IFS= read -r line; printf '\\033[2J\\033[H• Working (2s • esc to interrupt)\n'; \
              sleep 2; printf '\\033[2J\\033[H\\033[31m%s\\033[0m› \\033[2mAsk Codex%s\\033[0m\\033[5;3H' '{banner}' '{composer}'; sleep 60"
         );
         codex_worker(&r, "limited", &script);

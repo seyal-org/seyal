@@ -12,7 +12,7 @@
 //! `docs/design/agent-transcript-read.md`.
 
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -232,6 +232,43 @@ fn at<'a>(v: &'a Value, path: &[String]) -> Option<&'a Value> {
     path.iter().try_fold(v, |v, k| v.get(k.as_str()))
 }
 
+/// The first record must identify the same provider session, even if the filename looks valid.
+fn check_session_header(
+    file: &mut std::fs::File,
+    profile: &TranscriptProfile,
+    session: Option<&str>,
+) -> Result<(), Refusal> {
+    let Some(keys) = &profile.session_path else {
+        return Ok(());
+    };
+    let session = session
+        .filter(|id| super::launch::resume_id_ok(id))
+        .ok_or(Refusal::Changed)?;
+    let mut record = Vec::new();
+    BufReader::new(file.take((MAX_LINE + 1) as u64))
+        .read_until(b'\n', &mut record)
+        .map_err(|_| Refusal::Unreadable)?;
+    if !record.ends_with(b"\n") || record.len() > MAX_LINE {
+        return Err(Refusal::Changed);
+    }
+    let header: Value = serde_json::from_slice(&record).map_err(|_| Refusal::Changed)?;
+    if at(&header, keys).and_then(Value::as_str) != Some(session) {
+        return Err(Refusal::Changed);
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_session_header(
+    path: &str,
+    profile: &TranscriptProfile,
+    home: Option<&Path>,
+    session: &str,
+) -> bool {
+    open_confined(path, &resolve_roots(&profile.roots, home))
+        .and_then(|mut file| check_session_header(&mut file, profile, Some(session)))
+        .is_ok()
+}
+
 /// The assistant text of one transcript line, if the profile selects the line and it has any.
 fn line_text(line: &Value, p: &TranscriptProfile) -> Option<String> {
     if at(line, &p.select.path)?.as_str()? != p.select.equals {
@@ -260,6 +297,7 @@ pub(crate) fn read(
     path: &str,
     profile: &TranscriptProfile,
     home: Option<&Path>,
+    provider_session: Option<&str>,
     limit: usize,
     literals: &[String],
 ) -> Result<Extract, Refusal> {
@@ -268,6 +306,7 @@ pub(crate) fn read(
         return Err(Refusal::Outside);
     }
     let mut file = open_confined(path, &roots)?;
+    check_session_header(&mut file, profile, provider_session)?;
     let bytes = tail(&mut file)?;
     let texts: Vec<String> = bytes
         .split(|b| *b == b'\n')
@@ -359,6 +398,7 @@ pub(crate) fn read_bound_reply_after(
     };
     let roots = resolve_roots(&profile.roots, home);
     let mut file = open_confined(path, &roots)?;
+    check_session_header(&mut file, profile, Some(provider_session))?;
     let meta = file.metadata().map_err(|_| Refusal::Unreadable)?;
     if meta.dev() != cursor.dev || meta.ino() != cursor.ino || meta.len() < cursor.len {
         return Err(Refusal::Changed);
@@ -439,7 +479,12 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let occupant = rt
         .reachable_occupant(agent)?
         .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
-    let named = rt.with_occupant(agent, &occupant, |a| a.transcript.clone())?;
+    let (named, provider_session) = rt.with_occupant(agent, &occupant, |a| {
+        (
+            a.transcript.clone(),
+            a.transcript_session().map(str::to_owned),
+        )
+    })?;
     let Some(named) = named else {
         return unavailable(agent, "no transcript has been reported for this agent");
     };
@@ -451,11 +496,19 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     }) else {
         return unavailable(agent, "this agent kind has no transcript profile");
     };
+    if profile.session_path.is_none()
+        && !provider_session
+            .as_deref()
+            .is_some_and(|id| belongs_to_session(&named, id))
+    {
+        return unavailable(agent, "the transcript file is not available");
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let result = read(
         &named.path,
         &profile,
         home.as_deref(),
+        provider_session.as_deref(),
         limit,
         &rt.redactions(),
     );
@@ -468,12 +521,22 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         .is_some_and(|current| {
             current == occupant
                 && rt
-                    .with_occupant(agent, &current, |a| a.transcript.clone())
-                    .ok()
-                    .flatten()
-                    .is_some_and(|again| again.kind == named.kind && again.path == named.path)
+                    .with_occupant(agent, &current, |a| {
+                        a.transcript_session() == provider_session.as_deref()
+                            && a.transcript.as_ref().is_some_and(|again| {
+                                again.kind == named.kind && again.path == named.path
+                            })
+                    })
+                    .unwrap_or(false)
         });
-    if !still_same {
+    let same_profile = rt.x_inner(|i| {
+        i.manifest
+            .active
+            .kind(&named.kind)
+            .and_then(|kind| kind.transcript.as_ref())
+            == Some(&profile)
+    });
+    if !still_same || !same_profile {
         return unavailable(agent, "the agent changed while its transcript was read");
     }
     match result {
@@ -494,6 +557,16 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    fn read(
+        path: &str,
+        profile: &TranscriptProfile,
+        home: Option<&Path>,
+        limit: usize,
+        literals: &[String],
+    ) -> Result<Extract, Refusal> {
+        super::read(path, profile, home, None, limit, literals)
+    }
+
     use crate::agents::manifest::Manifest;
     use std::fs;
     use std::io::Write;
@@ -524,19 +597,17 @@ mod tests {
         }
     }
 
-    /// The shipped profiles, by shape: lines with `message.role` and lines with `payload.role`.
-    fn profile(shape: &str) -> TranscriptProfile {
-        let first = if shape == "message" {
-            "message"
-        } else {
-            "payload"
-        };
-        Manifest::builtin()
-            .kinds
-            .into_values()
-            .filter_map(|k| k.transcript)
-            .find(|t| t.select.path.first().map(String::as_str) == Some(first))
-            .expect("a built-in kind reads this shape")
+    const CLAUDE_PROFILE: &str = include_str!("profiles/claude.toml");
+    const CODEX_PROFILE: &str = include_str!("profiles/codex.toml");
+
+    fn profile(source: &str) -> TranscriptProfile {
+        let kind = crate::agents::profile::parse(source)
+            .expect("the test profile parses")
+            .id;
+        Manifest::builtin().kinds[&kind]
+            .transcript
+            .clone()
+            .expect("the test kind declares a transcript")
     }
 
     /// Built-in kinds that carry a transcript profile, in name order: the kind names are manifest
@@ -559,7 +630,7 @@ mod tests {
     }
 
     fn read_claude(h: &Home, path: &str, limit: usize) -> Result<Extract, Refusal> {
-        read(path, &profile("message"), Some(&h.0), limit, &[])
+        read(path, &profile(CLAUDE_PROFILE), Some(&h.0), limit, &[])
     }
 
     const GOOD: &str = ".claude/projects/p/s.jsonl";
@@ -614,7 +685,7 @@ mod tests {
     fn a_missing_home_or_root_reads_nothing() {
         let h = Home::new("noroot");
         let ok = h.file(GOOD, claude_line("hello").as_bytes());
-        let p = profile("message");
+        let p = profile(CLAUDE_PROFILE);
         assert_eq!(read(&ok, &p, None, 1, &[]), Err(Refusal::Outside));
         let bare = Path::new("relative-home");
         assert_eq!(read(&ok, &p, Some(bare), 1, &[]), Err(Refusal::Outside));
@@ -698,7 +769,7 @@ mod tests {
         let path = h.file(GOOD, &body);
         assert!(read_claude(&h, &path, 20).unwrap().entries.is_empty());
         // What was read: at most the last mebibyte, from a whole line.
-        let roots = resolve_roots(&profile("message").roots, Some(&h.0));
+        let roots = resolve_roots(&profile(CLAUDE_PROFILE).roots, Some(&h.0));
         let mut f = open_confined(&path, &roots).unwrap();
         let got = tail(&mut f).unwrap();
         assert!(got.len() as u64 <= TAIL_BYTES, "{}", got.len());
@@ -775,7 +846,7 @@ mod tests {
     #[test]
     fn qualified_reply_needs_exact_manifest_session_and_turn_fields() {
         let h = Home::new("qualified-reply");
-        let mut profile = profile("message");
+        let mut profile = profile(CLAUDE_PROFILE);
         profile.reply = Some(crate::agents::manifest::TranscriptReplyProfile {
             session_path: vec!["sessionId".into()],
             turn_path: vec!["turnId".into()],
@@ -808,7 +879,7 @@ mod tests {
     #[test]
     fn append_cursor_rejects_rotation_truncation_prefix_changes_and_duplicate_replies() {
         let h = Home::new("append-cursor");
-        let mut profile = profile("message");
+        let mut profile = profile(CLAUDE_PROFILE);
         profile.reply = Some(crate::agents::manifest::TranscriptReplyProfile {
             session_path: vec!["sessionId".into()],
             turn_path: vec!["turnId".into()],
@@ -907,13 +978,59 @@ mod tests {
         ];
         let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
         let path = h.file(".codex/sessions/2026/rollout.jsonl", body.as_bytes());
-        let got = read(&path, &profile("payload"), Some(&h.0), 5, &[]).unwrap();
+        let got = read(&path, &profile(CODEX_PROFILE), Some(&h.0), 5, &[]).unwrap();
         assert_eq!(got.entries, ["codex answer"]);
         // The codex profile does not open claude's root.
         let claude = h.file(GOOD, claude_line("x").as_bytes());
         assert_eq!(
-            read(&claude, &profile("payload"), Some(&h.0), 1, &[]),
+            read(&claude, &profile(CODEX_PROFILE), Some(&h.0), 1, &[]),
             Err(Refusal::Outside)
+        );
+    }
+
+    #[test]
+    fn header_binding_compares_the_first_record_on_every_confined_open() {
+        let home = Home::new("header-session");
+        let mut profile = profile(CLAUDE_PROFILE);
+        profile.session_path = Some(vec!["meta".into(), "id".into()]);
+        let header = |id| json!({"meta": {"id": id}}).to_string();
+        let body = |id, word| format!("{}\n{}\n", header(id), claude_line(word));
+        let rel = ".claude/projects/p/dated-short-id.jsonl";
+        let path = home.file(rel, body("provider-id", "own answer").as_bytes());
+        let read = |path: &str, id| super::read(path, &profile, Some(&home.0), id, 1, &[]);
+        assert!(valid_session_header(
+            &path,
+            &profile,
+            Some(&home.0),
+            "provider-id"
+        ));
+        assert_eq!(
+            read(&path, Some("provider-id")).unwrap().entries,
+            ["own answer"]
+        );
+        assert_eq!(read(&path, None), Err(Refusal::Changed));
+        assert_eq!(read(&path, Some("Provider-id")), Err(Refusal::Changed));
+
+        let replacement = home.file(
+            ".claude/projects/p/replacement.jsonl",
+            body("foreign", "other answer").as_bytes(),
+        );
+        fs::rename(replacement, &path).unwrap();
+        assert_eq!(read(&path, Some("provider-id")), Err(Refusal::Changed));
+
+        for invalid in [
+            format!("{{}}\n{}\n", body("provider-id", "later record")),
+            header("provider-id"),
+            format!("{}{}\n", header("provider-id"), " ".repeat(MAX_LINE)),
+        ] {
+            home.file(rel, invalid.as_bytes());
+            assert_eq!(read(&path, Some("provider-id")), Err(Refusal::Changed));
+        }
+        let link = home.0.join(".claude/projects/p/link.jsonl");
+        symlink(&path, &link).unwrap();
+        assert_eq!(
+            read(link.to_str().unwrap(), Some("provider-id")),
+            Err(Refusal::NotRegular)
         );
     }
 
@@ -929,7 +1046,7 @@ mod tests {
         let path = h.file(GOOD, body.as_bytes());
         let got = read(
             &path,
-            &profile("message"),
+            &profile(CLAUDE_PROFILE),
             Some(&h.0),
             1,
             &["customliteral".into()],

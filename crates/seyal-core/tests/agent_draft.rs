@@ -171,7 +171,7 @@ fn a_blank_cell_inside_a_plain_suggestion_is_not_a_draft() {
     start(
         &r,
         "gap",
-        "claude",
+        "fixture",
         "printf '❯ Try\\033[1C\"how do I log\"\\033[1;1H'",
     );
     assert_eq!(
@@ -246,7 +246,7 @@ fn automation_cannot_force_a_merge() {
 fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing() {
     let r = Runtime::new();
     // Typed then deleted: the screen reads an empty box while the keys said "typed".
-    start(&r, "cleared", "claude", "printf '> '");
+    start(&r, "cleared", "fixture", "printf '> '");
     person_types(&r, "cleared", "abc");
     let sid = session(&r, "cleared");
     for _ in 0..3 {
@@ -267,7 +267,7 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
             .then_some(())
     });
     // Escape alone is not a draft, on a pane the screen cannot read either.
-    start(&r, "esc", "codex", "printf '%% '");
+    start(&r, "esc", "fixture", "printf '%% '");
     let sid = session(&r, "esc");
     for key in ["Escape", "Up", "Tab"] {
         ok(&r, "session.send_key", json!({"session": sid, "key": key}));
@@ -275,7 +275,7 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
     past_grace();
     prompt(&r, "esc", "AUTOMATED").expect("keys that type nothing leave no draft");
     // A draft that merely contains the placeholder words is a draft.
-    start(&r, "tryq", "claude", "printf '> '");
+    start(&r, "tryq", "fixture", "printf '> '");
     person_types(&r, "tryq", "Try \"cargo test -p x\"");
     past_grace();
     assert_eq!(
@@ -284,7 +284,7 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
     );
     assert_eq!(prompt(&r, "tryq", "AUTOMATED").unwrap_err(), "person_draft");
     // A hidden cursor: the input line is still read from its text.
-    start(&r, "hidden", "gemini", "printf '\\033[?25l> '");
+    start(&r, "hidden", "fixture", "printf '\\033[?25l> '");
     person_types(&r, "hidden", "half");
     past_grace();
     assert_eq!(
@@ -338,8 +338,8 @@ fn input_sent_by_a_token_or_a_pane_does_not_type_over_a_draft() {
 #[test]
 fn a_task_waits_for_the_person_shows_it_and_then_goes_through_or_says_why_not() {
     let r = Runtime::new();
-    start(&r, "boss", "claude", "printf '> '");
-    start(&r, "worker", "codex", "printf '> '");
+    start(&r, "boss", "fixture", "printf '> '");
+    start(&r, "worker", "fixture", "printf '> '");
     ok(
         &r,
         "settings.set",
@@ -389,8 +389,8 @@ fn a_task_waits_for_the_person_shows_it_and_then_goes_through_or_says_why_not() 
 #[test]
 fn a_draft_that_outlasts_the_delivery_deadline_ends_the_task_with_its_true_reason() {
     let r = Runtime::new();
-    start(&r, "boss", "claude", "printf '> '");
-    start(&r, "worker", "codex", "printf '> '");
+    start(&r, "boss", "fixture", "printf '> '");
+    start(&r, "worker", "fixture", "printf '> '");
     person_types(&r, "worker", "never sent");
     past_grace();
     let task = ok(
@@ -413,10 +413,28 @@ fn a_draft_that_outlasts_the_delivery_deadline_ends_the_task_with_its_true_reaso
     assert!(!screen(&r, "worker").contains("TASKTEXT"));
 }
 
+fn install_fixture_approval(r: &Arc<Runtime>) {
+    let manifest = json!({"version":1, "kinds":{"fixture-approval":{"rules":[{
+        "id":"question","state":"blocked","wait":"approval",
+        "contains":["Do you want to proceed?"],"deny_keys":["Escape"]
+    }]}}});
+    ok(
+        r,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+}
+
 #[test]
 fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
     let r = Runtime::new();
-    start(&r, "dlg", "claude", "printf 'Do you want to proceed?\\n> '");
+    install_fixture_approval(&r);
+    start(
+        &r,
+        "dlg",
+        "fixture-approval",
+        "printf 'Do you want to proceed?\\n> '",
+    );
     until("blocked", || {
         (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] == "blocked").then_some(())
     });
@@ -451,10 +469,11 @@ fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
 #[test]
 fn an_answer_preserves_unsent_placeholder_text_when_the_cursor_is_home() {
     let r = Runtime::new();
+    install_fixture_approval(&r);
     start(
         &r,
         "gapped-dlg",
-        "claude",
+        "fixture-approval",
         "stty -echo; printf 'Do you want to proceed?\\n> Try\\033[1C\"how do I log\"\\r'",
     );
     until("blocked", || {

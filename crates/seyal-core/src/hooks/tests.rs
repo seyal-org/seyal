@@ -73,9 +73,13 @@ fn each_notification_type_maps_to_its_own_state() {
             json!({"notification_type": ty, "message": "m"}),
         )
     };
-    let (st, wait) = note("permission_prompt").unwrap();
-    assert_eq!(st, State::Blocked);
-    assert_eq!(wait.unwrap()["kind"], "approval");
+    // A generic notification must not overwrite the tool-specific classification.
+    assert_eq!(note("permission_prompt"), None);
+    for (tool, kind) in [("Bash", "approval"), ("AskUserQuestion", "input")] {
+        let (st, wait) = map("claude", "PermissionRequest", json!({"tool_name": tool})).unwrap();
+        assert_eq!(st, State::Blocked);
+        assert_eq!(wait.unwrap()["kind"], kind);
+    }
     for ty in ["elicitation_dialog", "elicitation_url_dialog"] {
         let (st, wait) = note(ty).unwrap();
         assert_eq!(st, State::Blocked, "{ty}");
@@ -794,6 +798,7 @@ fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
             .collect(),
         rules: Vec::new(),
         transcript_field: None,
+        session_field: None,
     }
 }
 

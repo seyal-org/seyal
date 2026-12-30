@@ -1,0 +1,24 @@
+  Current   Sessions   Issues   Pull requests   Gists
+
+                                                                               ┃
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Create file                                                                  │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ created-first.py +24 -0                                                      │
+│ /[redacted] │
+│ /work/folder-for-recording-very-long-file-paths/nested-directory-for-multili │
+│ ne-edit-preview                                                              │
+│                                                                              │
+│ ↓ 24 more lines below · pgdn/space to scroll                                 │
+│                                                                              │
+│ Do you want to create /[redacted] │
+│ [redacted] │
+│ -directory-for-multiline-edit-preview/created-first.py?                      │
+│                                                                              │
+│ ❯ 1. Yes                                                                     │
+│   2. Yes, and don't ask again for file operations when in this directory     │
+│   (~/work)                                                                   │
+│   3. No, and tell Copilot what to do differently (Esc to stop)               │
+│                                                                              │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel      │
+╰──────────────────────────────────────────────────────────────────────────────╯

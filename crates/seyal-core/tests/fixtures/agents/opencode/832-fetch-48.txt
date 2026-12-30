@@ -1,0 +1,27 @@
+   Recorded local reply ! Recorded local repl +
+  ┃
+  ┃  issue832-outside-narrow
+  ┃
+
+     → Read ~/outside.txt
+
+     Build · Recording · 879ms · interrupted
+
+  ┃
+  ┃  issue832-fetch-narrow
+  ┃
+
+     % WebFetch http://127.0.0.1:<port>/page
+
+  ┃
+  ┃  △ Permission required
+  ┃    % WebFetch http://127.0.0.1:<port>/
+  ┃      page
+  ┃
+  ┃  URL: http://127.0.0.1:<port>/page
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject
+  ┃
+  ┃  ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
