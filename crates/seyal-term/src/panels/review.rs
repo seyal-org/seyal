@@ -13,8 +13,10 @@ use crate::app::kit;
 pub(in crate::app) const FOOTER: f32 = 30.0;
 /// The list's header (title and Back).
 pub(in crate::app) const LIST_HEAD: f32 = 26.0;
-/// One comment row of the list: its first line, then where it is and how it stands.
+/// One comment row of the list: its first line, then where it is and how it stands. The chosen
+/// one has a third line for its buttons.
 pub(in crate::app) const COMMENT_ROW: f32 = 50.0;
+const COMMENT_BUTTONS: f32 = 26.0;
 /// Left of the diff text: the comment dot and the `+`.
 pub(in crate::app) const GUTTER: f32 = 10.0;
 /// A card in the side panel starts this far in.
@@ -105,7 +107,7 @@ impl Comment {
                     Anchor::Current => None,
                     Anchor::Moved => Some(ChipTone::Work),
                     Anchor::ChangedAround => Some(ChipTone::Need),
-                    Anchor::Outdated => Some(ChipTone::Bad),
+                    Anchor::Outdated => Some(ChipTone::Need),
                 };
                 if let Some(tone) = tone {
                     out.push((self.anchor.label().into(), tone));
@@ -600,6 +602,41 @@ impl ReviewState {
         }
     }
 
+    /// The footer's words, shortened until they fit `width`.
+    pub(in crate::app) fn summary_fit(&self, width: f32) -> String {
+        let whole = self.summary();
+        let fits = |words: &str| kit::text_width(words, 11.5) <= width;
+        if fits(&whole) || self.status.is_some() || self.off {
+            return whole;
+        }
+        let open = self
+            .comments
+            .iter()
+            .filter(|c| c.resolved.is_none())
+            .count();
+        let fixed = self
+            .comments
+            .iter()
+            .filter(|c| c.resolved == Some(true))
+            .count();
+        let mut short = Vec::new();
+        if fixed > 0 && open > 0 {
+            short.push(format!("{fixed} fixed \u{b7} {open} open"));
+            short.push(format!("{open} open"));
+        }
+        short.push(self.comments.len().to_string());
+        short.into_iter().find(|w| fits(w)).unwrap_or(whole)
+    }
+
+    /// What the Send buttons offer: nothing while the sheet is already up.
+    pub(in crate::app) fn send_offered(&self) -> usize {
+        if self.sheet.is_some() {
+            0
+        } else {
+            self.sendable()
+        }
+    }
+
     /// How many comments Send takes.
     pub(in crate::app) fn sendable(&self) -> usize {
         self.comments.iter().filter(|c| c.sendable()).count()
@@ -681,6 +718,8 @@ impl PanelsState {
         let rows = self.selected_file().map_or_else(Vec::new, |f| {
             rows::rows(self, &f.path, false, area[2], PANEL_INSET)
         });
+        let mut rows = rows;
+        rows.retain(|r| *r != rows::Row::Note(rows::LOOSE));
         let strip = rows::strip(self, &rows, area[2], PANEL_INSET);
         (area, rows, strip)
     }
@@ -711,15 +750,20 @@ pub(in crate::app) fn list_area(layout: &RightLayout, state: &PanelsState) -> Re
 }
 
 pub(in crate::app) fn list_rows(area: Rect) -> usize {
-    ((area[3] - LIST_HEAD) / COMMENT_ROW).floor().max(0.0) as usize
+    ((area[3] - LIST_HEAD - COMMENT_BUTTONS) / COMMENT_ROW)
+        .floor()
+        .max(0.0) as usize
 }
 
-pub(in crate::app) fn comment_row(area: Rect, n: usize) -> Rect {
+/// The `n`th shown row, `chosen` being the shown row with the buttons.
+pub(in crate::app) fn comment_row(area: Rect, n: usize, chosen: Option<usize>) -> Rect {
+    let below = chosen.is_some_and(|c| n > c);
+    let own = chosen == Some(n);
     [
         area[0],
-        area[1] + LIST_HEAD + n as f32 * COMMENT_ROW,
+        area[1] + LIST_HEAD + n as f32 * COMMENT_ROW + if below { COMMENT_BUTTONS } else { 0.0 },
         area[2],
-        COMMENT_ROW,
+        COMMENT_ROW + if own { COMMENT_BUTTONS } else { 0.0 },
     ]
 }
 
@@ -746,7 +790,7 @@ pub(in crate::app) fn row_buttons(
     for i in (0..3).rev() {
         let w = kit::button_width(labels[i], None, true) - 8.0;
         right -= w;
-        out[i] = ([right, row[1] + 25.0, w, 22.0], labels[i]);
+        out[i] = ([right, row[1] + 48.0, w, 22.0], labels[i]);
         right -= 4.0;
     }
     out
@@ -761,8 +805,13 @@ pub(in crate::app) fn send_button(footer: Rect, sendable: usize) -> Rect {
     [footer[0] + footer[2] - w, footer[1] + 3.0, w, 24.0]
 }
 
+/// The words of the Send button, the same in the side panel and the wide view.
 pub(in crate::app) fn send_label(sendable: usize) -> String {
-    format!("Send {sendable}\u{2026}")
+    match sendable {
+        0 => "Send".into(),
+        1 => "Send 1 comment".into(),
+        n => format!("Send {n} comments"),
+    }
 }
 
 pub(in crate::app) const SINCE_LABELS: [&str; 2] = ["All changes", "New since I sent"];
@@ -943,7 +992,7 @@ pub(in crate::app) fn review_hit(
         return None;
     }
     if state.review_footer() && contains(layout.footer, point) {
-        let sendable = state.review.sendable();
+        let sendable = state.review.send_offered();
         if state.review.undo.is_some()
             && contains(footer_undo_button(layout.footer, sendable), point)
         {
@@ -966,14 +1015,12 @@ pub(in crate::app) fn review_hit(
         if contains(back_button(area), point) {
             return Some(ReviewHit::Back);
         }
-        let n = ((point[1] - area[1] - LIST_HEAD) / COMMENT_ROW).floor();
-        if n < 0.0 || n as usize >= list_rows(area) {
-            return None;
-        }
-        let index = first + n as usize;
+        let chosen = sel.checked_sub(first);
+        let n = (0..list_rows(area)).find(|&n| contains(comment_row(area, n, chosen), point))?;
+        let index = first + n;
         let comment = state.review.comments.get(index)?;
         if index == sel {
-            let row = comment_row(area, n as usize);
+            let row = comment_row(area, n, chosen);
             let buttons = row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
             for (i, (rect, _)) in buttons.iter().enumerate() {
                 if contains(*rect, point) {
@@ -1185,7 +1232,7 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
     }
     let mut rows = accessible_sheet(state);
     rows.extend(accessible_box(state));
-    if !review.comments.is_empty() {
+    if !review.comments.is_empty() && review.sheet.is_none() {
         let back = if review.listed() {
             "Back to the diff"
         } else {

@@ -99,7 +99,7 @@ pub(super) fn list(
         match &items[i] {
             Item::Folder(folder) => {
                 let (head, rest) = folder.split_once('/').unwrap_or((folder, ""));
-                let w = (kit::text_width(head, 11.5) + 8.0).min(r[2] - 16.0);
+                let w = kit::text_width_w(head, 11.5, kit::Weight::Semibold).min(r[2] - 16.0);
                 text(
                     scene,
                     [r[0] + 8.0, r[1] + 4.0, w, r[3] - 4.0],
@@ -175,14 +175,15 @@ pub(super) fn list(
                     .iter()
                     .filter(|c| c.file == file.path)
                     .count();
+                let left = r[0] + 8.0 + tile + 9.0;
+                let room =
+                    split::name_room(r[2], counts.get(file.path.as_str()).copied(), comments);
+                let used = (kit::text_width(name, 12.5) + 4.0).min(room);
                 let mark = if comments > 0 {
                     kit::text_width(&comments.to_string(), 11.0) + 20.0
                 } else {
                     0.0
                 };
-                let left = r[0] + 8.0 + tile + 9.0;
-                let room = (right - left - mark - 4.0).max(0.0);
-                let used = (kit::text_width(name, 12.5) + 4.0).min(room);
                 text(
                     scene,
                     [left, r[1], used + 2.0, r[3]],
@@ -323,6 +324,15 @@ pub(super) fn head(
     });
 }
 
+/// A diff line with a cell between its sign and its code.
+fn spaced(line: &str) -> String {
+    let mut chars = line.chars();
+    match chars.next() {
+        Some(sign @ ('+' | '-' | ' ')) => format!("{sign} {}", chars.as_str()),
+        _ => line.to_owned(),
+    }
+}
+
 pub(super) fn diff(
     scene: &mut UiScene,
     layout: &RightLayout,
@@ -410,7 +420,7 @@ pub(super) fn diff(
         });
         let (left, words) = match kind {
             DiffKind::Hunk => (10.0, Cow::Owned(super::review::hunk_label(line))),
-            _ => (left, Cow::Borrowed(line.as_str())),
+            _ => (left, Cow::Owned(spaced(line))),
         };
         text(
             scene,

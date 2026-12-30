@@ -262,24 +262,27 @@ fn head(
             7.0,
         );
     }
-    let sendable = state.review.sendable();
-    kit::pill_button(
-        scene,
-        layout.send,
-        &wide_send_label(sendable),
-        if sendable == 0 {
-            kit::ButtonKind::Secondary
-        } else {
-            kit::ButtonKind::Primary
-        },
-        kit::ButtonState {
-            hot: contains(layout.send, pointer),
-            disabled: sendable == 0,
-            ..kit::ButtonState::default()
-        },
-        None,
-        colors,
-    );
+    // The sheet under it has its own Send.
+    if state.review.sheet.is_none() {
+        let sendable = state.review.sendable();
+        kit::pill_button(
+            scene,
+            layout.send,
+            &send_label(sendable),
+            if sendable == 0 {
+                kit::ButtonKind::Secondary
+            } else {
+                kit::ButtonKind::Primary
+            },
+            kit::ButtonState {
+                hot: contains(layout.send, pointer),
+                disabled: sendable == 0,
+                ..kit::ButtonState::default()
+            },
+            None,
+            colors,
+        );
+    }
     if contains(layout.close, pointer) {
         fill(scene, layout.close, tokens::hover(colors.dark), 8.0);
     }

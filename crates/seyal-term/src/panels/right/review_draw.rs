@@ -208,7 +208,7 @@ pub(super) fn list(
     let visible = review::list_rows(area);
     for (n, comment) in comments.iter().skip(first).take(visible).enumerate() {
         let index = first + n;
-        let row = review::comment_row(area, n);
+        let row = review::comment_row(area, n, sel.checked_sub(first));
         let selected = index == sel;
         if selected || contains(row, pointer) {
             scene.shape(UiShape {
@@ -222,29 +222,9 @@ pub(super) fn list(
         if selected && keyed {
             kit::row_focus_ring(scene, row, colors);
         }
-        let buttons =
-            review::row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
-        // The chips sit beside where it is; with the buttons there, beside the first line.
-        let chips_at = if selected { 15.0 } else { 36.0 };
-        let mut chips_end = row[0] + row[2] - 8.0;
-        // Beside the first line there is room for the one that matters most.
-        let most = if selected { 1 } else { usize::MAX };
-        for (word, tone) in comment.chips().into_iter().take(most) {
-            chips_end -= chip(scene, chips_end, row[1] + chips_at, &word, tone, colors) + 4.0;
-        }
-        let first_end = if selected {
-            chips_end
-        } else {
-            row[0] + row[2] - 8.0
-        };
         text(
             scene,
-            [
-                row[0] + 8.0,
-                row[1] + 6.0,
-                (first_end - row[0] - 8.0).max(0.0),
-                18.0,
-            ],
+            [row[0] + 8.0, row[1] + 6.0, (row[2] - 16.0).max(0.0), 18.0],
             &comment.first_line(),
             12.5,
             if comment.resolved.is_some() {
@@ -254,11 +234,14 @@ pub(super) fn list(
             },
             TextStyle::default(),
         );
-        let end = if selected {
-            buttons[0].0[0] - 6.0
-        } else {
-            chips_end
-        };
+        // Where it is, and how it stands: a chip never takes the place's room.
+        let mut end = row[0] + row[2] - 8.0;
+        for (word, tone) in comment.chips() {
+            if end - chip_width(&word) < row[0] + 96.0 {
+                break;
+            }
+            end -= chip(scene, end, row[1] + 36.0, &word, tone, colors) + 4.0;
+        }
         let lines = if comment.end_line > comment.line {
             format!("lines {}\u{2013}{}", comment.line, comment.end_line)
         } else {
@@ -287,6 +270,8 @@ pub(super) fn list(
             ..UiShape::default()
         });
         if selected {
+            let buttons =
+                review::row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
             for (i, (rect, label)) in buttons.into_iter().enumerate() {
                 let danger = i == 2 && armed == Some(comment.id);
                 small_button(scene, rect, label, danger, pointer, colors);
@@ -394,7 +379,7 @@ pub(super) fn footer(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    let sendable = state.review.sendable();
+    let sendable = state.review.send_offered();
     let send = review::send_button(footer, sendable);
     let undo = state.review.undo.is_some();
     let right = if undo {
@@ -412,7 +397,7 @@ pub(super) fn footer(
     text(
         scene,
         words,
-        &state.review.summary(),
+        &state.review.summary_fit(words[2]),
         11.5,
         if listable && contains(words, pointer) {
             colors.accent

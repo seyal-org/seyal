@@ -106,3 +106,28 @@ fn a_press_on_a_row_opens_it_and_on_back_returns() {
     press(&mut app, [body[0] + 14.0, body[1] + 14.0]);
     assert_eq!(app.panels.shown_file(), None);
 }
+
+#[test]
+fn resting_on_a_cut_off_name_shows_its_whole_path() {
+    let long = format!("deep/{}.rs", "a-very-long-file-name".repeat(4));
+    let mut app = app_with(&[&long, "short.rs"]);
+    let rect = app.geometry().right_panel.expect("panel");
+    let list = panel_layout(rect, &app.panels).list;
+    let cut = |app: &App, y: f32| {
+        let layout = panel_layout(rect, &app.panels);
+        crate::app::panels::changes_cut_name(&layout, &app.panels, [list[0] + 40.0, y])
+            .map(|(path, _)| path)
+    };
+    // The folder heading, then the long name, then the short one.
+    assert_eq!(cut(&app, list[1] + 24.0 + 15.0), Some(long.clone()));
+    assert_eq!(cut(&app, list[1] + 24.0 + 45.0), None);
+    app.open_changed_file(0);
+    let body = panel_layout(rect, &app.panels).body;
+    let layout = panel_layout(rect, &app.panels);
+    let shown = crate::app::panels::changes_cut_name(
+        &layout,
+        &app.panels,
+        [body[0] + 20.0, body[1] + 38.0],
+    );
+    assert_eq!(shown.map(|s| s.0), Some(long));
+}

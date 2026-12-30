@@ -257,7 +257,7 @@ fn presses_find_rows_gutter_footer_and_list_buttons() {
         Some(ReviewHit::Line(3))
     );
     assert_eq!(hit(&state, [body[0] + 80.0, body[1] + 10.0]), None);
-    let send = send_button(layout.footer, state.review.sendable());
+    let send = send_button(layout.footer, state.review.send_offered());
     let comments = [layout.footer[0], layout.footer[1], 60.0, layout.footer[3]];
     assert_eq!(hit(&state, middle(comments)), Some(ReviewHit::Comments));
     assert_eq!(hit(&state, middle(send)), Some(ReviewHit::Send));
@@ -273,10 +273,11 @@ fn presses_find_rows_gutter_footer_and_list_buttons() {
         Some(ReviewHit::Back)
     );
     assert_eq!(
-        hit(&state, middle(comment_row(area, 0))),
+        hit(&state, middle(comment_row(area, 0, Some(1)))),
         Some(ReviewHit::Row(0))
     );
-    let [(edit, _), (resolve, label), (delete, _)] = row_buttons(comment_row(area, 1), true, false);
+    let [(edit, _), (resolve, label), (delete, _)] =
+        row_buttons(comment_row(area, 1, Some(1)), true, false);
     assert_eq!(label, "Reopen");
     assert_eq!(hit(&state, middle(edit)), Some(ReviewHit::Edit(1)));
     assert_eq!(hit(&state, middle(resolve)), Some(ReviewHit::Resolve(1)));
@@ -368,4 +369,30 @@ fn hunk_rows_and_chips_read_in_plain_words() {
             vec!["Sent to claude".to_owned()],
         ]
     );
+}
+
+#[test]
+fn the_footer_shortens_its_words_and_offers_no_second_send() {
+    let mut state = ReviewState {
+        comments: parse_comments(&json!({"comments":[
+            {"id":1,"file":"a","line":1,"text":"t","resolved":{"by":"claude"}},
+            {"id":2,"file":"a","line":1,"text":"t"},
+        ]})),
+        ..ReviewState::default()
+    };
+    assert_eq!(state.summary_fit(400.0), "1 fixed \u{b7} 1 still open");
+    assert!(state.summary_fit(90.0).len() < state.summary().len());
+    assert_eq!(
+        state.summary_fit(10.0),
+        state.summary(),
+        "nothing shorter fits"
+    );
+    assert_eq!(state.send_offered(), 1);
+    assert_eq!(send_label(1), "Send 1 comment");
+    assert_eq!(send_label(2), "Send 2 comments");
+    state.sheet = Some(sheet::SendSheet::new(vec![2], Vec::new(), None));
+    assert_eq!(state.send_offered(), 0);
+    let outdated = parse_comments(&json!({"comments":[
+        {"id":3,"file":"a","line":1,"text":"t","state":"outdated"}]}));
+    assert_eq!(outdated[0].chips()[0].1, ChipTone::Need);
 }

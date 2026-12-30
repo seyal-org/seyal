@@ -622,8 +622,8 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
             "pane_header.rs",
             "src/app",
             "Lines 1\u{2013}2",
-            "-old",
-            "+new",
+            "- old",
+            "+ new",
             "O open in pane",
         ] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");

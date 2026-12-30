@@ -22,14 +22,6 @@ mod draw;
 pub(in crate::app) use draw::empty_words;
 pub(in crate::app) use draw::{draw, draw_sheet, hunk_undo_draw};
 
-pub(in crate::app) fn wide_send_label(sendable: usize) -> String {
-    match sendable {
-        0 => "Send".into(),
-        1 => "Send 1 comment".into(),
-        n => format!("Send {n} comments"),
-    }
-}
-
 const HEAD: f32 = 40.0;
 const FOOTER: f32 = 30.0;
 const FILE_HEAD: f32 = 28.0;
@@ -141,7 +133,7 @@ impl ViewLayout {
 pub(in crate::app) fn view_layout(card: Rect, since: bool) -> ViewLayout {
     let [x, y, w, h] = card;
     let close = [x + w - 8.0 - 26.0, y + 7.0, 26.0, 26.0];
-    let send_w = kit::button_width(&wide_send_label(88), None, true) - 6.0;
+    let send_w = kit::button_width(&send_label(88), None, true) - 6.0;
     let send = [close[0] - 6.0 - send_w, y + 8.0, send_w, 24.0];
     let mode = [send[0] - 10.0 - 184.0, y + 8.0, 184.0, 24.0];
     let since_rect = if since {
@@ -494,7 +486,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
         (A11Y_WIDE + 1, "Close the review view".into(), false),
         (
             A11Y_WIDE + 2,
-            format!("{} to an agent", wide_send_label(state.review.sendable())),
+            format!("{} to an agent", send_label(state.review.sendable())),
             false,
         ),
         (A11Y_WIDE + 3, "Unified".into(), !split),

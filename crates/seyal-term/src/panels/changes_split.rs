@@ -294,6 +294,74 @@ pub(in crate::app) enum ChangesHit {
     OpenPane,
 }
 
+/// The room a list row `width` wide has for its file's name, beside the tile, the line counts
+/// and the comment count.
+pub(in crate::app) fn name_room(width: f32, counts: Option<(u32, u32)>, comments: usize) -> f32 {
+    let (added, removed) = counts.unwrap_or_default();
+    let counted: f32 = [removed, added]
+        .into_iter()
+        .filter(|&n| n > 0)
+        .map(|n| kit::text_width(&format!("+{n}"), 11.0) + 8.0)
+        .sum();
+    let mark = if comments > 0 {
+        kit::text_width(&comments.to_string(), 11.0) + 20.0
+    } else {
+        0.0
+    };
+    let left = 8.0 + crate::app::icon_metrics::TILE_FILE + 9.0;
+    (width - 8.0 - counted - left - mark - 4.0).max(0.0)
+}
+
+/// The whole path of a file whose name is cut off under `point`, and where its row is.
+pub(in crate::app) fn cut_name(
+    layout: &RightLayout,
+    state: &PanelsState,
+    point: Point,
+) -> Option<(String, Rect)> {
+    if !state.split_changes() || state.review_listing() {
+        return None;
+    }
+    if state.shown_file().is_some() {
+        let head = head(layout.body, state.changes.files.len() > 1);
+        let file = state.selected_file()?;
+        let (name, folder) = split_name(&file.path);
+        let cut = kit::text_width(name, 13.0) > head.name[2]
+            || kit::text_width(folder, 11.0) > head.folder[2];
+        let rect = [head.name[0], head.name[1], head.folder[2], 34.0];
+        return (cut && contains(rect, point)).then(|| (file.path.clone(), rect));
+    }
+    if !contains(layout.list, point) {
+        return None;
+    }
+    let items = items(&state.changes.files);
+    let strip = strip(&items);
+    let first = strip.first(state.first, layout.list[3]);
+    let at = strip.at(first, layout.list[3], point[1] - layout.list[1])?;
+    let Item::File { index, name } = items.get(at)? else {
+        return None;
+    };
+    let file = state.changes.files.get(*index)?;
+    let counts = counts(&state.changes.diff, state.changes.truncated);
+    let comments = state
+        .review
+        .comments
+        .iter()
+        .filter(|c| c.file == file.path)
+        .count();
+    let room = name_room(
+        layout.list[2],
+        counts.get(file.path.as_str()).copied(),
+        comments,
+    );
+    let rect = [
+        layout.list[0],
+        layout.list[1] + strip.offset(first, at),
+        layout.list[2],
+        strip.height(at),
+    ];
+    (kit::text_width(name, 12.5) > room).then(|| (file.path.clone(), rect))
+}
+
 /// What `point` means in the list or the head of the open file.
 pub(in crate::app) fn changes_hit(
     layout: &RightLayout,

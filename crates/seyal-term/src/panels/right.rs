@@ -1209,6 +1209,11 @@ fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
 
+/// The width of the chip [`chip`] draws for `label`.
+pub(in crate::app) fn chip_width(label: &str) -> f32 {
+    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0
+}
+
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.
 pub(in crate::app) fn chip(
     scene: &mut UiScene,
@@ -1219,7 +1224,7 @@ pub(in crate::app) fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let (wash, ink) = chip_colors(tone, colors);
-    let width = 7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0;
+    let width = chip_width(label);
     let rect = [right - width, mid_y - 9.0, width, 18.0];
     scene.shape(UiShape {
         rect,

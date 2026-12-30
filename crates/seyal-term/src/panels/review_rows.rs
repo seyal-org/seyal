@@ -73,6 +73,9 @@ thread_local! {
     pub(in crate::app) static HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Above the comments that name no line of the diff (the wide view).
+pub(in crate::app) const LOOSE: &str = "Not on a line of this diff";
+
 /// The row holding diff line `line`.
 pub(in crate::app) fn row_index(rows: &[Row], line: usize) -> Option<usize> {
     rows.iter().position(|r| r.holds(line))
@@ -209,7 +212,7 @@ pub(in crate::app) fn rows(
         out.push(Row::Compose);
     }
     if !loose.is_empty() {
-        out.push(Row::Note("Not on a line of this diff"));
+        out.push(Row::Note(LOOSE));
         for c in loose {
             card(&mut out, c, width, editing);
         }

@@ -99,6 +99,8 @@ impl<T: PartialEq> Dwell<T> {
 pub(super) enum Tip {
     Control(Tool),
     Agent(String),
+    /// The whole path of a changed file whose name is cut off.
+    Path(String),
 }
 
 pub(super) struct Hints {
@@ -284,6 +286,12 @@ impl App {
                 });
             return (None, tab);
         }
+        if let Some(rect) = geometry.right_panel.filter(|rect| contains(*rect, point)) {
+            let layout = panels::panel_layout(rect, &self.panels);
+            if let Some((path, _)) = panels::changes_cut_name(&layout, &self.panels, point) {
+                return (Some(Tip::Path(path)), None);
+            }
+        }
         (None, None)
     }
 
@@ -396,6 +404,18 @@ impl App {
                     [rect[0], rect[1] + rect[3] + 6.0]
                 };
                 kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
+                Some(at)
+            }
+            Tip::Path(path) => {
+                let rect = geometry.right_panel?;
+                let layout = panels::panel_layout(rect, &self.panels);
+                let (found, row) =
+                    panels::changes_cut_name(&layout, &self.panels, self.logical_pointer())?;
+                if found != *path {
+                    return None;
+                }
+                let at = [row[0] + 8.0, row[1] + row[3] + 2.0];
+                kit::tooltip(scene, at, path, None, geometry.viewport);
                 Some(at)
             }
             Tip::Agent(name) => {

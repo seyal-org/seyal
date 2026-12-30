@@ -199,7 +199,7 @@ pub(in crate::app) fn draw(scene: &mut UiScene, look: &Look, row: &Row, rect: Re
                 x + w - 8.0
             };
             let words = lines_of(c);
-            let used = (kit::text_width(&words, 11.0) + 6.0).min(end - x - 10.0);
+            let used = kit::text_width_w(&words, 11.0, kit::Weight::Medium).min(end - x - 10.0);
             let line = [x + 10.0, rect[1] + 9.0, used, 18.0];
             say(
                 scene,
@@ -209,9 +209,9 @@ pub(in crate::app) fn draw(scene: &mut UiScene, look: &Look, row: &Row, rect: Re
                 tokens::text_secondary(colors.dark),
                 true,
             );
-            let mut at = x + 10.0 + used + 4.0;
+            let mut at = x + 10.0 + used + 8.0;
             for (word, tone) in c.chips() {
-                let width = kit::text_width(&word, 11.0) + 14.0;
+                let width = super::super::right::chip_width(&word);
                 if at + width > end {
                     break;
                 }
