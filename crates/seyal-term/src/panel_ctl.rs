@@ -904,7 +904,12 @@ impl App {
         if current != Some(repo.as_str()) {
             return;
         }
-        let reading = parse_changes(&repo, &value);
+        self.show_reading(&repo, &value);
+    }
+
+    /// A reading of the checkout on screen: the comments follow it, then the list and the diff.
+    pub(in crate::app) fn show_reading(&mut self, repo: &str, value: &Value) {
+        let reading = parse_changes(repo, value);
         // A read that fails in passing changes nothing under what is being written.
         if reading.error.is_some()
             && self.composer_owns()
@@ -912,7 +917,7 @@ impl App {
         {
             return;
         }
-        self.review_reading(&repo, &value);
+        self.review_reading(repo, value);
         self.take_changes(reading);
     }
 
