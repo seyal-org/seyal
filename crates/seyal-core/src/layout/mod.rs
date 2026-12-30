@@ -452,6 +452,48 @@ mod tests {
     }
 
     #[test]
+    fn moving_and_restoring_panes_preserve_the_split_depth_cap() {
+        let (mut m, w, t, first) = model();
+        let mut deepest = m.split(&first, Dir::Right, 0.5, "right").unwrap();
+        let side = m.split(&first, Dir::Down, 0.5, "side").unwrap();
+        for level in 1..MAX_SPLIT_DEPTH {
+            deepest = m
+                .split(&deepest, Dir::Down, 0.5, &format!("deep{level}"))
+                .unwrap();
+        }
+        let (_, elsewhere) = m.create_tab(&w, "Other", "elsewhere").unwrap();
+
+        let before = m.clone();
+        assert!(matches!(
+            m.retile_pane(&side, &deepest, "right"),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert!(matches!(
+            m.move_pane(&elsewhere, &t),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert_eq!(m, before);
+
+        m.template_save("deep", &t).unwrap();
+        m.set_master_stack(&t, 0.6).unwrap();
+        let extra = m.split(&first, Dir::Right, 0.5, "extra").unwrap();
+        let before = m.clone();
+        assert!(matches!(
+            m.set_master_stack(&t, 0.6),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert!(matches!(
+            m.template_load("deep", &t),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert_eq!(m, before);
+
+        m.close_pane(&extra).unwrap();
+        m.set_master_stack(&t, 0.6).unwrap();
+        assert_eq!(m.tab_ref(&t).unwrap().layout_mode, LayoutMode::Bsp);
+    }
+
+    #[test]
     fn master_stack_sizes_the_stacked_panes_evenly() {
         let (mut m, _, t, p1) = model();
         let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
@@ -484,6 +526,16 @@ mod tests {
             }
         };
         check(&m, &p3, &[&p1, &p2]);
+        // Spiral inserts before the target on the fourth pane; the master keeps its place.
+        let before = m.shapes();
+        let spiral = m
+            .auto_split_with(&p3, "spiral", None, Some(InsertScheme::Spiral))
+            .unwrap();
+        m.settle_topology(&before, true);
+        check(&m, &p3, &[&p1, &p2, &spiral]);
+        let before = m.shapes();
+        m.close_pane(&spiral).unwrap();
+        m.settle_topology(&before, true);
         let before = m.shapes();
         let p4 = m.split(&p2, Dir::Down, 0.5, "s4").unwrap();
         m.settle_topology(&before, true);

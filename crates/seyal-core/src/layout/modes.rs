@@ -62,18 +62,15 @@ impl Model {
                 grid,
             ),
         };
+        let keep_master = tab.layout_mode == LayoutMode::MasterStack
+            && panes.first().is_some_and(|first| first == pane);
         let id = self.split(pane, dir, 0.5, session)?;
-        if before {
-            // The new pane goes first (left or above): swap the two children of the new split.
-            for w in &mut self.workspaces {
-                for t in &mut w.tabs {
-                    if t.id == tab_id
-                        && let Some(root) = &mut t.root
-                    {
-                        root.swap_new_first(&id);
-                    }
-                }
-            }
+        // Splitting the master adds to the stack even when the scheme inserts before it.
+        if before
+            && !keep_master
+            && let Some(root) = &mut self.tab_of_pane(&id)?.root
+        {
+            root.swap_new_first(&id);
         }
         Ok(id)
     }
@@ -155,7 +152,7 @@ impl Model {
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
         if t.layout_mode == LayoutMode::MasterStack && ratio == t.master_ratio {
-            let mut restored = t.previous_root.take();
+            let mut restored = t.previous_root.clone();
             if let Some(current) = &t.root {
                 let mut now = Vec::new();
                 let mut was = Vec::new();
@@ -164,18 +161,11 @@ impl Model {
                     root.panes(&mut was);
                 }
                 for id in now.into_iter().filter(|id| !was.contains(id)) {
-                    restored = Some(match restored {
-                        Some(root) => Node::Split {
-                            dir: Dir::Right,
-                            ratio: 0.5,
-                            a: Box::new(root),
-                            b: Box::new(Node::Pane { pane: id }),
-                        },
-                        None => Node::Pane { pane: id },
-                    });
+                    Node::append(&mut restored, id)?;
                 }
             }
             t.root = restored;
+            t.previous_root = None;
             t.layout_mode = LayoutMode::Bsp;
             return Ok(());
         }

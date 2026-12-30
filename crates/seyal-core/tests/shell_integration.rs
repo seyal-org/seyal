@@ -673,15 +673,15 @@ fn zsh_history_migration_never_replaces_a_file_and_never_loses_lines() {
     assert_eq!(old(&b).as_deref(), Some("old\n"));
 
     // Where the old file cannot be linked into place (another file system), the lines are
-    // copied, private to the person, and the old file is kept under another name.
+    // copied, private to the person, while both the source and any earlier backup are kept.
     let across = "case $2 in */priv/*) exit 1;; esac\nexec /bin/ln \"$@\"";
     let b = start("zxdev");
+    let backup = b.join("priv/.zsh_history.moved");
+    std::fs::write(&backup, "earlier\n").unwrap();
     migrate_history(zsh, &b, &[("ln", across)]);
     assert_eq!(new(&b).as_deref(), Some("old\n"));
-    assert_eq!(
-        read(b.join("priv/.zsh_history.moved")).as_deref(),
-        Some("old\n")
-    );
+    assert_eq!(old(&b).as_deref(), Some("old\n"));
+    assert_eq!(read(backup).as_deref(), Some("earlier\n"));
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(b.join("user/.zsh_history"))
         .unwrap()

@@ -15,12 +15,8 @@ impl Model {
         // Refuse a split that would nest the tree too deeply: splitting `target` places the new
         // pane one level below it, and a tree past MAX_SPLIT_DEPTH makes `layout.get` exceed the
         // protocol's JSON depth limit and become unreadable.
-        if let Some(depth) = tab.root.as_ref().and_then(|r| r.depth_of(target))
-            && depth + 1 > MAX_SPLIT_DEPTH
-        {
-            return Err(LayoutError::Invalid(format!(
-                "split would nest deeper than {MAX_SPLIT_DEPTH} levels"
-            )));
+        if let Some(depth) = tab.root.as_ref().and_then(|r| r.depth_of(target)) {
+            Node::check_split_depth(depth)?;
         }
         let ok = tab
             .root
@@ -497,14 +493,16 @@ impl Model {
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {source_tab}")))?;
         let original = tab
             .root
-            .take()
+            .as_ref()
             .ok_or_else(|| LayoutError::Invalid("tab has no tiled panes".into()))?;
         let Some(mut remaining) = original.clone().remove(pane) else {
-            tab.root = Some(original);
             return Err(LayoutError::Invalid("cannot move the only pane".into()));
         };
+        let target_depth = remaining
+            .depth_of(target)
+            .ok_or_else(|| LayoutError::NotFound(format!("no target pane {target}")))?;
+        Node::check_split_depth(target_depth)?;
         if !remaining.insert_edge(target, pane, dir, before) {
-            tab.root = Some(original);
             return Err(LayoutError::NotFound(format!("no target pane {target}")));
         }
         tab.root = Some(remaining);
@@ -772,6 +770,9 @@ impl Model {
                 "pane is already in the destination tab".into(),
             ));
         }
+        let destination = &mut self.workspaces[dwi].tabs[dti];
+        Node::append(&mut destination.root, pane.into())?;
+        destination.focus = Some(pane.into());
         {
             let t = &mut self.workspaces[swi].tabs[sti];
             t.root = t.root.take().and_then(|r| r.remove(pane));
@@ -791,9 +792,6 @@ impl Model {
             let keep = remain.into_iter().collect();
             t.previous_root = t.previous_root.as_ref().and_then(|r| r.retained(&keep));
         }
-        let t = &mut self.workspaces[dwi].tabs[dti];
-        t.root = Some(Node::append(t.root.take(), pane.into()));
-        t.focus = Some(pane.into());
         Ok(())
     }
 

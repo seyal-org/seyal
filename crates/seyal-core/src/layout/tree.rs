@@ -3,9 +3,12 @@
 use super::*;
 
 impl Node {
-    pub(super) fn append(root: Option<Node>, pane: String) -> Node {
+    pub(super) fn append(root: &mut Option<Node>, pane: String) -> R<()> {
+        if let Some(root) = root.as_ref() {
+            Self::check_split_depth(root.max_depth())?;
+        }
         let leaf = Node::Pane { pane };
-        match root {
+        *root = Some(match root.take() {
             Some(root) => Node::Split {
                 dir: Dir::Right,
                 ratio: 0.5,
@@ -13,6 +16,25 @@ impl Node {
                 b: Box::new(leaf),
             },
             None => leaf,
+        });
+        Ok(())
+    }
+
+    fn max_depth(&self) -> usize {
+        match self {
+            Self::Pane { .. } => 0,
+            Self::Split { a, b, .. } => 1 + a.max_depth().max(b.max_depth()),
+        }
+    }
+
+    /// Adding a level at this depth must leave room for the layout's JSON envelope.
+    pub(super) fn check_split_depth(depth: usize) -> R<()> {
+        if depth >= MAX_SPLIT_DEPTH {
+            Err(LayoutError::Invalid(format!(
+                "split would nest deeper than {MAX_SPLIT_DEPTH} levels"
+            )))
+        } else {
+            Ok(())
         }
     }
 

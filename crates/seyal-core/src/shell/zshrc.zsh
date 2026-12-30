@@ -19,8 +19,7 @@ if [[ ${HISTFILE-} == "$_seyal_priv/"* ]]; then
       ( emulate zsh; setopt no_clobber; umask 077
         tmp=$_seyal_hist.seyal-$$
         : >"$tmp" || exit
-        command cat -- "$HISTFILE" >>"$tmp" && command ln -- "$tmp" "$_seyal_hist" &&
-          [[ $tmp -ef $_seyal_hist ]] && command mv -f -- "$HISTFILE" "$HISTFILE.moved"
+        command cat -- "$HISTFILE" >>"$tmp" && command ln -- "$tmp" "$_seyal_hist"
         command rm -f -- "$tmp" ) 2>/dev/null
     fi
   fi

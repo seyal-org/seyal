@@ -271,22 +271,29 @@ fn bind_approval(
     rt: &Arc<Runtime>,
     id: &str,
     only_request: Option<&str>,
+    clock: impl FnOnce() -> u64,
 ) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
     let mut g = rt.automation_file().edit()?;
     let d = &mut g.sched;
     let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
-        // A stopped schedule never runs again: approving it must not read as a success.
-        if let Some(why) = &s.stopped {
+        if only_request.is_some() && s.request.as_deref() != only_request {
+            return Err(approval_target_not_found(id));
+        }
+        // Check at binding time, while holding the edit, even if the scheduler has not ticked.
+        let over = s.stopped.as_deref().or_else(|| {
+            (one_shot_approval_deadline_passed(s, clock())
+                && !approved(&s.action, &s.params, &s.approved_hash))
+            .then_some("not approved in time")
+        });
+        if let Some(why) = over {
             return Err(err(
                 "conflict",
                 format!("schedule {id} is over ({why}) and will not run; add it again"),
             ));
         }
         let h = digest(&s.action, &s.params);
-        (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
-            s.approved_hash = Some(h.clone());
-            (h, s.request.clone(), s.action.clone())
-        })
+        s.approved_hash = Some(h.clone());
+        Some((h, s.request.clone(), s.action.clone()))
     } else if let Some(s) = d.subs.iter_mut().find(|s| s.id == id) {
         let h = digest(&s.action, &s.params);
         (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
@@ -297,14 +304,16 @@ fn bind_approval(
         None
     };
     drop(g);
-    let found = found.ok_or_else(|| {
-        err(
-            "not_found",
-            format!("no schedule or subscription {id} for this request"),
-        )
-    })?;
+    let found = found.ok_or_else(|| approval_target_not_found(id))?;
     rt.automation_file().commit()?;
     Ok(found)
+}
+
+fn approval_target_not_found(id: &str) -> crate::proto::ErrorBody {
+    err(
+        "not_found",
+        format!("no schedule or subscription {id} for this request"),
+    )
 }
 
 /// Whether the token a stored creator authenticated with (if any) is still valid.
@@ -387,27 +396,27 @@ pub struct New {
 const APPROVAL_WAIT_MS: u64 = 3_600_000;
 const NEEDS_APPROVAL: &str = "needs approval";
 
-/// Whether a due schedule is a one-shot that has been waiting for approval too long, or was
-/// refused. The first time it is found waiting is put on its log.
+fn one_shot_approval_deadline_passed(s: &Sched, now: u64) -> bool {
+    s.every_ms.is_none() && now.saturating_sub(s.next_ms) > APPROVAL_WAIT_MS
+}
+
+/// Whether an unapproved one-shot has been waiting too long or was refused.
 fn lapsed_one_shot(rt: &Arc<Runtime>, s: &Sched, now: u64) -> Option<&'static str> {
-    if s.every_ms.is_some() {
+    if s.every_ms.is_some() || approved(&s.action, &s.params, &s.approved_hash) {
         return None;
     }
-    let waiting = !approved(&s.action, &s.params, &s.approved_hash);
-    let waited = waiting || s.log.iter().any(|e| e["skipped"] == NEEDS_APPROVAL);
-    if waited && now.saturating_sub(s.next_ms) > APPROVAL_WAIT_MS {
+    if one_shot_approval_deadline_passed(s, now) {
         return Some("not approved in time");
     }
-    let refused = waiting
-        && s.request.as_ref().is_some_and(|r| {
-            // Request ids restart with the process: it must still be this schedule's request.
-            rt.requests.locked().items.get(r).is_some_and(|r| {
-                r.answer == Some(json!(false))
-                    && r.review
-                        .as_ref()
-                        .is_some_and(|v| v["approve_via"]["params"]["id"] == s.id.as_str())
-            })
-        });
+    let refused = s.request.as_ref().is_some_and(|r| {
+        // Request ids restart with the process: it must still be this schedule's request.
+        rt.requests.locked().items.get(r).is_some_and(|r| {
+            r.answer == Some(json!(false))
+                && r.review
+                    .as_ref()
+                    .is_some_and(|v| v["approve_via"]["params"]["id"] == s.id.as_str())
+        })
+    });
     refused.then_some("refused")
 }
 
@@ -552,7 +561,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let id = str_arg(&p, "id")?;
             // `via_request`: an approving `request.answer` is already answering that request.
             let via = p["via_request"].as_str();
-            let (hash, request, action) = bind_approval(rt, id, via)?;
+            let (hash, request, action) = bind_approval(rt, id, via, now_ms)?;
             if let Some(r) = request.filter(|_| via.is_none()) {
                 // Only answer the stored request if the live request with that id still asks to
                 // approve THIS schedule. Request ids are process-local and restart at r1, so after
@@ -895,17 +904,19 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             continue;
         }
         if let Some(why) = lapsed_one_shot(rt, &s, now) {
-            if let Some(x) = rt
-                .automation_file()
-                .d
-                .locked()
-                .sched
-                .schedules
-                .iter_mut()
-                .find(|x| x.id == s.id)
             {
-                x.stopped = Some(why.into());
-                x.log.push(json!({"skipped": why, "at_ms": now}));
+                let mut data = rt.automation_file().d.locked();
+                let Some(current) = data.sched.schedules.iter_mut().find(|x| x.id == s.id) else {
+                    continue;
+                };
+                // An approval may have been recorded since this tick read its due list.
+                if current.stopped.is_some()
+                    || approved(&current.action, &current.params, &current.approved_hash)
+                {
+                    continue;
+                }
+                current.stopped = Some(why.into());
+                current.log.push(json!({"skipped": why, "at_ms": now}));
             }
             rt.automation_file().save();
             // Nothing is left to approve. Request ids restart with the process: only its own.
@@ -1185,7 +1196,7 @@ mod tests {
     fn gated_one_shot(rt: &Arc<Runtime>, at: u64) -> String {
         rt.call(
             "schedule.add",
-            json!({"name": "once", "action": "session.close", "params": {"session": "s1"}, "at_ms": at}),
+            json!({"name": "once", "action": "workspace.create", "params": {"name": "Scheduled"}, "at_ms": at}),
         )
         .unwrap()["schedule"]
             .as_str()
@@ -1195,30 +1206,34 @@ mod tests {
 
     #[test]
     fn an_overdue_one_shot_waits_only_so_long_for_its_approval() {
-        let _turn = crate::pool::TEST_TURN
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        for approve in [true, false] {
-            let rt = Runtime::with_state(None);
-            let at = now_ms() + 60_000;
-            let id = gated_one_shot(&rt, at);
-            tick(&rt, at, true);
-            if approve {
-                rt.call("schedule.approve", json!({"id": id})).unwrap();
-            }
-            let out = tick(&rt, at + APPROVAL_WAIT_MS + 1, true);
-            assert_eq!(
-                out["ran"][0]["outcome"]["stopped"], "not approved in time",
-                "{approve}: {out}"
-            );
-            assert_eq!(state(&rt, &id).2, 0, "it ran at a time nobody chose");
-            let late = rt.call("schedule.approve", json!({"id": id})).unwrap_err();
+        let rt = Runtime::with_state(None);
+        let at = now_ms() + 60_000;
+        let id = gated_one_shot(&rt, at);
+        let deadline = at + APPROVAL_WAIT_MS;
+        let request = rt.call("schedule.list", json!({})).unwrap()[0]["request"].clone();
+
+        // Neither approval entry point can bind after the deadline before a delayed tick.
+        for via in [None, request.as_str()] {
+            let late = bind_approval(&rt, &id, via, || deadline + 1).unwrap_err();
             assert_eq!(late.code, "conflict", "{late:?}");
-            let open = rt
-                .call("request.list", json!({"status": "pending"}))
-                .unwrap();
-            assert_eq!(open.as_array().map(Vec::len), Some(0), "{open}");
         }
+        let out = tick(&rt, deadline, true);
+        assert_eq!(
+            out["ran"][0]["outcome"]["skipped"], "needs approval",
+            "{out}"
+        );
+        let out = tick(&rt, deadline + 1, true);
+        assert_eq!(
+            out["ran"][0]["outcome"]["stopped"], "not approved in time",
+            "{out}"
+        );
+        assert_eq!(state(&rt, &id).2, 0, "it ran at a time nobody chose");
+        let late = rt.call("schedule.approve", json!({"id": id})).unwrap_err();
+        assert_eq!(late.code, "conflict", "{late:?}");
+        let open = rt
+            .call("request.list", json!({"status": "pending"}))
+            .unwrap();
+        assert_eq!(open.as_array().map(Vec::len), Some(0), "{open}");
     }
 
     /// Approved within the wait it runs; approved before its time it runs however late the
@@ -1228,15 +1243,18 @@ mod tests {
         let _turn = crate::pool::TEST_TURN
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        for (before_due, late) in [(false, 60_000), (true, APPROVAL_WAIT_MS * 30)] {
+        for before_due in [false, true] {
             let rt = Runtime::with_state(None);
             let at = now_ms() + 60_000;
             let id = gated_one_shot(&rt, at);
-            if !before_due {
+            if before_due {
+                rt.call("schedule.approve", json!({"id": id})).unwrap();
+            } else {
                 tick(&rt, at, true);
+                bind_approval(&rt, &id, None, || at + APPROVAL_WAIT_MS).unwrap();
             }
-            rt.call("schedule.approve", json!({"id": id})).unwrap();
-            tick(&rt, at + late, true);
+            let out = tick(&rt, at + APPROVAL_WAIT_MS * 30, true);
+            assert_eq!(out["ran"][0]["outcome"]["ok"], true, "{out}");
             assert_eq!(state(&rt, &id).2, 1, "{before_due}");
         }
     }

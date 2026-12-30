@@ -156,7 +156,19 @@ impl Model {
                 // other panes equal. A tab that only now became master-stack is already so.
                 super::LayoutMode::MasterStack if balance => {
                     let was = before.get(id).and_then(|s| s.strip_prefix(MASTER));
-                    if let (Some(was), Some(root)) = (was, &t.root) {
+                    if let (Some(was), Some(current), Some(root)) =
+                        (was, shape.strip_prefix(MASTER), &t.root)
+                    {
+                        // Rotating a split keeps both its leaves and their grouping. Preserve
+                        // the explicit direction instead of rebuilding the previous arrangement.
+                        let axes_ignored = |byte| if byte == b'[' { b'(' } else { byte };
+                        if was
+                            .bytes()
+                            .map(axes_ignored)
+                            .eq(current.bytes().map(axes_ignored))
+                        {
+                            continue;
+                        }
                         let dir = if was.starts_with('[') {
                             Dir::Down
                         } else {
