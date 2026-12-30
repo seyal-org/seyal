@@ -287,3 +287,98 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
     );
     rt.shutdown(Duration::from_secs(5));
 }
+
+#[test]
+fn opaque_entries_need_a_receipt_and_an_unchanged_command() {
+    use seyal_core::integrations::{Outcome, register_in};
+
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    for mode in ["user_config", "indented_command"] {
+        let stand = Stand::new(mode);
+        let executable = stand.dir.join("zeta");
+        let config_dir = home.join("mcp-receipt-test");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let config = config_dir.join("servers.json");
+        let script = format!(
+            r#"#!/bin/sh
+cd '{}'
+case "$1" in
+  servers) cat registered 2>/dev/null || : ;;
+  add)
+    if [ '{}' = user_config ]; then
+      printf '{{"servers":{{"%s":{{"command":"%s","args":[]}}}}}}' "$2" "$3" > '{}'
+      printf 'User servers:\n  %s (local)\n' "$2" > registered
+    else
+      printf '%s: connected, 29 tools (codemode, global)\n  %s\n' "$2" "$3" > registered
+    fi;;
+  detach) rm -f registered '{}' ;;
+esac
+"#,
+            stand.dir.display(),
+            mode,
+            config.display(),
+            config.display()
+        );
+        std::fs::write(&executable, script).unwrap();
+        let mut manifest = stand.manifest();
+        let kind = manifest.kinds.get_mut("zeta").unwrap();
+        kind.mcp_add = vec!["add".into(), "{name}".into()];
+        kind.mcp_ownership = Some(serde_json::from_value(if mode == "user_config" {
+            json!({
+                "source": mode, "home_override": "SEYAL_UNUSED_TEST_MCP_HOME",
+                "home_directory": "mcp-receipt-test", "file": "servers.json", "servers": "servers"
+            })
+        } else {
+            json!({"source": mode, "scope_suffix": ", global)"})
+        }).unwrap());
+        manifest.validate().unwrap();
+        let register = || register_in(&manifest, "zeta", false, Some(vec!["/bin/sh".into()])).0;
+        let remove = || unregister_in(&manifest, "zeta", false, false).0;
+
+        assert_eq!(register(), Outcome::Registered, "{mode}");
+        assert_eq!(remove(), Removal::Removed, "{mode}");
+        assert_eq!(register(), Outcome::Registered, "{mode}");
+        if mode == "user_config" {
+            std::fs::write(
+                &config,
+                json!({"servers": {NAME: {"command": "/bin/cat"}}}).to_string(),
+            )
+            .unwrap();
+        } else {
+            stand.set(&format!("{NAME}: connected, 29 tools (codemode, global)\n  /bin/cat\n"));
+        }
+        assert_eq!(remove(), Removal::OtherInstall, "{mode}");
+        assert_eq!(register(), Outcome::AlreadyRegistered, "{mode}");
+        assert_eq!(remove(), Removal::OtherInstall, "{mode}");
+        assert_eq!(
+            unregister_in(&manifest, "zeta", true, false).0,
+            Removal::Removed
+        );
+    }
+}
+
+#[test]
+fn a_registration_on_stderr_is_seen_after_stdout() {
+    let stand = Stand::new("stderr-listing");
+    let dir = &stand.dir;
+    let existing = format!("{NAME}: /bin/sh - connected");
+    let gone = format!("{NAME}: /missing-mcp-program/seyal-mcp - connected");
+    let script = format!(
+        r#"#!/bin/sh
+cd '{}'
+case "$1" in
+  servers) [ ! -f stdout ] || cat stdout; cat stderr >&2; exit 0 ;;
+  detach) rm -f stdout stderr ;;
+esac
+"#,
+        dir.display()
+    );
+    std::fs::write(dir.join("zeta"), script).unwrap();
+    std::fs::write(dir.join("stdout"), existing).unwrap();
+    std::fs::write(dir.join("stderr"), &gone).unwrap();
+    let manifest = stand.manifest();
+    let remove = || unregister_in(&manifest, "zeta", false, false).0;
+    assert_eq!(remove(), Removal::OtherInstall);
+    std::fs::remove_file(dir.join("stdout")).unwrap();
+    assert_eq!(remove(), Removal::Removed);
+}

@@ -514,6 +514,9 @@ pub struct KindManifest {
     /// File-based removal when the CLI has no removal command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_remove_config: Option<McpRemoveConfig>,
+    /// Evidence required to remove an entry whose list header omits its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_ownership: Option<McpOwnership>,
     /// Human instructions for removing the entry when the CLI has no removal form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_manual_remove: Option<String>,
@@ -576,6 +579,18 @@ pub struct McpRemoveConfig {
     pub files: Vec<String>,
     /// Object keys leading to the server table.
     pub servers: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpOwnership {
+    IndentedCommand { scope_suffix: String },
+    UserConfig {
+        home_override: String,
+        home_directory: String,
+        file: String,
+        servers: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -774,6 +789,29 @@ impl Manifest {
                     return Err(format!(
                         "{k}: mcp_remove needs exactly one {{name}} argument"
                     ));
+                }
+            }
+            if let Some(ownership) = &m.mcp_ownership {
+                let component = |value: &str| {
+                    !value.is_empty()
+                        && value.len() <= 64
+                        && value != "."
+                        && value != ".."
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                };
+                if m.mcp_add.is_empty()
+                    || m.mcp_remove.is_empty()
+                    || matches!(ownership, McpOwnership::IndentedCommand { scope_suffix }
+                        if scope_suffix.trim().is_empty() || scope_suffix.len() > 64
+                            || scope_suffix.chars().any(char::is_control))
+                    || matches!(ownership, McpOwnership::UserConfig {
+                        home_override, home_directory, file, servers
+                    } if ![home_override, home_directory, file, servers]
+                        .into_iter().all(|value| component(value)))
+                {
+                    return Err(format!("{k}: invalid MCP ownership evidence"));
                 }
             }
             if let Some(config) = &m.mcp_remove_config {
@@ -1133,6 +1171,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_add != b.mcp_add
         || a.mcp_remove != b.mcp_remove
         || a.mcp_remove_config != b.mcp_remove_config
+        || a.mcp_ownership != b.mcp_ownership
         || a.pane_env != b.pane_env
         || a.default_permission != b.default_permission
         || perms(a) != perms(b)
@@ -1268,10 +1307,11 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 9] = [
+const CAPABILITY_FIELDS: [&str; 10] = [
     "resume",
     "pane_env",
     "mcp_list",
+    "mcp_ownership",
     "mcp_add",
     "mcp_remove",
     "hooks",
@@ -1310,7 +1350,7 @@ impl Store {
                 Box::new(move |_, field| match field {
                     "resume" => n.resume,
                     "pane_env" => n.pane_env,
-                    "mcp_list" | "mcp_add" | "mcp_manual_remove" => n.mcp,
+                    "mcp_list" | "mcp_add" | "mcp_manual_remove" | "mcp_ownership" => n.mcp,
                     // Tracked apart: an `[mcp]` table written before `remove` keeps it.
                     "mcp_remove" | "mcp_remove_config" => n.mcp_remove,
                     "hooks" => n.hooks,
@@ -1336,6 +1376,7 @@ impl Store {
                 resume,
                 pane_env,
                 mcp_list,
+                mcp_ownership,
                 mcp_add,
                 mcp_remove,
                 hooks,
@@ -1367,6 +1408,14 @@ impl Store {
                     {
                         kind.mcp_remove_config = active.mcp_remove_config.clone();
                     }
+                }
+                if !named(mcp_ownership)
+                    && kind.command.first() == active.command.first()
+                    && kind.mcp_add == active.mcp_add
+                    && kind.mcp_list == active.mcp_list
+                    && kind.mcp_remove == active.mcp_remove
+                {
+                    kind.mcp_ownership = active.mcp_ownership.clone();
                 }
             }
             if !named(hooks) {

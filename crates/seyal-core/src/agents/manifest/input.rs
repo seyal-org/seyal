@@ -42,9 +42,19 @@ pub struct InputProfile {
     /// Style of a composer that paints a cursor over the first suggestion glyph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub painted_suggestion: Option<PaintedSuggestion>,
+    /// Native lines that together confirm a cancelled tool approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_cancelled: Option<ApprovalCancelled>,
     /// A spinning turn above a ruled editor with an interrupt footer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_frame: Option<WorkingFrame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalCancelled {
+    pub detail_prefix: String,
+    pub summary: String,
+    pub right_border: char,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,7 +178,14 @@ impl InputProfile {
                 .clone()
                 .or_else(|| base.rendered_cursor.clone()),
             failure: self.failure.clone().or_else(|| base.failure.clone()),
-            working_frame: self.working_frame.clone().or_else(|| base.working_frame.clone()),
+            approval_cancelled: self
+                .approval_cancelled
+                .clone()
+                .or_else(|| base.approval_cancelled.clone()),
+            working_frame: self
+                .working_frame
+                .clone()
+                .or_else(|| base.working_frame.clone()),
             painted_suggestion: self
                 .painted_suggestion
                 .clone()
@@ -186,6 +203,14 @@ impl InputProfile {
             .is_some_and(|hint| hint.border.is_control() || hint.border.is_whitespace())
         {
             return Err("bad painted suggestion border");
+        }
+        if self.approval_cancelled.as_ref().is_some_and(|spec| {
+            !valid_screen_text(&spec.detail_prefix, 100)
+                || !valid_screen_text(&spec.summary, 100)
+                || spec.right_border.is_control()
+                || spec.right_border.is_whitespace()
+        }) {
+            return Err("bad approval cancellation layout");
         }
         if self.working_frame.as_ref().is_some_and(|frame| {
             !valid_screen_text(&frame.footer, 64)

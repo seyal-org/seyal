@@ -255,6 +255,14 @@ const TOP: &[(&str, N)] = &[
             ("borders", Leaf),
             ("placeholders", Leaf),
             ("paste_submit_delay_ms", Leaf),
+            (
+                "approval_cancelled",
+                T(&[
+                    ("detail_prefix", Leaf),
+                    ("summary", Leaf),
+                    ("right_border", Leaf),
+                ]),
+            ),
             ("working_frame", T(&[("footer", Leaf), ("separator", Leaf)])),
             (
                 "painted_suggestion",
@@ -328,6 +336,17 @@ const TOP: &[(&str, N)] = &[
                 T(&[("directory", Leaf), ("files", Leaf), ("servers", Leaf)]),
             ),
             ("manual_remove", Leaf),
+            (
+                "ownership",
+                T(&[
+                    ("source", Leaf),
+                    ("scope_suffix", Leaf),
+                    ("home_override", Leaf),
+                    ("home_directory", Leaf),
+                    ("file", Leaf),
+                    ("servers", Leaf),
+                ]),
+            ),
         ]),
     ),
     (
@@ -564,6 +583,7 @@ struct Mcp {
     /// Absent keeps the built-in form; an empty list removes it.
     remove: Option<Vec<String>>,
     remove_config: Option<McpRemoveConfig>,
+    ownership: Option<super::manifest::McpOwnership>,
     manual_remove: Option<String>,
 }
 
@@ -771,6 +791,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
     let mcp_manual_remove = mcp.as_ref().and_then(|m| m.manual_remove.clone());
     let mcp_remove_config = mcp.as_ref().and_then(|m| m.remove_config.clone());
+    let mcp_ownership = mcp.as_ref().and_then(|m| m.ownership.clone());
     let named_mcp = mcp.is_some();
     let named_remove = mcp
         .as_ref()
@@ -907,6 +928,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp_add,
         mcp_remove,
         mcp_remove_config,
+        mcp_ownership,
         mcp_manual_remove,
         hide_presets: launch.hide_presets,
         pane_env: launch.pane_env.unwrap_or_default(),

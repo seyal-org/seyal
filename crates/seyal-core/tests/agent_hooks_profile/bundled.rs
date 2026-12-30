@@ -380,12 +380,22 @@ sleep 10
 
 #[test]
 fn copilot_denial_clears_a_stale_approval_when_the_native_cancellation_is_visible() {
+    for manual in [false, true] {
+        copilot_denial_replay(manual);
+    }
+}
+
+fn copilot_denial_replay(manual: bool) {
     let (r, sock) = start();
     let files = common::unique_dir("copilot-denial-frames");
     for (name, contents) in [
         (
             "approval",
             include_str!("../fixtures/agents/copilot/1.0.129-deny-live-approval.txt"),
+        ),
+        (
+            "idle",
+            include_str!("../fixtures/agents/copilot/1.0.129-idle-80.txt"),
         ),
         (
             "cancelled",
@@ -407,6 +417,9 @@ printf '\033[2J\033[H%s' "$(cat "$3/approval")"
 "$1" agent hook copilot PermissionRequest < "$3/permission"
 key=$(dd bs=1 count=1 2>/dev/null)
 [ "$key" = "$(printf '\033')" ] || exit 1
+printf '\033[2J\033[H%s\033[22;2H' "$(cat "$3/idle")"
+touch "$3/repainted"
+while [ ! -f "$3/show-cancellation" ]; do sleep 0.05; done
 printf '\033[2J\033[H%s\033[22;2H' "$(cat "$3/cancelled")"
 sleep 15
 "#;
@@ -442,12 +455,29 @@ sleep 15
     });
     let menu = ok(&r, "agent.blocked", json!({"agent":agent}));
     assert_eq!(menu["can_deny"], true, "{menu}");
-    let denied = ok(
-        &r,
-        "agent.answer",
-        json!({"agent":agent,"choice":"deny","fingerprint":menu["fingerprint"]}),
-    );
-    assert_eq!(denied["keys"], json!(["Escape"]));
+    if manual {
+        ok(
+            &r,
+            "session.send_key",
+            json!({"session":start["session"],"key":"Escape"}),
+        );
+    } else {
+        let denied = ok(
+            &r,
+            "agent.answer",
+            json!({"agent":agent,"choice":"deny","fingerprint":menu["fingerprint"]}),
+        );
+        assert_eq!(denied["keys"], json!(["Escape"]));
+    }
+    wait("unrelated idle repaint", &|view| {
+        files.join("repainted").is_file()
+            && view["text"]
+                .as_str()
+                .is_some_and(|text| !text.contains("Do you want to run this command?"))
+    });
+    thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!(read()["approval_pending"], true, "an idle repaint alone");
+    std::fs::write(files.join("show-cancellation"), b"").unwrap();
     let cancelled = wait("native cancelled screen", &|v| {
         v["text"].as_str().is_some_and(|text| {
             text.contains("Operation cancelled by user")
@@ -462,9 +492,125 @@ sleep 15
     let prompt = ok(
         &r,
         "agent.prompt",
-        json!({"agent":agent,"text":"an independent prompt after denial"}),
+        json!({"agent":agent,"text":"an independent prompt after denial","force":manual}),
     );
     assert_eq!(prompt["sent"], true, "{prompt}");
     let close = ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
     assert_eq!(close["mode"], "close", "{close}");
+}
+
+#[test]
+fn claude_background_stop_releases_the_approval_guard() {
+    let (r, sock) = start();
+    let files = common::unique_dir("claude-background-release");
+    for (file, bytes) in [
+        (
+            "approval",
+            include_bytes!("../fixtures/agents/claude/2.1.352-live-background-command-once-80.txt")
+                .as_slice(),
+        ),
+        (
+            "background",
+            include_bytes!("../fixtures/agents/claude/2.1.352-background-screen.txt").as_slice(),
+        ),
+        (
+            "permission",
+            include_bytes!("../fixtures/agents/claude/2.1.352-hook-PermissionRequest.json")
+                .as_slice(),
+        ),
+        (
+            "stop",
+            include_bytes!("../fixtures/agents/claude/2.1.352-hook-Stop-background.json")
+                .as_slice(),
+        ),
+    ] {
+        std::fs::write(files.join(file), bytes).unwrap();
+    }
+    let script = r#"
+export SEYAL_SOCKET="$2"
+stty -echo -icanon -icrnl min 1 time 0
+while [ ! -f draw ]; do sleep 0.04; done
+printf '\033[?25l'
+cat approval
+"$1" agent hook claude PermissionRequest < permission
+key="$(dd bs=1 count=1 2>/dev/null)"
+[ "$key" = "$(printf '\r')" ] || exit 1
+printf '\033[2J\033[H'
+printf '%s\033[22;3H\033[?25h' "$(cat background)"
+while [ ! -f stop-now ]; do sleep 0.04; done
+"$1" agent hook claude Stop < stop
+exec sleep 30
+"#;
+    let agent = "claude-background-approval";
+    let begun = ok(
+        &r,
+        "agent.start",
+        json!({
+            "kind":"claude","name":agent,"cwd":files,"placement":"tab",
+            "argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),sock]
+        }),
+    );
+    ok(
+        &r,
+        "session.resize",
+        json!({"session":begun["session"],"cols":80,"rows":24}),
+    );
+    std::fs::write(files.join("draw"), []).unwrap();
+    let wait = |label: &str, step: &dyn Fn() -> Option<Value>| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+        loop {
+            if let Some(value) = step() {
+                return value;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{label}: {}",
+                ok(&r, "agent.get", json!({"agent":agent}))
+            );
+            thread::sleep(std::time::Duration::from_millis(25));
+        }
+    };
+    wait("background approval", &|| {
+        let view = ok(&r, "agent.get", json!({"agent":agent}));
+        let menu = ok(&r, "agent.blocked", json!({"agent":agent}));
+        (menu["can_approve"] == true
+            && view["approval_pending"] == true
+            && view["report"]["via"] == "pane")
+            .then_some(menu)
+    });
+    ok(
+        &r,
+        "session.send_key",
+        json!({"session":begun["session"],"key":"Enter"}),
+    );
+    let view = wait("background screen before Stop", &|| {
+        let view = ok(&r, "agent.get", json!({"agent":agent}));
+        view["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("1 shell still running"))
+            .then_some(view)
+    });
+    assert_eq!(view["approval_pending"], true);
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":agent,"state":"idle","wait":{"kind":"background"}}),
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent":agent}))["approval_pending"],
+        true
+    );
+    std::fs::write(files.join("stop-now"), []).unwrap();
+    let settled = wait("authenticated background Stop", &|| {
+        let view = ok(&r, "agent.get", json!({"agent":agent}));
+        (view["approval_pending"] == false
+            && view["report"]["via"] == "pane"
+            && view["lifecycle_state"] == "idle")
+            .then_some(view)
+    });
+    assert_eq!(settled["lifecycle_state"], "idle", "{settled}");
+    assert_eq!(settled["wait"]["kind"], "background", "{settled}");
+    assert_eq!(settled["wait"]["background"]["count"], 1, "{settled}");
+    ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
+    common::remove_own(files).unwrap();
 }

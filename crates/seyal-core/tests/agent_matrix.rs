@@ -26,6 +26,8 @@ mod replay_handover;
 mod replay_hooks;
 #[path = "agent_matrix/replay_mcp.rs"]
 mod replay_mcp;
+#[path = "agent_matrix/replay_settlement.rs"]
+mod replay_settlement;
 #[path = "agent_matrix/replay_transcript.rs"]
 mod replay_transcript;
 
@@ -1108,4 +1110,88 @@ fn the_matrix_in_the_docs_is_the_generated_one() {
         text,
         "docs/agent-matrix.md is stale; see the head of this file"
     );
+}
+
+#[test]
+fn native_turn_failures_supersede_old_reports_and_clear_on_next_work() {
+    let runtime = Runtime::new();
+    let socket = common::unique_socket("native-turn-failure");
+    let (service, endpoint) = (runtime.clone(), socket.clone());
+    std::thread::spawn(move || seyal_core::server::serve(service, &endpoint).unwrap());
+    common::wait_ready(&socket);
+    let call = |method, params| {
+        runtime
+            .call(method, params)
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+    };
+    for (kind, old_report, working) in [
+        ("codex", Some("working"), "0.180.0-working.txt"),
+        ("gemini", Some("idle"), "working80.txt"),
+        ("gemini", None, "working80.txt"),
+    ] {
+        let files = common::unique_dir("native-turn-failure");
+        let recorded =
+            std::fs::read_to_string(dir(kind).join("http-400-background-80.cells.json")).unwrap();
+        let cells: recorded_cells::RecordedCells = serde_json::from_str(&recorded).unwrap();
+        let screen = styled_screen(&recorded);
+        let mut failure = cells.ansi();
+        if let Some(cursor) = screen.cursor {
+            failure.push_str(&format!("\x1b[{};{}H\x1b[?25h", cursor.y + 1, cursor.x + 1));
+        }
+        std::fs::write(files.join("failure"), failure).unwrap();
+        std::fs::copy(dir(kind).join(working), files.join("working")).unwrap();
+        let script = r#"
+stty -echo
+export SEYAL_SOCKET="$2"
+printf 'fixture ready'
+if [ -n "$3" ]; then "$1" agent report "$3" > report 2>&1; fi
+for stage in failure working; do
+    IFS= read -r turn || exit 1
+    printf '\033[2J\033[H'
+    cat "$stage"
+done
+exec sleep 20
+"#;
+        let started = call(
+            "agent.start",
+            json!({"kind":kind,"name":"native-fail","placement":"tab","cwd":files,"argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),socket,old_report.unwrap_or("")]}),
+        );
+        let session = &started["session"];
+        call(
+            "session.resize",
+            json!({"session":session,"cols":cells.cols,"rows":screen.rows.len()}),
+        );
+        let wait = |label: &str, check: &dyn Fn(&Value) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            loop {
+                let view = call("agent.get", json!({"agent":"native-fail"}));
+                if check(&view) {
+                    return view;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{kind}/{old_report:?}/{label}: {view}"
+                );
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        wait("ready", &|view| {
+            view["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("fixture ready"))
+        });
+        if let Some(state) = old_report {
+            wait("older report", &|view| {
+                view["report"]["state"] == state && view["report"]["via"] == "pane"
+            });
+        }
+        for (turn, state) in [("person's turn", "failed"), ("next turn", "working")] {
+            call("session.send_text", json!({"session":session,"text":turn}));
+            call("session.send_key", json!({"session":session,"key":"Enter"}));
+            let view = wait(turn, &|view| view["lifecycle_state"] == state);
+            assert!(view["submission"].is_null(), "{kind}: {view}");
+        }
+        call("agent.close", json!({"agent":"native-fail","confirm":true}));
+        common::remove_own(files).unwrap();
+    }
 }

@@ -123,6 +123,7 @@ pub(crate) struct AgentStateView {
 
 type ReportIdentity = (Instant, u64, bool);
 
+mod approval_release;
 mod blocked_input;
 mod prompt;
 mod start;
@@ -422,9 +423,9 @@ impl Runtime {
         };
         let shell_back = session.shell_at_prompt();
         if raw_observed == State::Failed
-            && (generation == 0
-                || shell_back
-                || reported_work.is_none_or(|work| work.awaits_live_output(&text, &snap)))
+            && (shell_back
+                || (generation != 0 && reported_work.is_none())
+                || reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap)))
         {
             // The banner can survive in the viewport from a prior turn. Its underlying empty
             // composer still supplies readiness evidence under the usual submit barrier.
@@ -525,7 +526,7 @@ impl Runtime {
         } else {
             None
         };
-        let (st, src) = if failed_exit.is_some() {
+        let (mut st, mut src) = if failed_exit.is_some() {
             (State::Failed, Source::Observed)
         } else {
             (st, src)
@@ -535,7 +536,7 @@ impl Runtime {
         } else {
             (action_state, action_source)
         };
-        let wait = if snap.exited {
+        let mut wait = if snap.exited {
             failed_exit
         } else if src == Source::Observed
             && let Some(detail) = detail
@@ -565,7 +566,6 @@ impl Runtime {
                 screen_wait.filter(|_| live_observed == st),
             )
         };
-        let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
         let ag = a
             .get_mut(name)
@@ -594,6 +594,8 @@ impl Runtime {
             guard.screen = screen;
             guard.screen_gen = snap.generation;
             guard.recognized = true;
+            guard.cancel_baseline =
+                approval_release::cancellation_sample(self, &ag.kind, &snap, foreground, false);
             ag.approval_guard = Some(guard);
             approval_guard = Some(guard);
             evidence.approval_guard = Some(guard);
@@ -638,7 +640,32 @@ impl Runtime {
                     lim,
                 )
         });
+        let native_cancel = approval_guard.is_some_and(|guard| {
+            approval_release::native_approval_cancelled(
+                self,
+                &ag.kind,
+                &session,
+                guard,
+                &snap,
+                generation,
+                live_observed,
+            )
+        });
+        let background_stop = !snap.output_ended
+            && snap.screen.scroll.offset == 0
+            && !matches!(raw_observed, State::Blocked | State::Failed)
+            && approval_guard.is_some_and(|guard| {
+                approval_release::approval_background_finished(
+                    guard,
+                    report.as_ref(),
+                    generation,
+                    now,
+                    lim,
+                )
+            });
         let approval_answered = explicit_terminal
+            || native_cancel
+            || background_stop
             || approval_guard
                 .filter(|guard| !guard.ambiguous)
                 .is_some_and(|guard| {
@@ -670,6 +697,27 @@ impl Runtime {
         if approval_answered && evidence.matches_screen(self, &session, &ag.kind, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
+            if native_cancel && let Some(guard) = approval_guard {
+                let exact = |report: &&mut Report| report.id == guard.report_id;
+                if let Some(report) = ag.report.as_mut().filter(exact) {
+                    report.set_aside = true;
+                    evidence.hint = Some(report_identity(report));
+                }
+                if let Some(report) = ag.submission_report.as_mut().filter(exact) {
+                    report.set_aside = true;
+                    evidence.correlated = Some(report_identity(report));
+                }
+                (st, src) = (State::Idle, Source::Observed);
+                (action_state, action_source) = (st, src);
+                wait = None;
+            }
+            if native_cancel || background_stop {
+                ag.reported_work = None;
+                ag.awaiting_reported_idle = false;
+                if background_stop && live_observed == State::Idle {
+                    (action_state, action_source) = (State::Idle, Source::Reported);
+                }
+            }
             if explicit_terminal
                 && !turn.submitted_by_core
                 && let Some(report) = &report
@@ -687,6 +735,7 @@ impl Runtime {
         if action_state != State::Idle {
             evidence.composer = None;
         }
+        let kind = wait.as_ref().map(|w| w.kind);
         // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
         let decision = ag.turn_record.reduce(crate::agent::turn::Sample {
