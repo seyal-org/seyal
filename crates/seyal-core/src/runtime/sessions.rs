@@ -63,6 +63,20 @@ pub(crate) struct Replacing<'a> {
     pub saved_host: Option<crate::layout::SavedHost>,
 }
 
+/// Puts a new session into its pane. Runs under the session table, token table and model locks of
+/// the publication, so it takes none of them; an error publishes nothing.
+pub(crate) type AttachPane<'a> =
+    Box<dyn FnOnce(&mut crate::layout::Model, &str) -> Result<(), ErrorBody> + 'a>;
+
+/// What a session's publication announces and attaches in the same step, so that a concurrent
+/// close always comes after it.
+enum Publish<'a> {
+    /// A restored or resumed session keeps its id: the caller says what happened to it.
+    Known,
+    /// `session.created`, with the pane a layout action makes for the session, if any.
+    Created(Option<AttachPane<'a>>),
+}
+
 impl Runtime {
     pub(crate) fn occupied_session_count(&self) -> usize {
         self.occupied_session_count_with_active(&self.sessions.locked())
@@ -208,11 +222,26 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
     ) -> Result<String, ErrorBody> {
-        self.new_session_for(argv, cols, rows, cwd, extra_env, PaneRef::None)
+        self.new_session_for_with_meta(
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            PaneRef::None,
+            crate::runtime::state::SessMeta::default(),
+            None,
+        )
     }
 
-    /// Like `new_session_with`, for a session whose pane is created right after (`PaneRef::New`).
-    pub(crate) fn new_session_for(
+    /// Like `new_session_with`, for a session a layout action shows in a pane: `attach` puts it
+    /// there in the step that publishes it, so nobody can close the session in between. When
+    /// `attach` refuses, the program is ended and no session was ever created.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per child launch field plus the pane it goes to"
+    )]
+    pub(crate) fn new_session_in_pane<'a>(
         &self,
         argv: &[String],
         cols: Option<u16>,
@@ -220,6 +249,8 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
+        origin: Option<&'static str>,
+        attach: impl FnOnce(&mut crate::layout::Model, &str) -> Result<(), ErrorBody> + 'a,
     ) -> Result<String, ErrorBody> {
         self.new_session_for_with_meta(
             argv,
@@ -228,7 +259,11 @@ impl Runtime {
             cwd,
             extra_env,
             pane,
-            crate::runtime::state::SessMeta::default(),
+            crate::runtime::state::SessMeta {
+                origin,
+                ..Default::default()
+            },
+            Some(Box::new(attach)),
         )
     }
 
@@ -254,6 +289,7 @@ impl Runtime {
                 environment: self.destination_environment(host),
                 ..Default::default()
             },
+            None,
         )
     }
 
@@ -261,7 +297,7 @@ impl Runtime {
         clippy::too_many_arguments,
         reason = "one argument per child launch field plus metadata published with the session"
     )]
-    pub(crate) fn new_session_for_with_meta(
+    fn new_session_for_with_meta(
         &self,
         argv: &[String],
         cols: Option<u16>,
@@ -270,6 +306,7 @@ impl Runtime {
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
+        attach: Option<AttachPane<'_>>,
     ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         if self.occupied_session_count() >= self.max_sessions() {
@@ -277,8 +314,23 @@ impl Runtime {
         }
         self.grant_kind_admit("session")?;
         let id = self.reserve_session_id()?;
-        self.spawn_session_for_with_meta(&id, argv, cols, rows, cwd, extra_env, pane, metadata)?;
-        self.emit("session.created", json!({"session": id}));
+        // `session.created` is logged under the publication's locks and dispatched when this
+        // returns, with none of them held.
+        let _late_dispatch = self.defer_dispatch();
+        self.spawn_session_transaction(
+            &id,
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane,
+            metadata,
+            None,
+            None,
+            None,
+            Publish::Created(attach),
+        )?;
         Ok(id)
     }
 
@@ -369,6 +421,7 @@ impl Runtime {
             None,
             None,
             Some(replacing),
+            Publish::Created(None),
         )?;
         Ok(id)
     }
@@ -411,7 +464,18 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
     ) -> Result<(), ErrorBody> {
         self.spawn_session_transaction(
-            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None, None,
+            id,
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane,
+            metadata,
+            incumbent,
+            None,
+            None,
+            Publish::Known,
         )
         .map(|_| ())
     }
@@ -453,6 +517,7 @@ impl Runtime {
             None,
             Some((placement, held)),
             None,
+            Publish::Created(None),
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -474,6 +539,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
         placement: Option<(PanePlacement, HeldIds)>,
         replacing: Option<Replacing<'_>>,
+        publish: Publish<'_>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
         check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
@@ -751,7 +817,11 @@ impl Runtime {
                 ));
             }
         }
-        let mut model = edits_layout.then(|| self.model.locked());
+        let (created, attach) = match publish {
+            Publish::Known => (false, None),
+            Publish::Created(attach) => (true, attach),
+        };
+        let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
@@ -798,6 +868,11 @@ impl Runtime {
             }
             _ => Ok(placed),
         });
+        let placement_commit =
+            placement_commit.and_then(|placed| match (attach, model.as_deref_mut()) {
+                (Some(attach), Some(model)) => attach(model, id).map(|()| placed),
+                _ => Ok(placed),
+            });
         let placement_result = match placement_commit {
             Ok(result) => result,
             Err(error) => {
@@ -855,14 +930,16 @@ impl Runtime {
         let mut table = self.st.meta.locked();
         table.insert(id.to_string(), metadata);
         drop(table);
-        if edits_layout {
-            // This is part of publishing the saved-host pane: persist the event while the
-            // session transaction is still held, with callbacks deferred by the caller.
+        if created {
+            // Logged while the session table is still locked, so `session.closed` of a concurrent
+            // close always comes after it. Its callbacks are deferred until the locks are gone.
             self.emit("session.created", json!({"session": id}));
         }
         drop(model);
         drop(tokens);
         drop(m);
+        #[cfg(test)]
+        self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::Published, None);
         if let Some(old) = replaced {
             #[cfg(test)]
             self.checkpoint_session_end(id);

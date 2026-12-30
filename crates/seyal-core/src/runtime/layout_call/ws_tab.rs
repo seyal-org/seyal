@@ -110,18 +110,26 @@ impl Runtime {
                     };
                     let mut shell = Value::Null;
                     if let Some((tab, pane)) = held {
-                        let sid =
-                            self.new_session_for(&[], None, None, None, &[], PaneRef::Held(&pane))?;
-                        match self
-                            .model
-                            .locked()
-                            .create_tab_held(&id, None, "shell", &sid, tab)
-                        {
-                            Ok((t, p)) => shell = json!({"tab": t, "pane": p, "session": sid}),
-                            Err(e) => {
-                                self.end_session(&sid);
-                                return Err(le(e));
-                            }
+                        let mut made_tab = None;
+                        let sid = self.new_session_in_pane(
+                            &[],
+                            None,
+                            None,
+                            None,
+                            &[],
+                            PaneRef::Held(&pane),
+                            None,
+                            |model, sid| {
+                                made_tab = Some(
+                                    model
+                                        .create_tab_held(&id, None, "shell", sid, tab)
+                                        .map_err(le)?,
+                                );
+                                Ok(())
+                            },
+                        )?;
+                        if let Some((t, p)) = made_tab {
+                            shell = json!({"tab": t, "pane": p, "session": sid});
                         }
                     }
                     json!({"workspace":id,"created_workspace":made,"shell":shell})
@@ -294,35 +302,35 @@ impl Runtime {
                     model.ws_mut(&a.workspace).map_err(le)?;
                     model.issue_tab_ids().map_err(le)?
                 };
-                let sid = self.new_session_for(
+                let mut made = None;
+                let sid = self.new_session_in_pane(
                     &a.argv,
                     a.cols,
                     a.rows,
                     cwd.as_deref(),
                     &ws_env,
                     PaneRef::Held(&pane_id),
+                    None,
+                    |model, sid| {
+                        if let Some(o) = crate::pane_spawn::origin() {
+                            o.check_workspace(model, &a.workspace).map_err(le)?;
+                        }
+                        made = Some(
+                            model
+                                .create_tab_held(
+                                    &a.workspace,
+                                    a.name.as_deref(),
+                                    "tab",
+                                    sid,
+                                    tab_id,
+                                )
+                                .map_err(le)?,
+                        );
+                        Ok(())
+                    },
                 )?;
-                let r = {
-                    let mut model = self.model.locked();
-                    crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_workspace(&model, &a.workspace))
-                        .and_then(|()| {
-                            model.create_tab_held(
-                                &a.workspace,
-                                a.name.as_deref(),
-                                "tab",
-                                &sid,
-                                tab_id,
-                            )
-                        })
-                };
-                match r {
-                    Ok((t, p)) => json!({"tab": t, "pane": p, "session": sid}),
-                    Err(e) => {
-                        self.end_session(&sid);
-                        return Err(le(e));
-                    }
-                }
+                let (tab, pane) = made.unzip();
+                json!({"tab": tab, "pane": pane, "session": sid})
             }
             "tab.close_others" => {
                 let a: TabClose = params(p)?;
