@@ -67,6 +67,21 @@ fn app_on(state: &Path) -> (App, PathBuf) {
     (app, socket)
 }
 
+/// Counts a part that was not checked, in the log `scripts/test-runner.sh` reports.
+fn skipped(reason: &str) {
+    use std::io::Write;
+    let name = std::thread::current().name().unwrap_or("?").to_owned();
+    eprintln!("SEYAL-TEST-SKIPPED: {name}: {reason}");
+    if let Some(root) = std::env::var_os("SEYAL_TEST_ROOT")
+        && let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(Path::new(&root).join("skipped.log"))
+    {
+        let _ = writeln!(log, "{name}: {reason}");
+    }
+}
+
 fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !ready() {
@@ -224,7 +239,11 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
         app.review_refresh();
         app.panels.review.since.is_some()
     });
-    if can_fix && answer.contains("resolved") {
+    if can_fix {
+        assert!(
+            answer.contains("resolved"),
+            "the command from the message failed in the agent's pane: {answer}"
+        );
         until("the comments marked by the agent", || {
             app.review_refresh();
             app.panels
@@ -234,7 +253,8 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
                 .all(|c| c.resolved == Some(true))
         });
     } else {
-        eprintln!("review.fixed not exercised from the pane: SEYAL_CLI={cli:?} answer={answer}");
+        // Core offers the command only when it finds `seyalctl` beside the running program.
+        skipped("no seyalctl beside the test binary: the agent did not mark its fixes");
     }
 
     // Only the agent's edit shows since the send.
