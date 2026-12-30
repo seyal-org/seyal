@@ -30,7 +30,7 @@ fn systemd_quote(v: &str) -> String {
 }
 
 fn xml(v: &str) -> String {
-    v.replace('&', "&amp;")
+    v.replace('&', "&#38;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }

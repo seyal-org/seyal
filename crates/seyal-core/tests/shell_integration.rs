@@ -397,17 +397,18 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
         }
         s(&ok(&f.rt, "pane.split", p)["session"])
     };
-    // The default turns image previews on for Claude Code.
+    // The default gives the setting's variable and the active profile's (`launch.pane_env`).
     let sid = probe(Value::Null, "a");
     wait_text(&f.rt, &sid, "a img=1 tp=ghostty x=unset s=unset");
-    // The setting is a list; Seyal's own names and malformed entries are ignored.
+    // The setting is a list; Seyal's own names and malformed entries are ignored. The profile's
+    // variable is still there: a person can type the agent's name in any shell.
     ok(
         &f.rt,
         "settings.set",
         json!({"key": "terminal.pane_env", "value": "X_ONE=two words, TERM_PROGRAM=custom, bad name=1, SEYAL_FORGED=1, 9X=1, noequals, NODE_OPTIONS=--require /x, ZDOTDIR=/x, DYLD_INSERT_LIBRARIES=/x, PATH=/x"}),
     );
     let sid = probe(Value::Null, "b");
-    wait_text(&f.rt, &sid, "b img=unset tp=custom x=two words s=unset");
+    wait_text(&f.rt, &sid, "b img=1 tp=custom x=two words s=unset");
     // Loader and start-up variables are on the safety floor: refused, whatever the setting says
     // (the machine may set its own values, so only the setting's values are looked for).
     let shown = text(&f.rt, &sid);
@@ -416,18 +417,29 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
         "{shown}"
     );
     // A variable the pane sets itself is never replaced.
-    let sid = probe(json!({"X_ONE": "mine", "TERM_PROGRAM": "mine"}), "c");
-    wait_text(&f.rt, &sid, "c img=unset tp=mine x=mine s=unset");
-    // Empty adds nothing.
+    let sid = probe(
+        json!({"X_ONE": "mine", "TERM_PROGRAM": "mine", "CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "mine"}),
+        "c",
+    );
+    wait_text(&f.rt, &sid, "c img=mine tp=mine x=mine s=unset");
+    // The setting wins a name clash with a profile, so a person can switch its variable off.
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=0"}),
+    );
+    let sid = probe(Value::Null, "e");
+    wait_text(&f.rt, &sid, "e img=0 tp=");
+    // Empty adds nothing from the setting; the profile's variable remains.
     ok(
         &f.rt,
         "settings.set",
         json!({"key": "terminal.pane_env", "value": ""}),
     );
     let sid = probe(Value::Null, "d");
-    wait_text(&f.rt, &sid, "d img=unset tp=");
+    wait_text(&f.rt, &sid, "d img=1 tp=");
     // The fixture clears the inherited name, so an empty setting adds none.
-    assert!(text(&f.rt, &sid).contains("d img=unset tp=unset "));
+    assert!(text(&f.rt, &sid).contains("d img=1 tp=unset "));
     assert!(text(&f.rt, &sid).contains(" x=unset s=unset"));
 }
 

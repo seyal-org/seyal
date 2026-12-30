@@ -86,9 +86,12 @@ impl Rule {
             self.deny_keys,
             self.auto
         ]);
-        // Only a declared kind is part of the digest, so a rule that never named one keeps the
-        // digest an existing grant is bound to.
+        // Only a declared kind other than the default is part of the digest. Unset already means
+        // `approval`, so naming it changes nothing a grant covers and keeps the digest an
+        // existing grant is bound to; declaring `input` is a change of what automatic input may
+        // type, so it gives the rule a new digest and ends every grant bound to the old one.
         if let Some(w) = self.wait
+            && w != HookWait::Approval
             && let Some(a) = j.as_array_mut()
         {
             a.push(serde_json::json!(w));
@@ -193,7 +196,17 @@ pub struct HookCorrelation {
 /// An event with no rule changes nothing. A kind with no profile has no hook installer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookProfile {
+    /// The JSON settings file the hooks go into. Empty only for a kind whose hooks are delivered
+    /// by a plugin file (`plugin`).
+    #[serde(default)]
     pub settings: Vec<String>,
+    /// How the settings file lays an entry out.
+    #[serde(default, skip_serializing_if = "HookShape::is_nested")]
+    pub shape: HookShape,
+    /// A plugin file Seyal owns whole, for an agent that loads one instead of reading hooks from
+    /// its settings: its text runs `agent hook <kind> <event>` for the events listed here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<HookPlugin>,
     pub events: Vec<HookEvent>,
     #[serde(default)]
     pub rules: Vec<HookRule>,
@@ -208,6 +221,40 @@ pub struct HookProfile {
     /// Optional provider-neutral, data-only submit/stop correlation declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<HookCorrelation>,
+}
+
+/// How a JSON settings file lays out a command hook.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookShape {
+    /// `hooks.<Event>[].hooks[]` holds `{"type":"command","command":"..."}`.
+    #[default]
+    Nested,
+    /// `{"version":1,"hooks":{"<event>":[{"type":"command","bash":"..."}]}}`: the entry is the handler.
+    Flat,
+}
+
+impl HookShape {
+    pub(crate) fn is_nested(&self) -> bool {
+        *self == Self::Nested
+    }
+
+    /// The key of the handler that holds the command line.
+    pub(crate) fn command_key(self) -> &'static str {
+        match self {
+            Self::Nested => "command",
+            Self::Flat => "bash",
+        }
+    }
+}
+
+/// A plugin file for an agent that loads one: `path` is the file's components under the home
+/// directory and `text` its whole content. Seyal owns the file whole: it writes it only where
+/// nothing is, or over content it installed, and deletes it only while it still holds that content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookPlugin {
+    pub path: Vec<String>,
+    pub text: String,
 }
 
 /// The opt-in events of a profile that names none.
@@ -329,6 +376,11 @@ pub struct KindManifest {
     /// one argument, is the server name. Empty means Seyal cannot remove its registration.
     #[serde(default)]
     pub mcp_remove: Vec<String>,
+    /// `NAME=value` variables every new pane gets while this profile is active, because a person
+    /// can type this agent's name in any shell. Merged with `terminal.pane_env`, which wins on a
+    /// clash. Names are checked by [`crate::pane_env::parse_entry`] and the safety floor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pane_env: Vec<String>,
     /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
     #[serde(default)]
     pub hide_presets: bool,
@@ -604,6 +656,9 @@ impl Manifest {
                     s(a, "permission arg")?;
                 }
             }
+            if let Some(e) = validate_pane_env(k, &m.pane_env) {
+                return Err(e);
+            }
             if let Some(e) = m.hooks.as_ref().and_then(|h| validate_hooks(k, h)) {
                 return Err(e);
             }
@@ -661,11 +716,51 @@ fn plain(x: &str, dashes: bool) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dashes && c == '-'))
 }
 
+/// A hook event name: at most 64 of letters, digits, `_`, `-` and `.`, so it is one shell word
+/// and is never expanded (`session.execution.started`, `agent_settled`).
+fn event_name(x: &str) -> bool {
+    !x.is_empty()
+        && x.len() <= 64
+        && x.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// A payload field a rule reads: a plain name or a dotted path of at most
+/// [`crate::hooks::MAX_PATH_DEPTH`] plain names through objects (`error.message`).
+fn field_path(x: &str) -> bool {
+    x.len() <= 64
+        && x.split('.').count() <= crate::hooks::MAX_PATH_DEPTH
+        && x.split('.').all(|part| plain(part, false))
+}
+
 /// Whether `v` may be one of a hooks `when`'s `values`: at most 256 bytes and no control
 /// character. A payload value that is not can never select a rule; the hook process relies on
 /// this when it must leave a compared field out of a report.
 pub(crate) fn when_value_ok(v: &str) -> bool {
     v.len() <= MAX_STR && !v.chars().any(|c| c.is_control())
+}
+
+/// The longest `[integration.plugin]` text.
+const MAX_PLUGIN: usize = 12 * 1024;
+
+/// The most `launch.pane_env` entries a profile may hold.
+const MAX_PANE_ENV: usize = 8;
+
+/// The first problem with a kind's `launch.pane_env`, if any: `NAME=value` entries with a plain
+/// name that is off the safety floor (`SEYAL_`, loader, shell and runtime start-up variables, `PATH`).
+fn validate_pane_env(k: &str, entries: &[String]) -> Option<String> {
+    if entries.len() > MAX_PANE_ENV {
+        return Some(format!("{k}: launch.pane_env takes at most {MAX_PANE_ENV} entries"));
+    }
+    entries.iter().find_map(|entry| {
+        (entry.len() > MAX_STR
+            || entry.chars().any(char::is_control)
+            || crate::pane_env::parse_entry(entry, &[]).is_none()).then(|| {
+            format!(
+                "{k}: launch.pane_env entry {entry:?} must be NAME=value with a plain name that is not refused (SEYAL_*, loader, shell and runtime start-up variables, PATH)"
+            )
+        })
+    })
 }
 
 /// The first problem with a kind's older-installer data, if any.
@@ -714,10 +809,24 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
                 .chars()
                 .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
     };
-    if h.settings.is_empty() || h.settings.len() > 4 || !h.settings.iter().all(|c| path_ok(c)) {
-        return Some(format!(
-            "{k}: hooks.settings is 1 to 4 plain names under the home directory (no '..' or separators)"
-        ));
+    let places = |parts: &[String]| !parts.is_empty() && parts.len() <= 4 && parts.iter().all(|c| path_ok(c));
+    match (&h.plugin, h.settings.is_empty()) {
+        (None, _) if !places(&h.settings) => {
+            return Some(format!(
+                "{k}: hooks.settings is 1 to 4 plain names under the home directory (no '..' or separators)"
+            ));
+        }
+        (Some(_), false) => {
+            return Some(format!(
+                "{k}: a plugin and hooks.settings are alternatives; declare one"
+            ));
+        }
+        (Some(p), true) if !places(&p.path) || p.text.is_empty() || p.text.len() > MAX_PLUGIN => {
+            return Some(format!(
+                "{k}: plugin.path is 1 to 4 plain names under the home directory, and plugin.text is 1 to {MAX_PLUGIN} bytes"
+            ));
+        }
+        _ => {}
     }
     if h.events.is_empty() || h.events.len() > MAX_HOOK_EVENTS {
         return Some(format!(
@@ -728,7 +837,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
         return Some(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
     }
     for (i, e) in h.events.iter().enumerate() {
-        if !plain(&e.event, true) || h.events[..i].iter().any(|o| o.event == e.event) {
+        if !event_name(&e.event) || h.events[..i].iter().any(|o| o.event == e.event) {
             return Some(format!(
                 "{k}: hooks event {:?} must be a unique plain name",
                 e.event
@@ -751,8 +860,9 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             ));
         }
     }
-    let field = |f: &str| plain(f, false);
-    if h.transcript_field.as_deref().is_some_and(|f| !field(f)) {
+    let plain_field = |f: &str| plain(f, false);
+    let field = |f: &str| field_path(f);
+    if h.transcript_field.as_deref().is_some_and(|f| !plain_field(f)) {
         return Some(format!(
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
@@ -771,14 +881,14 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
         ]
         .into_iter()
         .collect();
-        if !plain(&c.submit_event, true)
-            || !plain(&c.stop_event, true)
+        if !event_name(&c.submit_event)
+            || !event_name(&c.stop_event)
             || c.submit_event == c.stop_event
             || !declared(&c.submit_event)
             || !declared(&c.stop_event)
             || [&c.session_field, &c.submit_key_field, &c.prompt_field, &c.reply_field]
                 .iter()
-                .any(|f| !field(f))
+                .any(|f| !plain_field(f))
             || unique_fields.len() != 4
             || c.prompt_envelope
                 .as_deref()
@@ -791,7 +901,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
         }
     }
     if let Some(list) = &h.opt_in_events
-        && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !plain(e, true)))
+        && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !event_name(e)))
     {
         return Some(format!(
             "{k}: hooks.opt_in_events takes at most {MAX_HOOK_EVENTS} plain event names"
@@ -948,6 +1058,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_list != b.mcp_list
         || a.mcp_add != b.mcp_add
         || a.mcp_remove != b.mcp_remove
+        || a.pane_env != b.pane_env
         || a.default_permission != b.default_permission
         || perms(a) != perms(b)
         || a.hooks != b.hooks
@@ -1061,8 +1172,9 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 8] = [
+const CAPABILITY_FIELDS: [&str; 9] = [
     "resume",
+    "pane_env",
     "mcp_list",
     "mcp_add",
     "mcp_remove",
@@ -1101,6 +1213,7 @@ impl Store {
                 incoming,
                 Box::new(move |_, field| match field {
                     "resume" => n.resume,
+                    "pane_env" => n.pane_env,
                     "mcp_list" | "mcp_add" => n.mcp,
                     // Tracked apart: an `[mcp]` table written before `remove` keeps it.
                     "mcp_remove" => n.mcp_remove,
@@ -1125,6 +1238,7 @@ impl Store {
             let named = |field: &str| named(name.as_str(), field);
             let [
                 resume,
+                pane_env,
                 mcp_list,
                 mcp_add,
                 mcp_remove,
@@ -1135,6 +1249,9 @@ impl Store {
             ] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
+            }
+            if !named(pane_env) {
+                kind.pane_env = active.pane_env.clone();
             }
             if !kind.command.is_empty() {
                 if !named(mcp_list) {

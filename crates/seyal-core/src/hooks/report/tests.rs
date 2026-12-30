@@ -459,6 +459,8 @@ fn competing_profile() -> HookProfile {
         out,
     };
     HookProfile {
+        shape: Default::default(),
+        plugin: None,
         opt_in_events: None,
         correlation: None,
         settings: vec![".competing".into(), "hooks.json".into()],
@@ -643,6 +645,8 @@ fn the_largest_valid_profile_always_fits_one_report() {
         })
         .collect();
     let profile = HookProfile {
+        shape: Default::default(),
+        plugin: None,
         opt_in_events: None,
         correlation: None,
         settings: vec![".largest".into(), "hooks.json".into()],

@@ -39,6 +39,9 @@ plain_foreground = [95, 95, 95]
 command = ["claude"]
 resume = ["claude", "--resume", "{session}"]
 model_args = ["--model", "{value}"]
+# Shows an image preview in a terminal this agent does not list by name; Seyal draws images.
+# Every new pane gets it (a person can type the agent's name in a plain shell).
+pane_env = ["CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"]
 default_permission = "default"
 
 [[launch.permissions]]

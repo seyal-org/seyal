@@ -1,4 +1,14 @@
 {
+ "interpreters": [
+  "node",
+  "nodejs",
+  "bun",
+  "deno",
+  "python",
+  "python3",
+  "ruby",
+  "tsx"
+ ],
  "kinds": {
   "amp": {
    "command": [
@@ -114,6 +124,15 @@
    "efforts": [],
    "hide_presets": false,
    "hooks": {
+    "correlation": {
+     "prompt_envelope": "pasted_content_v1",
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message",
+     "session_field": "session_id",
+     "stop_event": "Stop",
+     "submit_event": "UserPromptSubmit",
+     "submit_key_field": "prompt_id"
+    },
     "events": [
      {
       "event": "UserPromptSubmit",
@@ -274,16 +293,7 @@
      ".claude",
      "settings.json"
     ],
-    "transcript_field": "transcript_path",
-    "correlation": {
-     "submit_event": "UserPromptSubmit",
-     "stop_event": "Stop",
-     "session_field": "session_id",
-     "submit_key_field": "prompt_id",
-     "prompt_field": "prompt",
-     "reply_field": "last_assistant_message",
-     "prompt_envelope": "pasted_content_v1"
-    }
+    "transcript_field": "transcript_path"
    },
    "identify": [
     "claude"
@@ -355,6 +365,9 @@
    ],
    "models": [],
    "order": 1,
+   "pane_env": [
+    "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"
+   ],
    "permissions": [
     {
      "about": "Asks before editing files or running commands",
@@ -414,6 +427,17 @@
     },
     {
      "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "question-dialog",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "❯",
@@ -464,6 +488,14 @@
    ],
    "hide_presets": false,
    "hooks": {
+    "correlation": {
+     "prompt_field": "prompt",
+     "reply_field": "last_assistant_message",
+     "session_field": "session_id",
+     "stop_event": "Stop",
+     "submit_event": "UserPromptSubmit",
+     "submit_key_field": "turn_id"
+    },
     "events": [
      {
       "event": "UserPromptSubmit",
@@ -526,8 +558,8 @@
      {
       "event": "Stop",
       "out": {
-       "state": "idle",
-       "reply": "last_assistant_message"
+       "reply": "last_assistant_message",
+       "state": "idle"
       }
      }
     ],
@@ -535,23 +567,19 @@
      ".codex",
      "hooks.json"
     ],
-    "transcript_field": "transcript_path",
-    "correlation": {
-     "submit_event": "UserPromptSubmit",
-     "stop_event": "Stop",
-     "session_field": "session_id",
-     "submit_key_field": "turn_id",
-     "prompt_field": "prompt",
-     "reply_field": "last_assistant_message"
-    }
+    "transcript_field": "transcript_path"
    },
    "identify": [
     "codex"
    ],
    "input": {
     "borders": [],
-    "marks": ["›"],
-    "placeholders": ["Ask Codex to do anything"]
+    "marks": [
+     "›"
+    ],
+    "placeholders": [
+     "Ask Codex to do anything"
+    ]
    },
    "instructions": {
     "mode": "managed_block",
@@ -1002,7 +1030,8 @@
      ],
      "id": "yn-prompt",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1019,7 +1048,8 @@
      ],
      "id": "yn-prompt-brackets",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1034,7 +1064,8 @@
      ],
      "id": "do-you-want",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1049,7 +1080,8 @@
      ],
      "id": "allow-this",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1064,7 +1096,8 @@
      ],
      "id": "approve",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1079,7 +1112,8 @@
      ],
      "id": "approve-exact-command",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1094,7 +1128,8 @@
      ],
      "id": "allow-command",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1109,7 +1144,8 @@
      ],
      "id": "confirm",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1124,7 +1160,8 @@
      ],
      "id": "dont-ask-again",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1139,7 +1176,8 @@
      ],
      "id": "permission",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [
@@ -1154,7 +1192,8 @@
      ],
      "id": "requires-permission",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
@@ -1315,7 +1354,8 @@
      "deny_keys": [],
      "id": "log-in-to",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1326,7 +1366,8 @@
      "deny_keys": [],
      "id": "log-in-with",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1337,7 +1378,8 @@
      "deny_keys": [],
      "id": "login-required",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1348,7 +1390,8 @@
      "deny_keys": [],
      "id": "login-colon",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1359,7 +1402,8 @@
      "deny_keys": [],
      "id": "api-key-colon",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1370,7 +1414,8 @@
      "deny_keys": [],
      "id": "enter-api-key",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1381,7 +1426,8 @@
      "deny_keys": [],
      "id": "enter-api-key-underscore",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1392,7 +1438,8 @@
      "deny_keys": [],
      "id": "enter-code",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1403,7 +1450,8 @@
      "deny_keys": [],
      "id": "enter-2fa",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1414,7 +1462,8 @@
      "deny_keys": [],
      "id": "enter-two-factor",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1425,7 +1474,8 @@
      "deny_keys": [],
      "id": "enter-verification-code",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1436,7 +1486,8 @@
      "deny_keys": [],
      "id": "verification-code-colon",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1447,7 +1498,8 @@
      "deny_keys": [],
      "id": "code-required",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1458,7 +1510,8 @@
      "deny_keys": [],
      "id": "choose-theme",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1469,7 +1522,8 @@
      "deny_keys": [],
      "id": "select-theme",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1480,7 +1534,8 @@
      "deny_keys": [],
      "id": "choose-a-theme",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1491,7 +1546,8 @@
      "deny_keys": [],
      "id": "select-a-theme",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1502,7 +1558,8 @@
      "deny_keys": [],
      "id": "select-a-color-scheme",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1513,7 +1570,8 @@
      "deny_keys": [],
      "id": "select-language",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1524,7 +1582,8 @@
      "deny_keys": [],
      "id": "choose-a-language",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1535,7 +1594,8 @@
      "deny_keys": [],
      "id": "press-enter",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1546,7 +1606,8 @@
      "deny_keys": [],
      "id": "press-any-key",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1557,7 +1618,8 @@
      "deny_keys": [],
      "id": "enter-bracket",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -1568,7 +1630,8 @@
      "deny_keys": [],
      "id": "yn-prompt-open",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
@@ -1594,26 +1657,31 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "identify": [],
    "input": {
-    "borders": ["│", "|"],
-    "marks": ["┃"],
+    "borders": [
+     "│",
+     "|"
+    ],
+    "marks": [
+     "┃"
+    ],
     "placeholders": [],
     "styled": {
-     "mark": "┃",
+     "footer_caption": "commands",
+     "footer_key": "ctrl+p",
+     "footer_right": 17,
      "gap": 2,
-     "prefix": "Ask anything… \"",
-     "suffix": "\"",
-     "quote": "\"",
+     "mark": "┃",
      "mode_label": "Build",
+     "prefix": "Ask anything… \"",
+     "quote": "\"",
      "rule": "╹",
      "rule_fill": "▀",
      "rule_fill_cells": 74,
-     "footer_key": "ctrl+p",
-     "footer_caption": "commands",
-     "footer_right": 17
+     "suffix": "\""
     }
    },
-   "identify": [],
    "mcp_add": [],
    "mcp_list": [],
    "mcp_remove": [],
@@ -1673,6 +1741,17 @@
    "rules": []
   }
  },
+ "launchers": [
+  "npx",
+  "bunx",
+  "pnpx",
+  "uvx",
+  "pipx run",
+  "uv run",
+  "pnpm dlx",
+  "npm exec",
+  "yarn dlx"
+ ],
  "version": 1,
  "wrappers": [
   "docker",

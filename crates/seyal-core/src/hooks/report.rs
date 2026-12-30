@@ -326,7 +326,19 @@ pub fn hook_report(
     payload: &Value,
     needed: impl FnOnce() -> Option<Needs>,
 ) -> Result<Value, NotReported> {
-    let (all, complete) = super::bounded(payload);
+    let (mut all, complete) = super::bounded(payload);
+    let mut needed = Some(needed);
+    // A rule may read a value inside an object (`error.message`), which a plain bound leaves out.
+    // Only then are the names asked for, and only those values are added: nothing else of the
+    // object is carried on.
+    let nested = payload
+        .as_object()
+        .is_some_and(|fields| fields.values().any(Value::is_object));
+    let early = (complete && nested).then(|| needed.take().and_then(|ask| ask()));
+    if let Some(Some(known)) = &early {
+        let dotted: Vec<String> = known.fields.iter().filter(|n| n.contains('.')).cloned().collect();
+        all.extend(super::bound_named(payload, &dotted));
+    }
     if complete {
         let whole = request(pane, kind, event, &all, None);
         if fits(&whole) {
@@ -336,7 +348,11 @@ pub fn hook_report(
     if !fits(&request(pane, kind, event, &Map::new(), None)) {
         return Err(NotReported::NameTooLong);
     }
-    let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
+    let mut needs = match early {
+        Some(known) => known,
+        None => needed.take().and_then(|ask| ask()),
+    }
+    .ok_or(NotReported::NeedsUnknown)?;
     needs.fields.truncate(MAX_NEEDED);
     let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
     let mut kept = super::bound_named(payload, &needs.fields);

@@ -21,13 +21,11 @@ pub(crate) const SUBJECT: &str = crate::security::token::PANE_SUBJECT_PREFIX;
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
-/// Default of `terminal.pane_env`. Claude Code shows an image preview only when the terminal's
-/// name is on its list; `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` is its own switch for the rest, which
-/// Seyal can draw. Codex picks its image support from `TERM_PROGRAM` alone (its notification method has a
-/// setting, `auto` by default); Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
-/// notifications, which is what it expects of `ghostty`.
-pub(crate) const DEFAULT_PANE_ENV: &str =
-    "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
+/// Default of `terminal.pane_env`. Some agents pick their image and notification support from
+/// `TERM_PROGRAM` alone; Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
+/// notifications, which is what such a program expects of `ghostty`. An agent's own variables are
+/// not here: its profile declares them (`launch.pane_env`) and they join this list.
+pub(crate) const DEFAULT_PANE_ENV: &str = "TERM_PROGRAM=ghostty";
 
 /// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
 /// that is not a plain identifier and any name on the safety floor (`childenv::is_refused_env_name`:
@@ -36,20 +34,24 @@ pub(crate) const DEFAULT_PANE_ENV: &str =
 /// user's own list (`env.refused_names`), which adds to the floor.
 fn parse_pane_env(text: &str, extra: &[String]) -> Vec<(String, String)> {
     text.split([',', '\n'])
-        .filter_map(|entry| {
-            let (name, value) = entry.split_once('=')?;
-            let (name, value) = (name.trim(), value.trim());
-            let plain = name
-                .chars()
-                .enumerate()
-                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
-            (plain
-                && !name.is_empty()
-                && !crate::childenv::is_refused_env_name_with(name, extra)
-                && !value.contains('\0'))
-            .then(|| (name.to_string(), value.to_string()))
-        })
+        .filter_map(|entry| parse_entry(entry, extra))
         .collect()
+}
+
+/// One `NAME=value` entry, or `None` for a malformed one, a name that is not a plain identifier,
+/// a name on the safety floor or in `extra`, or a value holding a NUL.
+pub(crate) fn parse_entry(entry: &str, extra: &[String]) -> Option<(String, String)> {
+    let (name, value) = entry.split_once('=')?;
+    let (name, value) = (name.trim(), value.trim());
+    let plain = name
+        .chars()
+        .enumerate()
+        .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+    (plain
+        && !name.is_empty()
+        && !crate::childenv::is_refused_env_name_with(name, extra)
+        && !value.contains('\0'))
+    .then(|| (name.to_string(), value.to_string()))
 }
 
 /// Which pane a new session belongs to.
@@ -352,7 +354,9 @@ impl Runtime {
         crate::childenv::parse_refused_extra(&text).0
     }
 
-    /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
+    /// Adds the variables of `terminal.pane_env`, then those of the active agent profiles
+    /// (`launch.pane_env`, by kind name), that the pane's own environment does not set. The
+    /// setting wins a name clash with a profile.
     fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
         let setting = self
             .settings
@@ -361,7 +365,22 @@ impl Runtime {
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
         let extra = self.refused_env_extra();
-        for (name, value) in parse_pane_env(&setting, &extra) {
+        let mut profiles: Vec<(String, Vec<String>)> = self.x_inner(|i| {
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .iter()
+                .filter(|(_, k)| !k.pane_env.is_empty())
+                .map(|(name, k)| (name.clone(), k.pane_env.clone()))
+                .collect()
+        });
+        profiles.sort();
+        let from_profiles = profiles
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter_map(|entry| parse_entry(entry, &extra));
+        for (name, value) in parse_pane_env(&setting, &extra).into_iter().chain(from_profiles) {
             if !env.iter().any(|(k, _)| *k == name) {
                 env.push((name, value));
             }

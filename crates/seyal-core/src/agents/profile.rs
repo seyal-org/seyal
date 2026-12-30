@@ -14,7 +14,7 @@ use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
-    GENERIC, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
+    GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
     Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
@@ -177,6 +177,7 @@ const TOP: &[(&str, N)] = &[
             ("efforts", Leaf),
             ("default_permission", Leaf),
             ("hide_presets", Leaf),
+            ("pane_env", Leaf),
             ("permissions", A(PERM)),
         ]),
     ),
@@ -196,6 +197,7 @@ const TOP: &[(&str, N)] = &[
                 "hooks",
                 T(&[
                     ("settings", Leaf),
+                    ("shape", Leaf),
                     ("events", A(EVENT)),
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
@@ -214,6 +216,7 @@ const TOP: &[(&str, N)] = &[
                     ),
                 ]),
             ),
+            ("plugin", T(&[("path", Leaf), ("text", Leaf)])),
             (
                 "legacy",
                 T(&[("mechanism", Leaf), ("events", Leaf), ("remove", Leaf)]),
@@ -427,6 +430,8 @@ struct Launch {
     #[serde(default)]
     hide_presets: bool,
     #[serde(default)]
+    pane_env: Option<Vec<String>>,
+    #[serde(default)]
     permissions: Vec<Perm>,
 }
 
@@ -446,6 +451,7 @@ struct Integration {
     events: Vec<EventDoc>,
     fields: Option<Value>,
     hooks: Option<HookProfile>,
+    plugin: Option<HookPlugin>,
     legacy: Option<LegacyHooks>,
     screen_reply: Option<ScreenReplyProfile>,
 }
@@ -516,6 +522,7 @@ pub struct ProfileMeta {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Named {
     pub resume: bool,
+    pub pane_env: bool,
     pub mcp: bool,
     pub mcp_remove: bool,
     pub hooks: bool,
@@ -760,10 +767,20 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             "events": i.events, "fields": i.fields, "screen_reply": i.screen_reply,
         }));
         hooks = i.hooks;
+        if let Some(plugin) = i.plugin {
+            let Some(h) = hooks.as_mut() else {
+                return Err(invalid(
+                    "integration.plugin",
+                    "needs [integration.hooks] with the events it reports",
+                ));
+            };
+            h.plugin = Some(plugin);
+        }
         legacy = i.legacy;
     }
     let named = Named {
         resume: !resume.is_empty(),
+        pane_env: launch.pane_env.is_some(),
         mcp: named_mcp,
         mcp_remove: named_remove,
         hooks: hooks.is_some(),
@@ -783,6 +800,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp_add,
         mcp_remove,
         hide_presets: launch.hide_presets,
+        pane_env: launch.pane_env.unwrap_or_default(),
         order: doc.order,
         models: launch.models,
         efforts: launch.efforts,
@@ -828,20 +846,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
 
 // ------------------------------------------------------------------ the built-in registry
 
-/// The built-in profiles: data files compiled in, one per kind.
-const BUNDLED: &[&str] = &[
-    // `generic` first: its rules are the shared ones.
-    include_str!("profiles/generic.toml"),
-    include_str!("profiles/claude.toml"),
-    include_str!("profiles/codex.toml"),
-    include_str!("profiles/gemini.toml"),
-    include_str!("profiles/opencode.toml"),
-    include_str!("profiles/amp.toml"),
-    include_str!("profiles/pi.toml"),
-    include_str!("profiles/droid.toml"),
-    include_str!("profiles/copilot.toml"),
-    include_str!("profiles/bob.toml"),
-];
+/// The built-in profiles: every `profiles/*.toml`, compiled in by `build.rs` (`generic` first, the
+/// shared one; the rest by file name).
+const BUNDLED: &[&str] = include!(concat!(env!("OUT_DIR"), "/bundled_profiles.rs"));
 
 /// The manifest the bundled profiles make. They are compiled-in data checked by tests, so one
 /// that does not parse is a build defect and stops loudly rather than running without a kind.

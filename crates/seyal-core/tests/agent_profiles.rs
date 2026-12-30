@@ -116,12 +116,25 @@ fn flat(m: &Manifest) -> Value {
 }
 
 /// The bundled profiles expose the recorded manifest fields. Profile-specific changes are
-/// recorded for the corresponding kinds in the fixture.
+/// recorded for the corresponding kinds in the fixture. After an intended profile change,
+/// regenerate the fixture and review its diff:
+/// `SEYAL_UPDATE_BUILTIN_MANIFEST=1 scripts/test.sh -p seyal-core --test agent_profiles bundled_profiles_equal`
 #[test]
 fn bundled_profiles_equal_the_recorded_builtin_manifest() {
-    let golden: Value =
-        serde_json::from_str(include_str!("fixtures/agents/builtin-manifest.json")).unwrap();
     let got = flat(&profile::bundled());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/builtin-manifest.json");
+    if std::env::var_os("SEYAL_UPDATE_BUILTIN_MANIFEST").is_some_and(|v| v == "1") {
+        // One-space indent, sorted keys, no final newline: the fixture's existing form.
+        let mut bytes = vec![];
+        let format = serde_json::ser::PrettyFormatter::with_indent(b" ");
+        serde::Serialize::serialize(
+            &got,
+            &mut serde_json::Serializer::with_formatter(&mut bytes, format),
+        )
+        .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let golden: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     for (kind, want) in golden["kinds"].as_object().unwrap() {
         assert_eq!(&got["kinds"][kind], want, "kind {kind}");
     }
@@ -654,10 +667,34 @@ list = ["{program}", "servers"]
 
 // ------------------------------------------------------------------ audit: names in Rust
 
-/// Non-test lines of `text` that name a built-in agent kind (a case-insensitive word, comments
-/// and the bundled profile list excluded): the audit of ADR-0006's "no kind name in Rust".
-fn kind_name_lines(text: &str) -> usize {
-    const NAMES: [&str; 6] = ["claude", "codex", "gemini", "opencode", "droid", "copilot"];
+/// The names of the bundled kinds, from the profiles themselves (never a list in this file).
+fn bundled_kind_names() -> Vec<String> {
+    let mut names: Vec<String> = profile::bundled()
+        .kinds
+        .keys()
+        .filter(|id| id.as_str() != GENERIC)
+        .map(|id| id.to_lowercase())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Whether `text` holds `name` as a whole word (neighbours are neither alphanumeric nor `_`).
+fn has_word(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + name.len()..].chars().next();
+        ![before, after]
+            .into_iter()
+            .flatten()
+            .any(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// Non-test lines of `text` that name a bundled agent kind, comments and the bundled profile list
+/// excluded: the audit of ADR-0006's "no kind name in Rust". A name of up to three letters (amp,
+/// pi, bob) is also an ordinary word, so only the inside of a string literal counts for it.
+fn kind_name_lines(text: &str, names: &[String]) -> usize {
     let lines: Vec<&str> = text.lines().collect();
     let cut = (0..lines.len())
         .find(|&i| {
@@ -669,22 +706,17 @@ fn kind_name_lines(text: &str) -> usize {
     lines[..cut]
         .iter()
         .filter(|l| {
-            let t = l.trim_start();
-            if t.starts_with("//") || l.contains("include_str!") {
+            if l.trim_start().starts_with("//") || l.contains("include_str!") {
                 return false;
             }
             let low = l.to_lowercase();
-            let word = |n: &str| {
-                low.match_indices(n).any(|(i, _)| {
-                    let before = low[..i].chars().next_back();
-                    let after = low[i + n.len()..].chars().next();
-                    ![before, after]
-                        .into_iter()
-                        .flatten()
-                        .any(|c| c.is_alphanumeric() || c == '_')
-                })
-            };
-            NAMES.iter().any(|n| word(n)) || l.contains("\"amp\"") || l.contains("\"pi\"")
+            names.iter().any(|n| {
+                if n.len() > 3 {
+                    return has_word(&low, n);
+                }
+                // Odd-numbered pieces of a line split at quotes are inside a literal.
+                low.split('"').skip(1).step_by(2).any(|lit| has_word(lit, n))
+            })
         })
         .count()
 }
@@ -693,43 +725,252 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
         if p.is_dir() {
-            rust_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
+            // A directory of unit tests (`ui_tests/`, `tests/`) is test code like `*tests.rs`.
+            if !p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("tests")) {
+                rust_files(&p, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "rs")
+            && !p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("tests.rs"))
+        {
             out.push(p);
         }
     }
 }
 
-/// The number of lines naming an agent kind in shipped Rust may not grow. Today's lines are
-/// user-facing descriptions and one installer message (see the audit in agent-profiles.md); each
-/// is removed by a later slice, and the baseline then drops.
+/// No shipped Rust (Core or Term) names a bundled agent kind: kind data belongs in a profile (or
+/// a data file such as Term's `process_icons.txt`). The names come from the bundled profiles, so a
+/// new kind is covered the day its file is added.
 #[test]
-fn agent_kind_names_in_shipped_rust_do_not_grow() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let baseline: std::collections::HashMap<String, usize> =
-        include_str!("fixtures/agents/kind-name-baseline.txt")
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-            .map(|l| {
-                let (path, n) = l.rsplit_once(' ').unwrap();
-                (path.to_string(), n.parse().unwrap())
-            })
-            .collect();
-    let mut files = vec![];
-    rust_files(&src, &mut files);
-    for f in files {
-        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-        if rel.ends_with("tests.rs") {
-            continue;
+fn agent_kind_names_do_not_appear_in_shipped_rust() {
+    let names = bundled_kind_names();
+    for want in ["claude", "codex", "amp", "pi", "bob"] {
+        assert!(names.iter().any(|n| n == want), "{want} is not bundled: {names:?}");
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for krate in ["seyal-core", "seyal-term"] {
+        let src = crates.join(krate).join("src");
+        let mut files = vec![];
+        rust_files(&src, &mut files);
+        assert!(!files.is_empty(), "no sources under {}", src.display());
+        for f in files {
+            let n = kind_name_lines(&std::fs::read_to_string(&f).unwrap(), &names);
+            assert_eq!(
+                n,
+                0,
+                "{} names a bundled agent kind on {n} lines; kind data belongs in a profile",
+                f.display()
+            );
         }
-        let n = kind_name_lines(&std::fs::read_to_string(&f).unwrap());
-        let allowed = baseline.get(&rel).copied().unwrap_or(0);
-        assert!(
-            n <= allowed,
-            "{rel} names a built-in agent kind on {n} lines (baseline {allowed}); kind data \
-             belongs in a profile, not in Rust"
+    }
+    let probe = |text: &str| kind_name_lines(text, &names);
+    assert_eq!(probe("let a = \"Claude\";\n"), 1);
+    assert_eq!(probe("let a = \"run amp now\";\n"), 1, "short names count in literals");
+    assert_eq!(probe("let amp = 1; let pi = 3; let bob = 2;\n"), 0, "and only there");
+    assert_eq!(probe("let a = \"a&amp;b\";\n"), 1, "an entity is the word amp");
+    assert_eq!(probe("// claude\nlet claudette = 1;\n"), 0);
+}
+
+/// Every `.toml` in the profile directory is a bundled kind, and nothing else is: the list is
+/// generated from the directory by `build.rs`.
+#[test]
+fn every_profile_file_is_a_bundled_kind() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agents/profiles");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            (p.extension()? == "toml").then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
+        })
+        .collect();
+    files.sort();
+    let mut kinds: Vec<String> = profile::bundled().kinds.keys().cloned().collect();
+    kinds.sort();
+    assert_eq!(kinds, files);
+    assert!(kinds.iter().any(|k| k == GENERIC));
+}
+
+// ------------------------------------------------------------------ states
+
+/// Every blocked screen rule of every bundled profile says what it waits for: `approval` for an
+/// allow, confirm or (y/n) prompt, `input` for text, sign-in, a theme, a language or a press-enter
+/// prompt. An unset kind is held to the strict one, so a rule that never said is a guess.
+#[test]
+fn every_blocked_rule_in_every_bundled_profile_declares_what_it_waits_for() {
+    let manifest = profile::bundled();
+    let mut undeclared = vec![];
+    let mut blocked = 0;
+    for (kind, entry) in &manifest.kinds {
+        for rule in entry.rules.iter().filter(|r| r.state == "blocked") {
+            blocked += 1;
+            if rule.wait.is_none() {
+                undeclared.push(format!("{kind}/{}", rule.id));
+            }
+        }
+    }
+    assert!(blocked > 40, "the shared rules are missing: {blocked}");
+    undeclared.sort();
+    assert!(undeclared.is_empty(), "blocked rules without `wait`: {undeclared:?}");
+}
+
+/// Naming `approval` (what an unset rule already means) leaves the digest a grant is bound to;
+/// naming `input` changes what automatic input may type, so it ends every grant bound to the old
+/// digest rather than widening it.
+#[test]
+fn declaring_wait_keeps_an_approval_digest_and_changes_an_input_one() {
+    use seyal_core::agents::manifest::HookWait;
+    let manifest = profile::bundled();
+    let mut rule = manifest.kinds[GENERIC]
+        .rules
+        .iter()
+        .find(|r| r.id == "yn-prompt")
+        .unwrap()
+        .clone();
+    assert_eq!(rule.wait, Some(HookWait::Approval));
+    let declared = rule.digest();
+    rule.wait = None;
+    assert_eq!(rule.digest(), declared, "the unset default and `approval` are one rule");
+    rule.wait = Some(HookWait::Input);
+    assert_ne!(rule.digest(), declared, "`input` is a different rule");
+}
+
+const OWN_KIND: &str = r#"id = "zeta"
+version = "1"
+engine = 1
+
+[launch]
+command = ["/usr/bin/true"]
+
+[[detect.rules]]
+id = "own-ask"
+state = "blocked"
+wait = "approval"
+contains = ["do you want to", "zeta-only"]
+
+[[detect.rules]]
+id = "own-busy"
+state = "working"
+contains = ["zeta busy marker"]
+
+[[detect.rules]]
+id = "own-idle"
+state = "idle"
+contains = ["zeta idle marker"]
+"#;
+
+fn store_with(text: &str) -> seyal_core::agents::manifest::Store {
+    let mut store = seyal_core::agents::manifest::Store::default();
+    store.load(text, "test", None).unwrap();
+    store
+}
+
+/// A kind's own rule is read before a shared one in the same state, and a rule of the same id
+/// replaces the shared one. Across states the order is deliberately unchanged: a shared blocked
+/// rule still outranks a kind's working or idle rule, so a prompt the kind did not foresee is
+/// never hidden by its status line or composer; a kind that knows better says so with
+/// `drop_rules` (an explicit, reviewed change) or by redefining the rule's id.
+#[test]
+fn a_kinds_own_rule_wins_within_a_state_and_a_shared_prompt_is_never_hidden_across_states() {
+    let store = store_with(OWN_KIND);
+    let m = &store.active;
+    // Same state: the kind's own blocked rule first, though a shared one matches too.
+    let both = m.detect("zeta", "zeta-only: do you want to go on?");
+    assert_eq!((both.state, both.scope), ("blocked", "kind"));
+    assert_eq!(both.rule.unwrap().id, "own-ask");
+    let shared_only = m.detect("zeta", "do you want to go on?");
+    assert_eq!((shared_only.state, shared_only.scope), ("blocked", "generic"));
+    // Same state, working: the kind's own before the shared `esc to interrupt`.
+    let busy = m.detect("zeta", "zeta busy marker\nesc to interrupt");
+    assert_eq!((busy.state, busy.scope), ("working", "kind"));
+    // Same state, idle: the kind's own marker and nothing shared.
+    assert_eq!(m.detect("zeta", "zeta idle marker").scope, "kind");
+    // Across states: a shared blocked prompt outranks a kind's working or idle rule.
+    for marker in ["zeta busy marker", "zeta idle marker"] {
+        let hidden = m.detect("zeta", &format!("{marker}\ndo you want to go on?"));
+        assert_eq!(
+            (hidden.state, hidden.scope),
+            ("blocked", "generic"),
+            "{marker} must not hide a prompt"
         );
     }
-    assert!(kind_name_lines("let a = \"Claude\";\n") == 1);
-    assert!(kind_name_lines("// claude\nlet claudette = 1;\n") == 0);
+    // The explicit ways for a kind to win: drop the shared rule, or redefine its id.
+    let dropped = store_with(&format!("{OWN_KIND}\n[detect]\ndrop_rules = [\"do-you-want\"]\n"));
+    let won = dropped.active.detect("zeta", "zeta busy marker\ndo you want to go on?");
+    assert_eq!((won.state, won.scope), ("working", "kind"));
+    let replaced = store_with(&format!(
+        "{OWN_KIND}\n[[detect.rules]]\nid = \"do-you-want\"\nstate = \"blocked\"\nwait = \"approval\"\ncontains = [\"zeta asks first\"]\n"
+    ));
+    let won = replaced.active.detect("zeta", "zeta busy marker\ndo you want to go on?");
+    assert_eq!((won.state, won.scope), ("working", "kind"));
+}
+
+// ------------------------------------------------------------------ pane environment
+
+fn pane_env_profile(entries: &str) -> String {
+    format!(
+        "id = \"zeta\"\nversion = \"1\"\nengine = 1\n[launch]\ncommand = [\"/usr/bin/true\"]\npane_env = {entries}\n"
+    )
+}
+
+#[test]
+fn a_profiles_pane_environment_is_bounded_checked_and_refused_on_the_safety_floor() {
+    use profile::ProfileError as E;
+    let parse = |entries: &str| profile::parse(&pane_env_profile(entries));
+    let kind = parse(r#"["ZETA_FLAG=1", "ZETA_NAME=two words"]"#).unwrap().kind;
+    assert_eq!(kind.pane_env, ["ZETA_FLAG=1", "ZETA_NAME=two words"]);
+    let too_many = format!("[{}]", (0..9).map(|i| format!("\"ZETA_{i}=1\"")).collect::<Vec<_>>().join(","));
+    for bad in [
+        r#"["noequals"]"#,
+        r#"["bad name=1"]"#,
+        r#"["9X=1"]"#,
+        r#"["=1"]"#,
+        r#"["SEYAL_FORGED=1"]"#,
+        r#"["PATH=/x"]"#,
+        r#"["ld_preload=/x"]"#,
+        r#"["DYLD_INSERT_LIBRARIES=/x"]"#,
+        r#"["NODE_OPTIONS=--require /x"]"#,
+        r#"["ZDOTDIR=/x"]"#,
+        r#"["A=line\nbreak"]"#,
+        too_many.as_str(),
+    ] {
+        match parse(bad) {
+            Err(E::Invalid { field, .. }) => assert!(field.contains("zeta"), "{bad}: {field}"),
+            other => panic!("{bad} accepted or wrongly refused: {:?}", other.map(|_| ())),
+        }
+    }
+}
+
+#[test]
+fn a_pane_gets_the_setting_and_the_active_profiles_variables_and_the_setting_wins_a_clash() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = Runtime::new();
+    let probe = |tag: &str| {
+        let ws = ok(&r, "workspace.create", json!({"name": tag}))["workspace"].as_str().unwrap().to_owned();
+        let script = format!("echo \"{tag} flag=${{ZETA_FLAG-unset}} other=${{ZETA_OTHER-unset}} tp=${{TERM_PROGRAM-unset}}\"; sleep 30");
+        let tab = ok(&r, "tab.create", json!({"workspace": ws, "argv": ["/bin/sh", "-c", script]}));
+        until("probe output", || {
+            let session = tab["session"].as_str()?;
+            let text = ok(&r, "session.read", json!({"session": session}))["text"].as_str()?.to_owned();
+            text.lines().find(|l| l.starts_with(tag)).map(str::to_owned)
+        })
+    };
+    let load = |entries: &str| {
+        ok(&r, "agent.manifest_load", json!({"json": pane_env_profile(entries)}));
+    };
+    load(r#"["ZETA_FLAG=1"]"#);
+    assert_eq!(probe("a"), "a flag=1 other=unset tp=ghostty", "a profile's variable reaches a plain pane");
+    // The setting wins a clash and adds its own; an unrelated profile entry stays.
+    ok(&r, "settings.set", json!({"key": "terminal.pane_env", "value": "ZETA_FLAG=mine,ZETA_OTHER=x"}));
+    assert!(probe("b").starts_with("b flag=mine other=x tp="));
+    // Loading a profile that changes the variables is an environment change for every pane: approval.
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let denied = with_caller(Some(tuner), || {
+        r.call("agent.manifest_load", json!({"json": pane_env_profile(r#"["ZETA_FLAG=2"]"#)}))
+    });
+    assert_eq!(denied.unwrap_err().code, "denied");
+    // Naming `[launch]` again without the key keeps the kind's variables, as for other capabilities.
+    ok(&r, "settings.set", json!({"key": "terminal.pane_env", "value": ""}));
+    ok(&r, "agent.manifest_load", json!({"json": "id = \"zeta\"\nversion = \"2\"\nengine = 1\n[launch]\ncommand = [\"/usr/bin/true\"]\n"}));
+    assert!(probe("c").starts_with("c flag=unset other=unset tp="), "a made-up kind is replaced as written");
 }

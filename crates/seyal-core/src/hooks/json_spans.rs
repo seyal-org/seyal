@@ -184,6 +184,7 @@ pub(super) fn rewrite(
     after: &Value,
     removals: &Removals,
     final_newline: bool,
+    shape: super::HookShape,
 ) -> Result<String, ErrorBody> {
     let tree = Scan {
         text: original,
@@ -221,7 +222,7 @@ pub(super) fn rewrite(
     };
     super::check_output_size(&proposed, super::MAX_FILE)?;
     let parsed = super::parse_json_settings(Some(&proposed))?;
-    super::validate_json_hooks(&parsed)?;
+    super::validate_json_hooks(&parsed, shape)?;
     if parsed != *after {
         return Err(err("refused", "proposed JSON does not match the hook edit"));
     }
