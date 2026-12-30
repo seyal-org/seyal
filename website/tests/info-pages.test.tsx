@@ -45,6 +45,8 @@ describe('Download page by state', () => {
     expect(out).toContain('shasum -a 256 -c SHA256SUMS');
     expect(out).toContain('verify the build provenance');
     expect(out).toContain('/releases/tag/v2027.01.05');
+    expect(out).toContain('/releases/download/v2027.01.05/Seyal-2027.01.05-darwin-arm64.app.zip');
+    expect(out).toContain('/releases/download/v2027.01.05/SHA256SUMS');
     expect(out).not.toContain('No public release yet.');
     expect(out).not.toContain('Build from source');
   });

@@ -124,6 +124,13 @@ export const FAQ: readonly FaqItem[] = [
     sources: [doc('help/updates.md'), doc('start/install.md')],
   },
   {
+    id: 'report-a-problem',
+    question: 'How do I report a problem?',
+    answer:
+      'Use the "Report a problem" link at the bottom of any page. It opens a short form on GitHub. Reports are public, so remove passwords and private data first. For a security problem, use the private form on the Security page.',
+    sources: [doc('help/support.md'), 'SECURITY.md'],
+  },
+  {
     id: 'licence',
     question: 'What licence?',
     answer: 'Apache License 2.0. The source is at github.com/seyal-org/seyal.',

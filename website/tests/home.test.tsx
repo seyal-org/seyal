@@ -28,6 +28,7 @@ describe('Home hero (server-rendered content)', () => {
   it('states the preview status and offers both buttons', () => {
     renderHome();
     expect(screen.getByText('Public beta for macOS on Apple Silicon. Signed and notarized by Apple.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(screen.getByRole('link', { name: 'See the difference' })).toHaveAttribute('href', '#compare');
     expect(screen.getAllByRole('link', { name: 'Read the docs' })[0]).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(document.getElementById('compare')).not.toBeNull();

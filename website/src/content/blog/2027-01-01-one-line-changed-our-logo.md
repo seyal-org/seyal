@@ -48,4 +48,4 @@ Seyal is green. Seyal Beta has the same S in blue, so you can keep both and alwa
 
 Next time you see it, look for the prompt inside the S. Then type something.
 
-[Install Seyal](/start/install/)
+[Download Seyal](/download/)

@@ -5,7 +5,11 @@ description: Get help, report vulnerabilities, and find Seyal's local data.
 
 ## Report an issue
 
-Use the [Seyal issue tracker](https://github.com/seyal-org/seyal/issues) for reproducible non-security issues. Include your release, platform, installation method, the steps you took, and the error you observed. Redact tokens, terminal contents, project paths, and customer data.
+[Report a problem](https://github.com/seyal-org/seyal/issues/new/choose) opens a short form. It asks what happened, how to make it happen again, your Seyal version (`seyal --version`), and your macOS version. A screenshot helps.
+
+Reports are public. Remove tokens, terminal contents, project paths, and customer data first.
+
+To ask how to do something, use [Discussions](https://github.com/seyal-org/seyal/discussions).
 
 For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/SECURITY.md).
 

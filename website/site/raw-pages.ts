@@ -121,6 +121,8 @@ const download = (c: RawPageContext): string => {
       : options.flatMap((o) => [
           `## ${o.channel === 'stable' ? 'Stable' : 'Beta'}: ${o.tag}`,
           '',
+          `Download: ${o.zipUrl}`,
+          `Checksum: ${o.checksumUrl}`,
           `Release: ${o.releaseUrl}`,
           '',
           '```sh',

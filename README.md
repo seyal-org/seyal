@@ -46,4 +46,8 @@ brew install --cask seyal-org/tap/seyal@beta   # beta, installs beside stable as
 
 If Homebrew cannot find the stable cask, no stable release has been published yet; use the beta. You can also download the app ZIP and checksum from [GitHub Releases](https://github.com/seyal-org/seyal/releases). See the [installation guide](website/src/content/docs/start/install.md) and [how to verify a release](docs/homebrew.md#verify-public-release-evidence).
 
+## Feedback
+
+[Report a problem or suggest an improvement](https://github.com/seyal-org/seyal/issues/new/choose), or [ask a question](https://github.com/seyal-org/seyal/discussions).
+
 Seyal is licensed under the [Apache License, Version 2.0](LICENSE). Report vulnerabilities through [the security policy](SECURITY.md).

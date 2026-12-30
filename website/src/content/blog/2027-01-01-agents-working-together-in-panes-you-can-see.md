@@ -62,4 +62,4 @@ Each of these splits cleanly, so the agents do not trip over each other. [Is a s
 
 Two agents are easy to follow and often enough. Each one uses your plan with its provider, so add a third when you have a job for it.
 
-[Install Seyal](/start/install/), then read [Run coding agents](/agents/) for setup and [Coordinate agents](/agents/coordination/) when you want more.
+[Download Seyal](/download/), then read [Run coding agents](/agents/) for setup and [Coordinate agents](/agents/coordination/) when you want more.

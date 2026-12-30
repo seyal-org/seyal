@@ -24,6 +24,7 @@ describe('nav registry', () => {
       'FAQ',
       'About',
       'For agents',
+      'Report a problem',
       'GitHub',
       'License (Apache-2.0)',
     ]);

@@ -33,7 +33,7 @@ If Homebrew cannot find the stable cask, no stable release has been published ye
 
 ## Install from a ZIP
 
-Every release has an app-only ZIP and `SHA256SUMS` on its [release page](https://github.com/seyal-org/seyal/releases). Download both into the same folder and check the archive:
+Every release has an app-only ZIP and `SHA256SUMS` on its [release page](https://github.com/seyal-org/seyal/releases). The [download page](https://seyal.sh/download/) links to the newest ones. Download both into the same folder and check the archive:
 
 ```sh
 cd ~/Downloads

@@ -43,4 +43,4 @@ After an update, your shells keep running on the old version until you restart S
 
 Shells that run in the background use memory and battery like any other program. Stop what you no longer need with **Quit Seyal and End All Shells**.
 
-Read more in [session state and restore](/terminal/session-state/), or [install Seyal](/start/install/) and try it: start something slow, close the window, and open it again.
+Read more in [session state and restore](/terminal/session-state/), or [download Seyal](/download/) and try it: start something slow, close the window, and open it again.

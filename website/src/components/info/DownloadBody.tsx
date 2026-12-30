@@ -1,4 +1,5 @@
 import { BUILD_COMMANDS, DOWNLOAD_SOURCES, PROVENANCE_GUIDE, RELEASES_URL, installOptions } from '@site/download.ts';
+import { DISCUSSIONS_URL, REPORT_URL } from '@site/nav.ts';
 import type { DownloadState, Release } from '@site/releases-schema.ts';
 import Link from 'next/link';
 import { Inline } from './Inline';
@@ -55,15 +56,23 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
                   <code>seyal-beta</code>, and keeps its own service, settings and layout beside the stable app.
                 </p>
               )}
+              <div className={styles.btns}>
+                <a className={`${styles.btn} ${i === 0 ? styles.pri : ''}`.trim()} href={o.zipUrl}>
+                  {o.channel === 'stable' ? 'Download Seyal' : 'Download Seyal Beta'} (ZIP)
+                </a>
+                <a className={styles.btn} href={o.checksumUrl}>
+                  Checksum
+                </a>
+                <a className={styles.btn} href={o.releaseUrl}>
+                  Release notes
+                </a>
+              </div>
               <p>
-                App ZIP and <code>SHA256SUMS</code> from the{' '}
-                <a href={o.releaseUrl}>{o.tag} release page</a>. Verify before you move{' '}
-                <code>{o.app}</code> to{' '}
-                <code>/Applications</code>.
+                Open the ZIP and move <code>{o.app}</code> to <code>/Applications</code>. Or install with Homebrew:
               </p>
-              <pre className={styles.code}>{o.verify}</pre>
-              <p>Or with Homebrew:</p>
               <pre className={styles.code}>{o.cask}</pre>
+              <p>To check the ZIP first, download the checksum into the same folder and run:</p>
+              <pre className={styles.code}>{o.verify}</pre>
               <p className={styles.callout}>
                 Releases are signed with an Apple Developer ID and notarized by Apple. A checksum only shows that your file is
                 the published one. To check who built it and from which commit,{' '}
@@ -120,6 +129,23 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
             <code>~/.local/state/seyal-next</code> until you delete them. The beta uses <code>seyal-beta</code> in both paths.
           </p>
           <Sources paths={[DOWNLOAD_SOURCES.install, DOWNLOAD_SOURCES.support]} />
+        </div>
+      </section>
+      <section className={`${styles.card} ${styles.panel}`} aria-labelledby="help">
+        <h2 id="help" className={styles.h3}>
+          Something not working?
+        </h2>
+        <p>
+          Tell us what happened. The{' '}
+          <Link prefetch={false} href="/docs/help/troubleshooting/">troubleshooting guide</Link> has quick fixes.
+        </p>
+        <div className={styles.btns}>
+          <a className={styles.btn} href={REPORT_URL}>
+            Report a problem
+          </a>
+          <a className={styles.btn} href={DISCUSSIONS_URL}>
+            Ask a question
+          </a>
         </div>
       </section>
       <section className={`${styles.card} ${styles.panel}`} aria-labelledby="headless">

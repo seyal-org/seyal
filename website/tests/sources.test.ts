@@ -34,9 +34,9 @@ describe('sources', () => {
 });
 
 describe('faq', () => {
-  it('has unique ids, a source for every answer and 16 questions', () => {
+  it('has unique ids, a source for every answer and 17 questions', () => {
     expect(new Set(FAQ.map((f) => f.id)).size).toBe(FAQ.length);
-    expect(FAQ).toHaveLength(16);
+    expect(FAQ).toHaveLength(17);
     for (const f of FAQ) expect(f.sources.length, f.id).toBeGreaterThan(0);
   });
   it('uses no banned word in any answer for any state', () => {

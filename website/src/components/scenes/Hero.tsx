@@ -38,7 +38,12 @@ export function Hero({ releaseState = DOWNLOAD_STATE }: { releaseState?: Downloa
             A native terminal for macOS. Your shells and builds share one window; choose to keep them running when you close it.
           </p>
           <p className={styles.actions}>
-            <a className={styles.btn} href="#compare">
+            {releaseState !== 'no-public-release' && (
+              <Link prefetch={false} className={styles.btn} href="/download/">
+                Download for Mac
+              </Link>
+            )}
+            <a className={releaseState === 'no-public-release' ? styles.btn : styles.docs} href="#compare">
               See the difference
             </a>
             <Link prefetch={false} className={styles.docs} href="/docs/">

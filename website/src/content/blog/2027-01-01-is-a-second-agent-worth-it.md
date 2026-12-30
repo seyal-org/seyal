@@ -45,3 +45,5 @@ Tell the agent you are working with, in plain words:
 > Ask a second agent to write tests for this from the description. Do not show it your code.
 
 The second agent opens in its own tab, and the result comes back to the first. You can watch both, and answer when one of them has a question. [Agents working together](/blog/agents-working-together-in-panes-you-can-see/) walks you through it.
+
+[Download Seyal](/download/) and try it with two.

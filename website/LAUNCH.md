@@ -79,6 +79,16 @@ The Tamil saying stays off the page until the owner confirms its spelling.
 - Rich Results and structured-data validators; Search Console and Bing verification; submit the sitemap.
 - Lighthouse on the deployed URL; `security.txt` reachable at `/.well-known/security.txt`.
 
+## Count downloads
+
+GitHub counts every download of a release file, Homebrew installs included. No tracking is needed in the app or on the site:
+
+```sh
+gh api 'repos/seyal-org/seyal/releases?per_page=100' --jq '.[] | select(.draft == false) | [.tag_name, ([.assets[] | select(.name | endswith(".zip")) | .download_count] | add)] | @tsv'
+```
+
+The number counts downloads, not people. Update checks and visits to the site are not counted.
+
 ## Rollback
 
 Use the production project's [Pages rollback](https://developers.cloudflare.com/pages/configuration/rollbacks/)
