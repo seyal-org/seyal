@@ -686,6 +686,80 @@ fn review_c1_a_dialog_in_history_cannot_arm_an_empty_composer() {
 }
 
 #[test]
+fn review_running_and_idle_rails_do_not_arm_a_quoted_approval() {
+    let manifest = Store::default().active;
+    let kind = "amp";
+    let read = |file| std::fs::read_to_string(dir(kind).join(file)).unwrap();
+    let dialog = read("amp-deny-prompt.txt");
+    let running = read("account-approval-80.txt");
+    let idle = serde_json::from_str::<recorded_cells::RecordedCells>(&read(
+        "animated-welcome-idle-80.cells.json",
+    ))
+    .unwrap()
+    .text();
+    for positive in [&dialog, &running] {
+        let found = manifest.detect(kind, positive);
+        assert_eq!(found.rule.unwrap().approve_keys, ["Enter"]);
+    }
+    for (state, composer) in [("working", running), ("idle", idle)] {
+        let footer = composer
+            .trim_end()
+            .lines()
+            .rev()
+            .take(5)
+            .collect::<Vec<_>>();
+        let quoted = format!(
+            "{}\n{}",
+            dialog.trim_end(),
+            footer.iter().rev().copied().collect::<Vec<_>>().join("\n")
+        );
+        for screen in [
+            quoted.clone(),
+            format!("Up next (1)\n{quoted}"),
+            quoted.replacen(
+                "╯\n╭",
+                "╯\n  Up next (draft agenda)\n  2. Approval Required\n╭",
+                1,
+            ),
+        ] {
+            let detected = manifest.detect(kind, &screen);
+            assert_eq!(detected.state, state, "{:?}", detected.rule);
+            assert!(detected.rule.unwrap().approve_keys.is_empty());
+        }
+    }
+}
+
+#[test]
+fn review_subscription_refusal_requires_current_native_output() {
+    let manifest = Store::default().active;
+    let kind = "droid";
+    let text =
+        std::fs::read_to_string(dir(kind).join("account-no-subscription.cells.json")).unwrap();
+    let body = styled_screen(&text);
+    assert_eq!(manifest.detect_live(kind, &body).state, "failed");
+
+    let glyph = |row: &Vec<Cell>| row.first().is_some_and(|cell| cell.text == "●");
+    let mut quoted = body.clone();
+    let report = quoted.rows.iter_mut().find(|row| glyph(row)).unwrap();
+    report[0].flags = 0;
+    assert_eq!(manifest.detect_live(kind, &quoted).state, "idle");
+
+    let mut new_turn = body;
+    let frame = new_turn
+        .rows
+        .iter()
+        .position(|row| row[0].text == "╭")
+        .unwrap();
+    for (cell, ch) in new_turn.rows[frame - 2]
+        .iter_mut()
+        .zip("A new prompt".chars())
+    {
+        cell.text = ch.to_string();
+    }
+    assert_eq!(manifest.detect_live(kind, &new_turn).state, "idle");
+}
+
+#[test]
 fn review_live_composer_and_spinner_cases() {
     let manifest = Store::default().active;
     for kind in kinds() {

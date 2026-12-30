@@ -133,6 +133,7 @@ fn journey(kind: &str) {
     let lead_token = token_of(&r, "lead");
     let worker = start(&r, kind, "worker", json!({"placement": "tab"}));
     ready(&r, "worker");
+    let worker_token = token_of(&r, "worker");
     assert_eq!(worker["kind"], kind, "{}", say("the record names the kind"));
     let worker_pane = worker["pane"].as_str().unwrap().to_owned();
     let alone = ok(&r, "agent.get", json!({"agent": "worker"}));
@@ -284,7 +285,6 @@ fn journey(kind: &str) {
 
     // A delegation's result comes back as labelled data, and agent.reply reads exactly that task's.
     let task = first["task"].as_str().unwrap().to_owned();
-    let worker_token = token_of(&r, "worker");
     ok(
         &r,
         "agent.result",
@@ -312,6 +312,7 @@ fn journey(kind: &str) {
     // A handover to a third agent of the kind reports through the same path.
     start(&r, kind, "third", json!({"placement": "tab"}));
     ready(&r, "third");
+    let third_token = token_of(&r, "third");
     let handed = ok(
         &r,
         "agent.handover",
@@ -322,7 +323,6 @@ fn journey(kind: &str) {
         (ok(&r, "agent.handovers", json!({"task": handed}))["delivery"] == "delivered")
             .then_some(())
     });
-    let third_token = token_of(&r, "third");
     ok(
         &r,
         "agent.result",

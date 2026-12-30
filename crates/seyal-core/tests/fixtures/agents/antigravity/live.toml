@@ -1,0 +1,31 @@
+[[record]]
+action = "start"
+cli_version = "1.6.6"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"
+
+[[record]]
+action = "answer"
+cli_version = "1.6.6"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"
+
+[[record]]
+action = "handover"
+cli_version = "1.6.6"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"
+
+[[record]]
+action = "result"
+cli_version = "1.6.6"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"

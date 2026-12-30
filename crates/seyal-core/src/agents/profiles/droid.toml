@@ -108,8 +108,18 @@ state = "failed"
 tail = 5
 contains = ["unable to reach the server", "internet connection may be offline"]
 
+[[detect.rules]]
+id = "subscription-required"
+state = "failed"
+tail = 7
+contains = ["No active subscription found.", "To keep going:", "Or subscribe: /billing"]
+
 [input.failure]
 plain_before = "Hooks Stop"
+
+[input.failure.plain_notice]
+last_line = "• Or subscribe: /billing"
+mode_prefix = "Auto ("
 
 [launch]
 command = ["droid"]

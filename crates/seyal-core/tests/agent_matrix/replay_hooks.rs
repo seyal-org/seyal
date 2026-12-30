@@ -24,7 +24,7 @@ fn call(client: &mut Client, kind: &str, action: &str, params: Value) -> Value {
 }
 
 pub(super) const PAYLOADS: &[(&str, &str)] = &[
-    ("amp", "account-hook-agent-done.json"),
+    ("amp", "account-hook-agent-error.json"),
     ("antigravity", "1.6.6-pre-invocation.json"),
     ("claude", "2.1.352-hook-PermissionRequest.json"),
     ("codex", "0.180.0-hook-PermissionRequest.json"),

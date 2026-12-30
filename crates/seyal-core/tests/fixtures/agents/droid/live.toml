@@ -1,0 +1,15 @@
+[[record]]
+action = "start"
+cli_version = "1.42.0"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-no-plan.cells.json"
+origin = "account"
+
+[[record]]
+action = "wait"
+cli_version = "1.42.0"
+seyal_commit = "85c8d9c1"
+outcome = "failed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"

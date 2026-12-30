@@ -56,7 +56,7 @@ fn every_kind_follows_the_same_lifecycle_approval_and_exit_rules() {
     let r = Runtime::new();
     let mut fixture: Value = serde_json::from_str(CUSTOM).unwrap();
     let stock = seyal_core::agents::manifest::Manifest::builtin();
-    for kind in ["claude", "codex", "opencode"] {
+    for kind in ["claude", "codex", "opencode", "bob"] {
         let mut entry = serde_json::to_value(&stock.kinds[kind]).unwrap();
         entry["rules"].as_array_mut().unwrap().push(json!({
             "id":"fixture-yn","state":"blocked","wait":"approval",
