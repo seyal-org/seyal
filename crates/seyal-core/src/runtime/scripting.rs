@@ -346,17 +346,6 @@ impl Runtime {
                 }
                 None
             }
-            "session.close" => {
-                if let Some(s) = p["session"].as_str() {
-                    self.sx
-                        .modes
-                        .locked()
-                        .retain(|k, _| k.rsplit('\0').next() != Some(s));
-                    // Before the close proceeds: a capture file is finished by the reply.
-                    self.packs.on_session_forget(self, s);
-                }
-                None
-            }
             "actions.list" => {
                 let mut r = self.call_core(method, p.clone());
                 if let Ok(Value::Array(v)) = &mut r {

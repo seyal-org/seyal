@@ -1026,6 +1026,14 @@ impl Runtime {
         if ended.is_some() {
             self.checkpoint_session_end(id);
         }
+        // Every way a session ends comes through here (its own close, its pane's, tab's or
+        // workspace's, an expired undo), so nothing kept for it outlives it. Before the program
+        // is stopped: a capture file is finished by the reply.
+        self.sx
+            .modes
+            .locked()
+            .retain(|key, _| key.rsplit('\0').next() != Some(id));
+        self.packs.on_session_forget(self, id);
         if let Some(session) = &ended {
             session.terminate();
         }
