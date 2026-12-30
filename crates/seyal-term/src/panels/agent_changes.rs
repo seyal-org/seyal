@@ -28,6 +28,61 @@ pub(in crate::app) struct Changes {
     pub error: Option<String>,
 }
 
+/// A name as git writes one it will not print as it is (non-ASCII, quotes, control bytes):
+/// in quotes with C escapes. Anything else comes back unchanged.
+fn unquoted(name: &str) -> std::borrow::Cow<'_, str> {
+    let Some(body) = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) else {
+        return name.into();
+    };
+    let mut bytes = Vec::with_capacity(body.len());
+    let mut rest = body.bytes();
+    while let Some(b) = rest.next() {
+        if b != b'\\' {
+            bytes.push(b);
+            continue;
+        }
+        let Some(next) = rest.next() else {
+            break;
+        };
+        bytes.push(match next {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => 9,
+            b'n' => 10,
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => 13,
+            b'0'..=b'7' => rest.by_ref().take(2).fold(next - b'0', |n, d| {
+                n.wrapping_mul(8).wrapping_add(d.wrapping_sub(b'0'))
+            }),
+            other => other,
+        });
+    }
+    String::from_utf8_lossy(&bytes).into_owned().into()
+}
+
+/// The diff with each file's header naming it as the list does.
+fn unquoted_headers(diff: &str) -> String {
+    let mut out = String::with_capacity(diff.len());
+    for line in diff.split_inclusive('\n') {
+        let new_name = line
+            .strip_prefix("diff --git ")
+            .and_then(|rest| rest.trim_end().rfind(" \"b/").map(|at| (rest, at)));
+        match new_name {
+            Some((rest, at)) => {
+                let name = unquoted(rest[at + 1..].trim_end());
+                out.push_str("diff --git ");
+                out.push_str(&rest[..at]);
+                out.push(' ');
+                out.push_str(&plain(&name, 1024));
+                out.push('\n');
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
 pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
     let error = value["error"]
         .as_str()
@@ -42,7 +97,7 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
             .take(MAX_FILES)
             .filter_map(|f| {
                 Some(ChangedFile {
-                    path: plain(f["path"].as_str()?, 1024),
+                    path: plain(&unquoted(f["path"].as_str()?), 1024),
                     status: f["status"]
                         .as_str()
                         .and_then(|s| s.chars().next())
@@ -50,7 +105,7 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
                 })
             })
             .collect(),
-        diff: value["diff"].as_str().unwrap_or("").to_owned(),
+        diff: unquoted_headers(value["diff"].as_str().unwrap_or("")),
         truncated: value["truncated"] == true,
         error,
     }

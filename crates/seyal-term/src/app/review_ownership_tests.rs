@@ -240,7 +240,10 @@ fn a_new_tab_takes_the_keys_and_leaves_the_draft() {
     app.new_tab();
     let held = app.panels.review.composer.as_ref().expect("the draft");
     assert_eq!(held.editor.text(), "draft");
-    assert!(!held.focused, "typing is the new shell's, not the comment's");
+    assert!(
+        !held.focused,
+        "typing is the new shell's, not the comment's"
+    );
 }
 
 #[test]
