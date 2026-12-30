@@ -414,6 +414,35 @@ fn alive(pid: i32) -> bool {
     crate::platform::sys::exists(pid)
 }
 
+/// Those of `pids` that still run. A process that ended but that its parent (often init, in its own
+/// time) has not reaped yet still answers signal 0; it is gone. When `ps` cannot say, a pid that
+/// exists counts as running.
+fn still_running(pids: impl Iterator<Item = i32>) -> Vec<i32> {
+    let existing: Vec<i32> = pids.filter(|pid| alive(*pid)).collect();
+    if existing.is_empty() {
+        return existing;
+    }
+    let mut c = crate::childenv::command("ps");
+    c.args(["-A", "-o", "pid=,stat="]);
+    let Ok(out) = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 16 << 20) else {
+        return existing;
+    };
+    let table = String::from_utf8_lossy(&out.stdout);
+    let ended: Vec<i32> = table
+        .lines()
+        .filter_map(|l| {
+            let (pid, stat) = l.trim().split_once(' ')?;
+            stat.trim_start()
+                .starts_with('Z')
+                .then(|| pid.parse().ok())?
+        })
+        .collect();
+    existing
+        .into_iter()
+        .filter(|pid| !ended.contains(pid) && alive(*pid))
+        .collect()
+}
+
 /// TERM the tree, wait `grace`, KILL what remains, then report who is still there.
 fn terminate_tree(
     slot: Arc<(Mutex<Job>, Condvar)>,
@@ -467,14 +496,14 @@ fn terminate_tree(
         }
     }
     c.phase = "done";
-    // Zombies we have not reaped yet count as gone: only the leader is ours to reap.
     let leader_done = slot.0.locked().finished.is_some();
-    c.survivors = members
-        .iter()
-        .flat_map(|tree| &tree.pids)
-        .copied()
-        .filter(|m| alive(*m) && !(*m == pid && leader_done))
-        .collect();
+    c.survivors = still_running(
+        members
+            .iter()
+            .flat_map(|tree| &tree.pids)
+            .copied()
+            .filter(|m| !(*m == pid && leader_done)),
+    );
     c.uncertain = members.as_ref().is_none_or(|tree| !tree.complete) || !c.survivors.is_empty();
     c
 }
@@ -919,5 +948,33 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_that_ended_but_is_not_reaped_is_not_running() {
+        let mut ended = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let mut live = std::process::Command::new("sleep")
+            .arg("120")
+            .spawn()
+            .unwrap();
+        let (gone, runs) = (ended.id() as i32, live.id() as i32);
+        // Not waited for: it stays a zombie, which still answers signal 0.
+        let end = Instant::now() + Duration::from_secs(20);
+        while still_running([gone, runs].into_iter()) != [runs] {
+            assert!(Instant::now() < end, "an ended process counts as running");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(alive(gone), "the check above must have seen a zombie");
+        live.kill().unwrap();
+        live.wait().unwrap();
+        ended.wait().unwrap();
     }
 }
