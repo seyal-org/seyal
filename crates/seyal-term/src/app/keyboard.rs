@@ -108,6 +108,13 @@ impl App {
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
+        // A comment being written has the selection the person means.
+        if self.composer_focused() {
+            if let Some(text) = self.composer_selection() {
+                self.copy_text(clipboard, "The selection", &text);
+            }
+            return;
+        }
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
             if let Some(text) = selection["text"].as_str().filter(|text| !text.is_empty()) {
@@ -117,6 +124,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.composer_focused() {
+            return self.composer_paste();
+        }
         if self.cx_open() {
             return self.cx_paste();
         }
@@ -487,7 +497,8 @@ impl App {
 
     /// Whether keys go to something of the window's own, not to the focused pane's program.
     pub(super) fn surface_has_keys(&mut self) -> bool {
-        self.cx_open()
+        self.composer_focused()
+            || self.cx_open()
             || self.chip_menu_open()
             || (self.overlay != Overlay::None
                 && (self.overlay != Overlay::Attention || self.attention_focused))
@@ -564,6 +575,10 @@ impl App {
         }
         if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
             return self.sync();
+        }
+        // A comment being written has its keys before any window or pane command.
+        if self.composer_key(input, base) {
+            return;
         }
         if self.cx_open() {
             return self.cx_input(input, base);
@@ -1320,6 +1335,9 @@ impl App {
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
         self.preedit.clear();
+        if self.composer_focused() {
+            return self.composer_text(&t);
+        }
         // Composed text (dead keys, an input method) is a key press too: the strip swallows it.
         if self.strip_has_keys() {
             return;

@@ -1,9 +1,11 @@
 //! Choosing diff lines by holding the button and moving, through the window's own press, move,
 //! release, wheel and key handlers, in the side panel and the wide view.
 
+use super::super::panels::review_composer::Place;
 use super::super::panels::review_view::{self as view, Row};
 use super::super::panels::{ChangedFile, Changes, ReviewMode, SCROLL_EVERY, panel_layout};
 use super::super::ui_tests::app_with_real_tabs;
+use super::support::box_params;
 use super::*;
 use crate::app::keyboard::KeyInput;
 use winit::dpi::PhysicalPosition;
@@ -146,16 +148,20 @@ fn key(app: &mut App, named: NamedKey) {
     });
 }
 
-/// The open comment form as (first line, last line, side).
+/// What the open comment box is about, as (first line, last line, side).
 fn form_range(app: &App) -> Option<(u64, u64, String)> {
-    let form = app.form.as_ref()?;
-    assert_eq!(form.kind, Kind::ReviewComment);
-    let p = &form.preset;
-    Some((
-        p["line"].as_u64()?,
-        p["end_line"].as_u64()?,
-        p["side"].as_str()?.to_owned(),
-    ))
+    let composer = app.panels.review.composer.as_ref().filter(|c| c.open)?;
+    let Place::New {
+        line,
+        end_line,
+        new_side,
+        ..
+    } = composer.place
+    else {
+        return None;
+    };
+    let side = if new_side { "new" } else { "old" };
+    Some((line, end_line, side.to_owned()))
 }
 
 fn range(a: u64, b: u64, side: &str) -> Option<(u64, u64, String)> {
@@ -163,9 +169,7 @@ fn range(a: u64, b: u64, side: &str) -> Option<(u64, u64, String)> {
 }
 
 fn close_form(app: &mut App) {
-    app.form = None;
-    app.set_overlay(Overlay::None);
-    app.overlay = Overlay::None;
+    app.panels.review.composer = None;
 }
 
 fn panel_drag(app: &App) -> Option<(usize, usize)> {
@@ -182,7 +186,7 @@ fn a_drag_from_the_mark_the_number_or_the_code_comments_on_the_range_both_ways()
             move_to(&mut app, b);
             // Live while the button is held, and nothing is open yet.
             assert_eq!(panel_drag(&app), Some((4, 6)));
-            assert!(app.form.is_none());
+            assert!(app.panels.review.composer.is_none());
             app.left_release();
             assert_eq!(form_range(&app), range(2, 4, "new"), "{from}->{to}");
             assert_eq!(app.panels.review.select, Some((from, to)));
@@ -212,13 +216,13 @@ fn a_press_without_movement_comments_from_the_margin_and_only_selects_in_the_cod
     move_to(&mut app, [p[0] + 40.0, p[1]]);
     app.left_release();
     assert_eq!(app.panels.review.select, Some((4, 4)));
-    assert!(app.form.is_none() && app.overlay == Overlay::None);
+    assert!(app.panels.review.composer.is_none());
     // Shift+click still extends, without a form.
     app.modifiers = ModifiersState::SHIFT;
     let p = panel_point(&app, 6, At::Code);
     click(&mut app, p);
     assert_eq!(app.panels.review.select, Some((4, 6)));
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
     app.modifiers = ModifiersState::default();
     // The `+` inside that selection comments on all of it; a number on its own line only.
     let p = panel_point(&app, 5, At::Mark);
@@ -236,7 +240,7 @@ fn the_dot_still_shows_the_comments_and_dragging_from_it_takes_a_range() {
     commented(&mut app);
     let p = panel_point(&app, 4, At::Mark);
     click(&mut app, p);
-    assert!(app.panels.review.listed() && app.form.is_none());
+    assert!(app.panels.review.listed() && app.panels.review.composer.is_none());
     app.panels.review.mode = ReviewMode::Normal;
     let to = panel_point(&app, 6, At::Mark);
     drag(&mut app, p, to);
@@ -260,7 +264,7 @@ fn a_range_stops_at_the_edges_of_its_hunk() {
     move_to(&mut app, [header[0], 2.0]);
     app.left_release();
     assert_eq!(form_range(&app), range(1, 3, "new"));
-    assert!(app.form.as_ref().unwrap().preset.get("hunk").is_none());
+    assert!(box_params(&app).get("hunk").is_none());
 }
 
 #[test]
@@ -294,7 +298,7 @@ fn escape_cancels_and_puts_the_selection_back() {
     assert_eq!(app.panels.review.select, Some((9, 9)));
     // The button coming up afterwards does nothing.
     app.left_release();
-    assert!(app.form.is_none() && app.overlay == Overlay::None);
+    assert!(app.panels.review.composer.is_none());
     assert_eq!(app.panels.review.select, Some((9, 9)));
 }
 
@@ -331,7 +335,7 @@ fn a_change_under_the_drag_ends_it_without_opening_anything() {
         assert_eq!(app.review_drag_tick(Instant::now()), None, "{what}");
         assert!(app.panels.review.drag.is_none(), "{what}");
         app.left_release();
-        assert!(app.form.is_none(), "{what}");
+        assert!(app.panels.review.composer.is_none(), "{what}");
     }
     // Losing the window.
     let mut app = app_with(DIFF);
@@ -340,13 +344,13 @@ fn a_change_under_the_drag_ends_it_without_opening_anything() {
     app.window_focus_changed(false);
     assert!(app.panels.review.drag.is_none());
     app.left_release();
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
     // A change seen only at the release opens nothing either.
     let mut app = app_with(DIFF);
     down(&mut app, a);
     app.focused = "another".into();
     app.left_release();
-    assert!(app.form.is_none() && app.panels.review.drag.is_none());
+    assert!(app.panels.review.composer.is_none() && app.panels.review.drag.is_none());
 }
 
 #[test]
@@ -390,7 +394,7 @@ fn past_an_edge_the_diff_scrolls_while_held_and_nothing_is_scheduled_otherwise()
         None,
         "released"
     );
-    assert!(app.form.is_some());
+    assert!(app.panels.review.composer.is_some());
 }
 
 #[test]
@@ -456,17 +460,17 @@ fn a_press_in_the_wide_view_comments_from_the_margin_and_selects_in_the_code() {
     let p = view_point(&app, 5, At::Code, true);
     click(&mut app, p);
     assert_eq!(app.panels.review.view.cursor, 5);
-    assert!(app.panels.review.view.anchor.is_none() && app.form.is_none());
+    assert!(app.panels.review.view.anchor.is_none() && app.panels.review.composer.is_none());
     app.modifiers = ModifiersState::SHIFT;
     let p = view_point(&app, 6, At::Code, true);
     click(&mut app, p);
     assert_eq!(app.panels.review.view.anchor, Some(5));
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
     app.modifiers = ModifiersState::default();
     let p = view_point(&app, 4, At::Mark, true);
     click(&mut app, p);
     assert_eq!(app.panels.review.view.comment, Some(7), "the dot's comment");
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
 }
 
 #[test]
@@ -501,7 +505,7 @@ fn side_by_side_a_drag_stays_on_the_side_it_started_on() {
     );
     drag(&mut app, a, b);
     assert_eq!(form_range(&app), range(1, 4, "new"));
-    assert!(app.form.as_ref().unwrap().preset.get("hunk").is_none());
+    assert!(box_params(&app).get("hunk").is_none());
 }
 
 #[test]
@@ -519,7 +523,7 @@ fn escape_and_a_file_step_end_a_drag_in_the_wide_view_and_the_edge_scrolls_it() 
         before
     );
     app.left_release();
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
     down(&mut app, a);
     app.handle_key(&KeyInput {
         logical: WinitKey::Character("]".into()),
@@ -540,5 +544,5 @@ fn escape_and_a_file_step_end_a_drag_in_the_wide_view_and_the_edge_scrolls_it() 
     assert!(app.panels.review.view.first > 0);
     app.left_release();
     assert_eq!(app.review_drag_tick(at + SCROLL_EVERY * 2), None);
-    assert!(app.form.is_some());
+    assert!(app.panels.review.composer.is_some());
 }

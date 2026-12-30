@@ -7,6 +7,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::app_with_real_tabs;
+use super::support::{box_params, boxed};
 use super::*;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -80,10 +81,6 @@ fn selected(app: &App) -> Option<(usize, Option<u64>)> {
     }
 }
 
-fn preset(app: &App) -> Value {
-    Value::Object(app.form.as_ref().expect("a form").preset.clone())
-}
-
 #[test]
 fn m_moves_a_line_cursor_and_enter_opens_the_comment_form_for_the_range() {
     let mut app = review_app();
@@ -96,11 +93,10 @@ fn m_moves_a_line_cursor_and_enter_opens_the_comment_form_for_the_range() {
     app.modifiers = Default::default();
     assert_eq!(cursor(&app), Some((3, Some(2))));
     assert!(named(&mut app, NamedKey::Enter));
-    let form = app.form.as_ref().expect("the comment form");
-    assert_eq!(form.kind, Kind::ReviewComment);
-    assert_eq!(form.description.as_deref(), Some("a.rs line 2: two"));
-    assert_eq!(app.overlay, Overlay::Palette);
-    let p = preset(&app);
+    assert_eq!(boxed(&app).title(), "Comment on line 2");
+    assert!(boxed(&app).focused);
+    assert_eq!(app.overlay, Overlay::None, "written under the lines");
+    let p = box_params(&app);
     assert_eq!(
         (p["path"].as_str(), p["side"].as_str()),
         (Some(REPO), Some("new"))
@@ -119,19 +115,18 @@ fn enter_on_the_hunk_header_comments_on_the_hunk_and_on_a_commented_line_opens_t
     with_comments(&mut app);
     assert!(letter(&mut app, "m"));
     assert!(named(&mut app, NamedKey::Enter));
-    let p = preset(&app);
+    let p = box_params(&app);
     assert_eq!(
         (p["line"].as_u64(), p["end_line"].as_u64()),
         (Some(1), Some(3))
     );
     assert_eq!(p["hunk"].as_str(), Some("@@ -1,3 +1,3 @@"));
-    app.form = None;
-    app.set_overlay(Overlay::None);
+    app.panels.review.composer = None;
     for _ in 0..3 {
         assert!(named(&mut app, NamedKey::ArrowDown));
     }
     assert!(named(&mut app, NamedKey::Enter));
-    assert!(app.form.is_none());
+    assert!(app.panels.review.composer.is_none());
     assert_eq!(selected(&app), Some((0, None)));
 }
 
@@ -170,12 +165,10 @@ fn list_keys_edit_arm_delete_and_leave() {
     );
     assert_eq!(selected(&app), Some((0, Some(7))));
     assert!(named(&mut app, NamedKey::Enter));
-    let form = app.form.as_ref().expect("the edit form");
-    assert_eq!(form.title, "Edit Comment");
-    assert_eq!(form.fields[0].text, "check overflow");
-    assert_eq!(preset(&app)["id"], 7);
-    app.form = None;
-    app.set_overlay(Overlay::None);
+    assert_eq!(boxed(&app).title(), "Edit comment");
+    assert_eq!(boxed(&app).editor.text(), "check overflow");
+    assert_eq!(box_params(&app)["id"], 7);
+    app.panels.review.composer = None;
     assert!(named(&mut app, NamedKey::Escape));
     assert_eq!(app.panels.review.mode, ReviewMode::Normal);
     assert_eq!(
@@ -312,7 +305,7 @@ fn the_pointer_comments_from_the_gutter_and_extends_with_shift() {
     app.modifiers = Default::default();
     assert_eq!(app.panels.review.select, Some((1, 3)));
     press(&mut app, 4.0, 2.0);
-    let p = preset(&app);
+    let p = box_params(&app);
     assert_eq!(
         (p["line"].as_u64(), p["end_line"].as_u64()),
         (Some(1), Some(2))
@@ -326,7 +319,7 @@ fn the_pointer_comments_from_the_gutter_and_extends_with_shift() {
         "the header selects its hunk"
     );
     press(&mut app, 4.0, 2.0);
-    assert_eq!(preset(&app)["side"], "new");
+    assert_eq!(box_params(&app)["side"], "new");
 }
 
 #[test]
@@ -415,7 +408,11 @@ fn send_lists_agents_keeps_the_run_and_reports_what_happened() {
     let form = app.form.as_ref().expect("the send form");
     assert_eq!(form.kind, Kind::ReviewSend);
     assert!(form.fields[0].unset, "nothing is preselected");
-    assert_eq!(preset(&app)["ids"], json!([7]), "outdated is left out");
+    assert_eq!(
+        app.form.as_ref().unwrap().preset["ids"],
+        json!([7]),
+        "outdated is left out"
+    );
     assert_eq!(
         send_summary(&json!({"sent":3,"agent":"fixer","skipped_outdated":[1],
             "skipped_resolved":[],"not_sent":[2,3],"recorded":false})),
@@ -443,20 +440,17 @@ fn send_lists_agents_keeps_the_run_and_reports_what_happened() {
 }
 
 #[test]
-fn a_submitted_form_goes_busy_and_a_refusal_keeps_the_text() {
+fn a_refused_comment_stays_in_the_box_with_why() {
     let mut app = review_app();
     assert!(letter(&mut app, "m"));
     assert!(named(&mut app, NamedKey::ArrowDown));
     assert!(named(&mut app, NamedKey::Enter));
-    app.form_text("Why here?");
-    let mut form = app.form.clone().unwrap();
-    assert!(form.validate());
+    app.composer_text("Why here?");
     // The checkout does not exist, so Core refuses whatever it is asked.
-    app.run_form(form);
-    let form = app.form.as_ref().expect("still up");
-    assert!(!form.busy);
-    assert_eq!(form.fields[0].text, "Why here?");
-    assert!(form.fields[0].error.is_some());
+    app.composer_submit();
+    assert!(!boxed(&app).busy);
+    assert_eq!(boxed(&app).editor.text(), "Why here?");
+    assert!(boxed(&app).error.is_some());
 }
 
 #[test]

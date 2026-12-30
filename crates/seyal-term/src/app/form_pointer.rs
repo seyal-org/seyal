@@ -29,6 +29,24 @@ struct Drag {
     first: Range<usize>,
 }
 
+/// What a press at `pointer` selects by: a character, on the second click in the same place the
+/// word, on the third the line.
+pub(crate) fn click_unit(last: &mut Option<(Instant, Point, u8)>, pointer: Point) -> Unit {
+    let clicks = last
+        .filter(|(when, at, _)| {
+            when.elapsed() <= MULTI_CLICK
+                && (at[0] - pointer[0]).abs() <= MULTI_CLICK_SLOP
+                && (at[1] - pointer[1]).abs() <= MULTI_CLICK_SLOP
+        })
+        .map_or(1, |(.., count)| count % 3 + 1);
+    *last = Some((Instant::now(), pointer, clicks));
+    match clicks {
+        2 => Unit::Word,
+        3 => Unit::Line,
+        _ => Unit::Char,
+    }
+}
+
 /// Whether the focused control of `form` is a text field that keys edit.
 fn editing(form: &Form) -> bool {
     !form.busy
@@ -85,14 +103,15 @@ impl App {
         let layout = self.form_focus_layout(command);
         let outcome = match command {
             EditCommand::Copy | EditCommand::Cut => {
-                let Some(text) = self.form.as_ref().and_then(|f| f.selected_text()) else {
+                let Some(text) = self
+                    .form
+                    .as_ref()
+                    .and_then(|f| f.selected_text().map(str::to_owned))
+                else {
                     return;
                 };
                 // Nothing is cut unless the clipboard took it.
-                if let Err(error) = crate::clipboard::RealClipboard.set_text(text) {
-                    return self.failed("Not copied", error.to_string());
-                }
-                if command == EditCommand::Copy {
+                if !self.put_clipboard(&text) || command == EditCommand::Copy {
                     return;
                 }
                 self.form
@@ -117,6 +136,17 @@ impl App {
                 .map_or(Outcome::Nothing, |f| f.command(command, layout.as_ref())),
         };
         self.form_outcome(outcome);
+    }
+
+    /// Puts selected text on the clipboard; false, with the reason shown, when it would not.
+    pub(crate) fn put_clipboard(&mut self, text: &str) -> bool {
+        match crate::clipboard::RealClipboard.set_text(text) {
+            Ok(()) => true,
+            Err(error) => {
+                self.failed("Not copied", error.to_string());
+                false
+            }
+        }
     }
 
     fn form_areas(&self) -> Vec<(usize, TextArea)> {
@@ -184,21 +214,7 @@ impl App {
             }
             return;
         };
-        let clicks = self
-            .form_pointer
-            .last_click
-            .filter(|(when, last, _)| {
-                when.elapsed() <= MULTI_CLICK
-                    && (last[0] - pointer[0]).abs() <= MULTI_CLICK_SLOP
-                    && (last[1] - pointer[1]).abs() <= MULTI_CLICK_SLOP
-            })
-            .map_or(1, |(.., count)| count % 3 + 1);
-        self.form_pointer.last_click = Some((Instant::now(), pointer, clicks));
-        let unit = match clicks {
-            2 => Unit::Word,
-            3 => Unit::Line,
-            _ => Unit::Char,
-        };
+        let unit = click_unit(&mut self.form_pointer.last_click, pointer);
         let shift = self.modifiers.shift_key();
         let Some(form) = self.form.as_mut() else {
             return;

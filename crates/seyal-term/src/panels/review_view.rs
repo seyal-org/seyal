@@ -440,6 +440,9 @@ pub(in crate::app) fn view_owns(panel: u64) -> bool {
 
 /// What pressing a node of the view does.
 pub(in crate::app) fn view_node(node: u64, state: &PanelsState) -> Option<ViewHit> {
+    if let Some(hit) = super::box_node(node) {
+        return Some(ViewHit::Box(hit));
+    }
     let head = [
         ViewHit::Close,
         ViewHit::Send,
@@ -497,6 +500,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
     if state.review.undo.is_some() {
         out.push((A11Y_WIDE + 7, "Undo the last undo".into(), false));
     }
+    out.extend(super::accessible_box(state));
     let files = files(state);
     let current = current_file(state, &files);
     for (i, f) in files.iter().enumerate().take(0x1000) {

@@ -301,7 +301,6 @@ pub(super) enum Kind {
     /// Cancel returns to the view.
     Pods,
     /// Writes or edits a review comment on diff lines (`review_flow.rs`).
-    ReviewComment,
     /// Sends review comments to a running agent (`review_flow.rs`).
     ReviewSend,
     /// The sentence that saves a port forward (`cx/forward_form.rs`).

@@ -582,6 +582,7 @@ impl App {
     /// them. A program that was told of a press is told of its release.
     pub(super) fn cx_let_go(&mut self) {
         self.review_drag_cancel();
+        self.composer_release();
         if let Some((session, button)) = self.mouse_drag.take()
             && let Some((x, y)) = self.pointer_cell_for_session(&session)
         {
@@ -831,7 +832,14 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
             Overlay::ConnectionsView => view::hover(self),
-            Overlay::ReviewView => self.review_view_hover(),
+            Overlay::ReviewView => {
+                self.review_view_hover();
+                if let Some(window) = &self.window
+                    && self.over_composer_text(self.logical_pointer())
+                {
+                    window.set_cursor(winit::window::CursorIcon::Text);
+                }
+            }
             _ => self.chip_menu_hover(),
         }
     }

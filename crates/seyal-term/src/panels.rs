@@ -1486,6 +1486,7 @@ pub(super) use strip::Strip;
 
 #[path = "panels/review.rs"]
 mod review;
+pub(super) use review::PANEL_INSET as REVIEW_PANEL_INSET;
 pub(super) use review::card::{self as review_card, CardHit};
 pub(super) use review::composer::{self as review_composer};
 #[cfg(test)]

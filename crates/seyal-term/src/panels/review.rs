@@ -517,9 +517,12 @@ impl ReviewState {
     /// Starts over for another checkout; tickets keep counting so no old answer matches.
     pub(in crate::app) fn reset(&mut self, repo: &str) {
         let ticket = self.ticket;
+        // Set just before by the window: the box kept for this checkout.
+        let composer = self.composer.take();
         *self = Self {
             repo: repo.to_owned(),
             ticket,
+            composer,
             ..Self::default()
         };
     }
@@ -1023,11 +1026,56 @@ const A11Y_LINES: u64 = A11Y_REVIEW + 0x10;
 const A11Y_COMMENTS: u64 = A11Y_REVIEW + 0x0010_0000;
 const A11Y_ACTIONS: u64 = A11Y_REVIEW + 0x0020_0000;
 const A11Y_HEAD: u64 = A11Y_REVIEW + 3;
+/// The comment box: its text, Cancel and Add.
+const A11Y_BOX: u64 = A11Y_REVIEW + 8;
+
+/// The box a screen reader meets: what it is for and holds, then its two buttons.
+pub(in crate::app) fn accessible_box(state: &PanelsState) -> Vec<(u64, String, bool)> {
+    let Some(c) = state.review.composer.as_ref().filter(|c| c.open) else {
+        return Vec::new();
+    };
+    let held = match c.editor.text() {
+        "" => composer::PLACEHOLDER.to_owned(),
+        text => text.to_owned(),
+    };
+    let error = c
+        .error
+        .as_ref()
+        .map_or_else(String::new, |e| format!(". Error. {e}"));
+    let on = |control| c.focused && c.control == control;
+    vec![
+        (
+            A11Y_BOX,
+            format!("{}: {held}{error}", c.title()),
+            on(composer::Control::Text),
+        ),
+        (
+            A11Y_BOX + 1,
+            "Cancel".to_owned(),
+            on(composer::Control::Cancel),
+        ),
+        (
+            A11Y_BOX + 2,
+            c.submit_label().to_owned(),
+            on(composer::Control::Add),
+        ),
+    ]
+}
+
+pub(in crate::app) fn box_node(node: u64) -> Option<card::CardHit> {
+    match node.checked_sub(A11Y_BOX)? {
+        0 => Some(card::CardHit::Text),
+        1 => Some(card::CardHit::Cancel),
+        2 => Some(card::CardHit::Add),
+        _ => None,
+    }
+}
 
 /// What pressing a review node does.
 pub(in crate::app) fn accessible_hit(node: u64) -> Option<ReviewHit> {
     let at = |base: u64| usize::try_from(node - base).ok();
     match node {
+        n if box_node(n).is_some() => box_node(n).map(ReviewHit::Card),
         n if n == A11Y_REVIEW + 1 => Some(ReviewHit::Comments),
         n if n == A11Y_REVIEW + 2 => Some(ReviewHit::Send),
         n if n == A11Y_HEAD => Some(ReviewHit::All),
@@ -1057,11 +1105,12 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         _ => None,
     };
     let since = state.since_shown();
-    let here = state.review_here() && (state.review_footer() || cursor.is_some());
+    let writing = review.composer.as_ref().is_some_and(|c| c.open);
+    let here = state.review_here() && (state.review_footer() || cursor.is_some() || writing);
     if !here && !since {
         return Vec::new();
     }
-    let mut rows = Vec::new();
+    let mut rows = accessible_box(state);
     if !review.comments.is_empty() {
         let back = if review.listed() {
             "Back to the diff"

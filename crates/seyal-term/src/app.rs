@@ -595,6 +595,8 @@ struct App {
     /// The pane whose selection the pointer is making, from press to release, whatever the unit
     /// (cell, word or line): on release Core copies it when `term.copy_on_release` is on.
     selection_to_finish: Option<String>,
+    composer_pointer: panel_ctl::review::composer::ComposerPointer,
+    composer_drafts: Vec<(String, panels::review_composer::Composer)>,
     mouse_drag: Option<(String, CoreMouseButton)>,
     pane_drag: Option<String>,
     /// The last sidebar row body that was clicked, to treat a double click as one toggle.

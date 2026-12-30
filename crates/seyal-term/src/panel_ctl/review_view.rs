@@ -126,7 +126,7 @@ impl App {
             .position(|c| review_marks(c, &path, kind, no))
     }
 
-    fn view_select_file(&mut self, index: usize) {
+    pub(super) fn view_select_file(&mut self, index: usize) {
         let files = view::files(&self.panels);
         let Some(file) = files.get(index).cloned() else {
             return;

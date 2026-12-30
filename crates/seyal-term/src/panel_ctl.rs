@@ -76,7 +76,7 @@ mod changes_split;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/review.rs"]
-mod review;
+pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]

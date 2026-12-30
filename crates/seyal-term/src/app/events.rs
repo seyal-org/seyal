@@ -621,6 +621,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
+                self.panels.review.preedit = if self.composer_focused() {
+                    text.clone()
+                } else {
+                    String::new()
+                };
                 self.preedit = text;
                 self.force_dirty = true;
                 self.sync();

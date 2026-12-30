@@ -3,6 +3,7 @@
 //! resolve one, and find both again after a restart.
 
 use super::super::panels::{PanelFocus, ReviewAnchor, ReviewMode};
+use super::support::{input, type_words};
 use super::*;
 use crate::test_support::{remove_own, root};
 use std::path::{Path, PathBuf};
@@ -107,12 +108,22 @@ fn comment(app: &mut App, text: &str, words: &str) {
         }
     }
     key(app, NamedKey::Enter);
-    app.form_text(words);
-    submit(app);
+    // Written under the line and added with real keys.
+    type_words(app, words);
+    app.modifiers = winit::keyboard::ModifiersState::CONTROL;
+    if cfg!(target_os = "macos") {
+        app.modifiers = winit::keyboard::ModifiersState::SUPER;
+    }
+    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), None));
+    app.modifiers = Default::default();
     assert!(
-        app.form.is_none(),
+        app.panels.review.composer.is_none(),
         "the comment was refused: {:?}",
-        app.form.as_ref().and_then(|f| f.fields[0].error.clone())
+        app.panels
+            .review
+            .composer
+            .as_ref()
+            .and_then(|c| c.error.clone())
     );
 }
 

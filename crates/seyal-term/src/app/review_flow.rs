@@ -3,6 +3,7 @@
 //! request, another checkout or a closed form changes nothing on screen.
 
 use super::form::{Choice, Control, Field, Form, Kind};
+use super::panels::review_composer::Place;
 use super::panels::{
     self, Comment, MAX_COMMENT_BYTES, ReviewMode, ReviewTarget, parse_comments, parse_since,
 };
@@ -33,6 +34,12 @@ pub(super) enum Reply {
     Reverted {
         repo: String,
         params: Value,
+        value: Value,
+    },
+    /// What the comment box sent.
+    Composer {
+        ticket: u64,
+        repo: String,
         value: Value,
     },
     /// What a form submitted.
@@ -131,22 +138,6 @@ pub(super) fn agent_choices(agents: &Value, repo: &str) -> Vec<Choice> {
     rows.into_iter().map(|(_, choice)| choice).collect()
 }
 
-fn comment_form(title: &str, submit: &str, description: String, text: &str) -> Form {
-    let mut field = Field::new(
-        "text",
-        "Comment",
-        Control::Multiline {
-            max_bytes: MAX_COMMENT_BYTES,
-            rows: 5,
-        },
-    );
-    field.text = text.to_owned();
-    let mut form = Form::new("review.comment", title, submit, vec![field]);
-    form.description = Some(description);
-    form.kind = Kind::ReviewComment;
-    form
-}
-
 impl App {
     fn show_review_form(&mut self, form: Form) {
         // Over the wide view, the form returns to it.
@@ -160,19 +151,12 @@ impl App {
     }
 
     /// The form for a new comment on `target`, about the diff on screen.
+    /// Opens the box for a comment on the lines of `target`, in the file on screen.
     pub(super) fn open_comment_form(&mut self, target: ReviewTarget) {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
         let review = &self.panels.review;
-        let lines = if target.end_line > target.line {
-            format!("lines {}-{}", target.line, target.end_line)
-        } else {
-            format!("line {}", target.line)
-        };
-        let removed = if target.new_side { "" } else { " (removed)" };
-        let quote = target.quote.get(1..).unwrap_or("").trim();
-        let description = format!("{file} {lines}{removed}: {}", panels::plain(quote, 80));
         let mut params = json!({
             "path": review.repo,
             "tree": review.tree,
@@ -185,18 +169,23 @@ impl App {
         if let Some(hunk) = target.hunk {
             params["hunk"] = json!(hunk);
         }
-        let mut form = comment_form("Comment", "Comment", description, "");
-        form.preset = params.as_object().cloned().unwrap_or_default();
-        self.show_review_form(form);
+        let place = Place::New {
+            file,
+            new_side: target.new_side,
+            line: target.line,
+            end_line: target.end_line,
+            params: params.as_object().cloned().unwrap_or_default(),
+        };
+        self.open_composer(place, "");
     }
 
+    /// Opens the box in place of the comment, holding its text.
     pub(super) fn open_edit_form(&mut self, comment: &Comment) {
-        let mut form = comment_form("Edit Comment", "Save", comment.location(), &comment.text);
-        form.action = "review.edit".into();
-        form.preset
-            .insert("path".into(), json!(self.panels.review.repo));
-        form.preset.insert("id".into(), json!(comment.id));
-        self.show_review_form(form);
+        let place = Place::Edit {
+            id: comment.id,
+            file: comment.file.clone(),
+        };
+        self.open_composer(place, &comment.text);
     }
 
     /// The form that sends every open, anchored, unsent comment to one running agent.
@@ -253,7 +242,7 @@ impl App {
     pub(super) fn review_form_run(&mut self, form: Form) {
         let values = form.values();
         let mut params = form.preset.clone();
-        let method = if form.kind == Kind::ReviewSend {
+        let method = {
             let picked: Value = values
                 .get("agent")
                 .and_then(Value::as_str)
@@ -270,13 +259,6 @@ impl App {
                 params.insert("message".into(), message.clone());
             }
             "review.send"
-        } else {
-            params.insert("text".into(), values["text"].clone());
-            if params.contains_key("id") {
-                "review.edit"
-            } else {
-                "review.comment"
-            }
         };
         let Some(open) = self.form.as_mut().filter(|f| !f.busy) else {
             return;
@@ -324,6 +306,14 @@ impl App {
                     Some((_, message)) => self.review_status(message),
                     None => self.open_send_form(&value),
                 }
+            }
+            Reply::Composer {
+                ticket,
+                repo,
+                value,
+            } => {
+                let why = failure(&value).map(|(_, message)| message);
+                self.composer_answered(ticket, &repo, why);
             }
             Reply::Form {
                 ticket,
@@ -405,7 +395,7 @@ impl App {
         let open = self
             .form
             .as_ref()
-            .is_some_and(|f| f.busy && matches!(f.kind, Kind::ReviewComment | Kind::ReviewSend));
+            .is_some_and(|f| f.busy && f.kind == Kind::ReviewSend);
         let sending = value["sent"].is_u64();
         match failure(value) {
             Some((code, message)) if open => {
@@ -460,6 +450,9 @@ mod full_journey;
 #[cfg(test)]
 #[path = "review_journey_tests.rs"]
 mod journey;
+#[cfg(test)]
+#[path = "review_test_support.rs"]
+mod support;
 #[cfg(test)]
 #[path = "review_flow_tests.rs"]
 mod tests;

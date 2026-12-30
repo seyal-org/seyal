@@ -707,6 +707,10 @@ impl App {
     pub(super) fn left_press(&mut self) {
         // A release that never came: that drag is over.
         self.review_drag_cancel();
+        self.composer_release();
+        if self.composer_press() {
+            return;
+        }
         if self.cx_press() {
             return;
         }
@@ -848,7 +852,7 @@ impl App {
         if self.panels.review.drag.is_some() {
             return self.review_drag_moved();
         }
-        if self.form_drag() {
+        if self.form_drag() || self.composer_drag() {
             return;
         }
         if self.cx_open() {
@@ -900,6 +904,9 @@ impl App {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
                 None if self.over_form_text(self.logical_pointer()) => {
+                    winit::window::CursorIcon::Text
+                }
+                None if self.over_composer_text(self.logical_pointer()) => {
                     winit::window::CursorIcon::Text
                 }
                 None => self.float_grab_at_pointer().map_or_else(
@@ -1343,6 +1350,7 @@ impl App {
         if self.review_drag_release() {
             return;
         }
+        self.composer_release();
         if self.panels.agents_drag.is_some() {
             self.end_agents_drag();
             return;

@@ -662,7 +662,10 @@ impl App {
             }
         }
         self.draw_focus_ring(&mut underlay, focused_card, colors);
-        if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
+        // The input method's text shows where it will go: not at the cursor while a comment
+        // has the keys.
+        let at_cursor = self.overlay == Overlay::None && !self.composer_focused();
+        if let Some(cursor) = s.cursor.filter(|_| at_cursor) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
                 let index = start + offset;

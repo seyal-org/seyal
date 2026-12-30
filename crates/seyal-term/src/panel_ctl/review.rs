@@ -11,6 +11,8 @@ use super::super::panels::{
 use super::super::review_flow::{OFF_NOTE, Reply};
 use super::*;
 
+#[path = "composer.rs"]
+pub(in crate::app) mod composer;
 #[path = "review_drag.rs"]
 mod drag;
 #[path = "review_view.rs"]
@@ -60,6 +62,7 @@ impl App {
         }
         if self.panels.review.repo != repo {
             self.force_dirty |= !self.panels.review.comments.is_empty();
+            self.composer_change_checkout(repo);
             self.panels.review.reset(repo);
         }
         let failed = value.get("error").is_some();
@@ -665,7 +668,9 @@ impl App {
                     }
                 }
             }
-            CardHit::Text | CardHit::Cancel | CardHit::Add | CardHit::Box => {}
+            CardHit::Text | CardHit::Cancel | CardHit::Add | CardHit::Box => {
+                self.composer_card(hit);
+            }
         }
     }
 

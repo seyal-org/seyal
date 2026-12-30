@@ -1,7 +1,7 @@
 //! Drawing the wide review view. Static: nothing here animates, and every string was made
 //! printable when it was kept.
 
-use super::super::super::right::{LIST_ROW, chip, diff_fill, diff_text, split_path};
+use super::super::super::right::{LIST_ROW, diff_fill, diff_text, split_path};
 use super::*;
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::process_tile::TileKind;

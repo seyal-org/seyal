@@ -5,6 +5,7 @@
 
 use super::super::panels::review_view as view;
 use super::super::ui_tests::serve_for_window_tests;
+use super::support::{click_rect, type_words};
 use super::*;
 use crate::test_support::{remove_own, root, skipped};
 use std::path::{Path, PathBuf};
@@ -104,12 +105,18 @@ fn comment(app: &mut App, text: &str, words: &str) {
         }
     }
     press(app, NamedKey::Enter);
-    app.form_text(words);
-    submit(app);
+    // Written under the line with real keys, added with the button.
+    type_words(app, words);
+    let add = app.composer_parts().expect("the box on screen").add;
+    click_rect(app, add);
     assert!(
-        app.form.is_none(),
+        app.panels.review.composer.is_none(),
         "the comment was refused: {:?}",
-        app.form.as_ref().and_then(|f| f.fields[0].error.clone())
+        app.panels
+            .review
+            .composer
+            .as_ref()
+            .and_then(|c| c.error.clone())
     );
     assert!(app.overlay == Overlay::ReviewView, "back to the view");
 }

@@ -8,6 +8,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
+use super::support::boxed;
 use super::*;
 use crate::app::keyboard::KeyInput;
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -249,11 +250,10 @@ fn the_keys_move_comment_and_leave_and_a_form_returns_to_the_view() {
     press(&mut app, NamedKey::ArrowDown);
     assert_eq!(app.panels.review.view.cursor, 2);
     press(&mut app, NamedKey::Enter);
-    let form = app.form.as_ref().expect("the comment form");
-    assert_eq!(form.kind, Kind::ReviewComment);
-    assert!(app.overlay == Overlay::Palette);
+    assert!(boxed(&app).focused, "written under the line, in the view");
+    assert!(app.overlay == Overlay::ReviewView);
     // Connections is not up and must not behave as if it were.
-    assert!(app.cx_review_is_under() && !app.cx_is_under());
+    assert!(!app.cx_is_under());
     assert_eq!(app.cx_sidebar_yields(700.0), None);
     press(&mut app, NamedKey::Escape);
     assert!(app.overlay == Overlay::ReviewView, "back to the view");
@@ -281,10 +281,7 @@ fn a_comment_is_chosen_resolved_and_deleted_from_the_view() {
     letter(&mut app, "l");
     assert_eq!(app.panels.review.view.armed, None, "another key disarms");
     letter(&mut app, "e");
-    assert_eq!(
-        app.form.as_ref().map(|f| f.title.as_str()),
-        Some("Edit Comment")
-    );
+    assert_eq!(boxed(&app).title(), "Edit comment");
 }
 
 #[test]
@@ -298,12 +295,8 @@ fn presses_find_the_controls_of_the_view() {
     let mut gutter = row_rect(&app, 5, true);
     gutter[2] = 12.0;
     click(&mut app, gutter);
-    assert_eq!(
-        app.form.as_ref().map(|f| f.kind.clone()),
-        Some(Kind::ReviewComment)
-    );
-    app.form = None;
-    app.set_overlay(Overlay::None);
+    assert!(boxed(&app).title().starts_with("Comment on line"));
+    app.panels.review.composer = None;
     assert!(app.overlay == Overlay::ReviewView);
     // The `@@` row's Undo asks before anything changes, Cancel focused.
     let undo =
@@ -619,7 +612,7 @@ fn a_key_never_acts_on_a_line_that_is_not_on_screen() {
             press(&mut app, NamedKey::Enter);
         }
         assert!(
-            app.form.is_none() && app.confirm.is_none(),
+            app.panels.review.composer.is_none() && app.confirm.is_none(),
             "{key} acted unseen"
         );
         assert!(app.panels.review.view.first < view_rows(&app).len());
@@ -629,7 +622,7 @@ fn a_key_never_acts_on_a_line_that_is_not_on_screen() {
         assert!(at >= first && at < first + app.review_view_layout().visible());
     }
     press(&mut app, NamedKey::Enter);
-    assert!(app.form.is_some(), "seen now, so it acts");
+    assert!(boxed(&app).open, "seen now, so it acts");
 }
 
 #[test]
