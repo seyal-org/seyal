@@ -311,7 +311,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "review.send",
         "checkpoint, agent, ids?}",
-        "checkpoint?, agent, ids?, run_id?:string, holder?:string}",
+        "checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string}",
     ),
     (
         "privacy.delete",

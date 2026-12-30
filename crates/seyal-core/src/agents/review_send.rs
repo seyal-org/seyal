@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{
     now_ms, req_str,
-    review::{Record, Sent, Stored, clean, span, track},
+    review::{Record, Sent, Stored, bounded, clean, span, track},
     review_anchor::{State, Tracked},
 };
 use crate::{
@@ -108,6 +108,16 @@ fn quotable(session: &str) -> bool {
 struct Extras<'a> {
     /// The session an agent may name to `review.fixed`; absent when it may not call it.
     session: Option<&'a str>,
+    /// What the person says about all of it, cleaned and bounded.
+    note: Option<&'a str>,
+}
+
+fn overall(note: &str, multiline: bool) -> String {
+    if multiline {
+        format!("Overall note: {}", note.replace('\n', "\n   "))
+    } else {
+        format!("Overall note: {note}").replace(['\n', '\t'], " ")
+    }
 }
 
 #[cfg(test)]
@@ -128,7 +138,9 @@ fn envelope_with(
     } else {
         (ONE_LINE_BYTES, " | ", " | ")
     };
-    let mut used = header(checkpoint, comments.len().max(2)).len();
+    let note = extras.note.map(|note| overall(note, multiline));
+    let mut used = header(checkpoint, comments.len().max(2)).len()
+        + note.as_ref().map_or(0, |n| after_header.len() + n.len());
     let (mut entries, mut sent, mut not_sent) = (Vec::new(), Vec::new(), Vec::new());
     for (r, t) in comments {
         let n = entries.len() + 1;
@@ -161,7 +173,9 @@ fn envelope_with(
     if let Some(session) = extras.session {
         parts.push(instruction(session, &sent));
     }
-    // Before anything the repository or a person wrote, so none of it can pass for Seyal's.
+    // The instruction stands before anything the repository or a person wrote, so none of it
+    // can pass for Seyal's.
+    parts.extend(note);
     parts.push(entries.join(gap));
     Envelope {
         text: parts.join(after_header),
@@ -205,6 +219,11 @@ impl Runtime {
         let wanted_run = match &p["run_id"] {
             Value::Null => None,
             _ => Some(req_str(p, "run_id")?),
+        };
+        let note = match &p["message"] {
+            Value::Null => None,
+            _ => Some(bounded(req_str(p, "message")?, "the message")?)
+                .filter(|m| !m.trim().is_empty()),
         };
         // Without a checkpoint this covers the whole repository, so a malformed list is refused
         // rather than read as "everything". The checkpoint form keeps reading it as it always did.
@@ -268,6 +287,7 @@ impl Runtime {
             session: self
                 .x_agent_may_mark_fixed(agent, &session)
                 .then_some(session.as_str()),
+            note: note.as_deref(),
         };
         let out = envelope_with(checkpoint, &selected, multiline, &extras);
         if out.sent.is_empty() {

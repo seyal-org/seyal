@@ -17,9 +17,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "review.send",
-        description: "Send comments that are neither outdated nor resolved to an agent as one prompt; what does not fit is listed in not_sent. With run_id, a replacement agent under that name is refused",
+        description: "Send comments that are neither outdated nor resolved to an agent as one prompt; what does not fit is listed in not_sent. message is a note on all of them (at most 2000 bytes, never cut). With run_id, a replacement agent under that name is refused",
         scope: "input",
-        params: "{path, checkpoint?, agent, ids?, run_id?:string, holder?:string}",
+        params: "{path, checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string}",
     },
     ActionSpec {
         name: "review.edit",

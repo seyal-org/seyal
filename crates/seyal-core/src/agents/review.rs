@@ -176,6 +176,21 @@ pub(super) fn clean(s: &str, max: usize, multiline: bool) -> String {
     sanitize(&visible, max, multiline)
 }
 
+/// Text a person wrote, cleaned. Over [`MAX_TEXT`] bytes it is refused, never cut.
+pub(super) fn bounded(raw: &str, what: &str) -> Result<String, ErrorBody> {
+    let text = clean(raw, usize::MAX, true);
+    if text.len() > MAX_TEXT {
+        return Err(err(
+            "limit",
+            format!(
+                "{what} is at most {MAX_TEXT} bytes; this one is {}",
+                text.len()
+            ),
+        ));
+    }
+    Ok(text)
+}
+
 fn quote(lines: &[&str]) -> Vec<String> {
     lines
         .iter()
@@ -473,7 +488,12 @@ impl Runtime {
             Value::Null => line,
             _ => line_of(p, "end_line")?,
         };
-        let text = clean(req_str(p, "text")?, MAX_TEXT, true);
+        // The checkpoint form cut over-long text before there was a diff form, and still does.
+        let raw = req_str(p, "text")?;
+        let text = match tree {
+            Some(_) => bounded(raw, "a comment")?,
+            None => clean(raw, MAX_TEXT, true),
+        };
         if !file_ok(file) || text.is_empty() {
             return Err(err("invalid_params", "bad file or empty text"));
         }
@@ -606,7 +626,7 @@ impl Runtime {
 
     pub(super) fn x_review_edit(self: &Arc<Self>, p: &Value) -> CallResult {
         person_only("review.edit")?;
-        let text = clean(req_str(p, "text")?, MAX_TEXT, true);
+        let text = bounded(req_str(p, "text")?, "a comment")?;
         if text.is_empty() {
             return Err(err("invalid_params", "empty text"));
         }

@@ -344,3 +344,113 @@ fn instruction_first() {
     assert!(got.contains("number=id: 1=1"), "{got}");
     assert!(got.len() <= 4000);
 }
+
+// ------------------------------------------------------------------ note and text limits
+
+#[test]
+fn a_note_goes_with_the_comments_and_is_never_cut() {
+    let r = Runtime::new();
+    let d = under_review("note");
+    let id = comment(&r, &d, "src.rs", 2, "look");
+    let dir = common::unique_dir("note-out");
+    recorder(&r, "a", &dir.join("a"), false);
+    let send = |message: Value| json!({"path": d, "agent": "a", "message": message});
+
+    // Over the limit, counted on the cleaned text: nothing is typed or recorded.
+    let long = "\u{e9}".repeat(1001);
+    assert_eq!(code(&r, "review.send", send(json!(long))), "limit");
+    assert_eq!(code(&r, "review.send", send(json!(7))), "invalid_params");
+    assert!(read(&dir.join("a")).is_empty());
+    assert_eq!(one(&r, &d, &id)["sent"], Value::Null);
+    // Raw text that cleaning shortens to the limit is taken whole.
+    let fits = format!("first\n\tsecond \u{202e}\u{1b}{}", "n".repeat(1986));
+    ok(&r, "review.send", send(json!(fits)));
+    let got = submitted(&dir.join("a"));
+    assert_eq!(got.matches('\n').count(), 1, "one submit");
+    assert_eq!(
+        got.matches("Overall note: first  second ").count(),
+        1,
+        "{got}"
+    );
+    assert!(got.contains(&"n".repeat(1986)) && !got.contains('\u{202e}') && got.len() <= 4000);
+
+    recorder(&r, "modern", &dir.join("m"), true);
+    ok(
+        &r,
+        "review.send",
+        json!({"path": d, "agent": "modern", "message": "both\nlines"}),
+    );
+    let got = until("the paste arrives", || {
+        let s = read(&dir.join("m"));
+        s.contains("\u{1b}[201~\n").then_some(s)
+    });
+    assert!(
+        got.contains("\n\nOverall note: both\n   lines\n\n1. "),
+        "{got:?}"
+    );
+
+    // A blank note is no note.
+    recorder(&r, "b", &dir.join("b"), false);
+    ok(
+        &r,
+        "review.send",
+        json!({"path": d, "agent": "b", "message": "  \n "}),
+    );
+    assert!(!submitted(&dir.join("b")).contains("Overall note"));
+}
+
+#[test]
+fn a_note_that_leaves_no_room_for_any_comment_types_nothing() {
+    with_cli(
+        "a_note_that_leaves_no_room_for_any_comment_types_nothing",
+        || {
+            let r = Runtime::new();
+            let name = format!("{}.txt", "n".repeat(200));
+            let d = repo("crowded", &[(&name, "a\n")]);
+            write(&d, &name, "a\nb\n");
+            let id = comment(&r, &d, &name, 2, &"x".repeat(2000));
+            let out = common::unique_dir("crowded-out").join("in");
+            recorder(&r, "a", &out, false);
+            assert_eq!(
+                code(
+                    &r,
+                    "review.send",
+                    json!({"path": d, "agent": "a", "message": "m".repeat(2000)})
+                ),
+                "limit"
+            );
+            assert!(read(&out).is_empty());
+            assert_eq!(one(&r, &d, &id)["sent"], Value::Null);
+            ok(&r, "review.send", json!({"path": d, "agent": "a"}));
+            assert!(submitted(&out).contains(&"x".repeat(2000)));
+        },
+    );
+}
+
+#[test]
+fn over_long_comment_text_is_refused_except_in_the_checkpoint_form() {
+    let r = Runtime::new();
+    let d = under_review("long");
+    let (tree, _) = diff_ids(&r, &d);
+    let long = "t".repeat(2001);
+    let request = json!({"path": d, "tree": tree, "file": "src.rs", "line": 2, "text": long});
+    assert_eq!(code(&r, "review.comment", request), "limit");
+    assert!(listed(&r, &d).is_empty());
+    let id = comment(&r, &d, "src.rs", 2, &"t".repeat(2000));
+    assert_eq!(
+        code(
+            &r,
+            "review.edit",
+            json!({"path": d, "id": id, "text": long})
+        ),
+        "limit"
+    );
+    assert_eq!(one(&r, &d, &id)["text"], "t".repeat(2000));
+    let cp = ok(&r, "checkpoint.create", json!({"path": d, "label": "c"}))["id"].clone();
+    let old = ok(
+        &r,
+        "review.comment",
+        json!({"path": d, "checkpoint": cp, "file": "src.rs", "line": 2, "text": long}),
+    );
+    assert_eq!(one(&r, &d, &old["id"])["text"], "t".repeat(2000));
+}
