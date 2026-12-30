@@ -610,6 +610,7 @@ pub fn changes(path: &Path, baseline: Option<&str>, started: Option<&str>) -> R<
         json!({"observed": true, "baseline": if base_commit.is_empty() { base.clone() } else { base_commit },
         "files": files, "diff": diff, "truncated": truncated, "committed": committed,
         "uncommitted_paths": uncommitted, "baseline_dirty": dirty_at_start,
+        "tree": tree, "base": base,
         "started_from": started}),
     )
 }
