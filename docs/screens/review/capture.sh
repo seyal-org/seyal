@@ -1,11 +1,11 @@
 #!/bin/sh
 # Regenerates the code review captures: ./docs/screens/review/capture.sh
-# (after cargo build --release -p seyal-term). The repository, comments and agent are synthetic.
+# (after cargo build --release -p seyal-term -p seyal-core). The repository, comments and agent
+# are synthetic. Pointer steps are in window points at the sizes below.
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 term="${SEYAL_TERM:-$root/target/release/seyal-term}"
 out="${SEYAL_SHOT_OUT:-$root/docs/screens/review}"
-size="${SEYAL_SHOT_SIZE:-1280x720}"
 scale="${SEYAL_SHOT_SCALE:-2}"
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
@@ -13,86 +13,78 @@ mkdir -p "$work/home" "$out"
 export HOME="$work/home"
 printf "PS1='seyal\$ '\n" > "$HOME/.profile"
 export SHELL=/bin/sh ENV="$HOME/.profile"
-unset SEYAL_CONFIG SEYAL_SOCKET XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
+unset SEYAL_CONFIG XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
+# The agent reaches this window's Core through this socket, to mark a comment fixed.
+export SEYAL_SOCKET="$work/s.sock"
+repo="$HOME/demo"
 
-shot() {
-  appearance="$1"
-  repo="$HOME/demo"
+# Reads the review, marks the second comment fixed and rewrites a commented line.
+cat > "$work/agent.sh" <<'AGENT'
+IFS= read -r line
+session=$(printf '%s' "$line" | sed -n 's/.*"session":"\([^"]*\)".*/\1/p')
+cd "$1"
+SEYAL_SOCKET="$2" "$SEYAL_CLI" review.fixed "{\"session\":\"$session\",\"ids\":[2]}" >/dev/null 2>&1
+sed 's/let mut sum = 0u32;/let mut sum: u32 = 0;/' total.rs > ../edited && cat ../edited > total.rs
+while IFS= read -r line; do :; done
+AGENT
+
+# A repository with three folders of same-named files.
+skills() {
   rm -rf "$repo" && mkdir -p "$repo" && cd "$repo"
   git init -q -b main
-  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0;\n    for item in items {\n        sum += item;\n    }\n    sum\n}\n' > total.rs
+  printf 'readme\n' > README.md
   git add . && git -c user.name=demo -c user.email=demo@example.com commit -qm init
-  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0u32;\n    for item in items {\n        sum += *item;\n    }\n    sum\n}\n' > total.rs
-  cd "$root"
-  step='{"key":"Down"}'
-  submit='{"key":"Tab"},{"key":"Tab"},{"key":"Enter"},{"wait_ms":300}'
-  cat > "$work/review.json" <<JSON
-[ {"action":"settings.set","params":{"key":"ui.appearance","value":"$appearance"}},
-  {"type":"text","session":"focused","text":"cd ~/demo; clear\n"}, {"wait_ms":600},
-  {"action":"agent.start","params":{"name":"fixer","kind":"fake","argv":["/bin/sh","-c","while IFS= read -r line; do :; done"]}},
-  {"wait_ms":600}, {"key":"Changes"}, {"wait_ms":600}, {"key":"Down"}, {"key":"m"},
-  $step, $step, $step, {"key":"Enter"},
-  {"type":"text","text":"Can this overflow? Use checked_add."}, $submit,
-  $step, $step, $step, {"key":"Enter"},
-  {"type":"text","text":"The explicit dereference is not needed."}, $submit,
-  {"snapshot":"$out/diff-comments-$appearance.png"},
-  {"key":"l"}, {"snapshot":"$out/comment-list-$appearance.png"},
-  {"key":"s"}, {"wait_ms":400}, {"key":"Down"}, {"snapshot":"$out/send-form-$appearance.png"} ]
-JSON
-  "$term" --snapshot "$work/last.png" --size "$size" --scale "$scale" --script "$work/review.json"
+  for d in .agents .claude .pi; do
+    mkdir -p "$d/skills/gh-stack/references"
+    printf -- '---\ndescription: Manages stacked changes\nmetadata:\n    version: 0.2.0\n---\n' > "$d/skills/gh-stack/SKILL.md"
+    for f in commands stack-design troubleshooting; do printf 'a\nb\nc\n' > "$d/skills/gh-stack/references/$f.md"; done
+  done
 }
 
-# The second round: the wide view (unified, split, narrow), the note on the send form, the
-# Since sent view and the question before an undo.
-wide() {
-  appearance="$1"
-  name="$2"
-  shot_size="$3"
-  repo="$HOME/demo"
-  rm -rf "$repo" && mkdir -p "$repo/src" && cd "$repo"
+code() {
+  rm -rf "$repo" && mkdir -p "$repo" && cd "$repo"
   git init -q -b main
-  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0;\n    for item in items {\n        sum += item;\n    }\n    sum\n}\n\nfn mean(items: &[u32]) -> u32 {\n    total(items) / items.len() as u32\n}\n' > src/total.rs
-  printf '# Totals\n\nAdds a list of numbers.\n' > README.md
+  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0;\n    for item in items {\n        sum += item;\n    }\n    sum\n}\n\nfn mean(items: &[u32]) -> u32 {\n    total(items) / items.len() as u32\n}\n' > total.rs
   git add . && git -c user.name=demo -c user.email=demo@example.com commit -qm init
-  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0u32;\n    for item in items {\n        sum += *item;\n    }\n    sum\n}\n\nfn mean(items: &[u32]) -> u32 {\n    let count = items.len() as u32;\n    total(items) / count\n}\n' > src/total.rs
-  printf '# Totals\n\nAdds and averages a list of numbers.\n' > README.md
-  cd "$root"
-  step='{"key":"Down"}'
-  submit='{"key":"Tab"},{"key":"Tab"},{"key":"Enter"},{"wait_ms":300}'
-  open='{"key":"Cmd+Shift+P"},{"type":"text","text":"Review Changes"},{"wait_ms":300},{"key":"Enter"},{"wait_ms":900},{"key":"]"}'
-  agent="IFS= read -r line; cd ~/demo; sed 's|total(items) / count|total(items).checked_div(count).unwrap_or(0)|' src/total.rs > ~/edited && cat ~/edited > src/total.rs; while IFS= read -r line; do :; done"
-  cat > "$work/wide.json" <<JSON
-[ {"action":"settings.set","params":{"key":"ui.appearance","value":"$appearance"}},
-  {"type":"text","session":"focused","text":"cd ~/demo; clear\n"}, {"wait_ms":600},
-  {"action":"agent.start","params":{"name":"fixer","kind":"fake","argv":["/bin/sh","-c","$agent"]}},
-  {"wait_ms":600}, {"key":"Changes"}, {"wait_ms":600}, $open,
-  $step, $step, $step, {"key":"Enter"},
-  {"type":"text","text":"Can this overflow? Use checked_add and keep the loop readable."}, $submit,
-  $step, $step, $step, $step, $step, $step, $step, $step, $step, $step, {"key":"Enter"},
-  {"type":"text","text":"Divide by zero when the list is empty."}, $submit,
-JSON
-  case "$name" in
-    narrow) printf ' {"snapshot":"%s/wide-narrow-%s.png"} ]\n' "$out" "$appearance" >> "$work/wide.json" ;;
-    *) cat >> "$work/wide.json" <<JSON
-  {"snapshot":"$out/wide-unified-$appearance.png"},
-  {"key":"u"}, {"snapshot":"$out/wide-split-$appearance.png"}, {"key":"u"},
-  {"key":"s"}, {"wait_ms":400}, {"key":"Down"}, {"key":"Tab"},
-  {"type":"text","text":"Please keep the behaviour for empty input."},
-  {"snapshot":"$out/send-message-$appearance.png"},
-  {"key":"Tab"}, {"key":"Tab"}, {"key":"Enter"}, {"wait_ms":1500},
-  {"key":"v"}, {"wait_ms":900}, {"snapshot":"$out/since-sent-$appearance.png"},
-  {"key":"Down"}, {"key":"Down"}, {"key":"Down"}, {"key":"r"}, {"wait_ms":300},
-  {"snapshot":"$out/undo-confirm-$appearance.png"},
-  {"key":"Escape"}, {"key":"Escape"}, {"snapshot":"$out/since-panel-$appearance.png"} ]
-JSON
-    ;;
-  esac
-  "$term" --snapshot "$work/last.png" --size "$shot_size" --scale "$scale" --script "$work/wide.json"
+  printf 'fn total(items: &[u32]) -> u32 {\n    let mut sum = 0u32;\n    for item in items {\n        sum += *item;\n    }\n    sum\n}\n\nfn mean(items: &[u32]) -> u32 {\n    let count = items.len() as u32;\n    total(items) / count\n}\n' > total.rs
 }
 
-shot dark
-shot light
-wide dark wide 1440x900
-wide light wide 1440x900
-wide dark narrow 900x600
-wide light narrow 900x600
+# down x y, move x y, up x y: the button.
+mouse() { printf '{"mouse":"%s","x":%s,"y":%s}' "$1" "$2" "$3"; }
+click() { printf '%s,%s' "$(mouse down "$1" "$2")" "$(mouse up "$1" "$2")"; }
+drag() { printf '%s,%s,%s' "$(mouse down "$1" "$2")" "$(mouse move "$3" "$4")" "$(mouse up "$3" "$4")"; }
+words() { printf '{"type":"text","text":"%s"},{"wait_ms":200}' "$1"; }
+
+# shot name appearance size steps
+shot() {
+  cd "$root"
+  cat > "$work/s.json" <<JSON
+[ {"action":"settings.set","params":{"key":"ui.appearance","value":"$2"}},
+  {"type":"text","session":"focused","text":"cd ~/demo; clear\n"}, {"wait_ms":600},
+  {"key":"Changes"}, {"wait_ms":900}, $4 ]
+JSON
+  "$term" --snapshot "$out/$1-$2.png" --size "$3" --scale "$scale" --script "$work/s.json"
+}
+
+agent="{\"action\":\"agent.start\",\"params\":{\"name\":\"claude\",\"kind\":\"fake\",\"cwd\":\"$repo\",\"argv\":[\"/bin/sh\",\"$work/agent.sh\",\"$repo\",\"$SEYAL_SOCKET\"]}},{\"wait_ms\":600}"
+first="$(drag 1153 198 1200 251),$(words 'Can this overflow? Use checked_add.')"
+both="$first,$(click 1351 385),{\"wait_ms\":400},$(drag 1153 436 1200 453),$(words 'Divide by zero when the list is empty.'),$(click 1351 587),{\"wait_ms\":400}"
+sheet="$agent,$both,$(click 1390 875),{\"wait_ms\":600},$(words 'Fix these, keep the rest as it is.')"
+sent="$sheet,$(click 1384 827),{\"wait_ms\":2500},{\"key\":\"Changes\"},{\"wait_ms\":300},{\"key\":\"Changes\"},{\"wait_ms\":1500}"
+view='{"key":"Cmd+Shift+P"},{"type":"text","text":"Review Changes"},{"wait_ms":300},{"key":"Enter"},{"wait_ms":900}'
+idle='{"wait_ms":100}'
+
+for a in dark light; do
+  skills; shot file-list "$a" 1440x900 "$idle"
+  skills; shot file-open "$a" 1440x900 '{"key":"Enter"},{"wait_ms":300}'
+  skills; shot narrow-list "$a" 900x600 "$idle"
+  code; shot drag "$a" 1440x900 "$(mouse down 1153 198),$(mouse move 1200 251)"
+  code; shot composer "$a" 1440x900 "$first"
+  code; shot comments "$a" 1440x900 "$both"
+  code; shot send-sheet "$a" 1440x900 "$sheet"
+  code; shot after-send "$a" 1440x900 "$sent"
+  code; shot comment-list "$a" 1440x900 "$sent,$(click 1166 874),{\"wait_ms\":200}"
+  code; shot wide-composer "$a" 1440x900 "$view,$(drag 628 197 700 251),$(words 'Can this overflow? Use checked_add and keep the loop readable.')"
+  code; shot wide-side-by-side "$a" 1440x900 "$view,{\"key\":\"u\"},$(drag 1010 215 700 251),$(words 'Prefer checked_add here.')"
+  code; shot narrow-wide "$a" 900x600 "$view"
+done

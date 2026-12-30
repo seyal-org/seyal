@@ -227,7 +227,9 @@ pub(super) fn list(
         // The chips sit beside where it is; with the buttons there, beside the first line.
         let chips_at = if selected { 15.0 } else { 36.0 };
         let mut chips_end = row[0] + row[2] - 8.0;
-        for (word, tone) in comment.chips() {
+        // Beside the first line there is room for the one that matters most.
+        let most = if selected { 1 } else { usize::MAX };
+        for (word, tone) in comment.chips().into_iter().take(most) {
             chips_end -= chip(scene, chips_end, row[1] + chips_at, &word, tone, colors) + 4.0;
         }
         let first_end = if selected {
