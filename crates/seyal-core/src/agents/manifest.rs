@@ -460,6 +460,12 @@ pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
     #[serde(default)]
     pub process_names: Vec<String>,
+    /// Interpreter scripts known to launch this kind's native executable directly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hook_launcher_scripts: Vec<String>,
+    /// Environment marker set on a child when the CLI re-executes the identical script invocation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_relaunch_env: Option<String>,
     /// Standalone glyphs that mark a resting OSC title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resting_title_marks: Vec<char>,
@@ -693,6 +699,26 @@ impl Manifest {
                     return Err(format!("{k}: drop_rules ids must be non-empty"));
                 }
                 s(d, "drop_rules id")?;
+            }
+            if m.hook_launcher_scripts.len() > 16
+                || m.hook_launcher_scripts.iter().any(|script| {
+                    script.is_empty()
+                        || script.len() > 80
+                        || !script
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+                })
+            {
+                return Err(format!("{k}: invalid hook launcher script basenames"));
+            }
+            if m.hook_relaunch_env.as_ref().is_some_and(|name| {
+                name.is_empty()
+                    || name.len() > 80
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+            }) {
+                return Err(format!("{k}: invalid hook relaunch environment marker"));
             }
             if m.resting_title_marks.len() > 16
                 || m.resting_title_marks

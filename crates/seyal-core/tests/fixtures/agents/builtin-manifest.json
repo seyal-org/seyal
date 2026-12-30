@@ -2228,6 +2228,9 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hook_launcher_scripts": [
+    "npm-loader.js"
+   ],
    "hooks": {
     "events": [
      {
@@ -3139,6 +3142,7 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hook_relaunch_env": "GEMINI_CLI_NO_RELAUNCH",
    "hooks": {
     "events": [
      {

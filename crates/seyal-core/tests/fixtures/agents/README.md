@@ -78,3 +78,10 @@ Raw ACP exchanges and provider transcripts use the reserved `acp-` and `transcri
 A styled case uses the `session.screen` JSON fields `cols`, `rows`, `cursor` and `scroll`, preserving
 the viewport geometry and all cell colors and flags. Keep `cursor: null` in the recording when the
 program hides the hardware cursor. Omit the case-level `cursor` and `event` keys for styled replay.
+
+
+`hook-process-chains.jsonl` records ordered executable basenames and the classifier’s
+evidence from isolated real CLI launches. Each row starts at the hook caller, or at
+the observed program when no hook fired. Process IDs, paths, arguments, session
+identifiers, and payloads are omitted. The Core ancestry test replays the same
+launcher, relaunch, and nested-process decisions on these rows.
