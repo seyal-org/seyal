@@ -6,7 +6,7 @@ hand on a real window, with a throwaway `SEYAL_STATE_DIR` and `HOME` if you do n
 
 1. Menu bar reads Seyal, File, Edit, View, Notifications, History, Window, Help. Seyal holds About, Settings…,
    Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. None of Seyal's own items shows a shortcut (Hide, Hide Others, Minimize and Quit included), and pressing Cmd+H or
-   Cmd+M does not hide or minimise (it reaches the terminal or your own binding). macOS may add its own items with the
+   Cmd+M does not hide or minimise (it runs your own binding, or Seyal's: focus the pane to the left for Cmd+H, the master-stack layout for Cmd+M). macOS may add its own items with the
    system's shortcuts: Enter Full Screen in View, Start Dictation and Emoji & Symbols in Edit (look at Edit and View
    after a couple of seconds and after opening them); those are the system's, and Show Tab Bar / Show All Tabs must
    not appear. macOS's Start Dictation and Emoji & Symbols are not Seyal items: check whether they do anything useful

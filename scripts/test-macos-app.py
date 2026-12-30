@@ -28,6 +28,7 @@ import zlib
 
 APP_ID = "dev.seyal.term.dev"
 SHIFT, CTRL, ALT, CMD = 1 << 17, 1 << 18, 1 << 19, 1 << 20
+ESCAPE = 53
 LETTERS = dict(zip("asdfhgzxcv", range(10))) | dict(
     b=11, q=12, w=13, e=14, r=15, y=16, t=17, o=31, u=32, i=34, p=35, l=37, j=38, k=40, n=45, m=46)
 # The chords of the items macOS adds, as docs/menu-bar-checks.md records them: title, key and the
@@ -381,20 +382,20 @@ def check_keys(seyal, window_pid, hid):
         want += bytes([n])
         wait_for(f"Ctrl+{letter} in the program", lambda: len(got.read_bytes()) >= len(want), 10)
         assert got.read_bytes() == want, f"after Ctrl+{letter}: {got.read_bytes()!r}"
-    # Seyal frees the usual Hide and Minimize chords for the terminal.
-    for chord in "hm":
+    # Seyal frees the usual Hide and Minimize chords: they are its own pane focus and layout keys,
+    # and the second opens the palette, which Escape closes.
+    for chord, then in (("h", ()), ("m", (ESCAPE,))):
         before = len(got.read_bytes())
         hid.key(LETTERS[chord], CMD)
         time.sleep(1)
+        state = osa(f"""const app = se.processes.whose({{unixId: {window_pid}}})[0];
+            return JSON.stringify([app.visible(), app.windows().map(w => w.attributes.byName('AXMinimized').value())]);""")
+        assert state == [True, [False]], f"Cmd+{chord.upper()} hid or minimised the window: {state}"
+        for code in then:
+            hid.key(code)
+            time.sleep(1)
         hid.key(LETTERS["a"])
-        try:
-            wait_for(f"typing after Cmd+{chord.upper()}", lambda: got.read_bytes()[before:].endswith(b"a"), 10)
-        except AssertionError as failed:
-            state = osa(f"""const app = se.processes.whose({{unixId: {window_pid}}})[0];
-                return JSON.stringify({{hidden: !app.visible(), front: app.frontmost(),
-                    minimised: app.windows().map(w => w.attributes.byName('AXMinimized').value())}});""")
-            raise AssertionError(f"{failed}; received {got.read_bytes()[before:]!r}; window {state}; "
-                                 f"{seyal.try_ctl('window.list')}") from failed
+        wait_for(f"typing after Cmd+{chord.upper()}", lambda: got.read_bytes()[before:].endswith(b"a"), 10)
     print("ok: every Ctrl+letter arrived once, and Cmd+H and Cmd+M left the window alone")
 
     def full_screen():
