@@ -58,14 +58,14 @@ jobs:
     name: test (macos-26)
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/macos-tests
-        timeout-minutes: 30
+        timeout-minutes: 40
 
   test-linux:
     # The macOS job's lints and tests, on Linux. It skips the latency-bench run, which is a reference-machine timing check.

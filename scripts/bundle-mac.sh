@@ -29,7 +29,8 @@ case "${SEYAL_BUNDLE_VERSION:-}" in
     [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]|[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*-beta.[0-9]*) export SEYAL_RELEASE="$SEYAL_BUNDLE_VERSION" ;;
 esac
 # Keep another channel’s build from replacing binaries while this bundle copies them.
-build_dir=${CARGO_TARGET_DIR:-target}/bundle/$channel
+# CI sets SEYAL_BUNDLE_BUILD_DIR to reuse the build its tests just made for the same channel.
+build_dir=${SEYAL_BUNDLE_BUILD_DIR:-${CARGO_TARGET_DIR:-target}/bundle/$channel}
 cargo build --target-dir "$build_dir" --release --locked -p seyal-term -p seyal-core --bin seyal-term --bin seyalctl
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

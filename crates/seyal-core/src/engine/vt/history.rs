@@ -124,7 +124,8 @@ impl VtEngine {
     }
 }
 
-/// VT that redraws a screen of the same size, with optional process-neutral source tags.
+/// VT that redraws a screen of the same size, with optional process-neutral source tags. A row
+/// that continues on the next one is written to its edge and on, so the terminal wraps it again.
 pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
     let mut o = String::from("\x1b[0m");
     if s.alt_screen {
@@ -145,15 +146,40 @@ pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Opti
     };
     let mut last: Option<(Rgb, Rgb, u8)> = None;
     let mut owner = None;
+    let mut continued = false;
     for (i, row) in s.rows.iter().enumerate() {
-        if i > 0 {
+        if i > 0 && !continued {
             o.push_str("\r\n");
         }
-        let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
+        let next = s.rows.get(i + 1).and_then(|next| next.first());
+        let wraps = next.is_some() && s.wrapped.get(i) == Some(&true);
+        // The last cell stayed empty because the wide character after it did not fit there.
+        let unfilled = wraps
+            && next.is_some_and(|c| c.flags & WIDE != 0)
+            && row.last().is_some_and(|c| c.text.is_empty())
+            && row.iter().nth_back(1).is_none_or(|c| c.flags & WIDE == 0);
+        let end = if wraps {
+            row.len() - usize::from(unfilled)
+        } else {
+            let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
+            // Something has to follow a row for it to wrap.
+            end.max(usize::from(continued))
+        };
+        continued = wraps;
+        // Where the character that ends a wrapped row goes. It is placed there explicitly: one
+        // that this terminal draws narrower than the last did must not leave the row short.
+        let edge = wraps.then(|| {
+            let wide = row.iter().nth_back(1).is_some_and(|c| c.flags & WIDE != 0);
+            row.len().saturating_sub(1 + usize::from(wide))
+        });
+        let place = |o: &mut String, x: usize| o.push_str(&format!("\x1b[{};{}H", i + 1, x + 1));
         let mut skip = false;
-        for (x, c) in row[..end].iter().enumerate() {
+        for (x, c) in row.iter().enumerate().take(end) {
             if std::mem::take(&mut skip) && c.text.is_empty() {
                 continue;
+            }
+            if edge == Some(x) {
+                place(&mut o, x);
             }
             let key = (c.fg, c.bg, c.flags & (BOLD | ITALIC | UNDERLINE | STRIKE));
             if last != Some(key) {
@@ -184,6 +210,9 @@ pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Opti
             }
             o.push_str(if c.text.is_empty() { " " } else { &c.text });
             skip = c.flags & WIDE != 0;
+        }
+        if unfilled && let Some(x) = edge {
+            place(&mut o, x);
         }
     }
     if owner.is_some() {

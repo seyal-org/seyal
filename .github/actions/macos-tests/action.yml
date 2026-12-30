@@ -10,11 +10,19 @@ runs:
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
     - shell: bash
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
+    # The bundle below reuses this build, so both name the channel.
     - shell: bash
-      run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      run: SEYAL_CHANNEL=dev scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
     - shell: bash
+      run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test fr_c handoff
+    - shell: bash
       run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+    # The bundle as a person uses it: the Dock, the menus, real key and pointer events, and live handoffs.
+    - shell: bash
+      run: SEYAL_BUNDLE_BUILD_DIR=target make bundle CHANNEL=dev
+    - shell: bash
+      run: python3 -I scripts/test-macos-app.py target/Seyal-Dev.app
