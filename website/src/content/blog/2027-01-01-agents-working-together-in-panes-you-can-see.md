@@ -25,7 +25,7 @@ With Seyal you can hand those steps to different agents at the same time. One ma
 
 **Less waiting.** Tests, review and docs do not have to queue behind each other. While the lead fixes one thing, the others keep going.
 
-**A second pair of eyes.** An agent that checks its own work tends to miss its own mistakes. A different agent starts fresh. It can even be a different product: let Codex review what Claude Code wrote.
+**A second pair of eyes.** An agent that checks its own work tends to miss its own mistakes. In one study, a separate agent got 88% of the tests right, up from 61% when one agent did everything. It can even be a different product: let Codex review what Claude Code wrote.
 
 **No more tab hunting.** The sidebar shows who is working, who is done and who needs you. Press **Cmd+J** to go straight to the next one waiting for an answer.
 
@@ -56,7 +56,7 @@ Your agent may ask for permission to use Seyal the first time. If you would rath
 
 **Two answers to one hard bug.** "Ask two agents to find the cause of this crash, separately. Compare what they say."
 
-Each of these splits cleanly, so the agents do not trip over each other. [Is a second agent worth it?](/blog/is-a-second-agent-worth-it/) shows what research says about which jobs gain the most.
+Each of these splits cleanly, so the agents do not trip over each other. [Is a second agent worth it?](/blog/is-a-second-agent-worth-it/) shows which jobs gain the most, with the numbers.
 
 ## Start with two
 

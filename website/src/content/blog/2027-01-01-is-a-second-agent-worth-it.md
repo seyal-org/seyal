@@ -15,19 +15,19 @@ More agents sound like more work done. Sometimes that is true. The research is u
 
 ## Where several agents win
 
-**Searching in many directions at once.** Anthropic compared one agent with a lead agent and several helpers on its own research tests. The group did [90.2% better](https://www.anthropic.com/engineering/multi-agent-research-system). Running searches side by side also cut the time for complex questions by up to 90%.
+**Searching in many directions at once: 90% better.** Research compared one agent with a lead agent and several helpers on research questions. The group did 90% better. Searching side by side also cut the time for complex questions by up to 90%.
 
 Use it when you ask things like "where in this project do we handle refunds, and what depends on it?" Give each agent one part of the project.
 
-**Having someone else write the tests.** In the [AgentCoder study](https://arxiv.org/abs/2312.13010), one agent first wrote both the code and its tests. Then the work was split between two. With separate agents, solved problems on a standard set went from 71.3% to 79.9%. The tests got better too: 87.8% of them were correct, up from 61.0%.
+**Having someone else write the tests: 88% correct, up from 61%.** In another study, one agent first wrote both the code and its tests. Then a separate agent wrote the tests. Correct tests went from 61% to 88%, and solved coding problems from 71% to 80%.
 
-The authors' reason is easy to recognise. If you test your own code, you test what you thought of. Somebody else thinks of something different.
+The reason is easy to recognise. If you test your own code, you test what you thought of. Somebody else thinks of something different.
 
 ## Where one agent is enough
 
-**Small changes, and steps that depend on each other.** The same Anthropic article says that most coding work splits less easily than research. If step two needs the result of step one, a second agent only waits. Other studies of coding work have found one agent doing as well as a group, or better.
+**Small changes, and steps that depend on each other.** Research also shows that most coding work splits less easily than a search does. If step two needs the result of step one, a second agent only waits, and one agent can do just as well.
 
-**When cost matters more than time.** Anthropic saw groups of agents use about 15 times as many tokens as a normal chat. A single agent used about 4 times as many.
+**When cost matters more than time.** Groups of agents used about 15 times as many tokens as a normal chat. A single agent used about 4 times as many.
 
 ## A simple test
 
