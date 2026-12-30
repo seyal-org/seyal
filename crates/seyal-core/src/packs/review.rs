@@ -21,7 +21,7 @@
 //! `freeze`, `thaw`, `store_status`, `privacy_delete`, `rollback`), never through the field.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -35,7 +35,10 @@ use super::{
     store_files::ReviewData,
 };
 use crate::{
-    agents::ship::{CheckpointSlot, Drafts},
+    agents::{
+        review::Stored,
+        ship::{CheckpointSlot, Drafts},
+    },
     lockrank::{Hooked, Ranked, rank},
     runtime::{
         CallResult, POISONED, Runtime,
@@ -132,9 +135,26 @@ impl ReviewPack {
     /// repositories and the work store are not touched (the store is not even opened).
     fn delete_review_comments(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        match self.file.edit() {
-            Ok(mut d) => d.review_comments.clear(),
+        let roots: BTreeSet<PathBuf> = match self.file.edit() {
+            Ok(mut d) => d
+                .review_comments
+                .drain(..)
+                .filter_map(|c| match c {
+                    Stored::Known(r) => Some(PathBuf::from(r.path)),
+                    Stored::Other(v) => v["path"].as_str().map(PathBuf::from),
+                })
+                .collect(),
             Err(e) => return vec![format!("review_comments: {}", e.message)],
+        };
+        // The snapshot kept since each checkout's last send holds its files and dirty names. A
+        // checkout that is no longer there cannot be reached.
+        for root in roots.iter().filter(|r| crate::vcs::root_of(r).is_ok()) {
+            if let Err(e) = crate::vcs::worktree::drop_sent(root, root) {
+                problems.push(format!(
+                    "review_comments: the snapshot kept in {} could not be removed ({e})",
+                    root.display()
+                ));
+            }
         }
         if let Err(e) = self.file.commit() {
             problems.push(format!("review_comments: {}", e.message));

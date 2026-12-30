@@ -17,9 +17,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "review.send",
-        description: "Send comments that are neither outdated nor resolved to an agent as one prompt; what does not fit is listed in not_sent. With run_id, a replacement agent under that name is refused",
+        description: "Send comments that are neither outdated nor resolved to an agent as one prompt; what does not fit is listed in not_sent. message is a note on all of them (at most 2000 bytes, never cut). With run_id, a replacement agent under that name is refused",
         scope: "input",
-        params: "{path, checkpoint?, agent, ids?, run_id?:string, holder?:string}",
+        params: "{path, checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string}",
     },
     ActionSpec {
         name: "review.edit",
@@ -32,6 +32,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         description: "Mark a review comment resolved, or reopen it with resolved:false",
         scope: "control",
         params: "{path, id:int, resolved?:bool}",
+    },
+    ActionSpec {
+        name: "review.fixed",
+        description: "An agent marks comments that review.send gave to its own run as fixed. Only the agent in that session's pane may call it; a person uses review.resolve. Refused ids (unknown, another run's, or edited after the send) come back in refused",
+        scope: "input",
+        params: "{session, ids:[int]}",
     },
     ActionSpec {
         name: "review.delete",

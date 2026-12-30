@@ -28,6 +28,8 @@ pub(crate) struct Plan {
 pub(crate) struct Drafts {
     pub plans: HashMap<String, Plan>,
     pub next_plan: u64,
+    /// Review comments being typed to an agent, until their sent mark is recorded.
+    pub(super) sending: Vec<super::review_send::Sending>,
 }
 
 /// What the Review pack keeps about one agent (see `packs::slots`).
@@ -68,6 +70,7 @@ impl Runtime {
             "review.send" => self.x_review_send(p),
             "review.edit" => self.x_review_edit(p),
             "review.resolve" => self.x_review_resolve(p),
+            "review.fixed" => self.x_review_fixed(p),
             "review.delete" => self.x_review_delete(p),
             "ship.preview" => self.x_ship_preview(p),
             "ship.commit" => self.x_ship_commit(p),

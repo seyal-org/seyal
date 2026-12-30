@@ -53,6 +53,49 @@ struct At {
     enabled: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct Revert {
+    path: PathBuf,
+    file: String,
+    tree: String,
+    base: Option<String>,
+    hunk: Option<String>,
+    from: Option<String>,
+    #[serde(default)]
+    allow_active: bool,
+}
+
+/// `changes.revert_hunk`: one hunk of the working file, or that file back from the checkpoint an
+/// earlier call took.
+fn revert_hunk(rt: &Arc<Runtime>, p: Value) -> CallResult {
+    let mut a: Revert = params(p)?;
+    let source = match (a.hunk.as_deref(), a.base.as_deref(), a.from.as_deref()) {
+        (Some(hunk), Some(base), None) => vcs::hunk::Source::Hunk { base, hunk },
+        (None, _, Some(from)) => vcs::hunk::Source::Checkpoint { from },
+        _ => {
+            return Err(err(
+                "invalid_params",
+                "give hunk with base, or from, not both",
+            ));
+        }
+    };
+    a.path = rt.authorize_repo(&a.path)?;
+    let root = vcs::root_of(&a.path).map_err(|_| err("not_found", "not a git repository"))?;
+    // Access to one directory does not reach the files beside it.
+    if std::fs::canonicalize(&a.path).ok().as_ref() != Some(&root) {
+        rt.authorize_repo(&root)?;
+    }
+    let plan = vcs::hunk::plan(&root, &a.file, &a.tree, &source)?;
+    let writers = active_writers(rt, &root);
+    if !writers.is_empty() && !a.allow_active {
+        return Err(err(
+            "active_writer",
+            format!("{writers:?} is working in this directory; wait for it or pass allow_active"),
+        ));
+    }
+    vcs::hunk::apply(&a.path, &plan)
+}
+
 fn ge(e: String) -> crate::proto::ErrorBody {
     match e.split_once(": ") {
         Some(("untrusted_ownership", m)) => err("untrusted_ownership", m),
@@ -210,6 +253,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             // Observed from the file system and git, never from what an agent claims.
             vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref()).map_err(ge)
         }
+        "changes.revert_hunk" => revert_hunk(rt, p),
         "changes.begin" => {
             let mut a: At = params(p)?;
             a.path = rt.authorize_repo(&a.path)?;

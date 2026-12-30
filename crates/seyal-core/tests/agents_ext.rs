@@ -125,6 +125,7 @@ fn every_action_is_registered_with_a_scope() {
         "review.send",
         "review.edit",
         "review.resolve",
+        "review.fixed",
         "review.delete",
         "ship.preview",
         "ship.commit",

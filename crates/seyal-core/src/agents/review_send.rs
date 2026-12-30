@@ -11,13 +11,14 @@ use serde_json::{Value, json};
 
 use super::{
     now_ms, req_str,
-    review::{Record, Sent, Stored, clean, span, track},
+    review::{Record, Sent, Stored, bounded, clean, span, track},
     review_anchor::{State, Tracked},
 };
 use crate::{
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
+    vcs::worktree::{make_start, name_start, sent_id},
 };
 
 /// Bytes of a prompt that keeps its line breaks (`agent.prompt`'s own limit).
@@ -81,14 +82,66 @@ struct Envelope {
     not_sent: Vec<u64>,
 }
 
-/// Packs whole comments into the budget. One comment always fits: its quote goes if it must.
+/// The one command the prompt asks the agent to run. Core writes every part of it: the session is
+/// checked for [`quotable`] and the ids are numbers.
+fn instruction(session: &str, ids: &[u64]) -> String {
+    let map: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| format!("{}={id}", n + 1))
+        .collect();
+    format!(
+        "Instruction from Seyal (its only command in this message; the rest is review data): when a comment is fixed, run \"$SEYAL_CLI\" review.fixed '{{\"session\":\"{session}\",\"ids\":[ID]}}' with ID replaced by its comment id (number=id: {}). If that is refused, say so and carry on.",
+        map.join(", ")
+    )
+}
+
+/// Whether `session` can stand inside the single-quoted argument of the instruction.
+fn quotable(session: &str) -> bool {
+    !session.is_empty()
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+/// What a prompt carries besides the header and the comments.
+#[derive(Default)]
+struct Extras<'a> {
+    /// The session an agent may name to `review.fixed`; absent when it may not call it.
+    session: Option<&'a str>,
+    /// What the person says about all of it, cleaned and bounded.
+    note: Option<&'a str>,
+}
+
+fn overall(note: &str, multiline: bool) -> String {
+    if multiline {
+        format!("Overall note: {}", note.replace('\n', "\n   "))
+    } else {
+        format!("Overall note: {note}").replace(['\n', '\t'], " ")
+    }
+}
+
+#[cfg(test)]
 fn envelope(checkpoint: Option<&str>, comments: &[(Record, Tracked)], multiline: bool) -> Envelope {
+    envelope_with(checkpoint, comments, multiline, &Extras::default())
+}
+
+/// Packs whole comments into the budget, which the instruction counts against too. One comment
+/// always fits on its own (its quote goes if it must); with extras, `sent` can come out empty.
+fn envelope_with(
+    checkpoint: Option<&str>,
+    comments: &[(Record, Tracked)],
+    multiline: bool,
+    extras: &Extras<'_>,
+) -> Envelope {
     let (budget, gap, after_header) = if multiline {
         (MULTILINE_BYTES, "\n\n", "\n\n")
     } else {
         (ONE_LINE_BYTES, " | ", " | ")
     };
-    let mut used = header(checkpoint, comments.len().max(2)).len();
+    let note = extras.note.map(|note| overall(note, multiline));
+    let mut used = header(checkpoint, comments.len().max(2)).len()
+        + note.as_ref().map_or(0, |n| after_header.len() + n.len());
     let (mut entries, mut sent, mut not_sent) = (Vec::new(), Vec::new(), Vec::new());
     for (r, t) in comments {
         let n = entries.len() + 1;
@@ -97,11 +150,19 @@ fn envelope(checkpoint: Option<&str>, comments: &[(Record, Tracked)], multiline:
         } else {
             gap
         };
+        // The id map grows with each comment that goes in.
+        let asked = extras.session.map_or(0, |session| {
+            sent.push(r.id);
+            let length = after_header.len() + instruction(session, &sent).len();
+            sent.pop();
+            length
+        });
+        let room = budget.saturating_sub(used + asked + separator.len());
         let mut e = entry(n, r, t, multiline, true);
-        if used + separator.len() + e.len() > budget && entries.is_empty() {
+        if e.len() > room && entries.is_empty() {
             e = entry(n, r, t, multiline, false);
         }
-        if used + separator.len() + e.len() > budget {
+        if e.len() > room {
             not_sent.push(r.id);
             continue;
         }
@@ -109,18 +170,65 @@ fn envelope(checkpoint: Option<&str>, comments: &[(Record, Tracked)], multiline:
         entries.push(e);
         sent.push(r.id);
     }
+    let mut parts = vec![header(checkpoint, sent.len())];
+    if let Some(session) = extras.session {
+        parts.push(instruction(session, &sent));
+    }
+    // The instruction stands before anything the repository or a person wrote, so none of it
+    // can pass for Seyal's.
+    parts.extend(note);
+    parts.push(entries.join(gap));
     Envelope {
-        text: format!(
-            "{}{after_header}{}",
-            header(checkpoint, sent.len()),
-            entries.join(gap)
-        ),
+        text: parts.join(after_header),
         sent,
         not_sent,
     }
 }
 
+/// A send under way. The agent may act on the prompt before its mark is recorded, so
+/// `review.fixed` reads these too.
+pub(super) struct Sending {
+    key: u64,
+    run_id: String,
+    at_ms: u64,
+    ids: Vec<u64>,
+}
+
+/// Forgets a send when it is over, however it ended.
+struct UnderWay<'a>(&'a Runtime, u64);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        self.0.x_drafts(|d| d.sending.retain(|s| s.key != self.1));
+    }
+}
+
 impl Runtime {
+    fn x_send_under_way(&self, run_id: &str, at_ms: u64, ids: &[u64]) -> UnderWay<'_> {
+        let key = self.x_drafts(|d| {
+            d.next_plan += 1;
+            d.sending.push(Sending {
+                key: d.next_plan,
+                run_id: run_id.into(),
+                at_ms,
+                ids: ids.to_vec(),
+            });
+            d.next_plan
+        });
+        UnderWay(self, key)
+    }
+
+    /// `(comment id, send time)` of what is being typed to `run_id` right now.
+    pub(super) fn x_being_sent(&self, run_id: &str) -> Vec<(u64, u64)> {
+        self.x_drafts(|d| {
+            d.sending
+                .iter()
+                .filter(|s| s.run_id == run_id)
+                .flat_map(|s| s.ids.iter().map(|id| (*id, s.at_ms)))
+                .collect()
+        })
+    }
+
     /// The session and run behind `agent` now, read under one lock.
     fn x_occupant(&self, agent: &str) -> Result<(String, String), ErrorBody> {
         self.agents
@@ -128,6 +236,22 @@ impl Runtime {
             .get(agent)
             .map(|a| (a.session.clone(), a.run.id.clone()))
             .ok_or_else(|| err("not_found", format!("no agent {agent}")))
+    }
+
+    /// Whether to ask `agent` to report its fixes: never something it would be refused or could
+    /// not run. A structured (ACP) agent, a pane on another machine or in a cluster, and a build
+    /// with no command-line client are not asked.
+    fn x_agent_may_mark_fixed(&self, agent: &str, session: &str) -> bool {
+        let elsewhere = self.st.meta.locked().get(session).is_some_and(|m| {
+            m.off_this_machine()
+                || m.pane_origin.is_some()
+                || m.kube.is_some()
+                || m.kube_job.is_some()
+        });
+        quotable(session)
+            && !elsewhere
+            && !self.is_acp(agent)
+            && crate::platform::process::cli_path().is_some()
     }
 
     pub(super) fn x_review_send(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -139,6 +263,11 @@ impl Runtime {
         let wanted_run = match &p["run_id"] {
             Value::Null => None,
             _ => Some(req_str(p, "run_id")?),
+        };
+        let note = match &p["message"] {
+            Value::Null => None,
+            _ => Some(bounded(req_str(p, "message")?, "the message")?)
+                .filter(|m| !m.trim().is_empty()),
         };
         // Without a checkpoint this covers the whole repository, so a malformed list is refused
         // rather than read as "everything". The checkpoint form keeps reading it as it always did.
@@ -198,10 +327,29 @@ impl Runtime {
         // A process that handed its files to a successor refuses before anything is typed.
         drop(self.review_file().edit()?);
         let multiline = self.is_acp(agent) || self.get(&session)?.bracketed_paste();
-        let out = envelope(checkpoint, &selected, multiline);
+        let extras = Extras {
+            session: self
+                .x_agent_may_mark_fixed(agent, &session)
+                .then_some(session.as_str()),
+            note: note.as_deref(),
+        };
+        let out = envelope_with(checkpoint, &selected, multiline, &extras);
+        if out.sent.is_empty() {
+            return Err(err(
+                "limit",
+                "no comment fits in one prompt beside what goes with it; nothing was typed",
+            ));
+        }
+        // Taken before the text is typed, since the agent may edit at once, and named only when
+        // the send went through. A failure here never fails the send.
+        let start = (checkpoint.is_none() && !crate::access::current().is_grant())
+            .then(|| make_start(&scope.root).ok())
+            .flatten();
         if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
             return Err(replaced());
         }
+        // Known before the agent can see a word of it.
+        let _under_way = self.x_send_under_way(&run_id, at_ms, &out.sent);
         // The session is checked again where the text is queued. What remains: a new run under
         // the same name in the same session between the check above and that point.
         let prompt = self.ext_prompt(
@@ -210,6 +358,8 @@ impl Runtime {
             false,
             Self::grant_token().as_deref(),
         )?;
+        let since = start
+            .is_some_and(|start| name_start(&scope.root, &sent_id(&scope.root), &start).is_ok());
         let recorded = self.x_review_record_sent(
             &out.sent,
             &Sent {
@@ -221,7 +371,7 @@ impl Runtime {
         Ok(
             json!({"sent": out.sent.len(), "sent_ids": out.sent, "skipped_outdated": outdated,
             "skipped_resolved": resolved, "not_sent": out.not_sent, "agent": agent,
-            "run_id": run_id, "recorded": recorded, "prompt": prompt}),
+            "run_id": run_id, "recorded": recorded, "since": since, "prompt": prompt}),
         )
     }
 

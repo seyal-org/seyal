@@ -163,6 +163,7 @@ pub(crate) const NAMES: &[&str] = &[
     "review.send",
     "review.edit",
     "review.resolve",
+    "review.fixed",
     "review.delete",
     "ship.preview",
     "ship.commit",

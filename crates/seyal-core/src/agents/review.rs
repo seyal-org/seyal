@@ -26,6 +26,7 @@ use crate::{
     redact::is_invisible,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
+    vcs::file_ok,
 };
 
 /// Comments kept, over every repository. Over it a new one is refused: nothing is evicted.
@@ -43,7 +44,8 @@ const PAGE_BYTES: usize = 400 * 1024;
 pub(crate) struct Resolved {
     #[serde(default)]
     pub at_ms: u64,
-    /// `person` or `grant`, from who called; never a claimed name.
+    /// `person` or `grant`, from who called (`review.resolve`), or `agent` for the agent in its
+    /// pane (`review.fixed`); never a claimed name.
     #[serde(default)]
     pub by: String,
 }
@@ -155,15 +157,6 @@ fn cp_ok(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn file_ok(f: &str) -> bool {
-    !f.is_empty()
-        && f.len() <= 512
-        && !f.starts_with('/')
-        && !f.starts_with('-')
-        && !f.split('/').any(|c| c == ".." || c.is_empty())
-        && !f.chars().any(|c| c.is_control())
-}
-
 /// Bounded text without control, zero-width or bidirectional formatting characters; newlines and
 /// tabs stay only when `multiline`.
 pub(super) fn clean(s: &str, max: usize, multiline: bool) -> String {
@@ -173,6 +166,21 @@ pub(super) fn clean(s: &str, max: usize, multiline: bool) -> String {
         .filter(|c| !is_invisible(*c) || matches!(c, '\u{200C}' | '\u{200D}'))
         .collect();
     sanitize(&visible, max, multiline)
+}
+
+/// Text a person wrote, cleaned. Over [`MAX_TEXT`] bytes it is refused, never cut.
+pub(super) fn bounded(raw: &str, what: &str) -> Result<String, ErrorBody> {
+    let text = clean(raw, usize::MAX, true);
+    if text.len() > MAX_TEXT {
+        return Err(err(
+            "limit",
+            format!(
+                "{what} is at most {MAX_TEXT} bytes; this one is {}",
+                text.len()
+            ),
+        ));
+    }
+    Ok(text)
 }
 
 fn quote(lines: &[&str]) -> Vec<String> {
@@ -472,7 +480,12 @@ impl Runtime {
             Value::Null => line,
             _ => line_of(p, "end_line")?,
         };
-        let text = clean(req_str(p, "text")?, MAX_TEXT, true);
+        // The checkpoint form cut over-long text before there was a diff form, and still does.
+        let raw = req_str(p, "text")?;
+        let text = match tree {
+            Some(_) => bounded(raw, "a comment")?,
+            None => clean(raw, MAX_TEXT, true),
+        };
         if !file_ok(file) || text.is_empty() {
             return Err(err("invalid_params", "bad file or empty text"));
         }
@@ -571,9 +584,13 @@ impl Runtime {
         }
         let end = offset + comments.len();
         let more = end < total;
+        // Only the repository-wide form, for a caller that sees the whole checkout.
+        let since = (checkpoint.is_none() && scope.repo && scope.root_ok)
+            .then(|| crate::vcs::worktree::sent_since(&scope.root))
+            .flatten();
         Ok(
             json!({"checkpoint": checkpoint, "comments": comments, "total": total, "offset": offset,
-            "more": more, "next": more.then_some(end)}),
+            "more": more, "next": more.then_some(end), "since": since}),
         )
     }
 
@@ -605,7 +622,7 @@ impl Runtime {
 
     pub(super) fn x_review_edit(self: &Arc<Self>, p: &Value) -> CallResult {
         person_only("review.edit")?;
-        let text = clean(req_str(p, "text")?, MAX_TEXT, true);
+        let text = bounded(req_str(p, "text")?, "a comment")?;
         if text.is_empty() {
             return Err(err("invalid_params", "empty text"));
         }
@@ -643,21 +660,120 @@ impl Runtime {
         Ok(json!({"id": id, "resolved": resolved}))
     }
 
+    /// `review.fixed`: the agent in a pane marks comments that were sent to its own run. Only the
+    /// pane's own credential (or its process ancestry) speaks for that session: a person, an
+    /// issued token, an approved call and another machine's grant are refused.
+    pub(super) fn x_review_fixed(self: &Arc<Self>, p: &Value) -> CallResult {
+        let session = req_str(p, "session")?;
+        if self.caller_pane_token_session().as_deref() != Some(session) {
+            return Err(err(
+                "denied",
+                "review.fixed is for the agent in its own pane; a person uses review.resolve",
+            ));
+        }
+        let mut ids: Vec<u64> = p["ids"]
+            .as_array()
+            .filter(|a| (1..=MAX_COMMENTS).contains(&a.len()))
+            .and_then(|a| a.iter().map(Value::as_u64).collect())
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    format!("ids must be 1 to {MAX_COMMENTS} comment ids"),
+                )
+            })?;
+        ids.sort_unstable();
+        ids.dedup();
+        let run = self
+            .agents
+            .locked()
+            .values()
+            .find(|a| a.session == session)
+            .map(|a| a.run.id.clone());
+        // Read before the records: a send records its mark before it stops being under way.
+        let under_way = run
+            .as_deref()
+            .map(|run| self.x_being_sent(run))
+            .unwrap_or_default();
+        let file = self.review_file();
+        let (mut resolved, mut mine, mut changed) = (vec![], false, false);
+        {
+            let mut d = file.edit()?;
+            for r in d
+                .review_comments
+                .iter_mut()
+                .filter_map(Stored::known_mut)
+                .filter(|r| ids.contains(&r.id))
+            {
+                let recorded = r
+                    .sent
+                    .as_ref()
+                    .filter(|s| Some(&s.run_id) == run.as_ref())
+                    .map(|s| s.at_ms);
+                let being_sent = under_way.iter().filter(|(id, _)| *id == r.id);
+                let Some(sent_at) = being_sent.map(|(_, at)| *at).chain(recorded).max() else {
+                    continue;
+                };
+                mine = true;
+                // A person's mark stays theirs.
+                if r.resolved.is_some() {
+                    resolved.push(r.id);
+                } else if r.edited_ms.is_none_or(|edited| edited <= sent_at) {
+                    r.resolved = Some(Resolved {
+                        at_ms: now_ms(),
+                        by: "agent".into(),
+                    });
+                    resolved.push(r.id);
+                    changed = true;
+                }
+            }
+        }
+        if !mine {
+            // Unknown ids and other runs' ids look the same.
+            return Err(err(
+                "not_found",
+                "none of these comments was sent to this agent",
+            ));
+        }
+        if changed {
+            file.commit()?;
+        }
+        resolved.sort_unstable();
+        let refused: Vec<u64> = ids
+            .into_iter()
+            .filter(|id| !resolved.contains(id))
+            .collect();
+        Ok(json!({"resolved": resolved, "refused": refused}))
+    }
+
     pub(super) fn x_review_delete(self: &Arc<Self>, p: &Value) -> CallResult {
         person_only("review.delete")?;
         let id = id_of(p)?;
         let scope = self.x_review_scope(p, true)?;
         let file = self.review_file();
-        {
+        let emptied = {
             let mut d = file.edit()?;
-            let before = d.review_comments.len();
-            d.review_comments
-                .retain(|c| !c.known().is_some_and(|r| r.id == id && scope.sees(r)));
-            if d.review_comments.len() == before {
-                return Err(no_comment(id));
-            }
-        }
+            let found = d
+                .review_comments
+                .iter()
+                .position(|c| c.known().is_some_and(|r| r.id == id && scope.sees(r)))
+                .ok_or_else(|| no_comment(id))?;
+            let path = d
+                .review_comments
+                .remove(found)
+                .known()
+                .map(|r| r.path.clone());
+            path.filter(|path| {
+                !d.review_comments
+                    .iter()
+                    .filter_map(Stored::known)
+                    .any(|r| &r.path == path)
+            })
+        };
         file.commit()?;
+        // The last comment of a checkout takes the snapshot of the last send with it.
+        if let Some(root) = emptied.map(PathBuf::from) {
+            let _ = crate::vcs::worktree::drop_sent(&root, &root);
+        }
         Ok(json!({"id": id, "deleted": true}))
     }
 }
