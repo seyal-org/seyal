@@ -286,11 +286,17 @@ class Seyal:
         return read_png(path), window
 
     def frame_with(self, *colours):
-        """The first frame that shows every colour, the box of each on the screen (in points) and the frame."""
+        """A settled frame that shows every colour, the box of each on the screen (in points) and the frame."""
+        seen = []
+
         def look():
             frame, window = self.frame()
             boxes = [box_of(frame, c) for c in colours]
-            return (frame, window, boxes) if all(boxes) else None
+            # Twice the same: the window can name a tab's session before it has drawn that tab.
+            settled = all(boxes) and seen[-1:] == [boxes]
+            seen.append(boxes)
+            time.sleep(0.5)
+            return (frame, window, boxes) if settled else None
         frame, window, boxes = wait_for("the marks on screen", look)
         scale, at = window["scale"], window["position"]
         return frame, [((l + at["x"]) / scale, (t + at["y"]) / scale, (r + at["x"]) / scale, (b + at["y"]) / scale)

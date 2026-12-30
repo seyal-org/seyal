@@ -58,7 +58,7 @@ A person who binds ⌃⌘F or ⌃⌘Space to something else does not get it, bec
 ([keyboard bindings](term-keys.md)). The Globe key's chords belong to macOS and never reach a terminal.
 
 `scripts/test-macos-app.py` fails when a menu item other than the first two in the table carries a shortcut without the
-Globe key, when Ctrl with a letter (I and M are left out) does not reach the program in the terminal exactly once, when ⌘H or ⌘M hides or
+Globe key, when Ctrl with a letter does not reach the program in the terminal exactly once, when ⌘H or ⌘M hides or
 minimises the window, and when ⌃⌘F toggles full screen twice. A new item in a later macOS therefore needs a decision here first.
 
 Still checked by hand, with a terminal focused and `cat` running in it:

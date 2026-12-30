@@ -10,9 +10,11 @@ runs:
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
     - shell: bash
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
-    # The bundle below reuses this build, so both name the channel.
+    # One channel from here to the bundle: the build reads it, so a change rebuilds the workspace.
     - shell: bash
-      run: SEYAL_CHANNEL=dev scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      run: echo "SEYAL_CHANNEL=dev" >> "$GITHUB_ENV"
+    - shell: bash
+      run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
     - shell: bash
