@@ -403,7 +403,12 @@ fn shipping_is_three_confirmed_steps_bound_to_exact_revisions() {
 #[test]
 fn ship_commit_refuses_a_stale_plan_when_an_already_modified_file_changes() {
     let r = rt();
-    let d = repo("ship-content", &[("f.txt", "one\n")]);
+    let original = repo("ship-content", &[("f.txt", "one\n")]);
+    let d = original.join("checkout ");
+    std::fs::create_dir(&d).unwrap();
+    for name in [".git", "f.txt"] {
+        std::fs::rename(original.join(name), d.join(name)).unwrap();
+    }
     git(&d, &["checkout", "-q", "-b", "feature"]);
     std::fs::write(d.join("f.txt"), "one\ntwo\n").unwrap();
     let p = ok(&r, "ship.preview", json!({"path": d}));
@@ -532,6 +537,73 @@ fn ship_binds_the_push_destination_not_the_fetch_url() {
         p["remote"]["url"], "https://push.example/o/r.git, https://two.example/o/r.git",
         "{p}"
     );
+    let c = ok(
+        &r,
+        "publish.confirm",
+        json!({"dir": d, "step": "push", "revision": head, "remote": "origin", "branch": "feature"}),
+    );
+    assert_eq!(c["remote_url"], p["remote"]["url"], "{c}");
+    git(
+        &d,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://replacement.example/o/r.git",
+            "https://two.example/o/r.git",
+        ],
+    );
+    assert_eq!(
+        code(&r, "ship.push", json!({"plan": p["plan"], "confirm": head})),
+        "stale_plan"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "publish.push",
+            json!({"confirmation": c["confirmation"]})
+        ),
+        "stale"
+    );
+}
+
+#[test]
+fn ship_verifies_the_destinations_it_pushed_to() {
+    let r = rt();
+    let d = repo("push-to-mirrors", &[("f.txt", "1\n")]);
+    let fetch = tmp("push-fetch");
+    let mirror_a = tmp("push-mirror-a");
+    let mirror_b = tmp("push-mirror-b");
+    for remote in [&fetch, &mirror_a, &mirror_b] {
+        git(remote, &["init", "-q", "--bare", "--template="]);
+    }
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    git(&d, &["remote", "add", "origin", fetch.to_str().unwrap()]);
+    for remote in [&mirror_a, &mirror_b] {
+        git(
+            &d,
+            &[
+                "remote",
+                "set-url",
+                "--add",
+                "--push",
+                "origin",
+                remote.to_str().unwrap(),
+            ],
+        );
+    }
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    let pushed = ok(
+        &r,
+        "ship.push",
+        json!({"plan": p["plan"], "confirm": p["head"]}),
+    );
+    assert_eq!(pushed["verified"], true, "{pushed}");
+    for mirror in [&mirror_a, &mirror_b] {
+        assert_eq!(p["head"], git(mirror, &["rev-parse", "refs/heads/feature"]));
+    }
+    assert_eq!(git(&fetch, &["for-each-ref"]), "");
 }
 
 /// Makes every commit in `d` fail.

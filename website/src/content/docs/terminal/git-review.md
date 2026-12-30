@@ -59,4 +59,6 @@ A checkpoint includes tracked and untracked work that Git does not ignore. It le
 
 Use your usual Git workflow or call `ship.preview` to review the branch, commit, remote, and pending changes before any shipping action. Seyal’s commit, push, and pull-request actions require explicit confirmation of the previewed changes or commit. See `seyal --ctl help ship.preview` and the [CLI reference](/reference/cli/).
 
+**Not in release 0.0.1-beta.6.** The preview lists every configured push destination. If the destinations change after the preview, repeat the preview before pushing. Seyal checks whether the commit reached every destination.
+
 When the work is retained and you no longer need the checkout, `worktree.remove` removes the checkout and preserves its branch. By default it refuses a checkout with uncommitted or untracked changes, or commits beyond its recorded baseline, even if those commits have been merged elsewhere. Seyal removes only a worktree Seyal created (with `worktree.create` or **New Agent Task**); a worktree you made yourself with `git worktree add` is refused, even with `force`, so remove it with git. If an agent started with a new worktree fails to start, Seyal removes that new, empty worktree and keeps its branch.

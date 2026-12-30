@@ -1417,6 +1417,22 @@ fn git_out_as(
     } else {
         args.to_vec()
     };
+    git_out_raw(dir, args, profile).map(|out| String::from_utf8_lossy(&out).trim_end().to_string())
+}
+
+/// Publish output with NUL-delimited paths intact, including paths outside UTF-8.
+fn git_out_publish_bytes(
+    dir: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+) -> Result<Vec<u8>, String> {
+    git_out_raw(dir, args, crate::gitsafe::Profile::Publish)
+}
+
+fn git_out_raw(
+    dir: &std::path::Path,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    profile: crate::gitsafe::Profile,
+) -> Result<Vec<u8>, String> {
     let mut c = crate::gitsafe::command(dir, profile);
     c.args(args);
     // A publish step may reach a network (a push, hooks): it gets the longer deadline.
@@ -1439,7 +1455,7 @@ fn git_out_as(
         );
     }
     if o.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        Ok(o.stdout)
     } else {
         let mut m = String::from_utf8_lossy(&o.stderr).trim().to_string();
         if m.is_empty() {
