@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::Path,
     sync::{Arc, Weak},
     time::{Duration, Instant},
@@ -23,6 +23,7 @@ use crate::{
 const MAX_PENDING_PER_AGENT: usize = 8;
 const ATTEMPTS: usize = 16;
 const RETRY: Duration = Duration::from_millis(50);
+const MAX_REJECTION_RECORDS: usize = 256;
 
 #[derive(Default)]
 struct OutcomeSlot {
@@ -91,7 +92,7 @@ fn read_outcome(
 }
 
 /// Read only the newest outcome and require its link to the exact Stop message. For a
-/// rejection without an answer, the anchored notice must instead name the rejected turn.
+/// rejection without an answer, the anchored notice must belong to the rejected turn.
 fn match_outcome(bytes: &[u8], recipe: &TranscriptOutcomeProfile, anchor: &str) -> Option<State> {
     let end = bytes.iter().rposition(|&b| b == b'\n')?;
     let mut records = bytes[..end]
@@ -102,13 +103,21 @@ fn match_outcome(bytes: &[u8], recipe: &TranscriptOutcomeProfile, anchor: &str) 
                 .then(|| serde_json::from_slice::<Value>(line).ok())
                 .flatten()
         });
+    let mut recent_ids = HashSet::new();
+    let mut repeated_id = false;
     let outcome = loop {
         let record = records.next()??;
-        if at(&record, &recipe.anchor_id).and_then(Value::as_str) == Some(anchor)
+        let id = at(&record, &recipe.anchor_id).and_then(Value::as_str);
+        if id == Some(anchor)
             || at(&record, &recipe.started.path).and_then(Value::as_str)
                 == Some(&recipe.started.equals)
         {
             return None;
+        }
+        if recipe.hook_event.is_some()
+            && let Some(id) = id
+        {
+            repeated_id |= !recent_ids.insert(id.to_owned());
         }
         if at(&record, &recipe.record.path).and_then(Value::as_str) == Some(&recipe.record.equals) {
             break record;
@@ -119,15 +128,8 @@ fn match_outcome(bytes: &[u8], recipe: &TranscriptOutcomeProfile, anchor: &str) 
     let answer = at(&outcome, &recipe.answer_id);
     let linked = match answer {
         Some(answer) => answer.as_str() == Some(anchor),
-        None if failed => {
-            // The log's Stop receipt immediately follows the anchored rejection notice.
-            let receipt = records.next()??;
-            let notice = records.next()??;
-            let turn = at(&outcome, &recipe.turn_id)?.as_str()?;
-            resume_id_ok(turn)
-                && at(&receipt, &recipe.anchor_parent).and_then(Value::as_str) == Some(anchor)
-                && at(&notice, &recipe.anchor_id).and_then(Value::as_str) == Some(anchor)
-                && at(&notice, &recipe.anchor_parent).and_then(Value::as_str) == Some(turn)
+        None if failed && !repeated_id => {
+            rejection_turn(records, recipe, anchor, &outcome, recent_ids).is_some()
         }
         None => false,
     };
@@ -141,6 +143,80 @@ fn match_outcome(bytes: &[u8], recipe: &TranscriptOutcomeProfile, anchor: &str) 
         && at(&outcome, &recipe.completed_when.path).and_then(Value::as_str)
             == Some(&recipe.completed_when.equals))
     .then_some(State::Idle)
+}
+
+fn rejection_turn(
+    mut records: impl Iterator<Item = Option<Value>>,
+    recipe: &TranscriptOutcomeProfile,
+    anchor: &str,
+    outcome: &Value,
+    mut seen: HashSet<String>,
+) -> Option<()> {
+    let turn = at(outcome, &recipe.turn_id)?.as_str()?;
+    let receipt = records.next()??;
+    if turn == anchor
+        || !resume_id_ok(turn)
+        || at(&receipt, &recipe.anchor_parent).and_then(Value::as_str) != Some(anchor)
+    {
+        return None;
+    }
+    let Some(hook_event) = &recipe.hook_event else {
+        // Profiles without a receipt marker retain their direct-parent rule.
+        let notice = records.next()??;
+        return (at(&notice, &recipe.anchor_id).and_then(Value::as_str) == Some(anchor)
+            && at(&notice, &recipe.anchor_parent).and_then(Value::as_str) == Some(turn))
+        .then_some(());
+    };
+    if at(&receipt, hook_event).and_then(Value::as_str) != Some(&recipe.event) {
+        return None;
+    }
+
+    // Scan backward within the turn. Every parent must precede its child, and an ID
+    // must occur only once in this window. Only hook receipts may appear between the
+    // Stop receipt and the anchored notice.
+    if let Some(id) = at(&receipt, &recipe.anchor_id).and_then(Value::as_str)
+        && !seen.insert(id.to_owned())
+    {
+        return None;
+    }
+    let mut wanted = Some(anchor.to_owned());
+    let mut direct_reference = false;
+    for _ in 0..MAX_REJECTION_RECORDS {
+        let Some(record) = records.next() else {
+            // The direct link remains valid when the tail starts after the turn record.
+            return (wanted.is_none() || direct_reference).then_some(());
+        };
+        let record = record?;
+        let id = at(&record, &recipe.anchor_id).and_then(Value::as_str);
+        if id.is_some_and(|id| !seen.insert(id.to_owned())) {
+            return None;
+        }
+        if at(&record, &recipe.started.path).and_then(Value::as_str) == Some(&recipe.started.equals)
+        {
+            return wanted.is_none().then_some(());
+        }
+        if let Some(parent) = wanted.as_deref() {
+            if id == Some(parent) {
+                if parent == turn {
+                    wanted = None;
+                } else {
+                    let next = at(&record, &recipe.anchor_parent)?.as_str()?;
+                    if !resume_id_ok(next) || seen.contains(next) {
+                        return None;
+                    }
+                    direct_reference = parent == anchor && next == turn;
+                    wanted = Some(next.to_owned());
+                }
+            } else if parent == anchor
+                && !at(&record, hook_event)
+                    .and_then(Value::as_str)
+                    .is_some_and(resume_id_ok)
+            {
+                return None;
+            }
+        }
+    }
+    None
 }
 
 impl Runtime {
@@ -444,6 +520,105 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jsonl(records: &[Value]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for record in records {
+            serde_json::to_writer(&mut bytes, record).unwrap();
+            bytes.push(b'\n');
+        }
+        bytes
+    }
+
+    #[test]
+    fn denied_interactive_outcome_follows_tool_result_ancestry() {
+        let manifest = crate::agents::manifest::Manifest::builtin();
+        let recipe = manifest.kinds["droid"]
+            .transcript
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap();
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/agents/droid/outcomes/denied-interactive.json"
+        ))
+        .unwrap();
+        let anchor = evidence["stop"][&recipe.anchor_field].as_str().unwrap();
+        let bytes = jsonl(evidence["session_tail"].as_array().unwrap());
+        assert_eq!(match_outcome(&bytes, recipe, anchor), Some(State::Failed));
+    }
+
+    #[test]
+    fn answerless_rejection_requires_one_bounded_chain_in_the_current_turn() {
+        let manifest = crate::agents::manifest::Manifest::builtin();
+        let recipe = manifest.kinds["droid"]
+            .transcript
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap();
+        let started = || json!({"message":{"hookEventName":"UserPromptSubmit"}});
+        let message = |id: &str, parent: &str| json!({"id":id,"parentId":parent});
+        let hook = |id: &str, event: &str, parent: &str| json!({"id":id,"parentId":parent,"message":{"hookEventName":event}});
+        let records = vec![
+            started(),
+            message("turn", "prompt"),
+            message("use-first", "turn"),
+            message("result-first", "use-first"),
+            message("use-second", "result-first"),
+            message("notice", "use-second"),
+            hook("pre-stop-hook", "Notification", "notice"),
+            hook("receipt", "Stop", "notice"),
+            json!({"type":"agent_turn_outcome","turnId":"turn","reason":"permission_rejected"}),
+        ];
+        let check = |records: &[Value]| match_outcome(&jsonl(records), recipe, "notice");
+        assert_eq!(check(&records), Some(State::Failed));
+        let mut direct = records.clone();
+        direct[5]["parentId"] = json!("turn");
+        direct.remove(6);
+        assert_eq!(check(&direct), Some(State::Failed));
+        assert_eq!(
+            check(&direct[5..]),
+            Some(State::Failed),
+            "direct link in a truncated tail"
+        );
+
+        let mut broken = records.clone();
+        broken.remove(4);
+        assert_eq!(check(&broken), None, "missing link");
+        let mut broken = records.clone();
+        broken.insert(2, message("use-second", "turn"));
+        assert_eq!(check(&broken), None, "duplicate record ID");
+        let mut broken = records.clone();
+        broken[0]["id"] = json!("use-second");
+        assert_eq!(check(&broken), None, "duplicate ID on the turn boundary");
+        let mut broken = records.clone();
+        broken.push(message("use-second", "notice"));
+        assert_eq!(check(&broken), None, "duplicate ID after the outcome");
+        let mut broken = records.clone();
+        broken[2]["parentId"] = json!("use-second");
+        assert_eq!(check(&broken), None, "cycle");
+        let mut broken = records.clone();
+        broken.insert(3, started());
+        assert_eq!(check(&broken), None, "chain crosses a newer turn boundary");
+        let mut broken = records.clone();
+        broken.push(started());
+        assert_eq!(check(&broken), None, "newer turn after outcome");
+        let mut broken = records.clone();
+        broken[8]["turnId"] = json!("other-turn");
+        assert_eq!(check(&broken), None, "the claimed turn was never reached");
+        let mut broken = records.clone();
+        broken[6] = message("ordinary-output", "notice");
+        assert_eq!(check(&broken), None, "non-hook before the Stop receipt");
+        let mut broken = records.clone();
+        broken[7] = hook("receipt", "Notification", "notice");
+        assert_eq!(check(&broken), None, "no adjacent Stop receipt");
+        let mut broken = records.clone();
+        broken.splice(2..2, (0..MAX_REJECTION_RECORDS).map(|_| json!({})));
+        assert_eq!(check(&broken), None, "bounded record search");
+    }
 
     fn prepare_unknown_stop(
         rt: &Arc<Runtime>,

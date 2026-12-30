@@ -115,6 +115,46 @@ fn flat(m: &Manifest) -> Value {
     v
 }
 
+#[test]
+fn an_unboxed_cursor_override_drops_inherited_boxed_activity_and_requires_review() {
+    let mut store = Store::default();
+    let bundled = profile::bundled();
+    let droid = &bundled.kinds["droid"];
+    let boxed = droid.input.clone().unwrap();
+    let shared = json!({"version":1,"kinds":{"generic":{"input":boxed}}});
+    store.load(&shared.to_string(), "test", None).unwrap();
+
+    let mut entry = serde_json::to_value(droid).unwrap();
+    let input = entry["input"].as_object_mut().unwrap();
+    input.remove("boxed_activity");
+    input.remove("failure");
+    let inherited = json!({"version":1,"kinds":{"droid":entry}});
+    store.load(&inherited.to_string(), "test", None).unwrap();
+    assert!(
+        store
+            .active
+            .manifest
+            .input_for("droid")
+            .boxed_activity
+            .is_some()
+    );
+
+    let mut unboxed = inherited;
+    unboxed["kinds"]["droid"]["input"]["rendered_cursor"] = json!({
+        "column":4, "footer":"? for help", "footer_rows":1, "separators":["─"]
+    });
+    let weakened = store.weakened_blocking(&unboxed.to_string());
+    store.load(&unboxed.to_string(), "test", None).unwrap();
+    let effective = store.active.manifest.input_for("droid");
+    assert!(effective.boxed_activity.is_none());
+    assert!(!effective.failure.unwrap().plain_notices.is_empty());
+    assert_eq!(weakened, ["droid"]);
+
+    unboxed["kinds"]["droid"]["input"]["boxed_activity"] = json!(boxed.boxed_activity);
+    let rejected = store.load(&unboxed.to_string(), "test", None).unwrap_err();
+    assert!(rejected.contains("bad boxed activity frame"), "{rejected}");
+}
+
 /// The bundled profiles expose the recorded manifest fields. Profile-specific changes are
 /// recorded for the corresponding kinds in the fixture. After an intended profile change,
 /// regenerate the fixture and review its diff:

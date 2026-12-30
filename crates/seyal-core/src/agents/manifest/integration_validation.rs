@@ -363,6 +363,7 @@ pub(super) fn validate_transcript(
             ]
             .iter()
             .any(|path| !keys(path))
+            || o.hook_event.as_ref().is_some_and(|path| !keys(path))
             || o.failed.is_empty()
             || o.failed.len() > 8
             || o.failed.contains(&o.completed)

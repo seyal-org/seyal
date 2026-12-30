@@ -193,16 +193,22 @@ impl InputProfile {
                 own.clone()
             }
         };
+        let rendered_cursor = self
+            .rendered_cursor
+            .clone()
+            .or_else(|| base.rendered_cursor.clone());
+        let boxed_activity = self.boxed_activity.clone().or_else(|| {
+            // The inherited activity detector needs the effective composer's box.
+            rendered_cursor.as_ref()?.boxed.as_ref()?;
+            base.boxed_activity.clone()
+        });
         InputProfile {
             marks: pick(&self.marks, &base.marks),
             borders: pick(&self.borders, &base.borders),
             placeholders: pick(&self.placeholders, &base.placeholders),
             styled: self.styled.clone().or_else(|| base.styled.clone()),
             paste_submit_delay_ms: self.paste_submit_delay_ms.or(base.paste_submit_delay_ms),
-            rendered_cursor: self
-                .rendered_cursor
-                .clone()
-                .or_else(|| base.rendered_cursor.clone()),
+            rendered_cursor,
             failure: self.failure.clone().or_else(|| base.failure.clone()),
             approval_cancelled: self
                 .approval_cancelled
@@ -212,10 +218,7 @@ impl InputProfile {
                 .working_frame
                 .clone()
                 .or_else(|| base.working_frame.clone()),
-            boxed_activity: self
-                .boxed_activity
-                .clone()
-                .or_else(|| base.boxed_activity.clone()),
+            boxed_activity,
             painted_suggestion: self
                 .painted_suggestion
                 .clone()

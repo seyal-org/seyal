@@ -17,6 +17,8 @@ mod replay_acp;
 mod replay_actions;
 #[path = "agent_matrix/replay_answer.rs"]
 mod replay_answer;
+#[path = "agent_matrix/replay_droid_rejection.rs"]
+mod replay_droid_rejection;
 #[path = "agent_matrix/replay_handover.rs"]
 mod replay_handover;
 #[path = "agent_matrix/replay_hooks.rs"]

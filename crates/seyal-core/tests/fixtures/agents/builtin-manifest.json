@@ -3431,6 +3431,10 @@
       "model_request_rejected",
       "permission_rejected"
      ],
+     "hook_event": [
+      "message",
+      "hookEventName"
+     ],
      "reason": [
       "reason"
      ],

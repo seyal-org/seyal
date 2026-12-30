@@ -431,6 +431,9 @@ pub struct TranscriptOutcomeProfile {
     pub record: TranscriptSelect,
     /// A newer turn-start record makes the preceding outcome obsolete.
     pub started: TranscriptSelect,
+    /// Identifies a hook receipt and its event when tracing an answerless rejection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_event: Option<Vec<String>>,
     pub anchor_id: Vec<String>,
     pub anchor_parent: Vec<String>,
     pub answer_id: Vec<String>,

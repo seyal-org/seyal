@@ -187,6 +187,7 @@ fn journey(kind: &str) {
     // The raw shell stand-in has a visible line prompt instead of a painted box.
     if let Some(input) = entry["input"].as_object_mut() {
         input.remove("rendered_cursor");
+        input.remove("boxed_activity");
     }
     entry["rules"].as_array_mut().unwrap().push(json!({
         "id":"fixture-composer","state":"idle","last_line":marks

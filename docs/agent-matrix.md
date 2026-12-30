@@ -29,7 +29,7 @@
 | opencode | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M | L M | L M | L M |
 | amp | L A | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
 | pi | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
-| droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
+| droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ✔ A | ✔ A | ✔ N | S | S | S |
 | copilot | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | bob | S | ✖ | S | ✖ | ✖ | S | S | ✖ | ◐ | ✖ | ✔ N | S | S | S |
 | antigravity | L A | ✔ A | S | ✔ M · L A | ✔ M · L A | L A | S | ✔ A | ✔ M | ✔ M | ✔ M | S | S | S |
@@ -211,7 +211,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **droid, answer** ✔ `recorded_approval_choices_write_exact_pty_bytes` replays `approval-edit.cells.json`.
 - **droid, handover** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `boxed-idle-80.cells.json`.
 - **droid, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `account-transcript-reply.jsonl`. The replay prepends a synthetic session identity header to the recorded assistant-message excerpt.
-- **droid, acp** ◐ The native ACP server initialized, then session/new required Factory authentication even with a local model.
+- **droid, acp** ✔ `recorded_acp_permission_turns_replay_through_seyal` replays `acp-permission-turn.json`. Droid 1.42.0 used a signed-in account and a local stand-in model. The same session approved one tool request, denied another, and closed.
 - **droid, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `account-hook-permission.json`.
 - **droid, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp-local.txt`.
 - **copilot, resume** ✔ `recorded_native_resume_reopens_history_in_a_new_pane` replays `1.0.129-resume.txt`.

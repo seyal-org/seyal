@@ -415,6 +415,7 @@ const TOP: &[(&str, N)] = &[
                     ("anchor_field", Leaf),
                     ("record", T(&[("path", Leaf), ("equals", Leaf)])),
                     ("started", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("hook_event", Leaf),
                     ("anchor_id", Leaf),
                     ("anchor_parent", Leaf),
                     ("answer_id", Leaf),

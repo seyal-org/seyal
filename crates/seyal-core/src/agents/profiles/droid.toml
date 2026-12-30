@@ -219,6 +219,7 @@ event = "Stop"
 anchor_field = "message_id"
 record = { path = ["type"], equals = "agent_turn_outcome" }
 started = { path = ["message", "hookEventName"], equals = "UserPromptSubmit" }
+hook_event = ["message", "hookEventName"]
 anchor_id = ["id"]
 anchor_parent = ["parentId"]
 answer_id = ["answerMessageId"]

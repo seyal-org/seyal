@@ -240,9 +240,11 @@ replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
 origin = "account"
 
 [actions.acp]
-status = "partial"
-evidence = "acp-gated-turn.json"
-reason = "The native ACP server initialized, then session/new required Factory authentication even with a local model."
+status = "tested"
+evidence = "acp-permission-turn.json"
+replay = "recorded_acp_permission_turns_replay_through_seyal"
+origin = "account"
+reason = "Droid 1.42.0 used a signed-in account and a local stand-in model. The same session approved one tool request, denied another, and closed."
 
 [[case]]
 state = "done"
