@@ -960,6 +960,9 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Compiled only in tests, where it coordinates a rejected restore and shutdown.
     ("runtime/restore_no_shell_tests.rs", &[]),
     ("screen_sync.rs", &["screen.sync"]),
+    // The managed-service supervisor and the retiring daemon wait on their replacement process;
+    // no action runs on them.
+    ("service_managed.rs", &[]),
     ("terminal/capture_calls.rs", &["session.run"]),
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
