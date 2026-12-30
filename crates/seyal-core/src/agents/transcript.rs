@@ -1422,7 +1422,7 @@ mod conversation_directory_tests {
 
     #[test]
     fn antigravity_transcript_uses_the_replayed_conversation_directory() {
-        let home = std::env::temp_dir().join(crate::agents::random_token().unwrap());
+        let home = crate::test_support::unique_dir("conversation-directory");
         let path = home.join(
             ".gemini/antigravity-cli/brain/session-a/.system_generated/logs/transcript_full.jsonl",
         );
@@ -1459,6 +1459,6 @@ mod conversation_directory_tests {
             read(path, profile, Some(&home), None, 10, &[]),
             Err(Refusal::Changed)
         );
-        std::fs::remove_dir_all(home).unwrap();
+        crate::test_support::remove_own(home).unwrap();
     }
 }

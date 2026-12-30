@@ -18,7 +18,6 @@ use crate::{
         launch::resume_id_ok,
         manifest::{ActiveMarker, HookProfile, TranscriptOutcomeProfile},
     },
-    pane_env::{PaneHookIdentity, PaneReportOccupant},
     runtime::{CallResult, Runtime},
     sync::LockExt,
 };
@@ -51,6 +50,23 @@ pub(crate) struct OutcomeGuard {
     marker: ActiveMarker,
     report: Option<(u64, std::time::Instant)>,
     generation: u64,
+}
+
+pub(crate) type PaneReportOccupant<'a> = (
+    &'a str,
+    &'a str,
+    std::time::Instant,
+    Option<PaneHookIdentity>,
+);
+
+pub(crate) struct PaneHookIdentity {
+    pub kind: String,
+    pub session: Option<String>,
+    pub malformed_session: bool,
+    pub transcript: Option<TranscriptRef>,
+    /// For a file profile that binds by header, whether the file was ready at hook time.
+    pub header_bound: Option<bool>,
+    pub outcome_guard: Option<OutcomeGuard>,
 }
 
 fn read_outcome(
@@ -160,7 +176,7 @@ impl Runtime {
             }
             Some((profile.clone(), inner.manifest.active_marker.clone()))
         })?;
-        let outcome = profile.outcome.as_ref().unwrap();
+        let outcome = profile.outcome.clone()?;
         let receipt = || {
             let provider_session = fields.get(hooks.session_field.as_ref()?)?.as_str()?;
             let anchor = raw_fields.get(&outcome.anchor_field)?.as_str()?;
@@ -218,7 +234,6 @@ impl Runtime {
         self.life.spawn("hook-outcome", move |life| {
             let _slot = slot;
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            let recipe = profile.outcome.as_ref().unwrap();
             for _ in 0..ATTEMPTS {
                 if !life.sleep(RETRY) {
                     return;
@@ -230,7 +245,7 @@ impl Runtime {
                 let Some(state) = read_outcome(
                     &named.path,
                     &profile,
-                    recipe,
+                    &outcome,
                     home.as_deref(),
                     &provider_session,
                     &anchor,

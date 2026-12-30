@@ -129,6 +129,19 @@ data_kept = "Bounded local activity, permission and run records under your histo
 turn_off = "Use the terminal driver or remove the adapter from the agent profile"
 pack = "core"
 
+[[entry]]
+id = "provider transcript exporter"
+kind = "program"
+where = ["crates/seyal-core/src/agents/transcript.rs"]
+finds = ["spawn:program"]
+purpose = "Read a provider session transcript using the exporter configured in the active agent profile"
+trigger = "user action"
+default = "off"
+data_sent = "The exporter receives the verified local working directory and provider session ID. Any network requests follow the exporter's own configuration"
+data_kept = "Bounded exporter output is parsed and redacted before transcript messages are returned"
+turn_off = "Remove the transcript export command from the agent profile"
+pack = "core"
+
 # The scanner also matches the literal name of the adapter's reported push field.
 # That branch consumes a claim. Neither evidence path invokes a publishing command.
 [[entry]]

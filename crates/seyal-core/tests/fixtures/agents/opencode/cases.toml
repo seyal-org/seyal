@@ -247,3 +247,9 @@ styled = true
 state = "working"
 file = "2.5.1-working-clipped-48.txt"
 origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.5.1-scene-idle-80.cells.json"
+origin = "stub-model"
+styled = true

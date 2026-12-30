@@ -285,3 +285,9 @@ state = "background"
 file = "1.6.6-background-two-48.cells.json"
 origin = "stub-model"
 styled = true
+
+[[case]]
+state = "idle"
+file = "1.6.6-scene-idle-80.cells.json"
+origin = "account"
+styled = true

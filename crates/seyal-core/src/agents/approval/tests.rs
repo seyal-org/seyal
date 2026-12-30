@@ -651,8 +651,7 @@ fn claimed_elsewhere_after_expiry(rt: &Arc<Runtime>, session: &str) {
 fn manual_text_answer_rechecks_screen_and_foreground_after_claiming() {
     let rt = Runtime::new();
     for change in ["foreground", "redraw", "unchanged"] {
-        let dir = std::env::temp_dir().join(crate::agents::random_token().unwrap());
-        std::fs::create_dir(&dir).unwrap();
+        let dir = crate::test_support::unique_dir("answer-recheck");
         let marker = dir.join("change");
         let input = dir.join("answer");
         let script = r#"
@@ -764,6 +763,6 @@ elif change == 'foreground':
             }
             assert!(!input.exists(), "the stale answer reached the pane");
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::test_support::remove_own(dir).unwrap();
     }
 }

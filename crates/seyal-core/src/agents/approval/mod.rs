@@ -876,7 +876,9 @@ impl Runtime {
         // program's reaction (the next tick sees it, or escalates when the prompt stays).
         let queued = selected
             .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
-            .and_then(|evidence| self.queue_approval_answer(name, session, evidence, None, &chords, false));
+            .and_then(|evidence| {
+                self.queue_approval_answer(name, session, evidence, None, &chords, false)
+            });
         if let Err(e) = queued {
             self.refund_grant(&decider);
             // Nothing is known to have been typed: reopen, and ask a person after a few failures.

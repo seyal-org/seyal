@@ -8,8 +8,7 @@ mod common;
     dead_code,
     reason = "the live approval replay uses the same cells with ANSI styles"
 )]
-#[path = "common/recorded_cells.rs"]
-mod recorded_cells;
+use common::recorded_cells;
 
 use std::{
     collections::BTreeMap,

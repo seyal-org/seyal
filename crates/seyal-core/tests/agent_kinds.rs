@@ -53,6 +53,21 @@ fn the_scanner_sees_a_kind_name() {
 }
 
 #[test]
+fn bundled_private_server_flags_are_profile_data() {
+    let manifest = Manifest::builtin();
+    for (kind, flag) in [
+        ("codex", "--no-daemon"),
+        ("opencode", "--standalone"),
+        ("antigravity", "--no-server"),
+    ] {
+        assert_eq!(
+            manifest.kinds[kind].private_server_flag.as_deref(),
+            Some(flag)
+        );
+    }
+}
+
+#[test]
 fn shipped_sources_name_no_new_agent_kind() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec![];

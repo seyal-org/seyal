@@ -23,7 +23,7 @@ state = "blocked"
 wait = "input"
 tail = 14
 contains = ["quick safety check", "yes, i trust this folder"]
-last_line = ["enter to confirm · esc to cancel"]
+last_line = ["enter to confirm · esc to cancel", "|  enter to confirm · esc to cancel"]
 
 [[detect.rules]]
 id = "first-run-theme"

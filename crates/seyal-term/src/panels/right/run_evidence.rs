@@ -2,6 +2,26 @@
 
 use super::*;
 
+impl PanelsState {
+    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
+    /// two-column Changes geometry while the tab itself remains Activity.
+    pub(crate) fn segment_mode(&self) -> RightMode {
+        if self.run_evidence.is_some() {
+            RightMode::Activity
+        } else {
+            self.mode
+        }
+    }
+
+    pub(crate) fn content_mode(&self) -> RightMode {
+        match self.run_evidence.as_ref() {
+            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
+            Some(_) => RightMode::Activity,
+            None => self.mode,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "run_evidence_tests.rs"]
 mod context_tests;

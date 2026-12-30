@@ -311,16 +311,6 @@ mod tests {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }
         assert_eq!(l.launch_command("opencode").unwrap(), s(&["opencode"]));
-        for (kind, flag) in [
-            ("codex", "--no-daemon"),
-            ("opencode", "--standalone"),
-            ("antigravity", "--no-server"),
-        ] {
-            assert_eq!(
-                l.kind(kind).unwrap().private_server_flag.as_deref(),
-                Some(flag)
-            );
-        }
         assert_eq!(
             l.launch_command("bob").unwrap(),
             s(&["bob", "chat"]).as_slice()

@@ -2,9 +2,7 @@
 //! wait deadline, delivery confirmation, inferred and bound results, readiness for every kind
 //! and children that need a person. One test per behaviour; each fails without its change.
 mod common;
-#[allow(dead_code, reason = "approval replay also reads the plain cell text")]
-#[path = "common/recorded_cells.rs"]
-mod recorded_cells;
+use common::recorded_cells;
 
 use std::{
     path::Path,

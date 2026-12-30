@@ -21,18 +21,27 @@ impl RecordedCells {
     }
 
     pub fn ansi(&self) -> String {
+        self.ansi_from(0)
+    }
+
+    pub fn ansi_from(&self, first: usize) -> String {
         let mut out = String::from("\x1b[?25l");
-        for (row, cells) in self.rows.iter().enumerate() {
+        for (row, cells) in self.rows.iter().enumerate().skip(first) {
             write!(out, "\x1b[{};1H", row + 1).unwrap();
             let mut wide = false;
+            let mut previous = None;
             for (text, fr, fg, fb, br, bg, bb, flags) in cells {
                 if wide {
                     wide = false;
                     continue;
                 }
                 wide = flags & 16 != 0;
-                let bold = if flags & 1 != 0 { ";1" } else { "" };
-                write!(out, "\x1b[0{bold};38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m").unwrap();
+                let style = (fr, fg, fb, br, bg, bb, flags & 1);
+                if previous != Some(style) {
+                    let bold = if flags & 1 != 0 { ";1" } else { "" };
+                    write!(out, "\x1b[0{bold};38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m").unwrap();
+                    previous = Some(style);
+                }
                 out.push_str(if text.is_empty() { " " } else { text });
             }
         }

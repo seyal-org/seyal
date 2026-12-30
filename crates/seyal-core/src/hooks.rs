@@ -342,7 +342,9 @@ pub(crate) mod ancestry;
 fn configured_command(agent: &str, event: &str, report: &str, profile: &HookProfile) -> String {
     let cmd = command(agent, event, report);
     if let Some(guard) = &profile.shared_server {
-        let json = serde_json::to_string(guard).expect("string-only ancestry guard");
+        let Ok(json) = serde_json::to_string(guard) else {
+            return format!("false {MARK}");
+        };
         cmd.replace(" >/dev/null", &format!(" '{json}' >/dev/null"))
     } else {
         cmd

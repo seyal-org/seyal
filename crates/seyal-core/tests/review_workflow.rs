@@ -92,7 +92,7 @@ fn recorder(r: &Arc<Runtime>, name: &str, out: &Path, bracketed: bool) {
         ""
     };
     let script = format!(
-        "{mode}: > '{0}'; echo READY; exec cat > '{0}'",
+        "{mode}stty -icanon min 1 time 0; : > '{0}'; echo READY; exec cat > '{0}'",
         out.display()
     );
     start(r, name, &script);

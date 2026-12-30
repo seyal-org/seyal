@@ -863,6 +863,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     "snapshot step {step_index} expected run view {expected}, found {actual:?}"
                 ));
             }
+        } else if let Some(agent) = step["assert_agent_state"]["agent"].as_str() {
+            let current = app.call("agent.get", json!({"agent": agent}));
+            let expected = &step["assert_agent_state"]["state"];
+            if &current["state"] != expected {
+                return Err(format!(
+                    "snapshot step {step_index} expected agent {agent} in state {expected}, found {}",
+                    current["state"]
+                ));
+            }
         } else if let Some(agent) = step["assert_agent_focused"].as_str() {
             let current = app.call("agent.get", json!({"agent":agent}));
             if current.get("error").is_some()
@@ -919,6 +928,29 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(action) = step["action"].as_str() {
             let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if let Some(agent) = step["assert_unfocused"].as_str() {
+                let current = app.call("agent.get", json!({"agent": agent}));
+                if current["pane"]
+                    .as_str()
+                    .is_none_or(|pane| pane == app.focused)
+                {
+                    return Err(format!(
+                        "snapshot step {step_index} expected {agent} off focus"
+                    ));
+                }
+            }
+            if let Some(agent) = step["target_agent"].as_str() {
+                let target = if action.starts_with("pane.") {
+                    "pane"
+                } else {
+                    "session"
+                };
+                let current = app.call("agent.get", json!({"agent": agent}));
+                let id = current[target].as_str().ok_or_else(|| {
+                    format!("snapshot step {step_index} expected a {target} for agent {agent}")
+                })?;
+                params[target] = json!(id);
+            }
             if action.starts_with("pane.") && params["pane"] == "initial" {
                 params["pane"] = json!(initial_pane);
             }
@@ -969,7 +1001,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 continue;
             }
             app.action(action, params.clone());
-            if matches!(action, "agent.start" | "agent.report" | "agent.mark_unread") {
+            if matches!(
+                action,
+                "agent.start" | "agent.report" | "agent.mark_unread" | "pane.report"
+            ) {
                 app.refresh_agent_status();
             }
             if matches!(

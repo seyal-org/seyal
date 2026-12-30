@@ -4,7 +4,7 @@
 //! subtree spawning. A scoped detached child gets read and input for its session.
 //! Core revokes these credentials when a session closes or the daemon restarts.
 
-use crate::sync::LockExt;
+use crate::{agents::transcript::outcome::PaneHookIdentity, sync::LockExt};
 use std::{
     ffi::{OsStr, OsString},
     sync::Arc,
@@ -121,23 +121,6 @@ fn add_pane_agent(
         },
     );
     name
-}
-
-pub(crate) type PaneReportOccupant<'a> = (
-    &'a str,
-    &'a str,
-    std::time::Instant,
-    Option<PaneHookIdentity>,
-);
-
-pub(crate) struct PaneHookIdentity {
-    pub kind: String,
-    pub session: Option<String>,
-    pub malformed_session: bool,
-    pub transcript: Option<crate::agent::TranscriptRef>,
-    /// For a file profile that binds by header, whether the file was ready at hook time.
-    pub header_bound: Option<bool>,
-    pub outcome_guard: Option<crate::agents::transcript::outcome::OutcomeGuard>,
 }
 
 impl Runtime {

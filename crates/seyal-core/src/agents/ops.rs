@@ -287,8 +287,12 @@ impl Runtime {
                     && !snapshot.output_ended
                     && snapshot.screen.scroll.offset == 0
                     && session.matches_screen(snapshot.generation, false))
-                .then(|| evidence.foreground.filter(|&pgid| session.pids().1 == Some(pgid))
-                    .map(|foreground| (evidence, snapshot, foreground)))
+                .then(|| {
+                    evidence
+                        .foreground
+                        .filter(|&pgid| session.pids().1 == Some(pgid))
+                        .map(|foreground| (evidence, snapshot, foreground))
+                })
                 .flatten()
             });
         let (mut detection, selected) = self.x_inner(|i| {
@@ -339,7 +343,10 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if evidence.discovered_pgid.is_some_and(|pgid| pgid != selection.foreground) {
+        if evidence
+            .discovered_pgid
+            .is_some_and(|pgid| pgid != selection.foreground)
+        {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let queued_at = self.x_inner(|inner| {
@@ -456,7 +463,14 @@ impl Runtime {
         let queued = selected
             .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
             .and_then(|evidence| {
-                self.queue_approval_answer(name, &sid, evidence, p["holder"].as_str(), &chords, true)
+                self.queue_approval_answer(
+                    name,
+                    &sid,
+                    evidence,
+                    p["holder"].as_str(),
+                    &chords,
+                    true,
+                )
             });
         let generation = match queued {
             Ok(generation) => generation,
@@ -465,7 +479,9 @@ impl Runtime {
                 return Err(error);
             }
         };
-        let changed = self.get(&sid)?.wait_change(generation, Duration::from_millis(400))
+        let changed = self
+            .get(&sid)?
+            .wait_change(generation, Duration::from_millis(400))
             > generation;
         let by = &super::approval::who(p["by"].as_str());
         self.route_note_answer(
