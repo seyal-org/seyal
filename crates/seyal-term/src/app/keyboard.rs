@@ -101,7 +101,7 @@ impl App {
         }
         key_chord(key, self.modifiers).is_some_and(|chord| {
             !matches!(
-                key_sequence_step(&self.user_bindings, &chord, self.copy_mode),
+                key_sequence_step(&self.user_bindings, &chord),
                 KeySequenceStep::None
             )
         })
@@ -371,43 +371,26 @@ pub(super) enum KeySequenceStep {
     Prefix(String),
     None,
 }
-/// Whether a binding can fire now, and how it ranks against another of the same chord (lower
-/// wins). The window has no key-mode state, so a key bound for a mode must not swallow typing: a
-/// chord with Ctrl, Alt or Cmd fires from any context, a plain key only from `global` (also the
-/// missing context) or, while copy mode is on, `copymode`.
-fn binding_rank(binding: &Value, copy_mode: bool) -> Option<u8> {
-    let chord = binding["chord"].as_str()?;
-    let first = chord.split(' ').next().unwrap_or("");
-    let modified = ["ctrl+", "alt+", "cmd+"].iter().any(|m| first.contains(m));
-    match binding["context"].as_str().unwrap_or("global") {
-        "copymode" if copy_mode => Some(0),
-        "global" => Some(1),
-        "terminal" if modified => Some(2),
-        "pane" if modified => Some(3),
-        "window" if modified => Some(4),
-        _ if modified => Some(5),
-        _ => None,
-    }
+/// Whether a binding is one of a key mode (`focus`, `tab`, `pane`) for a key that types: the
+/// window has no key modes, so it must not swallow that key in every terminal.
+fn typed_in_a_mode(binding: &Value) -> bool {
+    matches!(binding["context"].as_str(), Some("focus" | "tab" | "pane"))
+        && binding["chord"].as_str().is_some_and(|chord| {
+            let first = chord.split(' ').next().unwrap_or("");
+            first.chars().count() == 1 || first == "escape"
+        })
 }
-pub(super) fn key_sequence_step(
-    bindings: &[Value],
-    candidate: &str,
-    copy_mode: bool,
-) -> KeySequenceStep {
+pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
     let active = || {
         bindings
             .iter()
-            .filter(|binding| binding["default"] == false)
-            .filter_map(|binding| Some((binding_rank(binding, copy_mode)?, binding)))
+            .filter(|binding| binding["default"] == false && !typed_in_a_mode(binding))
     };
-    if let Some((_, binding)) = active()
-        .filter(|(_, binding)| binding["chord"] == candidate)
-        .min_by_key(|(rank, _)| *rank)
-    {
+    if let Some(binding) = active().find(|binding| binding["chord"] == candidate) {
         return KeySequenceStep::Exact(binding.clone());
     }
     let prefix = format!("{candidate} ");
-    if active().any(|(_, binding)| {
+    if active().any(|binding| {
         binding["chord"]
             .as_str()
             .is_some_and(|chord| chord.starts_with(&prefix))
@@ -762,7 +745,7 @@ impl App {
                 let candidate = pending
                     .as_ref()
                     .map_or_else(|| chord.clone(), |prefix| format!("{prefix} {chord}"));
-                match key_sequence_step(&self.user_bindings, &candidate, self.copy_mode) {
+                match key_sequence_step(&self.user_bindings, &candidate) {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();

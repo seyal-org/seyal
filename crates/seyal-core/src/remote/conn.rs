@@ -368,40 +368,6 @@ impl Runtime {
         }
     }
 
-    /// Reconciles the forward listing with the managed connections behind it: a managed connection
-    /// can end on its own (an idle ControlPersist timeout, or a drop nobody has observed yet) and
-    /// take its forwards with it while our records still show them open. For each managed host that
-    /// has forwards and is marked up, this asks the local control master whether it is still there;
-    /// a gone master's forwards are dropped and the host is marked `connection_dropped`, so the
-    /// listing never shows forwards that no longer exist. `ssh -O check` talks to the local socket
-    /// only, so this runs nothing on the remote machine. `want` narrows it to one host.
-    pub(crate) fn reconcile_forwards(&self, want: Option<&str>) {
-        let Some(s) = self.rx_if_started() else {
-            return;
-        };
-        // Gather candidate host ids under the locks, then release them before any ssh check
-        // (`remote::run` requires no lock held).
-        let host_ids: Vec<String> = {
-            let f = s.fwd.locked();
-            let mut ids: Vec<String> = f
-                .items
-                .iter()
-                .filter(|x| want.is_none_or(|w| x.host_id == w))
-                .map(|x| x.host_id.clone())
-                .collect();
-            ids.sort();
-            ids.dedup();
-            ids
-        };
-        for id in host_ids {
-            let Ok(prof) = self.host(&id) else { continue };
-            if !prof.managed_control {
-                continue;
-            }
-            self.drop_if_gone(&prof);
-        }
-    }
-
     /// Checks a managed connection that is marked up. When ssh answers that it is gone, the host
     /// is marked `connection_dropped` and the forwards it carried are dropped (they went with it,
     /// so nothing is cancelled). The answer applies only to the connection that was checked: a

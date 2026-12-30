@@ -88,34 +88,17 @@ fn same_place(a: &Path, b: &Path) -> bool {
 }
 
 /// The provenance record of the worktree at `path`, found by scanning the records rather than
-/// guessing a file name from the folder's name. The newest record of that path answers. If none
-/// names it (the worktree or the repository was moved), the record of a path that no longer
-/// exists and of the branch checked out here does, when there is exactly one.
+/// guessing a file name from the folder's name. The newest record of that exact path answers.
 fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
-    let all = records(common);
-    let at = all
-        .iter()
-        .filter(|(_, v)| {
+    records(common)
+        .into_iter()
+        .map(|(_, v)| v)
+        .filter(|v| {
             v["path"]
                 .as_str()
                 .is_some_and(|p| same_place(Path::new(p), path))
         })
-        .max_by_key(|(_, v)| v["created_ms"].as_u64());
-    if let Some((_, v)) = at {
-        return Some(v.clone());
-    }
-    let branch = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"], None).ok()?;
-    let mut moved = all.iter().filter(|(_, v)| {
-        v["branch"] == branch.as_str()
-            && v["path"].as_str().is_some_and(|p| {
-                std::fs::symlink_metadata(p)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            })
-    });
-    match (moved.next(), moved.next()) {
-        (Some((_, v)), None) => Some(v.clone()),
-        _ => None,
-    }
+        .max_by_key(|v| v["created_ms"].as_u64())
 }
 
 /// The baseline commit recorded for the worktree at `path`, found by matching its canonical path
@@ -125,7 +108,7 @@ fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
 pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
     let top = top_of(path, &[]).ok()?;
     let common = common_dir(&top).ok()?;
-    let rec = prov_by_path(&common, path)?;
+    let rec = prov_by_path(&common, &top)?;
     let name = rec["name"].as_str()?;
     git(
         &top,
@@ -400,15 +383,6 @@ fn has_content(path: &Path) -> bool {
     }
 }
 
-/// Whether an existing record still stands for something on disk: a worktree git knows at its
-/// path, or what a stopped create left there. Any other record is stale and may be replaced.
-fn record_is_live(top: &Path, record: &Value) -> R<bool> {
-    let Some(path) = record["path"].as_str().map(Path::new) else {
-        return Ok(false);
-    };
-    Ok(has_content(path) && (record["incomplete"] == true || registered(top, path)?.is_some()))
-}
-
 /// What one create has done so far, so that a failure undoes that and nothing else.
 struct Attempt<'a> {
     top: &'a Path,
@@ -557,15 +531,6 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     }
     let _lock = lock_records(&common)?;
     let pf = prov_file(&common, c.name);
-    if let Some(record) = read_prov(&common, c.name)
-        && record_is_live(&top, &record)?
-    {
-        return Err(format!(
-            "worktree_exists: {} is already recorded at {}; remove it or choose another name",
-            c.name,
-            record["path"].as_str().unwrap_or("")
-        ));
-    }
     let base_ref = private_ref(format_args!("base/{}", c.name));
     let mut attempt = Attempt {
         top: &top,
@@ -1029,8 +994,7 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     let root = crate::vcs::root_of(path).map_err(|e| e.to_string())?;
     let target = cp_commit(&root, id)?;
     crate::vcs::check_same_root(&root, &target).map_err(|e| e.to_string())?;
-    // The checkpoint's tree, with the entries this checkout leaves out kept as they are now.
-    let target_tree = crate::vcs::restored_tree(&root, &target)?;
+    let target_tree = git(&root, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
     let current = snapshot_tree(&root)?;
     // `-z`: NUL-separated records with paths left unquoted, so a non-ASCII name is the same text
     // that exists on disk and the ignored-file check below actually matches it (quoted names

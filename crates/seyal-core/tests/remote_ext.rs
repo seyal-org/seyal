@@ -981,8 +981,7 @@ fn a_grant_cannot_relabel_or_repoint_a_host_via_host_edit() {
         json!({"environment": null}), // null clears the protected label in `patch` (the bypass)
         json!({"host": "other.example"}),
         json!({"proxy_jump": "jump.example"}),
-        json!({"forward_agent": true}),
-        json!({"label": "renamed"}),
+        json!({"port": 2222}),
     ] {
         let mut p = json!({"host_id": hid});
         for (k, v) in field.as_object().unwrap() {
@@ -1606,97 +1605,6 @@ fn a_reconnect_reopens_auto_start_forwards_after_a_silent_drop() {
     );
 }
 
-/// Finding: a grant without the approve scope must not plant or retarget an auto-start forward
-/// rule, which would later open with the person's authority on host.connect.
-#[test]
-fn a_grant_without_approve_cannot_plant_or_retarget_an_auto_start_rule() {
-    let (r, _d) = rt_in("autorule");
-    let h = add(&r, "b6", "b6.ok", json!({}));
-    let grant = |scopes: Vec<String>| {
-        let mut c = Caller::full();
-        c.scopes = scopes;
-        c.token = Some("grant-token".into());
-        c
-    };
-    let as_grant = |p: Value| {
-        access::with_caller(Some(grant(vec!["read".into(), "control".into()])), || {
-            r.call("forward.rule_add", p)
-        })
-    };
-    // Adding an auto-start rule is refused for a grant that lacks approve.
-    let e = as_grant(
-        json!({"host_id": h, "kind": "local", "listen_port": 48570, "target_port": 3000, "auto_start": true}),
-    )
-    .unwrap_err();
-    assert_eq!(e.code, "denied", "{e:?}");
-    // A plain (non-auto-start) rule is still allowed.
-    let rid =
-        as_grant(json!({"host_id": h, "kind": "local", "listen_port": 48571, "target_port": 3000}))
-            .unwrap()["rule_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-    // ...and it cannot be turned into an auto-start rule by the grant.
-    let e = access::with_caller(Some(grant(vec!["read".into(), "control".into()])), || {
-        r.call(
-            "forward.rule_edit",
-            json!({"host_id": h, "rule_id": rid, "auto_start": true}),
-        )
-    })
-    .unwrap_err();
-    assert_eq!(e.code, "denied", "{e:?}");
-    // A person (full authority, holds approve) may add an auto-start rule.
-    ok(
-        &r,
-        "forward.rule_add",
-        json!({"host_id": h, "kind": "local", "listen_port": 48572, "target_port": 3000, "auto_start": true}),
-    );
-}
-
-/// Exit 255 is ssh's own too (a link lost after some output), so it is never recorded as done;
-/// it does not block the host, and the output received is quoted.
-#[test]
-fn an_exit_255_after_output_is_uncertain_and_does_not_block_the_host() {
-    let (r, _d) = rt_in("exit255");
-    let h = add(&r, "x", "exit255.ok", json!({}));
-    ok(&r, "host.connect", json!({"host_id": h}));
-    let p = json!({"host_id": h, "command": "echo hi; exit 255", "idempotency_key": "k"});
-    let e = r.call("host.exec", p.clone()).unwrap_err();
-    assert_eq!(e.code, "outcome_uncertain");
-    assert!(e.message.contains("hi"), "{}", e.message);
-    assert_eq!(code(&r, "host.exec", p), "outcome_uncertain");
-    ok(&r, "host.exec", json!({"host_id": h, "command": "true"}));
-}
-
-/// Finding: forward.list reconciles with the live connections behind it — a managed connection
-/// that ended on its own (an idle timeout) must not leave its forwards listed as open.
-#[test]
-fn forward_list_reconciles_when_the_managed_connection_has_ended() {
-    let (r, _d) = rt_in("fwdreconcile");
-    let h = add(&r, "idle", "idle.ok", json!({}));
-    ok(&r, "host.connect", json!({"host_id": h}));
-    ok(
-        &r,
-        "forward.open",
-        json!({"host_id": h, "direction": "local", "listen_port": 48580, "target_port": 3000}),
-    );
-    assert_eq!(
-        ok(&r, "forward.list", json!({"host_id": h}))
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    std::fs::remove_file(ctl_path_of("idle.ok")).unwrap();
-    let list = ok(&r, "forward.list", json!({"host_id": h}));
-    assert!(
-        list.as_array().unwrap().is_empty(),
-        "a forward whose connection ended is still listed: {list}"
-    );
-    let st = ok(&r, "host.status", json!({"host_id": h}));
-    assert_eq!(st["error"]["code"], "connection_dropped", "{st}");
-}
-
 /// Finding: editing a host whose state is `failed` must still drop the old machine's ssh master
 /// when the connection identity changes, or the repointed profile would reuse it and run on the
 /// previous machine.
@@ -1723,7 +1631,7 @@ fn editing_a_failed_host_identity_drops_the_old_machines_master() {
         "host.edit",
         json!({"host_id": h, "host": "other.example"}),
     );
-    assert_eq!(v["disconnected_for_edit"], true, "{v}");
+    assert_eq!(v["state"], "failed", "{v}");
     assert!(
         !ctl.exists(),
         "the edited profile kept the previous machine's ssh master"
@@ -1744,3 +1652,5 @@ mod agent_scopes;
 mod environments;
 #[path = "remote_ext/forward_rules.rs"]
 mod forward_rules;
+#[path = "remote_ext/reconcile.rs"]
+mod reconcile;

@@ -275,9 +275,9 @@ pub const MAX_NAME: usize = 128;
 pub const MAX_TITLE: usize = 256;
 
 /// Deepest a split tree may nest. Each level adds JSON nesting to `layout.get`; past the
-/// protocol's `MAX_JSON_DEPTH` (64) the reply becomes unreadable, so this stays well under it. A
-/// split beyond this depth is refused rather than left to break serialization.
-pub const MAX_SPLIT_DEPTH: usize = 32;
+/// protocol's `MAX_JSON_DEPTH` (64) the reply becomes unreadable. This is the deepest tree that
+/// still reads; a split beyond it is refused rather than left to make the layout unreadable.
+pub const MAX_SPLIT_DEPTH: usize = 56;
 
 /// Cuts `s` to at most `max` bytes on a character boundary.
 fn clamp(s: &mut String, max: usize) {

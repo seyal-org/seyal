@@ -487,8 +487,6 @@ enum UserEvent {
     ServiceStopped,
     RuntimeEvents(Value),
     SessionOutput,
-    /// A held key binding's action answered (`app/bound.rs`).
-    BoundReady,
     Screenshot(ScreenshotRequest),
     #[cfg(feature = "embedded")]
     ServerNotice(String),
@@ -834,10 +832,6 @@ struct App {
     /// (`keys.conflicts` `problems`).
     key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
-    /// The held key binding, its replies and how many there were (`app/bound.rs`).
-    bound_held: Option<bound::Held>,
-    bound_replies: bound::Replies,
-    bound_serial: u64,
     /// What did not answer and is read again (`app/reread.rs`).
     reread: reread::Reread,
     pending_key_sequence: Option<(String, Instant)>,

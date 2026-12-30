@@ -1285,7 +1285,7 @@ fn a_status_line_above_the_prompt_neither_withdraws_nor_repeats_the_request() {
     let script = format!(
         "{HEADER} printf 'Bash: ls\\nDo you want to proceed? (y/n) '; {TICKING} read a; echo GOT:$a; sleep 120"
     );
-    start_child(&mut c, "tick", "gemini", &script);
+    start_child(&mut c, "tick", "amp", &script);
     let first = until("request", || pending_for(&rt, "tick").pop());
     wait_text(&rt, "tick", "elapsed 3 s");
     assert_eq!(
@@ -1312,7 +1312,7 @@ fn the_digest_from_agent_blocked_still_answers_while_a_status_line_ticks() {
     ok(
         &rt,
         "agent.start",
-        json!({"name": "top", "kind": "gemini", "argv": ["/bin/sh", "-c", script], "placement": "tab"}),
+        json!({"name": "top", "kind": "amp", "argv": ["/bin/sh", "-c", script], "placement": "tab"}),
     );
     let b = until("blocked", || {
         let b = ok(&rt, "agent.blocked", json!({"agent": "top"}));

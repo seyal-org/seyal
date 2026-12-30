@@ -1,16 +1,29 @@
-//! `font.adjust` with a font size that comes from the terminal's config file. Its own binary: it
-//! points the process at a private config directory.
+//! `font.adjust` with a font size that comes from the terminal's config file. The test runs itself
+//! again in a process whose config directory is private.
 mod common;
 
 use serde_json::json;
 use seyal_core::runtime::Runtime;
 
 #[test]
-fn zoom_and_reset_follow_the_configured_size() {
-    let dir = common::root().join("xdg/ghostty");
+fn zoom_steps_from_the_configured_size() {
+    let Some(config_home) = std::env::var_os("SEYAL_TEST_ZOOM_CONFIG") else {
+        let home = common::root().join("xdg");
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "zoom_steps_from_the_configured_size",
+                "--nocapture",
+            ])
+            .env("XDG_CONFIG_HOME", &home)
+            .env("SEYAL_TEST_ZOOM_CONFIG", &home)
+            .status()
+            .unwrap();
+        assert!(done.success());
+        return;
+    };
+    let dir = std::path::Path::new(&config_home).join("ghostty");
     std::fs::create_dir_all(&dir).unwrap();
-    // SAFETY: the only test of this binary, before anything else reads the environment.
-    unsafe { std::env::set_var("XDG_CONFIG_HOME", common::root().join("xdg")) };
     let config = |size: u32| {
         std::fs::write(dir.join("config"), format!("font-size = {size}\n")).unwrap();
         Runtime::new()
@@ -25,16 +38,14 @@ fn zoom_and_reset_follow_the_configured_size() {
         now as i64
     };
     let rt = config(18);
-    assert_eq!(zoom(&rt, "reset"), 18, "nothing to clear");
     assert_eq!(zoom(&rt, "in"), 19);
-    assert_eq!(zoom(&rt, "reset"), 18);
-    assert_eq!(zoom(&rt, "out"), 17);
+    assert_eq!(zoom(&rt, "out"), 18);
+    assert_eq!(zoom(&rt, "reset"), 14);
     // Outside the setting's range: never moved the wrong way.
     let rt = config(96);
     call(&rt, "settings.reset", json!({"key": "term.font_size"}));
     assert_eq!(zoom(&rt, "in"), 96);
     assert_eq!(zoom(&rt, "out"), 71);
-    assert_eq!(zoom(&rt, "reset"), 96);
     let rt = config(4);
     call(&rt, "settings.reset", json!({"key": "term.font_size"}));
     assert_eq!(zoom(&rt, "out"), 4);

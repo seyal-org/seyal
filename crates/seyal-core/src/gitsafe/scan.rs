@@ -181,9 +181,8 @@ pub(super) fn submodule_gitdirs(
     Some(())
 }
 
-/// Whether a key that is not UTF-8 (only its subsection can be) is certainly one that names no
-/// program and changes nothing the scan reads. Judged on the ASCII section and last component;
-/// anything not known to be harmless is not.
+/// Whether a key that is not UTF-8 (only its subsection can be) names no program and no file to
+/// include. Judged on the ASCII section and last component, as any other key is.
 fn harmless_non_utf8_key(key: &[u8]) -> bool {
     let (Some(first), Some(last)) = (
         key.iter().position(|&b| b == b'.'),
@@ -201,8 +200,6 @@ fn harmless_non_utf8_key(key: &[u8]) -> bool {
         return false;
     };
     match section.as_str() {
-        // Tools keep their own notes per branch: any name that does not say "program".
-        "branch" => !risky_key(&format!("branch.x.{name}")),
         "remote" => matches!(
             name.as_str(),
             "url"
@@ -222,7 +219,10 @@ fn harmless_non_utf8_key(key: &[u8]) -> bool {
             name.as_str(),
             "url" | "active" | "branch" | "ignore" | "fetchrecursesubmodules"
         ),
-        _ => false,
+        // Every name in these can lead to a program, a file or another transport.
+        "credential" | "filter" | "gpg" | "hook" | "http" | "includeif" | "lfs" | "merge"
+        | "pager" => false,
+        _ => !risky_key(&format!("{section}.x.{name}")),
     }
 }
 

@@ -142,7 +142,7 @@ fn submit(app: &mut App, name: &'static str, params: Value) -> mpsc::Receiver<Ca
     let (done, reply) = mpsc::channel();
     let queue = app.action_queue(name, &params).expect("a worker");
     assert!(queue.submit(move |worker| {
-        let _ = done.send(run_action(&rt, worker, name, params, None, None, false));
+        let _ = done.send(run_action(&rt, worker, name, params, None, None));
     }));
     reply
 }

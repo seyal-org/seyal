@@ -1011,14 +1011,6 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
     })
 }
 
-/// An unset `wait` means `approval` — the strict kind automatic input never answers — so moving a
-/// blocked rule from approval to `input` is a downgrade that lets tokens type into what was an
-/// approval prompt. Hardening only: it never loosens the guard, it keeps a token from loosening it.
-fn wait_downgraded(old: &Rule, new: &Rule) -> bool {
-    let kind = |r: &Rule| r.wait.unwrap_or(HookWait::Approval);
-    kind(old) == HookWait::Approval && kind(new) == HookWait::Input
-}
-
 /// Losing an effective blocked rule can let automation type into an approval prompt, and a weaker
 /// input profile can let it type over a person's draft. Compare both
 /// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
@@ -1060,10 +1052,6 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
                             && old.contains == new.contains
                             && old.last_line == new.last_line
                             && old.tail == new.tail
-                            // Relabelling an approval screen as `wait=input` opens it to
-                            // automatically typed answers, disabling the guard that keeps tokens
-                            // out of approval prompts; count it as a weakening so it needs approve.
-                            && !wait_downgraded(old, new)
                     })
                 })
         })

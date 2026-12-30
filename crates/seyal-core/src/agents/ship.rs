@@ -7,6 +7,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    ffi::OsStr,
     path::PathBuf,
     sync::Arc,
 };
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::{git_out, now_ms, req_str, sanitize, sha_hex};
 use crate::runtime::{CallResult, Runtime, err};
+use crate::vcs::git_bytes;
 
 #[derive(Clone)]
 pub(crate) struct Comment {
@@ -107,24 +109,6 @@ fn ge(e: String) -> crate::proto::ErrorBody {
     err("git_failed", crate::redact::strip_url_userinfo(&e))
 }
 
-/// Raw bytes of a read-only git call: paths are not always UTF-8.
-fn git_bytes(dir: &std::path::Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    use crate::gitsafe::Profile;
-    let mut c = crate::gitsafe::command(dir, Profile::Read);
-    c.args(crate::gitsafe::read_args(args));
-    let o = crate::childenv::run_output(
-        c,
-        crate::childenv::LOCAL_TIMEOUT,
-        crate::childenv::OUTPUT_CAP,
-    )
-    .map_err(|e| format!("git: {e}"))?;
-    if o.success() && o.complete {
-        Ok(o.stdout)
-    } else {
-        Err(sanitize(&String::from_utf8_lossy(&o.stderr), 400, true))
-    }
-}
-
 /// How much file content one plan digest reads; a file that does not fit what is left is bound by
 /// its size, times and inode instead.
 const CONTENT_BUDGET: u64 = 256 << 20;
@@ -145,7 +129,12 @@ fn hash_entry(
     };
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
             h.update(b"gone\0");
             return Ok(());
         }
@@ -157,7 +146,7 @@ fn hash_entry(
         h.update(std::fs::read_link(path)?.as_os_str().as_bytes());
     } else if meta.is_dir() {
         // A submodule or nested repository is added as its commit.
-        h.update(git_bytes(path, &["rev-parse", "HEAD"]).unwrap_or_default());
+        h.update(git_bytes(path, &["rev-parse", "HEAD"].map(OsStr::new), None).unwrap_or_default());
     } else if !meta.is_file() {
         return Err(std::io::ErrorKind::Unsupported.into());
     } else if meta.len() > *budget {
@@ -199,11 +188,16 @@ fn digest(path: &std::path::Path) -> Result<(String, String, String), String> {
     use std::os::unix::ffi::OsStrExt;
     let head = git_out(path, &["rev-parse", "HEAD"])?;
     let por = git_out(path, &["status", "--porcelain"])?;
-    let top = git_bytes(path, &["rev-parse", "--show-toplevel"])?;
-    let top = std::path::Path::new(std::ffi::OsStr::from_bytes(top.trim_ascii_end()));
+    let top = git_bytes(
+        path,
+        &["rev-parse", "--show-toplevel"].map(OsStr::new),
+        None,
+    )?;
+    let top = std::path::Path::new(OsStr::from_bytes(top.trim_ascii_end()));
     let listed = git_bytes(
         path,
-        &["status", "--porcelain", "-z", "--untracked-files=all"],
+        &["status", "--porcelain", "-z", "--untracked-files=all"].map(OsStr::new),
+        None,
     )?;
     let mut h = Sha256::new();
     h.update(head.as_bytes());
@@ -218,7 +212,7 @@ fn digest(path: &std::path::Path) -> Result<(String, String, String), String> {
         if state[..2].iter().any(|c| matches!(c, b'R' | b'C')) {
             fields.next();
         }
-        let file = top.join(std::ffi::OsStr::from_bytes(name));
+        let file = top.join(OsStr::from_bytes(name));
         h.update((name.len() as u64).to_le_bytes());
         hash_entry(&mut h, &file, &mut budget).map_err(|e| {
             format!(
@@ -954,47 +948,39 @@ impl Runtime {
             ));
         }
         let sha = f.branch_head.clone();
-        // The merge runs the repository's own hooks (pre-merge-commit, commit-msg): the contract
-        // says they are never skipped, so it uses the publish profile and the repository must be
-        // trusted first, exactly as ship.commit and ship.push do. Recovery steps run with the read
-        // profile (they type no commit, so no hook).
-        crate::security::gittrust::require_publishable(self, &repo)?;
-        let publish = |args: &[&str]| super::git_out_publish(&repo, args);
-        let recover = |args: &[&str]| git_out(&repo, args);
+        let run = |args: &[&str]| git_out(&repo, args);
         let result = match strategy {
-            "ff" => publish(&["merge", "--ff-only", "--end-of-options", &sha]),
-            "merge" => publish(&["merge", "--no-ff", "-m", &message, "--end-of-options", &sha]),
-            _ => publish(&["merge", "--squash", "--end-of-options", &sha])
-                .and_then(|_| publish(&["commit", "-q", "-m", &message])),
+            "ff" => run(&["merge", "--ff-only", "--end-of-options", &sha]),
+            "merge" => run(&["merge", "--no-ff", "-m", &message, "--end-of-options", &sha]),
+            _ => run(&["merge", "--squash", "--end-of-options", &sha])
+                .and_then(|_| run(&["commit", "-q", "-m", &message])),
         };
         if let Err(e) = result {
             // Restore the pre-merge state without touching anything else in the checkout. A
             // started ff/no-ff merge has a MERGE_HEAD and is aborted, which keeps working-tree
             // edits not involved in the merge. A squash stages its result into the index AND
             // working tree with no MERGE_HEAD to abort: only what it wrote there is taken back.
-            let left = if strategy != "squash" && recover(&["merge", "--abort"]).is_ok() {
+            let left = if strategy != "squash" && run(&["merge", "--abort"]).is_ok() {
                 Ok(vec![])
             } else {
                 undo_merge(&repo, &f.base_head, &f.merged, &sha)
             };
             let tail = match left {
-                Ok(l) if l.is_empty() => "and the base checkout was restored to it".to_string(),
+                Ok(l) if l.is_empty() => format!("base restored to {}", f.base_head),
                 Ok(l) => format!(
-                    "but these paths differ from it and were left as they are: {} -- check `git status` in the base checkout",
+                    "base is still {}, but these paths differ from it and were left as they are: {} -- check `git status` in the base checkout",
+                    f.base_head,
                     sanitize(&l.join(", "), 500, true)
                 ),
                 Err(why) => format!(
-                    "but automatic cleanup failed ({}) -- check `git status` in the base checkout",
+                    "base is still {}, but automatic cleanup failed ({}) -- check `git status` in the base checkout",
+                    f.base_head,
                     sanitize(&why, 300, true)
                 ),
             };
             return Err(err(
                 "merge_failed",
-                format!(
-                    "{}; the base checkout's HEAD is unchanged at {} {tail}",
-                    sanitize(&e, 1000, true),
-                    f.base_head
-                ),
+                format!("{}; {tail}", sanitize(&e, 1000, true)),
             ));
         }
         let head = git_out(&repo, &["rev-parse", "HEAD"]).map_err(ge)?;
@@ -1123,5 +1109,62 @@ struct MergeFacts {
 impl MergeFacts {
     fn confirm(&self) -> String {
         sha_hex(&["merge", &self.base_head, &self.branch_head])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Undoing a failed squash takes back what the merge wrote and nothing else: work done in the
+    /// base checkout while it ran stays.
+    #[test]
+    fn undoing_a_merge_keeps_what_else_changed_in_the_checkout() {
+        let d = crate::test_support::unique_dir("undo-merge");
+        fs::create_dir_all(&d).unwrap();
+        let git = |args: &[&str]| crate::vcs::git(&d, args, None).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        for (f, text) in [
+            ("f", "base"),
+            ("shared", "base"),
+            ("gone", "gone"),
+            ("other", "o"),
+        ] {
+            fs::write(d.join(f), text).unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        fs::write(d.join("f"), "more").unwrap();
+        fs::write(d.join("shared"), "from the branch").unwrap();
+        fs::remove_file(d.join("gone")).unwrap();
+        fs::create_dir(d.join("new")).unwrap();
+        fs::write(d.join("new/g"), "g").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "feature"]);
+        let sha = git(&["rev-parse", "HEAD"]);
+        let merged = git(&["rev-parse", "HEAD^{tree}"]);
+        git(&["checkout", "-q", "main"]);
+        git(&["merge", "-q", "--squash", &sha]);
+        for (f, text) in [("other", "edited"), ("mine", "kept"), ("shared", "on top")] {
+            fs::write(d.join(f), text).unwrap();
+        }
+        let left = undo_merge(&d, &base, &merged, &sha).unwrap();
+        assert_eq!(left, ["shared"]);
+        let read = |f: &str| fs::read_to_string(d.join(f)).ok();
+        for (f, text) in [
+            ("other", "edited"),
+            ("mine", "kept"),
+            ("shared", "on top"),
+            ("f", "base"),
+            ("gone", "gone"),
+        ] {
+            assert_eq!(read(f).as_deref(), Some(text), "{f}");
+        }
+        assert!(!d.join("new").exists());
+        assert_eq!(git(&["diff", "--cached", "--name-only"]), "");
+        let _ = crate::test_support::remove_own(&d);
     }
 }

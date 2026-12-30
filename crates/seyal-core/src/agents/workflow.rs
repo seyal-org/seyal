@@ -423,14 +423,9 @@ impl Runtime {
         let (idx, agent, kind, wt, branch, baseline, status, session, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
-            // Content fingerprint (HEAD + working-tree + untracked), not only which paths changed:
-            // an edit to an already-modified file must read as stale.
-            let now = crate::gitsafe::tree_state(&wt.display().to_string())
-                .ok()
-                .map(|(_, fp)| fp);
+            let now = super::tree_mark(wt);
             let mut v = v.clone();
-            // A tree that cannot be fingerprinted, then or now, is never taken as current.
-            v["stale"] = json!(now.is_none() || now.as_deref() != v["tree"].as_str());
+            v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
         });
         let state = session.as_deref().and_then(|expected| {
@@ -1090,21 +1085,14 @@ impl Runtime {
         if targets.is_empty() {
             return Err(err("nothing_to_verify", "no started attempts match"));
         }
-        // Content fingerprint (HEAD + working-tree + untracked), so a change to an already-modified
-        // file voids the result; a digest of only `status --porcelain` would miss it.
-        let tree = |wt: &std::path::Path| {
-            crate::gitsafe::tree_state(&wt.display().to_string())
-                .ok()
-                .map(|(_, fp)| fp)
-        };
         let mut results = vec![];
         for (idx, wt) in targets {
-            let before = tree(&wt);
+            let before = super::tree_mark(&wt);
             let started = self.call("job.start", json!({"argv": argv, "cwd": wt}))?;
             let job = started["job"].as_str().unwrap_or("").to_string();
             self.call("job.wait", json!({"job": job, "timeout_ms": timeout}))?;
             let j = self.call("job.get", json!({"job": job}))?;
-            let after = tree(&wt);
+            let after = super::tree_mark(&wt);
             let timed_out = j["state"] == "running";
             if timed_out {
                 let _ = self.call("job.cancel", json!({"job": job}));
@@ -1112,7 +1100,7 @@ impl Runtime {
             let v = json!({"argv": argv, "passed": j["state"] == "succeeded", "exit": j["exit"],
                 "job": job, "timed_out": timed_out, "source": "observed", "at_ms": now_ms(),
                 "tree": before,
-                "void": super::void_reason(&before, &after)});
+                "void": (before != after).then_some("the worktree changed while the command ran")});
             self.x_team(|i| {
                 if let Some(a) = i
                     .fans

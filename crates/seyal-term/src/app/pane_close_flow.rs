@@ -246,12 +246,12 @@ impl App {
             .filter_map(|binding| binding["chord"].as_str())
             .find(|chord| {
                 matches!(
-                    key_sequence_step(&self.user_bindings, chord, self.copy_mode),
+                    key_sequence_step(&self.user_bindings, chord),
                     KeySequenceStep::Exact(binding)
                         if binding["action"] == "pane.reopen" && binding["params"].is_object()
                 ) && chord.match_indices(' ').all(|(end, _)| {
                     matches!(
-                        key_sequence_step(&self.user_bindings, &chord[..end], self.copy_mode),
+                        key_sequence_step(&self.user_bindings, &chord[..end]),
                         KeySequenceStep::Prefix(_)
                     )
                 })
@@ -262,7 +262,7 @@ impl App {
         let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None)?;
         let chord = palette_rows::chord_string(mods, key);
         matches!(
-            key_sequence_step(&self.user_bindings, &chord, self.copy_mode),
+            key_sequence_step(&self.user_bindings, &chord),
             KeySequenceStep::None
         )
         .then(|| kit::format_chord(&chord, kit::MAC))

@@ -534,9 +534,30 @@ fn ship_binds_the_push_destination_not_the_fetch_url() {
     );
 }
 
+/// Makes every commit in `d` fail.
+fn no_identity(d: &Path) {
+    git(d, &["config", "user.useConfigOnly", "true"]);
+    git(d, &["config", "user.email", ""]);
+    git(d, &["config", "user.name", ""]);
+}
+
+/// A tracked folder replaced by a file is a change like any other.
 #[test]
-fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_folder_replaced_by_a_file_can_be_previewed() {
+    let r = rt();
+    let d = repo("dirfile", &[("f.txt", "1\n")]);
+    std::fs::create_dir(d.join("dd")).unwrap();
+    std::fs::write(d.join("dd/x"), "1\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "folder"]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::rename(d.join("dd"), d.join("old")).unwrap();
+    std::fs::write(d.join("dd"), "now a file\n").unwrap();
+    ok(&r, "ship.preview", json!({"path": d}));
+}
+
+#[test]
+fn ship_merge_leaves_the_base_as_it_was_when_the_commit_fails() {
     let r = rt();
     let d = repo("merge-hooks", &[("f.txt", "base\n")]);
     git(&d, &["checkout", "-q", "-b", "feature"]);
@@ -548,11 +569,8 @@ fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
     git(&d, &["add", "."]);
     git(&d, &["commit", "-qm", "main-advances"]);
     let base_head = git(&d, &["rev-parse", "HEAD"]);
-    // A commit-msg hook that always fails: a merge commit must run it (hooks are never skipped).
-    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
-    let hook = d.join(".git/hooks/commit-msg");
-    std::fs::write(&hook, "#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Without an identity git makes the merge and then cannot commit it.
+    no_identity(&d);
     let c = ok(
         &r,
         "ship.merge_check",
@@ -566,10 +584,7 @@ fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
             json!({"repo": d, "branch": "feature", "base": "main", "strategy": "merge", "message": "merge it", "confirm": confirm}),
         )
     };
-    // The merge runs the repository's hooks, so an untrusted repository is refused first.
-    assert_eq!(merge().unwrap_err().code, "untrusted_repository");
-    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
-    // Now the commit-msg hook runs and rejects the merge; the base is left exactly as it was,
+    // The commit fails; the base is left exactly as it was,
     // without a `reset --hard` that would wipe unrelated working-tree edits.
     let e = merge().unwrap_err();
     assert_eq!(e.code, "merge_failed", "{}", e.message);
@@ -587,8 +602,7 @@ fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
 }
 
 #[test]
-fn ship_squash_merge_leaves_no_dirty_tree_when_the_commit_hook_fails() {
-    use std::os::unix::fs::PermissionsExt;
+fn ship_squash_merge_leaves_no_dirty_tree_when_the_commit_fails() {
     let r = rt();
     let d = repo("squash-hooks", &[("f.txt", "base\n")]);
     git(&d, &["checkout", "-q", "-b", "feature"]);
@@ -600,11 +614,8 @@ fn ship_squash_merge_leaves_no_dirty_tree_when_the_commit_hook_fails() {
     git(&d, &["commit", "-qm", "feature"]);
     git(&d, &["checkout", "-q", "main"]);
     let base_head = git(&d, &["rev-parse", "HEAD"]);
-    // A commit-msg hook that always fails: the squash's `git commit` runs it and is rejected.
-    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
-    let hook = d.join(".git/hooks/commit-msg");
-    std::fs::write(&hook, "#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Without an identity git makes the merge and then cannot commit it.
+    no_identity(&d);
     let c = ok(
         &r,
         "ship.merge_check",
@@ -860,67 +871,4 @@ fn ship_preview_never_shows_remote_credentials_and_keeps_a_bounded_plan_store() 
     );
     assert!(!c.to_string().contains("ghp_SUPERSECRET123"), "{c}");
     assert!(c.to_string().contains("github.com/o/r.git"), "{c}");
-}
-
-/// A failed squash takes back what the merge wrote and nothing else: work done in the base
-/// checkout while it ran stays.
-#[test]
-fn a_failed_squash_merge_keeps_what_else_changed_in_the_base_checkout() {
-    use std::os::unix::fs::PermissionsExt;
-    let r = rt();
-    let d = repo(
-        "squash-keep",
-        &[
-            ("f.txt", "base\n"),
-            ("other.txt", "other\n"),
-            ("gone.txt", "gone\n"),
-            ("shared.txt", "shared\n"),
-        ],
-    );
-    git(&d, &["checkout", "-q", "-b", "feature"]);
-    std::fs::write(d.join("f.txt"), "base\nmore\n").unwrap();
-    std::fs::write(d.join("shared.txt"), "from the branch\n").unwrap();
-    std::fs::remove_file(d.join("gone.txt")).unwrap();
-    std::fs::create_dir(d.join("new")).unwrap();
-    std::fs::write(d.join("new/g.txt"), "g\n").unwrap();
-    git(&d, &["add", "-A"]);
-    git(&d, &["commit", "-qm", "feature"]);
-    git(&d, &["checkout", "-q", "main"]);
-    let base_head = git(&d, &["rev-parse", "HEAD"]);
-    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
-    let hook = d.join(".git/hooks/commit-msg");
-    // Edits an unrelated tracked file, one the merge wrote, and adds an untracked one.
-    std::fs::write(
-        &hook,
-        "#!/bin/sh\necho edited >other.txt\necho kept >mine.txt\necho on-top >shared.txt\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let c = ok(
-        &r,
-        "ship.merge_check",
-        json!({"repo": d, "branch": "feature", "base": "main"}),
-    );
-    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
-    let e = r
-        .call(
-            "ship.merge",
-            json!({"repo": d, "branch": "feature", "base": "main", "strategy": "squash", "message": "squash it", "confirm": c["confirm"]}),
-        )
-        .unwrap_err();
-    assert_eq!(e.code, "merge_failed", "{}", e.message);
-    assert_eq!(git(&d, &["rev-parse", "HEAD"]), base_head);
-    let read = |f: &str| std::fs::read_to_string(d.join(f)).ok();
-    assert_eq!(read("other.txt").as_deref(), Some("edited\n"));
-    assert_eq!(read("mine.txt").as_deref(), Some("kept\n"));
-    assert_eq!(read("shared.txt").as_deref(), Some("on-top\n"));
-    assert_eq!(read("f.txt").as_deref(), Some("base\n"));
-    assert_eq!(read("gone.txt").as_deref(), Some("gone\n"));
-    assert!(!d.join("new").exists());
-    assert_eq!(
-        git(&d, &["diff", "--cached", "--name-only"]),
-        "",
-        "nothing of the merge stays staged"
-    );
-    assert!(e.message.contains("shared.txt"), "{}", e.message);
 }

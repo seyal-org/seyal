@@ -82,60 +82,6 @@ fn edits_to_files_assumed_unchanged_are_held_and_restored() {
 }
 
 #[test]
-fn skipped_files_keep_their_entry_when_absent_and_their_bytes_when_present() {
-    let r = repo("snap-skip");
-    git(
-        &r.0,
-        &["update-index", "--skip-worktree", "a.txt", "b.txt"],
-        None,
-    )
-    .unwrap();
-    fs::write(r.0.join("a.txt"), "local\n").unwrap();
-    fs::remove_file(r.0.join("b.txt")).unwrap();
-    assert_eq!(held(&r.0, "a.txt").as_deref(), Some("local"));
-    assert_eq!(held(&r.0, "b.txt").as_deref(), Some("b.txt one"));
-    round_trip(&r.0, "a.txt");
-    assert_eq!(
-        read(&r.0, "b.txt"),
-        None,
-        "restore materialised a skipped file"
-    );
-}
-
-#[test]
-fn a_sparse_checkout_is_held_whole_and_restored_without_filling_it() {
-    for sparse_index in ["--no-sparse-index", "--sparse-index"] {
-        let r = repo("snap-sparse");
-        git(
-            &r.0,
-            &["sparse-checkout", "set", "--cone", sparse_index, "in"],
-            None,
-        )
-        .unwrap();
-        assert!(!r.0.join("out").exists());
-        fs::write(r.0.join("in/c.txt"), "edited\n").unwrap();
-        fs::write(r.0.join("in/new.txt"), "new\n").unwrap();
-        assert_eq!(held(&r.0, "out/d.txt").as_deref(), Some("out/d.txt one"));
-        assert_eq!(held(&r.0, "in/c.txt").as_deref(), Some("edited"));
-        assert_eq!(held(&r.0, "in/new.txt").as_deref(), Some("new"));
-        round_trip(&r.0, "in/c.txt");
-        assert!(
-            !r.0.join("out").exists(),
-            "{sparse_index}: restore filled it"
-        );
-        // A file the person put outside the checked-out folders is real work too.
-        fs::create_dir_all(r.0.join("out")).unwrap();
-        fs::write(r.0.join("out/d.txt"), "put back and edited\n").unwrap();
-        fs::write(r.0.join("out/extra.txt"), "extra\n").unwrap();
-        assert_eq!(
-            held(&r.0, "out/d.txt").as_deref(),
-            Some("put back and edited")
-        );
-        assert_eq!(held(&r.0, "out/extra.txt").as_deref(), Some("extra"));
-    }
-}
-
-#[test]
 fn tracked_but_ignored_files_are_held_and_restored_once_allowed() {
     let r = repo("snap-ignored");
     fs::write(r.0.join(".gitignore"), "a.txt\n").unwrap();
@@ -173,32 +119,6 @@ fn intended_additions_and_unmerged_files_are_held_as_they_are_on_disk() {
     assert_eq!(held(&r.0, "a.txt"), Some(on_disk.trim_end().to_string()));
     round_trip(&r.0, "a.txt");
     assert_eq!(flags(&r.0), before, "the conflict is still recorded");
-}
-
-#[test]
-fn a_split_index_and_cached_states_are_read_without_changing_the_repository() {
-    let r = repo("snap-split");
-    git(&r.0, &["config", "core.splitIndex", "true"], None).unwrap();
-    git(&r.0, &["config", "core.untrackedCache", "true"], None).unwrap();
-    git(&r.0, &["config", "core.ignoreStat", "true"], None).unwrap();
-    git(&r.0, &["update-index", "--split-index"], None).unwrap();
-    git(&r.0, &["status"], None).unwrap();
-    let shared = || {
-        let mut v: Vec<_> = fs::read_dir(r.0.join(".git"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with("sharedindex."))
-            .collect();
-        v.sort();
-        v
-    };
-    assert!(!shared().is_empty());
-    let before = (index(&r.0), shared());
-    fs::write(r.0.join("a.txt"), "edited\n").unwrap();
-    fs::write(r.0.join("in/new.txt"), "new\n").unwrap();
-    assert_eq!(held(&r.0, "a.txt").as_deref(), Some("edited"));
-    assert_eq!(held(&r.0, "in/new.txt").as_deref(), Some("new"));
-    assert_eq!((index(&r.0), shared()), before);
 }
 
 /// A same-size edit within the timestamp granularity of the last index write is still seen.
@@ -293,7 +213,7 @@ fn replaced_ignored_entries_bring_nothing_else_with_them() {
     fs::remove_file(r.0.join("a.txt")).unwrap();
     fs::create_dir(r.0.join("a.txt")).unwrap();
     fs::write(r.0.join("a.txt/inside"), "ignored\n").unwrap();
-    fs::remove_dir_all(r.0.join("in")).unwrap();
+    crate::test_support::remove_own(r.0.join("in")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, r.0.join("in")).unwrap();
     assert_eq!(held(&r.0, "a.txt/inside"), None);
     assert_eq!(held(&r.0, "in/c.txt"), None);
@@ -315,31 +235,11 @@ fn a_submodule_is_held_whether_or_not_it_is_initialised() {
     };
     let initialised = entry(&r.0);
     assert!(initialised.starts_with("160000"), "{initialised}");
-    fs::remove_dir_all(&sub).unwrap();
+    crate::test_support::remove_own(&sub).unwrap();
     fs::create_dir(&sub).unwrap();
     assert_eq!(entry(&r.0), initialised, "not initialised is not deleted");
     fs::remove_dir(&sub).unwrap();
     assert_eq!(entry(&r.0), "", "removed is deleted");
-}
-
-/// A file the checkout leaves out stays out, even where the checkpoint holds other content.
-#[test]
-fn a_restore_never_writes_a_file_the_checkout_leaves_out() {
-    let r = repo("snap-outside");
-    let cp = checkpoint_create(&r.0, "before").unwrap();
-    fs::write(r.0.join("out/d.txt"), "committed later\n").unwrap();
-    commit(&r.0);
-    git(&r.0, &["sparse-checkout", "set", "--cone", "in"], None).unwrap();
-    fs::write(r.0.join("in/c.txt"), "edited\n").unwrap();
-    let pv = worktree::restore_preview(&r.0, &cp).unwrap();
-    assert_eq!(
-        (pv.write, pv.remove),
-        (vec!["in/c.txt".to_string()], vec![])
-    );
-    let (_, verified, failed) = worktree::restore_checked(&r.0, &cp, &[]).unwrap();
-    assert!(verified && failed.is_empty(), "{verified} {failed:?}");
-    assert!(!r.0.join("out").exists());
-    assert_eq!(read(&r.0, "in/c.txt").as_deref(), Some("in/c.txt one\n"));
 }
 
 /// Every changed file is examined and restored, however many there are; one ignored file among
@@ -381,4 +281,31 @@ fn a_symbolic_link_head_names_its_branch() {
     fs::remove_file(&head).unwrap();
     std::os::unix::fs::symlink("/dev/zero", &head).unwrap();
     assert_eq!(super::repo_of(&r.0), None);
+}
+
+/// What git shows as unchanged is not a change here either, whatever setting makes it so.
+#[test]
+fn a_clean_checkout_has_no_changes_whatever_its_settings() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = repo("snap-clean");
+    fs::write(r.0.join("crlf.txt"), "x\r\ny\r\n").unwrap();
+    fs::write(r.0.join("run.sh"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(r.0.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir(r.0.join("lib")).unwrap();
+    fs::write(r.0.join("lib/a.c"), "a\n").unwrap();
+    commit(&r.0);
+    git(&r.0, &["config", "core.autocrlf", "input"], None).unwrap();
+    git(&r.0, &["config", "core.fileMode", "false"], None).unwrap();
+    // A repository of its own appears in a folder whose files are tracked here.
+    git(&r.0.join("lib"), &["init", "-q"], None).unwrap();
+    assert_eq!(crate::vcs::changes(&r.0, Some("HEAD")).unwrap().files, []);
+    let cp = crate::vcs::checkpoint_create(&r.0, "clean").unwrap();
+    fs::write(r.0.join("crlf.txt"), "changed\n").unwrap();
+    fs::write(r.0.join("run.sh"), "changed\n").unwrap();
+    fs::write(r.0.join("lib/a.c"), "changed\n").unwrap();
+    crate::vcs::checkpoint_restore(&r.0, &cp).unwrap();
+    assert_eq!(fs::read(r.0.join("crlf.txt")).unwrap(), b"x\r\ny\r\n");
+    assert_eq!(fs::read(r.0.join("lib/a.c")).unwrap(), b"a\n");
+    let mode = fs::metadata(r.0.join("run.sh")).unwrap().permissions();
+    assert_eq!(mode.mode() & 0o111, 0o111);
 }

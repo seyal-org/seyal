@@ -129,6 +129,20 @@ data_kept = "Bounded local activity, permission and run records under your histo
 turn_off = "Use the terminal driver or remove the adapter from the agent profile"
 pack = "core"
 
+# The scanner matches the names of configuration keys (`remote.<name>.push`); nothing is run.
+[[entry]]
+id = "git (config scan)"
+kind = "program"
+where = ["crates/seyal-core/src/gitsafe/scan.rs"]
+finds = ["git-net:fetch", "git-net:push"]
+purpose = "Read a repository's Git configuration and submodule list to find settings that would run a program"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "Always on, as part of reading a repository"
+pack = "core"
+
 # The scanner also matches the literal name of the adapter's reported push field.
 # That branch consumes a claim. Neither evidence path invokes a publishing command.
 [[entry]]

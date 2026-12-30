@@ -6,7 +6,6 @@ pub mod worktree;
 
 use std::{
     ffi::OsStr,
-    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
 
@@ -84,7 +83,7 @@ pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> 
 }
 
 /// What git printed, byte for byte: file names need not be UTF-8.
-fn git_bytes(dir: &Path, args: &[&OsStr], index: Option<&Path>) -> R<Vec<u8>> {
+pub(crate) fn git_bytes(dir: &Path, args: &[&OsStr], index: Option<&Path>) -> R<Vec<u8>> {
     // Whatever the repository defines that would run (hooks, filters, drivers) stays off.
     let mut c = crate::gitsafe::command(dir, crate::gitsafe::Profile::Read);
     c.args(args);
@@ -280,217 +279,51 @@ impl Drop for TempIndex {
     }
 }
 
-/// Settings for every step on a private index: a full index (a split or sparse one would write
-/// into the repository), and nothing assumed unchanged or left out of view.
-const OWN_INDEX: [&str; 10] = [
-    "-c",
-    "core.splitIndex=false",
-    "-c",
-    "core.sparseCheckout=false",
-    "-c",
-    "index.sparse=false",
-    "-c",
-    "core.untrackedCache=false",
-    "-c",
-    "core.ignoreStat=false",
-];
-
-fn own_git(root: &Path, args: &[&str], index: Option<&Path>) -> R<String> {
-    git(root, &[&OWN_INDEX[..], args].concat(), index)
-}
-
-fn own_bytes(root: &Path, args: &[&str], index: Option<&Path>) -> R<Vec<u8>> {
-    let args: Vec<&OsStr> = OWN_INDEX.iter().chain(args).map(OsStr::new).collect();
-    git_bytes(root, &args, index)
-}
-
-fn records(out: &[u8]) -> impl Iterator<Item = &[u8]> {
-    out.split(|b| *b == 0).filter(|r| !r.is_empty())
-}
-
-/// Runs `args` followed by `items` (each a group of arguments), a bounded number per run.
-fn batched(root: &Path, index: &Path, args: &[&str], items: &[Vec<&OsStr>]) -> R<()> {
-    let head: Vec<&OsStr> = OWN_INDEX.iter().chain(args).map(OsStr::new).collect();
-    let mut rest = items;
-    while !rest.is_empty() {
-        let mut bytes = 0;
-        let n = rest
-            .iter()
-            .take_while(|i| {
-                bytes += i.iter().map(|a| a.len() + 9).sum::<usize>();
-                bytes <= 128 * 1024
-            })
-            .count()
-            .max(1);
-        let all: Vec<&OsStr> = head
-            .iter()
-            .copied()
-            .chain(rest[..n].iter().flatten().copied())
-            .collect();
-        git_bytes(root, &all, Some(index))?;
-        rest = &rest[n..];
+// Seed only the tracked entries in a private index. Starting empty would silently
+// drop tracked files matched by a later ignore rule. Rebuilding the entries keeps
+// staged additions and gitlinks but discards stat caches and assume-unchanged flags.
+// The NUL-delimited Git stream also handles paths that aren't Unicode.
+fn seed_tracked_files(root: &Path, idx: &TempIndex) -> std::io::Result<()> {
+    use crate::{childenv, gitsafe};
+    let mut list = gitsafe::command(root, gitsafe::Profile::Read);
+    list.args(["ls-files", "--stage", "-z"]);
+    let entries = childenv::run_output(list, childenv::LOCAL_TIMEOUT, childenv::OUTPUT_CAP)?;
+    if !entries.complete || !entries.success() {
+        return Err(std::io::Error::other(
+            "could not read all tracked Git paths",
+        ));
+    }
+    if entries.stdout.is_empty() {
+        return Ok(());
+    }
+    let input = idx.dir.join("tracked");
+    crate::private::write(&input, &entries.stdout)?;
+    drop(entries);
+    let mut seed = gitsafe::command(root, gitsafe::Profile::Read);
+    seed.env("GIT_INDEX_FILE", &idx.idx)
+        .args(["update-index", "-z", "--index-info"]);
+    let result = childenv::run_output_from(
+        seed,
+        std::fs::File::open(input)?.into(),
+        childenv::LOCAL_TIMEOUT,
+        8192,
+    )?;
+    if !result.complete || !result.success() {
+        return Err(std::io::Error::other(
+            "could not seed the private Git index",
+        ));
     }
     Ok(())
 }
 
-/// One entry of the person's index.
-pub(crate) struct Entry {
-    mode: String,
-    oid: String,
-    path: std::ffi::OsString,
-    /// Marked to be left out of the checkout.
-    skip: bool,
-}
-
-fn entries(root: &Path) -> R<Vec<Entry>> {
-    let out = own_bytes(root, &["ls-files", "-v", "-s", "-z"], None)?;
-    Ok(records(&out)
-        .filter_map(|r| {
-            // `<tag> <mode> <oid> <stage>\t<path>`
-            let tab = r.iter().position(|b| *b == b'\t')?;
-            let mut f = std::str::from_utf8(&r[..tab]).ok()?.split(' ');
-            let (tag, mode, oid) = (f.next()?, f.next()?, f.next()?);
-            Some(Entry {
-                skip: tag.eq_ignore_ascii_case("s"),
-                mode: mode.into(),
-                oid: oid.into(),
-                path: std::ffi::OsString::from_vec(r[tab + 1..].to_vec()),
-            })
-        })
-        .collect())
-}
-
-/// What is at `rel` in the working tree. `Err(true)`: nothing is there. `Err(false)`: a link or
-/// a file stands where one of its folders would be.
-fn on_disk(root: &Path, rel: &Path) -> Result<std::fs::Metadata, bool> {
-    let mut at = root.to_path_buf();
-    let mut parts = rel.components().peekable();
-    loop {
-        let Some(part) = parts.next() else {
-            return Err(false);
-        };
-        at.push(part);
-        let meta =
-            std::fs::symlink_metadata(&at).map_err(|e| e.kind() == std::io::ErrorKind::NotFound)?;
-        if parts.peek().is_none() {
-            return Ok(meta);
-        }
-        if !meta.is_dir() {
-            return Err(false);
-        }
-    }
-}
-
-/// Entries the working tree does not show but which are not deletions: files the checkout leaves
-/// out, and submodules that were never initialised.
-fn not_shown<'a>(root: &Path, entries: &'a [Entry]) -> Vec<&'a Entry> {
-    entries
-        .iter()
-        .filter(|e| match on_disk(root, Path::new(&e.path)) {
-            Err(absent) => e.skip && absent,
-            Ok(m) => {
-                e.mode == "160000"
-                    && m.is_dir()
-                    && std::fs::read_dir(root.join(&e.path)).is_ok_and(|mut d| d.next().is_none())
-            }
-        })
-        .collect()
-}
-
-/// Records `add` in a private index as they are in the person's index.
-fn put_entries(root: &Path, index: &Path, add: &[&Entry]) -> R<()> {
-    let items: Vec<Vec<&OsStr>> = add
-        .iter()
-        .map(|e| {
-            vec![
-                OsStr::new("--cacheinfo"),
-                OsStr::new(&e.mode),
-                OsStr::new(&e.oid),
-                e.path.as_os_str(),
-            ]
-        })
-        .collect();
-    batched(root, index, &["update-index", "--add"], &items)
-}
-
-/// Writes a private index as a tree. Objects the repository never fetched (files a partial
-/// checkout leaves out) are not required to be present.
-fn write_tree(root: &Path, index: &Path) -> R<String> {
-    own_git(root, &["write-tree", "--missing-ok"], Some(index))
-}
-
 /// A tree of the full working directory (tracked + untracked, honoring ignores), built in a
-/// private index so the user's index is untouched. Every file present is read again and held
-/// with the bytes it has now: nothing the person's index remembers about a file's content or
-/// times is used. A file the checkout leaves out keeps its index entry.
+/// private index so the user's index is untouched.
 pub(crate) fn snapshot_tree(path: &Path) -> R<String> {
     let root = root_of(path).map_err(|e| e.to_string())?;
     let idx = TempIndex::new("index").map_err(|e| e.to_string())?;
-    own_git(&root, &["add", "-A"], Some(&idx.idx))?;
-    // Ignore rules do not apply to files already tracked: add those by name.
-    let ignored = own_bytes(
-        &root,
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--ignored",
-            "--exclude-standard",
-        ],
-        None,
-    )?;
-    let present: std::collections::BTreeSet<&[u8]> = records(&ignored)
-        .filter(|p| {
-            let p = Path::new(OsStr::from_bytes(p));
-            // A folder is added only when it is a repository of its own (a submodule): adding
-            // any other would take in every ignored file below it.
-            on_disk(&root, p)
-                .is_ok_and(|m| !m.is_dir() || root.join(p).join(".git").symlink_metadata().is_ok())
-        })
-        .collect();
-    let items: Vec<Vec<&OsStr>> = present.iter().map(|p| vec![OsStr::from_bytes(p)]).collect();
-    batched(&root, &idx.idx, &["update-index", "--add", "--"], &items)?;
-    let theirs = entries(&root)?;
-    put_entries(&root, &idx.idx, &not_shown(&root, &theirs))?;
-    write_tree(&root, &idx.idx)
-}
-
-/// Loads `commit` into a private index for a restore: files the checkout leaves out keep the
-/// person's entry and are marked so that they are not written. Returns the tree the working
-/// directory will hold afterwards.
-pub(crate) fn restore_index(root: &Path, commit: &str, index: &Path) -> R<String> {
-    own_git(root, &["read-tree", commit], Some(index))?;
-    let theirs = entries(root)?;
-    let mut left_out = not_shown(root, &theirs);
-    left_out.retain(|e| e.skip);
-    if !left_out.is_empty() {
-        let out = own_bytes(root, &["ls-files", "-z"], Some(index))?;
-        let files: std::collections::HashSet<&Path> = records(&out)
-            .map(|p| Path::new(OsStr::from_bytes(p)))
-            .collect();
-        // Where the commit has a file in place of a folder, the commit wins.
-        left_out.retain(|e| {
-            !Path::new(&e.path)
-                .ancestors()
-                .skip(1)
-                .any(|a| files.contains(a))
-        });
-        put_entries(root, index, &left_out)?;
-        let items: Vec<Vec<&OsStr>> = left_out.iter().map(|e| vec![e.path.as_os_str()]).collect();
-        batched(
-            root,
-            index,
-            &["update-index", "--skip-worktree", "--"],
-            &items,
-        )?;
-    }
-    write_tree(root, index)
-}
-
-/// The tree a restore of `commit` leaves, without restoring.
-pub(crate) fn restored_tree(root: &Path, commit: &str) -> R<String> {
-    let idx = TempIndex::new("preview").map_err(|e| e.to_string())?;
-    restore_index(root, commit, &idx.idx)
+    seed_tracked_files(&root, &idx).map_err(|e| e.to_string())?;
+    git(&root, &["add", "-A"], Some(&idx.idx))?;
+    git(&root, &["write-tree"], Some(&idx.idx))
 }
 
 pub fn checkpoint_create(path: &Path, label: &str) -> R<String> {
@@ -701,8 +534,8 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
     let failed = remove_added(&root, &names)
         .map_err(|e| after(format!("{e}; nothing was removed or restored")))?;
     let idx = TempIndex::new("restore").map_err(|e| after(e.to_string()))?;
-    restore_index(&root, &target, &idx.idx).map_err(after)?;
-    own_git(&root, &["checkout-index", "-a", "-f"], Some(&idx.idx)).map_err(|e| {
+    git(&root, &["read-tree", &target], Some(&idx.idx)).map_err(after)?;
+    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.idx)).map_err(|e| {
         if failed.is_empty() {
             after(e)
         } else {

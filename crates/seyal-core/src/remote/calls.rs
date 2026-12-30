@@ -53,26 +53,14 @@ fn reject_grant_host_reconfig(old: &Profile, new: &Profile) -> Result<(), crate:
         if new.ssh_alias != old.ssh_alias {
             touched.push("ssh_alias");
         }
-        if new.identity_file != old.identity_file {
-            touched.push("identity_file");
-        }
         if new.proxy_jump != old.proxy_jump {
             touched.push("proxy_jump");
-        }
-        if new.forward_agent != old.forward_agent {
-            touched.push("forward_agent");
-        }
-        if new.identities_only != old.identities_only {
-            touched.push("identities_only");
         }
         if new.environment != old.environment {
             touched.push("environment");
         }
         if new.group != old.group {
             touched.push("group");
-        }
-        if new.label != old.label {
-            touched.push("label");
         }
         if !touched.is_empty() {
             return Err(err(
@@ -219,15 +207,11 @@ impl Runtime {
                 // control socket is named by the host id: left in place, the repointed profile
                 // would reuse it and run on the PREVIOUS machine. This includes the `failed` state
                 // (e.g. after a drop), which can still have a lingering master; only `down` never
-                // has one. A failed state stays, with its block on retries, unless the edit
-                // changes how the host is reached or signed in to.
+                // has one. A failed state stays, with its block on retries.
                 let changed = profile::connection_changed(&old, &new);
                 let (dropped, close_only) = match self.rx().hosts.locked().conns.get(&old.id) {
                     Some(Conn::Up(_)) => (changed, false),
-                    Some(Conn::Failed { .. }) => {
-                        let target = profile::target_changed(&old, &new);
-                        (target, changed && !target)
-                    }
+                    Some(Conn::Failed { .. }) => (false, changed),
                     _ => (false, false),
                 };
                 if dropped {
@@ -389,17 +373,9 @@ impl Runtime {
             "forward.rule_add"
             | "forward.rule_edit"
             | "forward.rule_remove"
-            | "forward.rule_list" => {
-                if m == "forward.rule_list" {
-                    self.reconcile_for_read(p["host_id"].as_str());
-                }
-                self.forward_rules_call(m, p)
-            }
+            | "forward.rule_list" => self.forward_rules_call(m, p),
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
-                // Drop records of forwards whose managed connection has since ended (an idle
-                // timeout or an unobserved drop), so the listing matches what is really open.
-                self.reconcile_for_read(p["host_id"].as_str());
                 let f = self.rx().fwd.locked();
                 let want = p["host_id"].as_str();
                 let mut out: Vec<Value> = f
@@ -969,28 +945,6 @@ impl Runtime {
             let _ = exit_master(p, &c);
             let _ = std::fs::remove_file(c);
         }
-    }
-
-    /// The control check behind both forward reads: every host with forwards at once, so hosts
-    /// that do not answer delay the reply by one check's bound and not by one each.
-    fn reconcile_for_read(&self, want: Option<&str>) {
-        let Some(s) = self.rx_if_started() else {
-            return;
-        };
-        let ids: std::collections::BTreeSet<String> = s
-            .fwd
-            .locked()
-            .items
-            .iter()
-            .filter(|x| want.is_none_or(|w| x.host_id == w))
-            .map(|x| x.host_id.clone())
-            .collect();
-        std::thread::scope(|scope| {
-            for id in &ids {
-                // census: host.status
-                scope.spawn(move || self.reconcile_forwards(Some(id)));
-            }
-        });
     }
 
     fn remote_open_session(self: &Arc<Self>, p: Value) -> CallResult {

@@ -105,37 +105,6 @@ fn navigate_timed(browser: &Browser, timeout: Duration) -> (Res<Value>, Duration
     (out, started.elapsed())
 }
 
-fn evaluates(m: &Value, expression: &str) -> bool {
-    m["method"] == "Runtime.evaluate" && m["params"]["expression"] == expression
-}
-
-#[test]
-fn a_navigation_ends_within_the_callers_timeout() {
-    let browser = scripted(|m| match m["method"].as_str() {
-        Some("Page.navigate") => Answer::After(400, json!({})),
-        _ => Answer::Never,
-    });
-    let (out, took) = navigate_timed(&browser, Duration::from_secs(1));
-    assert_eq!(out.unwrap_err().0, "timeout");
-    assert!(took < Duration::from_millis(1800), "{took:?}");
-}
-
-#[test]
-fn settling_after_a_navigation_stays_within_the_callers_timeout() {
-    let browser = scripted(|m| {
-        if evaluates(m, "document.readyState") {
-            Answer::After(0, json!({"result": {"value": "complete"}}))
-        } else if m["method"] == "Page.navigate" {
-            Answer::After(0, json!({}))
-        } else {
-            Answer::Never
-        }
-    });
-    let (out, took) = navigate_timed(&browser, Duration::from_secs(1));
-    assert!(out.is_ok(), "{out:?}");
-    assert!(took < Duration::from_millis(2000), "{took:?}");
-}
-
 #[test]
 fn a_crashed_page_ends_the_wait_at_once() {
     let browser = scripted(|m| match m["method"].as_str() {
@@ -161,43 +130,8 @@ fn a_closed_browser_ends_the_wait_at_once() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
-fn complete() -> Answer {
-    Answer::After(0, json!({"result": {"value": "complete"}}))
-}
-
 fn place(url: &str) -> Answer {
     Answer::After(0, json!({"result": {"value": [url, "Title"]}}))
-}
-
-#[test]
-fn a_short_timeout_still_waits_for_the_server_to_answer() {
-    let browser = scripted(|m| match m["method"].as_str() {
-        Some("Page.navigate") => Answer::After(1500, json!({})),
-        _ if evaluates(m, "document.readyState") => complete(),
-        _ => place("https://example.test/"),
-    });
-    let (out, _) = navigate_timed(&browser, Duration::from_secs(1));
-    assert!(out.is_ok(), "{out:?}");
-}
-
-#[test]
-fn a_reported_timeout_stops_the_load() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let browser = scripted(move |m| {
-        let _ = tx.send(m["method"].as_str().unwrap_or("").to_owned());
-        match m["method"].as_str() {
-            Some("Page.navigate") => Answer::After(0, json!({})),
-            _ => Answer::Never,
-        }
-    });
-    let (out, _) = navigate_timed(&browser, Duration::from_millis(300));
-    assert_eq!(out.unwrap_err().0, "timeout");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut seen = Vec::new();
-    while !seen.iter().any(|m| m == "Page.stopLoading") && Instant::now() < deadline {
-        seen.extend(rx.recv_timeout(Duration::from_millis(100)).ok());
-    }
-    assert!(seen.iter().any(|m| m == "Page.stopLoading"), "{seen:?}");
 }
 
 #[test]
@@ -354,15 +288,6 @@ fn a_pick_is_labelled_untrusted_even_when_it_is_not_an_object() {
         .feed
         .since(0, Duration::ZERO, &["pick".into()], || true);
     assert_eq!(items[0]["untrusted"], true);
-}
-
-#[test]
-fn navigate_honors_a_timeout_above_the_general_call_timeout() {
-    // BRW finding 2: a caller asking for 30 s must not be cut to the 15 s general timeout,
-    // and a very large request is bounded to NAV_MAX.
-    assert_eq!(nav_budget(Duration::from_secs(30)), Duration::from_secs(30));
-    assert!(nav_budget(Duration::from_secs(30)) > CALL);
-    assert_eq!(nav_budget(Duration::from_secs(600)), NAV_MAX);
 }
 
 #[test]

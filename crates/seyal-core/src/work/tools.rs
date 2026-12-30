@@ -499,133 +499,19 @@ fn clean_text(s: &str, max: usize) -> String {
     )
 }
 
-/// Names under which a service hands out the place to continue a listing. Callers need them to
-/// page; their text is still scrubbed for credential shapes and configured patterns.
-const PAGE_CURSORS: &[&str] = &[
-    "next_page_token",
-    "page_token",
-    "prev_page_token",
-    "previous_page_token",
-    "next_token",
-    "continuation_token",
-    "next_continuation_token",
-    "pagination_token",
-];
-
-/// Words that say a `token` name holds a quantity or a time, not a token.
-const QUANTITY_WORDS: &[&str] = &[
-    "tokens",
-    "count",
-    "max",
-    "min",
-    "limit",
-    "total",
-    "used",
-    "remaining",
-    "num",
-    "number",
-    "budget",
-    "expires",
-    "expiry",
-    "ttl",
-];
-
-/// The words of a key: split at punctuation and at camel-case boundaries, lower case.
-fn key_words(key: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut chars = key.chars().peekable();
-    let mut lower_before = false;
-    while let Some(c) = chars.next() {
-        if !c.is_alphanumeric() {
-            words.push(String::new());
-            lower_before = false;
-            continue;
-        }
-        let next_lower = chars.peek().is_some_and(|n| n.is_lowercase());
-        let upper_run_ends = next_lower
-            && words
-                .last()
-                .and_then(|w| w.chars().last())
-                .is_some_and(char::is_alphabetic);
-        if c.is_uppercase() && (lower_before || upper_run_ends) {
-            words.push(String::new());
-        }
-        lower_before = c.is_lowercase() || c.is_numeric();
-        if let Some(w) = words.last_mut() {
-            w.extend(c.to_lowercase());
-        }
-    }
-    words.retain(|w| !w.is_empty());
-    words
-}
-
-fn only_figures(v: &Value) -> bool {
+/// A tool's parsed result with `mask` applied to its strings, one by one, and everything else,
+/// JSON types included, as it was.
+fn mask_result(v: &Value, mask: &dyn Fn(&str) -> String) -> Value {
     match v {
-        Value::String(_) => false,
-        Value::Array(a) => a.iter().all(only_figures),
-        Value::Object(m) => m.values().all(only_figures),
-        _ => true,
-    }
-}
-
-/// Whether the whole value under `key` must be hidden. Any secret-looking name is, except the
-/// few that are plainly ordinary data.
-fn hidden_under(key: &str, v: &Value) -> bool {
-    if v.is_null() || v.is_boolean() {
-        return false;
-    }
-    // "secretary" is not a secret.
-    let name = key.to_ascii_lowercase().replace("secretar", "");
-    if !crate::redact::is_secret_key(&name) {
-        return false;
-    }
-    // Secret for more than the word `token`: hidden.
-    if crate::redact::is_secret_key(&name.replace("token", "")) {
-        return true;
-    }
-    let words = key_words(key);
-    if PAGE_CURSORS.contains(&words.join("_").as_str()) {
-        return false;
-    }
-    let quantity = words.iter().any(|w| QUANTITY_WORDS.contains(&w.as_str()));
-    !(quantity && only_figures(v))
-}
-
-/// A tool's parsed result with secrets hidden and everything else, JSON types included, as it
-/// was: every string is scrubbed, and a value under a secret's name is replaced.
-fn scrub_result(v: &Value, literals: &[String]) -> Value {
-    match v {
-        Value::String(s) => Value::String(crate::redact::scrub(s, literals)),
-        Value::Array(a) => Value::Array(a.iter().map(|x| scrub_result(x, literals)).collect()),
+        Value::String(s) => Value::String(mask(s)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| mask_result(x, mask)).collect()),
         Value::Object(m) => Value::Object(
             m.iter()
-                .map(|(k, x)| {
-                    let x = if hidden_under(k, x) {
-                        Value::String("[redacted]".into())
-                    } else {
-                        scrub_result(x, literals)
-                    };
-                    (crate::redact::scrub(k, literals), x)
-                })
+                .map(|(k, x)| (mask(k), mask_result(x, mask)))
                 .collect(),
         ),
         other => other.clone(),
     }
-}
-
-/// The `stdout` and `parsed` a caller gets back. When something in the parsed value had to be
-/// hidden, the raw text holds it too, so the scrubbed value is returned as the text.
-fn scrubbed_output(
-    text: &str,
-    parsed: Option<&Value>,
-    literals: &[String],
-) -> (String, Option<Value>) {
-    let shown = parsed.map(|v| scrub_result(v, literals));
-    let stdout = match (&shown, parsed) {
-        (Some(s), Some(raw)) if s != raw => clean_text(&s.to_string(), OUT_CAP),
-        _ => crate::redact::scrub(&clean_text(text, OUT_CAP), literals),
-    };
-    (stdout, shown)
 }
 
 fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
@@ -673,10 +559,9 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             let parsed = (t.output == "json" && !r.timed_out)
                 .then(|| serde_json::from_str::<Value>(r.stdout.trim()))
                 .map(|x| x.map_err(|e| e.to_string()));
-            let (stdout, shown) = scrubbed_output(&r.stdout, parsed.as_ref().and_then(|x| x.as_ref().ok()), &literals);
             json!({"exit": r.code, "ok": r.code == Some(0) && !r.timed_out, "timed_out": r.timed_out, "elapsed_ms": r.elapsed_ms,
-                "stdout": stdout, "stderr": scrub(&r.stderr),
-                "parsed": shown,
+                "stdout": scrub(&r.stdout), "stderr": scrub(&r.stderr),
+                "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| mask_result(v, &|s| crate::redact::scrub(s, &literals))),
                 "parse_error": parsed.and_then(|x| x.err()).map(|e| scrub(&e)),
                 "output_declared": t.output})
         })
@@ -698,7 +583,7 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         // A write whose `tools/call` was sent but whose reply timed out or whose transport dropped
         // may have taken effect: record it as an uncertain transport error, not a safe-to-retry
         // failure (see `mcp_call`).
-        Err(e) if e.code == "effect_unknown" => done("transport_error", None, Some(&e.message)),
+        Err(e) if e.message.ends_with(SENT) => done("transport_error", None, Some(&e.message)),
         Err(e) => done("failed", None, Some(&e.message)),
     }
     let mut v = result?;
@@ -877,6 +762,9 @@ fn check_schema(schema: &Value, args: &Value) -> Result<(), crate::proto::ErrorB
     Ok(())
 }
 
+/// Ends the message of a write that failed after it was sent.
+const SENT: &str = " (the request was sent, so its effect is not known)";
+
 fn mcp_call(t: &Tool, p: &Value, args: &Value, literals: &[String]) -> CallResult {
     let tool = str_arg(p, "tool")?;
     if !t.allow.iter().any(|a| a == tool) {
@@ -910,13 +798,7 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value, literals: &[String]) -> CallResul
         .request("tools/call", json!({"name": tool, "arguments": args}))
         .map_err(|e| {
             if t.effect == "write" && matches!(e.code.as_str(), "timeout" | "transport_error") {
-                err(
-                    "effect_unknown",
-                    format!(
-                        "tools/call {tool}: {} (the request was sent, so its effect is not known)",
-                        e.message
-                    ),
-                )
+                err(&e.code, format!("tools/call {tool}: {}{SENT}", e.message))
             } else {
                 e
             }
@@ -929,20 +811,15 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value, literals: &[String]) -> CallResul
         .collect::<Vec<_>>()
         .join("\n");
     let is_error = r["isError"] == true;
-    // MCP output (success text or an error result) is untrusted and may echo a secret; scrub it
-    // and the parsed value with the same rules the CLI path uses.
+    // MCP output is untrusted and may echo a configured secret: those are masked in the text and in
+    // the parsed value.
     let parsed = (t.output == "json").then(|| serde_json::from_str::<Value>(text.trim()));
-    let (stdout, shown) = scrubbed_output(
-        &text,
-        parsed.as_ref().and_then(|x| x.as_ref().ok()),
-        literals,
-    );
     Ok(
         json!({"ok": !is_error, "is_error": is_error, "timed_out": false, "elapsed_ms": started.elapsed().as_millis() as u64,
-        "stdout": stdout, "stderr": "",
+        "stdout": crate::redact::mask(&clean_text(&text, OUT_CAP), literals), "stderr": "",
         "non_text_content": r["content"].as_array().into_iter().flatten().filter(|x| x["type"] != "text").count(),
-        "parsed": shown,
-        "parse_error": parsed.and_then(|x| x.err().map(|e| crate::redact::scrub(&e.to_string(), literals))),
+        "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| mask_result(v, &|s| crate::redact::mask(s, literals))),
+        "parse_error": parsed.and_then(|x| x.err().map(|e| crate::redact::mask(&e.to_string(), literals))),
         "protocol": init["protocolVersion"], "output_declared": t.output}),
     )
 }
@@ -1014,84 +891,19 @@ mod group_tests {
 }
 
 #[cfg(test)]
-mod scrub_tests {
+mod mask_tests {
     use super::*;
 
     #[test]
-    fn ordinary_data_keeps_its_value_and_type() {
-        let v = json!({
-            "next_page_token": "abc", "nextPageToken": "def", "NextToken": "g",
-            "token_count": 42, "tokens": 7, "max_tokens": 100, "maxTokens": 5,
-            "input_tokens": 3, "usage": {"total_tokens": {"in": 1, "out": [2]}},
-            "token_expires_in": 3600, "secretary": "Sam", "secretarial_notes": 2,
-            "author": "x", "cursor": "q", "password": null, "has_token": true,
-        });
-        assert_eq!(scrub_result(&v, &[]), v);
-    }
-
-    #[test]
-    fn secrets_never_survive_whatever_their_type() {
-        for key in [
-            "password",
-            "PassWord",
-            "user_passwd",
-            "passphrase",
-            "secret",
-            "client_secret",
-            "clientSecret",
-            "secretaryPassword",
-            "api_key",
-            "apiKey",
-            "x-api-key",
-            "authorization",
-            "bearer",
-            "private_key",
-            "token",
-            "Token",
-            "access_token",
-            "accessToken",
-            "refresh_token",
-            "authtoken",
-            "session_token",
-            "page_token_secret",
-            "secret_count",
-            "password_max",
-            "token_max_password",
-            "csrfToken",
-        ] {
-            for val in [
-                json!("hunter2"),
-                json!(123456),
-                json!(["hunter2"]),
-                json!({"v": "hunter2"}),
-            ] {
-                let out = scrub_result(&json!({ key: val }), &[]);
-                assert_eq!(out[key], "[redacted]", "{key}: {val}");
-            }
-        }
-        // A quantity's name does not excuse text.
-        for key in ["tokens", "token_count", "max_tokens"] {
-            let out = scrub_result(&json!({ key: ["hunter2"] }), &[]);
-            assert_eq!(out[key], "[redacted]", "{key}");
-        }
-        // A page cursor is still scrubbed for what it holds.
-        let out = scrub_result(&json!({"next_page_token": "sk-AAAABBBBCCCCDDDD1234"}), &[]);
-        assert_eq!(out["next_page_token"], "[redacted]");
+    fn only_configured_patterns_are_masked_in_a_result() {
         let lit = vec!["opensesame".to_string()];
-        let out = scrub_result(&json!({"page_token": "a-opensesame"}), &lit);
-        assert_eq!(out["page_token"], "a-[redacted]");
-    }
-
-    #[test]
-    fn the_text_returned_holds_nothing_the_parsed_value_hides() {
-        let raw = r#"{"password": "hunter2", "tokens": 7}"#;
-        let v: Value = serde_json::from_str(raw).unwrap();
-        let (stdout, parsed) = scrubbed_output(raw, Some(&v), &[]);
-        assert!(!stdout.contains("hunter2"), "{stdout}");
-        assert_eq!(parsed, Some(json!({"password": "[redacted]", "tokens": 7})));
-        // Nothing hidden: the text is as the tool wrote it.
-        let raw = r#"{ "tokens": 7 }"#;
-        let v: Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(scrubbed_output(raw, Some(&v), &[]).0, raw);
+        let v = json!({"token_type": "Bearer", "next_page_token": "abc", "tokens": 7,
+            "secret_name": "db-prod", "note": "say opensesame", "list": ["OpenSesame", null]});
+        let out = mask_result(&v, &|s| crate::redact::scrub(s, &lit));
+        assert_eq!(out["note"], "say [redacted]");
+        assert_eq!(out["list"], json!(["[redacted]", null]));
+        for key in ["token_type", "next_page_token", "tokens", "secret_name"] {
+            assert_eq!(out[key], v[key], "{key}");
+        }
     }
 }

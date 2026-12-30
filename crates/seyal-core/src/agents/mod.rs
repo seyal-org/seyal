@@ -1292,14 +1292,16 @@ impl Runtime {
     }
 }
 
-/// Why a check's result is not bound to a tree, given the tree's fingerprint before and after the
-/// command ran. No fingerprint is never the same as another.
-pub(crate) fn void_reason(before: &Option<String>, after: &Option<String>) -> Option<&'static str> {
-    match (before, after) {
-        (Some(a), Some(b)) if a == b => None,
-        (Some(_), Some(_)) => Some("the worktree changed while the command ran"),
-        _ => Some("the worktree could not be fingerprinted, so this result is not bound to it"),
+/// What a check of the tree at `wt` is bound to: its commit and content, or, where the content is
+/// more than a fingerprint reads, its commit and which paths show as changed.
+pub(crate) fn tree_mark(wt: &std::path::Path) -> Option<String> {
+    if let Ok((_, content)) = crate::gitsafe::tree_state(&wt.display().to_string()) {
+        return Some(content);
     }
+    git_out(wt, &["status", "--porcelain"])
+        .ok()
+        .zip(git_out(wt, &["rev-parse", "HEAD"]).ok())
+        .map(|(s, h)| sha_hex(&[&h, &s]))
 }
 
 /// What a blocked agent is asking, for whoever must decide: the last lines of its screen

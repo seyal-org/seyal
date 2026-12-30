@@ -114,7 +114,7 @@ impl Runtime {
             return self.finalize_pending_task_close(id);
         }
         if super::task::is_terminal(&status)
-            || matches!(status.as_str(), "closed" | "parent_closed" | "result_ready")
+            || matches!(status.as_str(), "closed" | "parent_closed")
         {
             // Nothing left to watch. A handover or delegation never runs `finish_task`, so mark it
             // finished here: otherwise its row — and this polling thread's slot — would sit in the

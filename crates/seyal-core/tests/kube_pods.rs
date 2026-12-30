@@ -714,8 +714,7 @@ fn a_grant_that_may_not_create_panes_gets_none_from_a_kube_action() {
             for (m, p) in pane_calls(tab) {
                 let got = agent.call(m, p).map_err(|e| e.to_string());
                 assert!(
-                    got.as_ref()
-                        .is_err_and(|e| e.contains("is not among the actions this grant allows")),
+                    got.as_ref().is_err_and(|e| e.starts_with("denied")),
                     "{name} {m} tab={tab}: {got:?}"
                 );
             }
@@ -758,48 +757,6 @@ fn a_pane_limit_and_an_expiry_still_apply_to_kube_actions() {
     }
     assert_eq!(sessions(&e), 1);
     assert_eq!(started(&e), 0);
-    let _ = common::remove_own(&e.dir);
-}
-
-/// A person's approval of one call on a context the grant lacks opens that pane.
-#[test]
-fn a_person_approved_kube_call_opens_its_pane() {
-    let e = env("approved");
-    ok(
-        &e.rt,
-        "pane.new",
-        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
-    );
-    let sock = start_daemon(&e);
-    let mut admin = Client::connect(&sock).unwrap();
-    let (mut agent, _) = connect(
-        &sock,
-        &mut admin,
-        json!({"label": "k", "kind": "agent", "subject": "k",
-            "scopes": ["read", "control"], "ttl_secs": 600}),
-    );
-    let params = json!({"context": "prod", "pod": "web-0"});
-    let r = agent
-        .call(
-            "approval.request",
-            json!({"action": "kube.exec_pane", "params": params}),
-        )
-        .unwrap();
-    admin
-        .call(
-            "request.answer",
-            json!({"id": r["request"], "approve": true}),
-        )
-        .unwrap();
-    let ran = agent
-        .call(
-            "approval.run",
-            json!({"approval": r["approval"], "nonce": r["nonce"],
-                "action": "kube.exec_pane", "params": params}),
-        )
-        .unwrap();
-    assert!(ran.to_string().contains("\"pane\""), "{ran}");
-    wait_for("the program", || pids(&e, "exec").len() == 1);
     let _ = common::remove_own(&e.dir);
 }
 

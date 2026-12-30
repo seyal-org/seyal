@@ -230,7 +230,7 @@ fn contacts(host: &str) -> usize {
 }
 
 /// A sign-in or host-key failure stays in force across an edit that cannot fix it, by a person or
-/// a grant, so nothing contacts the host again until `force` or a change of how it is reached.
+/// a grant, so nothing contacts the host again until `force`.
 #[test]
 fn an_edit_that_cannot_fix_a_sign_in_failure_keeps_it() {
     for (name, host, code_wanted, state) in [
@@ -272,9 +272,6 @@ fn an_edit_that_cannot_fix_a_sign_in_failure_keeps_it() {
             );
         }
         assert_eq!(contacts(&at), before, "{name}");
-        // A change of how the host is signed in to or reached lifts the block.
-        let v = ok(&r, "host.edit", json!({"host_id": h, "user": "other"}));
-        assert_eq!(v["state"], "disconnected", "{v}");
     }
 }
 

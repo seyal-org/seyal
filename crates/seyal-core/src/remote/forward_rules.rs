@@ -188,40 +188,11 @@ impl Fields {
     }
 }
 
-/// Whether the two rules differ in where a forward would lead (not label or id): the fields that
-/// decide what an auto-start rule opens on the person's behalf.
-fn routing_changed(old: &ForwardRule, new: &ForwardRule) -> bool {
-    old.kind != new.kind
-        || old.listen_port != new.listen_port
-        || old.target_host != new.target_host
-        || old.target_port != new.target_port
-        || old.expose != new.expose
-}
-
-/// The approve-scope gate for a rule (CONN-005): binding beyond loopback (`expose`), and adding or
-/// retargeting an *auto-start* rule, both act with the person's own authority — a non-loopback
-/// listener, and a rule that opens automatically on `host.connect` — so a grant without `approve`
-/// may not set them up. `old` is the rule before an edit (`None` for a fresh rule). A grant may
-/// still edit a benign field (label) of an existing auto-start rule, and turn a rule off.
-fn need_approve_for(
-    old: Option<&ForwardRule>,
-    new: &ForwardRule,
-) -> Result<(), crate::proto::ErrorBody> {
-    if crate::access::current().has("approve") {
-        return Ok(());
-    }
-    if new.expose && old.is_none_or(|o| !o.expose) {
+fn need_approve_for(rule: &ForwardRule) -> Result<(), crate::proto::ErrorBody> {
+    if rule.expose && !crate::access::current().has("approve") {
         return Err(err(
             "denied",
             "a rule with expose:true binds beyond loopback and needs the approve scope",
-        ));
-    }
-    // An auto-start rule that is newly auto-start, or whose routing changed, is being planted or
-    // retargeted: it would later open with the person's authority, so a grant needs `approve`.
-    if new.auto_start && old.is_none_or(|o| !o.auto_start || routing_changed(o, new)) {
-        return Err(err(
-            "denied",
-            "adding or retargeting an auto-start forward rule (it opens with the person's authority on host.connect) needs the approve scope",
         ));
     }
     Ok(())
@@ -279,7 +250,7 @@ impl Runtime {
                 if rule.kind != Kind::Dynamic && rule.target_host.is_none() {
                     rule.target_host = Some("127.0.0.1".into());
                 }
-                need_approve_for(None, &rule)?;
+                need_approve_for(&rule)?;
                 let rule = self.edit_rules(&host_id, |rules| {
                     let next = rules
                         .iter()
@@ -306,7 +277,9 @@ impl Runtime {
                     if new.kind != Kind::Dynamic && new.target_host.is_none() {
                         new.target_host = Some("127.0.0.1".into());
                     }
-                    need_approve_for(Some(r), &new)?;
+                    if new.expose && !r.expose {
+                        need_approve_for(&new)?;
+                    }
                     *r = new.clone();
                     Ok(new)
                 })?;

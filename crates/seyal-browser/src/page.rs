@@ -23,12 +23,6 @@ use crate::{
 };
 
 const CALL: Duration = Duration::from_secs(15);
-/// The least a readiness probe or the closing location read is given, however little time is left.
-const PROBE_FLOOR: Duration = Duration::from_millis(100);
-const LOCATION_FLOOR: Duration = Duration::from_millis(500);
-/// Longest `navigate`/`open` waits for the server to answer; the caller's timeout_ms is honored up
-/// to here, rather than being capped at the 15 s general call timeout (BRW).
-const NAV_MAX: Duration = Duration::from_secs(120);
 /// How long `info` (and so `browser.list`) waits on a page for its url and title before giving up,
 /// so one hung page holds a caller for seconds, not the full 15 s general call timeout (BRW).
 const INFO_CALL: Duration = Duration::from_secs(2);
@@ -376,11 +370,6 @@ fn proto(e: CdpError) -> (&'static str, String) {
     (e.code(), e.to_string())
 }
 
-/// How long to wait for the server during a navigation: the caller's request, bounded by NAV_MAX.
-fn nav_budget(timeout: Duration) -> Duration {
-    timeout.min(NAV_MAX)
-}
-
 impl Browser {
     pub fn owner(&self) -> Option<&str> {
         self.shared.owner.as_deref()
@@ -565,11 +554,7 @@ impl Browser {
     }
 
     fn location(&self) -> (String, String) {
-        self.location_within(CALL)
-    }
-
-    fn location_within(&self, timeout: Duration) -> (String, String) {
-        let (url, title, _) = self.read_place(timeout);
+        let (url, title, _) = self.read_place(CALL);
         (url, title)
     }
 
@@ -593,18 +578,12 @@ impl Browser {
     }
 
     /// Where the page is and what happened since `before` (feed seq) and `nav` (generation).
-    /// Settling and waiting for the page fit within `deadline` when there is one.
-    fn consequence(&self, before: u64, nav: u64, deadline: Option<Instant>) -> Value {
-        let within = |limit: Duration| {
-            deadline.map_or(limit, |end| {
-                limit.min(end.saturating_duration_since(Instant::now()))
-            })
-        };
+    fn consequence(&self, before: u64, nav: u64) -> Value {
         self.shared
             .feed
-            .settle(Duration::from_millis(150), within(Duration::from_secs(1)));
-        let _ = self.wait_ready(Instant::now() + within(Duration::from_secs(5)), before);
-        let (url, title) = self.location_within(within(CALL).max(LOCATION_FLOOR));
+            .settle(Duration::from_millis(150), Duration::from_secs(1));
+        let _ = self.wait_ready(Instant::now() + Duration::from_secs(5), before);
+        let (url, title) = self.location();
         json!({"url": url, "title": title, "untrusted": true,
             "navigated": self.shared.nav.load(Ordering::SeqCst) != nav,
             "new": self.shared.feed.summary(before)})
@@ -638,12 +617,7 @@ impl Browser {
             if let Some(why) = abort() {
                 return Err(why);
             }
-            let left = end.saturating_duration_since(Instant::now());
-            let state = self.eval_unless(
-                "document.readyState",
-                left.clamp(PROBE_FLOOR, CALL),
-                Some(&abort),
-            );
+            let state = self.eval_unless("document.readyState", CALL, Some(&abort));
             if state.ok().as_ref().and_then(Value::as_str) == Some("complete") {
                 return Ok(());
             }
@@ -679,38 +653,23 @@ impl Browser {
         self.check_scheme(url)?;
         let _busy = self.busy.locked();
         let (before, nav) = self.marks();
-        // The contract (docs/design/agent-browser.md): the server's answer may take `timeout`,
-        // and never less than the general call time; the load then has `timeout` from that answer.
-        // Both end by the first of those two bounds.
-        let budget = nav_budget(timeout);
-        let started = Instant::now();
-        let answer_within = budget.max(CALL);
+        let gone = || self.hopeless(before);
         let r = self
             .cdp
             .call_unless(
                 Some(&self.session),
                 "Page.navigate",
                 json!({"url": url}),
-                answer_within,
-                Some(&|| self.hopeless(before)),
+                CALL,
+                Some(&gone),
             )
-            .map_err(|e| self.give_up(e))?;
+            .map_err(proto)?;
         if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(("navigation_failed", format!("{url}: {e}")));
         }
-        let end = (Instant::now() + budget).min(started + answer_within);
-        self.wait_ready(end, before).map_err(|e| self.give_up(e))?;
-        Ok(self.consequence(before, nav, Some(end)))
-    }
-
-    /// The error of a navigation that is given up. A load reported as timed out is also stopped,
-    /// so the page does not go on changing behind the answer.
-    fn give_up(&self, why: CdpError) -> (&'static str, String) {
-        if matches!(why, CdpError::Timeout { .. } | CdpError::NotLoaded) {
-            self.cdp
-                .send(Some(&self.session), "Page.stopLoading", json!({}));
-        }
-        proto(why)
+        self.wait_ready(Instant::now() + timeout, before)
+            .map_err(proto)?;
+        Ok(self.consequence(before, nav))
     }
 
     pub fn back(&self, forward: bool) -> Res<Value> {
@@ -722,7 +681,7 @@ impl Browser {
             "history.back()"
         })
         .map_err(proto)?;
-        Ok(self.consequence(before, nav, None))
+        Ok(self.consequence(before, nav))
     }
 
     fn refs(&self) -> std::sync::MutexGuard<'_, Refs> {
@@ -826,7 +785,7 @@ impl Browser {
             }
             self.page("Input.dispatchMouseEvent", p).map_err(proto)?;
         }
-        Ok(self.consequence(before, nav, None))
+        Ok(self.consequence(before, nav))
     }
 
     pub fn fill(&self, r: &str, text: &str, submit: bool) -> Res<Value> {
@@ -861,7 +820,7 @@ impl Browser {
                 json!([]),
             )
             .unwrap_or(Value::Null);
-        let mut c = self.consequence(before, nav, None);
+        let mut c = self.consequence(before, nav);
         c["value"] = value;
         Ok(c)
     }
@@ -877,7 +836,7 @@ impl Browser {
         let _busy = self.busy.locked();
         let (before, nav) = self.marks();
         self.key(spec)?;
-        Ok(self.consequence(before, nav, None))
+        Ok(self.consequence(before, nav))
     }
 
     pub fn evaluate(&self, expression: &str) -> Res<Value> {
@@ -890,7 +849,7 @@ impl Browser {
         } else {
             v
         };
-        let mut c = self.consequence(before, nav, None);
+        let mut c = self.consequence(before, nav);
         c["value"] = value;
         c["untrusted"] = json!(true);
         Ok(c)

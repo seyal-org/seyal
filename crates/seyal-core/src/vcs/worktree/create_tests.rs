@@ -90,23 +90,6 @@ fn a_second_create_leaves_the_first_checkout_and_record_as_they_were() {
 }
 
 #[test]
-fn a_duplicate_name_at_another_path_is_refused_and_changes_nothing() {
-    let r = repo("wt-dup");
-    let made = create(&r.0, &want("feat")).unwrap();
-    let before = record(&r.0, "feat").unwrap();
-    let other = r.0.parent().unwrap().join("elsewhere");
-    git(&r.0, &["branch", "topic"], None).unwrap();
-    let mut c = want("feat");
-    c.path = other.to_str();
-    c.branch = Some("topic");
-    assert!(create(&r.0, &c).is_err());
-    assert_eq!(record(&r.0, "feat"), Some(before));
-    assert!(!other.exists());
-    assert!(made.path.join("a.txt").exists());
-    assert!(has_ref(&r.0, "refs/heads/topic"));
-}
-
-#[test]
 fn a_create_over_existing_content_leaves_it_and_no_record_or_branch() {
     let r = repo("wt-occupied");
     let mine = place(&r.0, "mine");
@@ -274,47 +257,35 @@ fn the_record_of_a_checkout_removed_with_git_does_not_answer_for_its_successor()
 }
 
 #[test]
-fn provenance_follows_a_moved_worktree_and_a_renamed_repository() {
-    let r = repo("wt-moved");
-    create(&r.0, &want("feat")).unwrap();
-    fs::create_dir(r.0.join("other")).unwrap();
-    git(
-        &r.0,
-        &["worktree", "move", &at(&r.0, "feat"), "other/feat"],
-        None,
-    )
-    .unwrap();
-    assert_eq!(provenance(&r.0, 1)["name"], "feat");
-
-    let renamed = r.0.parent().unwrap().join("renamed");
-    fs::rename(&r.0, &renamed).unwrap();
-    git(&renamed, &["worktree", "repair", "other/feat"], None).unwrap();
-    assert_eq!(provenance(&renamed, 1)["name"], "feat");
-    // A checkout that only shares the folder's name takes no record.
-    git(&renamed, &["branch", "unrelated"], None).unwrap();
-    git(
-        &renamed,
-        &["worktree", "add", "-q", "x/feat", "unrelated"],
-        None,
-    )
-    .unwrap();
-    let listed = list(&renamed, &[]).unwrap();
-    let entry = listed["worktrees"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["branch"] == "unrelated")
-        .unwrap()
-        .clone();
-    assert!(entry["provenance"].is_null(), "{entry}");
-}
-
-#[test]
 fn a_nested_checkout_that_is_gone_does_not_block_removing_the_outer_one() {
     let r = repo("wt-nested");
     let outer = create(&r.0, &want("outer")).unwrap();
     let inner = create(&outer.path, &want("inner")).unwrap();
     assert!(remove(&r.0, "outer", true).is_err(), "it is still there");
-    fs::remove_dir_all(&inner.path).unwrap();
+    crate::test_support::remove_own(&inner.path).unwrap();
     remove(&r.0, "outer", true).unwrap();
+}
+
+/// A folder below the checkout asks for the same baseline as the checkout itself.
+#[test]
+fn a_baseline_asked_from_a_folder_inside_is_the_checkouts() {
+    let r = repo("wt-inside");
+    let made = create(&r.0, &want("feat")).unwrap();
+    fs::create_dir(made.path.join("src")).unwrap();
+    fs::write(made.path.join("src/new.rs"), "n\n").unwrap();
+    git(&made.path, &["add", "."], None).unwrap();
+    git(&made.path, &["commit", "-qm", "work"], None).unwrap();
+    let from = made.path.join("src");
+    assert_eq!(baseline_of(&from, None).unwrap(), made.baseline);
+}
+
+/// A checkout the person made on a branch Seyal once used is theirs.
+#[test]
+fn a_persons_own_checkout_of_a_former_branch_takes_no_record() {
+    let r = repo("wt-theirs");
+    let made = create(&r.0, &want("feat")).unwrap();
+    crate::test_support::remove_own(&made.path).unwrap();
+    git(&r.0, &["worktree", "prune"], None).unwrap();
+    git(&r.0, &["worktree", "add", "-q", "mine", &made.branch], None).unwrap();
+    assert!(provenance(&r.0, 1).is_null());
 }

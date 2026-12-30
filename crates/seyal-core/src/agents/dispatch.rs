@@ -784,7 +784,7 @@ fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     if git(&c.dir, &["remote", "get-url", "--push", &remote])?.trim() != url {
         return Err(err(
             "stale",
-            "the remote's push URL changed since it was confirmed",
+            "the remote's URL changed since it was confirmed",
         ));
     }
     if let Some(g) = crate::agents::attrib::status(rt, &c.dir)?

@@ -255,7 +255,8 @@ fn a_name_that_is_not_utf8_stays_readable_where_it_cannot_name_a_program() {
         b"[branch \"caf\xe9\"]\n\tremote = origin\n\tmerge = refs/heads/x\n\trebase = true\n\
           \tvscode-merge-base = origin/x\n\
           [remote \"caf\xe9\"]\n\turl = /nowhere\n\tfetch = +refs/heads/*:refs/x/*\n\
-          [submodule \"caf\xe9\"]\n\turl = /nowhere\n\tactive = true\n",
+          [submodule \"caf\xe9\"]\n\turl = /nowhere\n\tactive = true\n\
+          [url \"caf\xe9\"]\n\tinsteadOf = x\n[diff \"caf\xe9\"]\n\tbinary = true\n",
     );
     assert!(status(&d).is_ok(), "{:?}", status(&d));
 }
@@ -272,7 +273,6 @@ fn a_name_that_is_not_utf8_refuses_every_family_that_could_need_an_override() {
         b"[gpg \"\xff\"]\n\tprogram = x\n",
         b"[http \"\xff\"]\n\tproxy = x\n",
         b"[lfs \"\xff\"]\n\tpath = x\n",
-        b"[url \"\xff\"]\n\tinsteadOf = x\n",
         b"[remote \"\xff\"]\n\tuploadpack = x\n",
         b"[remote \"\xff\"]\n\tpromisor = true\n",
         b"[remote \"\xff\"]\n\tvcs = x\n",

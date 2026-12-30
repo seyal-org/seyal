@@ -25,14 +25,14 @@ struct SettingsRead {
     ui: Value,
     values: HashMap<&'static str, Value>,
     font: Value,
-    dark: Value,
-    light: Value,
+    theme: Value,
 }
 
 impl App {
     /// Applies the settings the window shows, all of them or none: if any read does not answer,
     /// what is applied stays and everything is read again shortly.
     pub(super) fn settings(&mut self) {
+        let read_dark = self.os_dark;
         let Some(read) = self.read_settings() else {
             self.reread_failed(what::SETTINGS);
             // A window that has no cell size yet is still laid out, with the defaults.
@@ -130,10 +130,12 @@ impl App {
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
-        let resolved = if self.os_dark {
-            &read.dark
+        // The native window can say it follows the other appearance now.
+        let resolved = if self.os_dark == read_dark {
+            read.theme
         } else {
-            &read.light
+            let appearance = if self.os_dark { "dark" } else { "light" };
+            self.call("theme.resolve", json!({"appearance": appearance}))
         };
         self.theme_notice = resolved["error"]
             .as_str()
@@ -165,14 +167,12 @@ impl App {
     fn read_settings(&self) -> Option<SettingsRead> {
         let ui = self.read_answer("settings.list", json!({"section":"ui"}))?;
         let keys: Vec<_> = [SETTING_KEYS, PANEL_KEYS, HINT_KEYS].concat();
-        let theme =
-            |appearance| self.read_answer("theme.resolve", json!({"appearance": appearance}));
+        let appearance = if self.os_dark { "dark" } else { "light" };
         Some(SettingsRead {
             ui,
             values: self.read_values(&keys)?,
             font: self.read_answer("font.resolve", json!({}))?,
-            dark: theme("dark")?,
-            light: theme("light")?,
+            theme: self.read_answer("theme.resolve", json!({"appearance": appearance}))?,
         })
     }
 
@@ -221,10 +221,7 @@ impl App {
     /// Asks the desktop for its appearance when the window cannot report a live value.
     /// The probe runs off the UI thread and is bounded, so a hung child cannot stall input.
     pub(super) fn poll_os_appearance(&mut self) {
-        // A fully hidden window shows no colours, so there is nothing to keep in step: skip the
-        // desktop probe (a `defaults`/`gsettings` process) while occluded. Unoccluding requests a
-        // redraw, which probes again at once if the cadence has lapsed.
-        if self.window.is_none() || self.os_probe_pending || self.window_occluded {
+        if self.window.is_none() || self.os_probe_pending {
             return;
         }
         let follows = self.appearance.follows_system();
@@ -250,7 +247,7 @@ impl App {
 
     /// When the next desktop appearance poll should wake an idle window.
     pub(super) fn os_appearance_poll_due(&self) -> Option<Instant> {
-        if self.window.is_none() || self.os_probe_pending || self.window_occluded {
+        if self.window.is_none() || self.os_probe_pending {
             return None;
         }
         let follows = self.appearance.follows_system();

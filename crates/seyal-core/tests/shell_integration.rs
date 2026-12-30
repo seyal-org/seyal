@@ -602,7 +602,7 @@ fn zsh_history_is_not_captured_by_seyals_private_zdotdir() {
 fn migrate_history(zsh: &str, base: &Path, tools: &[(&str, &str)]) {
     use std::os::unix::fs::PermissionsExt;
     let (privd, user, bin) = (base.join("priv"), base.join("user"), base.join("bin"));
-    let _ = std::fs::remove_dir_all(&bin);
+    let _ = common::remove_own(&bin);
     for d in [&privd, &user, &bin] {
         std::fs::create_dir_all(d).unwrap();
     }

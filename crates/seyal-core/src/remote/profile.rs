@@ -411,15 +411,6 @@ pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
         || a.identities_only != b.identities_only
 }
 
-/// The part of a connection change that says where the connection goes or who signs in. Only
-/// such a change can put right a sign-in or host-key failure.
-pub(crate) fn target_changed(a: &Profile, b: &Profile) -> bool {
-    (&a.host, &a.user, a.port, &a.identity_file, &a.proxy_jump)
-        != (&b.host, &b.user, b.port, &b.identity_file, &b.proxy_jump)
-        || (&a.ssh_alias, &a.source) != (&b.ssh_alias, &b.source)
-        || a.identities_only != b.identities_only
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

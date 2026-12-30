@@ -285,7 +285,7 @@ impl App {
         }
         let claimed = |chord: &str| {
             !matches!(
-                keyboard::key_sequence_step(&self.user_bindings, chord, self.copy_mode),
+                keyboard::key_sequence_step(&self.user_bindings, chord),
                 keyboard::KeySequenceStep::None
             )
         };

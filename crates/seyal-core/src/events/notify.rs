@@ -8,10 +8,8 @@
 //! Only allowed types are ever sent (`approval`, `agent_blocked`, `agent_done`, `agent_failed`, `job_finished`).
 //! A notice carries a generic title, the type, the id of the exact request/agent/job (so the
 //! receiving side can open exactly that item through an authenticated client), and one short
-//! redacted line. Terminal output, request `detail` and parameters are never included.
-//!
-//! News is sent once per episode: an agent that stays blocked (or done, or failed) is one notice
-//! until it moves on, also across a live handoff, which keeps its process.
+//! redacted line. Terminal output, request `detail` and parameters are never included. Each
+//! (type, id, state) is delivered once.
 
 use crate::sync::LockExt;
 use std::{
@@ -78,8 +76,6 @@ pub struct Data {
     pub enabled: bool,
     pub types: Vec<String>,
     pub provider: Option<ProviderCfg>,
-    /// What has been sent. Saved, so each key must stay true after a restart: an agent's episode
-    /// names its process, and anything keyed by a reusable request or job id names this run.
     #[serde(default)]
     pub seen: VecDeque<String>,
     #[serde(default)]
@@ -285,88 +281,8 @@ fn classify(rt: &Runtime, ev: &Event) -> Option<(&'static str, String, String, S
 /// Called for every event. Cheap when disabled; delivery happens off the caller's thread. A
 /// reported approval is held by the alert policy's grace and delivered from there.
 pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
-    end_episodes(rt, ev);
     if !crate::events::alerts::is_early_approval(ev) {
         deliver(rt, ev);
-    }
-}
-
-/// Tells this run's keys from those of an earlier one (request and job ids are reused).
-fn run_id() -> u64 {
-    static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *RUN.get_or_init(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64)
-    })
-}
-
-/// The process behind a session: the same across a live handoff, new after a restart.
-fn process_of(rt: &Runtime, session: &str) -> Option<i32> {
-    rt.get(session).ok().and_then(|s| s.leader_pid())
-}
-
-fn process_of_agent(rt: &Runtime, agent: &str) -> Option<i32> {
-    let session = rt.agents.locked().get(agent).map(|a| a.session.clone())?;
-    process_of(rt, &session)
-}
-
-/// An agent that moved on ends its episodes, so the next one is news again. An `unknown` screen
-/// ends nothing: it is how a redraw, or a successor's first look, can read.
-fn end_episodes(rt: &Runtime, ev: &Event) {
-    if ev.kind != "agent.state" {
-        return;
-    }
-    let (Some(agent), Some(state)) = (ev.data["agent"].as_str(), ev.data["state"].as_str()) else {
-        return;
-    };
-    let ended: &[&str] = match state {
-        "working" => &["agent_blocked", "approval", "agent_done", "agent_failed"],
-        "blocked" => &["agent_done", "agent_failed"],
-        "idle" | "done" | "failed" => &["agent_blocked", "approval"],
-        _ => return,
-    };
-    let prefixes: Vec<String> = ended.iter().map(|k| format!("{k}:{agent}:")).collect();
-    let changed = {
-        let mut d = rt.more.core.d.locked();
-        let before = d.notify.seen.len();
-        d.notify
-            .seen
-            .retain(|k| !prefixes.iter().any(|p| k.starts_with(p)));
-        before != d.notify.seen.len()
-    };
-    if changed {
-        rt.more.core.save();
-    }
-}
-
-/// The key under which `ev` counts as already sent.
-fn episode_key(rt: &Runtime, ev: &Event, kind: &str, id: &str, state: &str) -> String {
-    match ev.kind.as_str() {
-        "agent.state" => {
-            let process = process_of_agent(rt, id).unwrap_or_default();
-            format!("{kind}:{id}:{process}")
-        }
-        "request.created" => {
-            // A prompt asked again (lapsed, or by a successor) is the same news.
-            let asked = rt.requests.locked().items.get(id).and_then(|r| {
-                let v = r.review.as_ref()?;
-                Some((
-                    r.agent.clone()?,
-                    v["session"].as_str()?.to_string(),
-                    v["digest"].as_str()?.to_string(),
-                ))
-            });
-            match asked {
-                Some((agent, session, digest)) => {
-                    let process = process_of(rt, &session).unwrap_or_default();
-                    format!("{kind}:{agent}:{process}:{digest}")
-                }
-                None => format!("{kind}:{id}:{state}:{}", run_id()),
-            }
-        }
-        // Each finish of a job is its own news; the same event is not sent twice.
-        _ => format!("{kind}:{id}:{state}:{}:{}", run_id(), ev.seq),
     }
 }
 
@@ -381,35 +297,17 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
     let Some((kind, id, state, title, line)) = classify(rt, ev) else {
         return;
     };
-    let key = episode_key(rt, ev, kind, &id, &state);
-    // A submitted turn's own completion names it: a later turn is news even if no work was seen.
-    let turn = ev.data["submission"]["generation"]
-        .as_u64()
-        .map(|g| format!("{key}#{g}"));
     let cfg = {
-        let mut d = rt.more.core.d.locked();
+        let mut d = rt.more.core.d.lock().unwrap_or_else(|e| e.into_inner());
         let n = &mut d.notify;
         if !n.types.iter().any(|t| t == kind) {
             return;
         }
-        let sent = n.seen.contains(&key);
-        let later_turn = turn.as_ref().is_some_and(|t| {
-            let of_key = format!("{key}#");
-            !n.seen.contains(t) && n.seen.iter().any(|k| k.starts_with(&of_key))
-        });
-        let marked = turn.filter(|t| !n.seen.contains(t));
-        let unmarked = marked.is_none();
-        n.seen.extend(marked);
-        if sent && !later_turn {
-            drop(d);
-            if !unmarked {
-                rt.more.core.save();
-            }
-            return;
+        let key = format!("{kind}:{id}:{state}");
+        if n.seen.contains(&key) {
+            return; // never deliver the same item and state twice
         }
-        if !sent {
-            n.seen.push_back(key);
-        }
+        n.seen.push_back(key);
         while n.seen.len() > MAX_SEEN {
             n.seen.pop_front();
         }
@@ -439,92 +337,6 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn watching(types: &[&str]) -> Arc<Runtime> {
-        let rt = Runtime::new();
-        rt.call(
-            "notify.config",
-            json!({"provider": {"kind": "command", "argv": ["/bin/true"]},
-                "types": types, "enabled": true}),
-        )
-        .unwrap();
-        rt
-    }
-
-    fn state(seq: u64, state: &str, generation: Option<u64>) -> Event {
-        let mut data = json!({"agent": "w", "state": state});
-        if let Some(g) = generation {
-            data["submission"] = json!({"session": "s1", "generation": g});
-        }
-        Event {
-            seq,
-            kind: "agent.state".into(),
-            data,
-        }
-    }
-
-    fn notices(rt: &Arc<Runtime>, events: &[Event]) -> usize {
-        let mut sent = 0;
-        for ev in events {
-            let held = rt.more.core.d.locked().notify.seen.clone();
-            on_event(rt, ev);
-            let now = rt.more.core.d.locked().notify.seen.clone();
-            // A new episode adds the key itself, not only a turn's mark.
-            sent += usize::from(now.iter().any(|k| !k.contains('#') && !held.contains(k)));
-        }
-        sent
-    }
-
-    #[test]
-    fn one_episode_is_one_notice_and_the_next_one_is_news_again() {
-        let rt = watching(&["agent_blocked", "agent_done", "agent_failed"]);
-        let blocked = [
-            state(1, "blocked", None),
-            state(2, "blocked", None),
-            state(3, "unknown", None),
-            state(4, "blocked", None),
-        ];
-        assert_eq!(notices(&rt, &blocked), 1, "still the same episode");
-        let again = [state(5, "working", None), state(6, "blocked", None)];
-        assert_eq!(notices(&rt, &again), 1);
-        let done = [
-            state(7, "working", None),
-            state(8, "done", Some(1)),
-            state(9, "done", None),
-            state(10, "idle", None),
-            state(11, "done", None),
-        ];
-        assert_eq!(notices(&rt, &done), 1, "one turn, one notice");
-        // The next turn finished before any work was seen.
-        on_event(&rt, &state(12, "done", Some(2)));
-        assert!(
-            rt.more
-                .core
-                .d
-                .locked()
-                .notify
-                .seen
-                .iter()
-                .any(|k| k.ends_with("#2")),
-        );
-    }
-
-    /// What is saved must not silence a later run that reuses an id.
-    #[test]
-    fn a_saved_key_of_a_reusable_id_names_its_run() {
-        let rt = watching(&["job_finished"]);
-        let ev = |seq| Event {
-            seq,
-            kind: "job.finished".into(),
-            data: json!({"job": "j1"}),
-        };
-        deliver(&rt, &ev(1));
-        deliver(&rt, &ev(1)); // the very same event again
-        deliver(&rt, &ev(2)); // a later finish of the same job
-        let seen = rt.more.core.d.locked().notify.seen.clone();
-        assert_eq!(seen.len(), 2, "{seen:?}");
-        assert!(seen.iter().all(|k| k.contains(&run_id().to_string())));
-    }
 
     #[test]
     fn provider_config_is_validated() {

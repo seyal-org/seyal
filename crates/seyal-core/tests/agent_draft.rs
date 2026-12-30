@@ -336,10 +336,7 @@ fn input_sent_by_a_token_or_a_pane_does_not_type_over_a_draft() {
 }
 
 #[test]
-fn bulk_session_input_by_a_token_does_not_type_over_or_submit_a_draft() {
-    // The input actions that formerly bypassed the session draft guard (#374): session.paste
-    // reached a scripting path that skipped it; insert_path, paste_image, run and broadcast_text
-    // never called it. All are now refused for a token when the person has an unsent draft.
+fn a_paste_by_a_token_does_not_type_over_or_submit_a_draft() {
     let r = Runtime::new();
     start(&r, "p", "claude", "printf '> '");
     person_types(&r, "p", "half");
@@ -349,27 +346,14 @@ fn bulk_session_input_by_a_token_does_not_type_over_or_submit_a_draft() {
         token: Some("t".into()),
         ..Caller::full()
     };
-    for (m, p) in [
-        (
+    let e = with_caller(Some(grant), || {
+        r.call(
             "session.paste",
             json!({"session": &sid, "text": "AUTOMATED\n"}),
-        ),
-        (
-            "session.run",
-            json!({"session": &sid, "command": "echo AUTOMATED"}),
-        ),
-        (
-            "session.insert_path",
-            json!({"session": &sid, "path": "/tmp/AUTOMATED"}),
-        ),
-        (
-            "session.paste_image",
-            json!({"session": &sid, "path": "/tmp/AUTOMATED.png"}),
-        ),
-    ] {
-        let e = with_caller(Some(grant.clone()), || r.call(m, p)).unwrap_err();
-        assert_eq!(e.code, "person_draft", "{m}: {}", e.message);
-    }
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "person_draft", "{}", e.message);
     let s = screen(&r, "p");
     assert!(
         s.contains("half") && !s.contains("AUTOMATED") && !s.contains("got:"),

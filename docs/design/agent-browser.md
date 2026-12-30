@@ -70,11 +70,6 @@ interactive?}` · `browser.click {browser, ref}` · `browser.fill {browser, ref,
 `browser.screenshot {browser}` (PNG file in the private dir, path returned) · `browser.eval {browser,
 expression}` · `browser.list` · `browser.close {browser}`.
 
-`timeout_ms` (default 30 s, at most 120 s) on `browser.open {url}` and `browser.navigate {url}` is how long
-the load may take once the server has answered. The answer itself may take `timeout_ms`, and never less than
-15 s. The call ends within the larger of `timeout_ms` and 15 s, plus at most a second to read where the page is.
-A load reported as timed out is stopped.
-
 Every input action returns the **consequence**, so the model does not need a second call to learn what
 happened: `{url, title, navigated, new: {console_errors, page_errors, failed_requests, dialogs}}`.
 Clicks use real input events at the element centre after scrolling it into view, and fail with a reason

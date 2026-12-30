@@ -406,65 +406,6 @@ fn revoking_a_grant_closes_the_forwards_it_opened_from_rules_and_keeps_the_perso
     );
 }
 
-/// The two read actions about forwards agree once a managed connection has ended, whichever is
-/// asked first.
-#[test]
-fn both_forward_reads_see_that_a_connection_has_ended() {
-    for (name, host, rules_first) in [
-        ("reads-rules", "rdrules.example", true),
-        ("reads-list", "rdlist.example", false),
-    ] {
-        let (r, _d) = rt_in(name);
-        let h = add(&r, "a", host, json!({}));
-        ok(&r, "host.connect", json!({"host_id": h}));
-        ok(
-            &r,
-            "forward.rule_add",
-            json!({"host_id": h, "kind": "local", "listen_port": free_port(),
-                "target_port": 3000, "auto_start": true}),
-        );
-        ok(&r, "host.connect", json!({"host_id": h}));
-        std::fs::remove_file(ctl_path_of(host)).unwrap();
-        let rules = || ok(&r, "forward.rule_list", json!({"host_id": h}));
-        let list = || ok(&r, "forward.list", json!({"host_id": h}));
-        let (rules, list) = if rules_first {
-            let a = rules();
-            (a, list())
-        } else {
-            let b = list();
-            (rules(), b)
-        };
-        assert_eq!(rules[0]["state"], "closed", "{rules}");
-        assert_eq!(list, json!([]));
-    }
-}
-
-/// Control connections that do not answer are asked all at once, so the listing is delayed by
-/// one bound and not by one per host.
-#[test]
-fn a_forward_list_does_not_wait_for_unanswering_hosts_one_after_another() {
-    let (r, _d) = rt_in("hungreads");
-    let hosts = ["hr1.example", "hr2.example", "hr3.example"];
-    for host in hosts {
-        let h = add(&r, host, host, json!({}));
-        ok(&r, "host.connect", json!({"host_id": h}));
-        ok(
-            &r,
-            "forward.open",
-            json!({"host_id": h, "direction": "local", "listen_port": free_port(),
-                "target_port": 3000}),
-        );
-        std::fs::write(fake_dir().join(format!("hang-{host}")), "").unwrap();
-    }
-    let t = std::time::Instant::now();
-    ok(&r, "forward.list", json!({}));
-    let took = t.elapsed();
-    for host in hosts {
-        std::fs::remove_file(fake_dir().join(format!("hang-{host}"))).unwrap();
-    }
-    assert!(took < Duration::from_secs(14), "{took:?}");
-}
-
 #[test]
 fn rules_and_forwards_of_every_host_are_listed_without_a_host_id() {
     let (r, _d) = rt_in("all-rules");

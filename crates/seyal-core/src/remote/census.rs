@@ -100,7 +100,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "host.status",
         NoCommand,
         "ssh -F /dev/null <base> -O check -- <dest>",
-        "managed profile marked connected; forward.list and forward.rule_list run the same check for each such host with an open forward",
+        "managed profile marked connected",
     ),
     row(
         "host.disconnect",

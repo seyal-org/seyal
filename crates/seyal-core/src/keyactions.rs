@@ -101,12 +101,12 @@ struct Scrolling {
     to: Option<String>,
 }
 
-/// The next font size for a zoom step; always within the setting's range. (`reset` is not a
-/// step: it clears the setting.)
+/// The next font size for a zoom step; always within the setting's range.
 pub(crate) fn zoomed_size(current: i64, step: &str) -> Result<i64, ErrorBody> {
     Ok(match step {
         "in" => current + 1,
         "out" => current - 1,
+        "reset" => FONT_DEFAULT,
         _ => return Err(err("invalid_params", "step is in, out or reset")),
     }
     .clamp(FONT_MIN, FONT_MAX))
@@ -224,11 +224,6 @@ impl Runtime {
                         .map_or(FONT_DEFAULT, |n| n.round() as i64))
                 };
                 let real = in_use()?;
-                if a.step == "reset" {
-                    self.call("settings.reset", json!({"key": "term.font_size"}))?;
-                    let size = in_use()?;
-                    return Ok(json!({"size": size, "changed": size != real}));
-                }
                 let current = real.clamp(FONT_MIN, FONT_MAX);
                 let size = zoomed_size(current, &a.step)?;
                 // A configured size outside the range is never moved the wrong way: a step

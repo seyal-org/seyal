@@ -261,7 +261,14 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|a| matches(l, a) != Some(false))
             });
-        if !in_view && !Self::find_anchor(s, screen.scroll.history, rows, held) {
+        // Only this row changed: a program drew over it, and it stays where it was set.
+        let redrawn = held.line >= screen.scroll.history
+            && held.line.checked_sub(1).is_some_and(|l| {
+                held.above
+                    .as_ref()
+                    .is_some_and(|a| matches(l, a) == Some(true))
+            });
+        if !in_view && !redrawn && !Self::find_anchor(s, screen.scroll.history, rows, held) {
             c.held = None;
             return;
         }

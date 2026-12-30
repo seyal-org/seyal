@@ -401,6 +401,11 @@ fn mcp_tool_output_is_scrubbed_before_it_is_returned() {
     let r = rt();
     ok(
         &r,
+        "privacy.config",
+        json!({"redact": ["sk-AAAABBBBCCCCDDDD1234"]}),
+    );
+    ok(
+        &r,
         "tool.register",
         json!({"name":"m","kind":"mcp","argv":[srv],"allow":["echo"],"output":"json","effect":"read","timeout_ms":20_000}),
     );
@@ -438,7 +443,12 @@ fn an_mcp_write_that_times_out_after_the_call_was_sent_is_recorded_uncertain() {
             json!({"name":"w","tool":"echo","args":{"text":"hi"}}),
         )
         .expect_err("a call with no reply must fail");
-    assert_eq!(e.code, "effect_unknown", "{}: {}", e.code, e.message);
+    assert_eq!(e.code, "timeout", "{}", e.message);
+    assert!(
+        e.message.contains("its effect is not known"),
+        "{}",
+        e.message
+    );
     let rl = ok(&r, "receipt.list", json!({}));
     let rc = rl
         .as_array()
@@ -523,28 +533,5 @@ fn an_mcp_read_that_times_out_is_a_plain_timeout() {
         )
         .expect_err("a call with no reply must fail");
     assert_eq!(e.code, "timeout", "{}", e.message);
-    let _ = common::remove_own(&d);
-}
-
-#[test]
-fn a_result_keeps_ordinary_data_and_hides_secrets_in_text_and_parsed() {
-    let d = dir("clitypes");
-    let js = script(
-        &d,
-        "js",
-        "echo '{\"password\":\"hunter2\",\"next_page_token\":\"p2\",\"token_count\":42}'",
-    );
-    let r = rt();
-    ok(
-        &r,
-        "tool.register",
-        json!({"name":"p","kind":"cli","argv":[js],"output":"json","effect":"read","timeout_ms":20_000}),
-    );
-    let v = ok(&r, "tool.call", json!({"name":"p"}));
-    assert_eq!(
-        v["parsed"],
-        json!({"password":"[redacted]","next_page_token":"p2","token_count":42})
-    );
-    assert!(!v.to_string().contains("hunter2"), "{v}");
     let _ = common::remove_own(&d);
 }

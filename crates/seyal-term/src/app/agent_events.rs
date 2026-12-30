@@ -178,7 +178,7 @@ impl App {
 
     /// `Null` stands for a read that did not answer: what is shown stays and is read again.
     pub(super) fn apply_agents(&mut self, handovers: Value, agents: Value) {
-        if handovers.is_null() || agents.is_null() {
+        if agents.is_null() {
             self.reread_failed(super::reread::what::AGENTS);
             return;
         }

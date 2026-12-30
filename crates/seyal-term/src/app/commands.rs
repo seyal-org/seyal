@@ -6,22 +6,9 @@ impl App {
         self.launch_asked(name, params, Value::Null);
     }
 
-    /// `launch_action` for a key binding: it does not hold the window's connection, so the next
-    /// chord is not refused as busy. Actions that share the connection's state still use it.
-    pub(super) fn launch_bound(&mut self, name: String, params: Value) {
-        let shares = ["core.", "buffer.", "events.", "clipboard."]
-            .iter()
-            .any(|prefix| name.starts_with(prefix));
-        self.launch(name, params, Value::Null, !shares);
-    }
-
     /// [`App::launch_action`] for a request whose identity comes back on the reply
     /// (`cx::requests`): an answer is then never taken for another request's.
     pub(in crate::app) fn launch_asked(&mut self, name: String, params: Value, asked: Value) {
-        self.launch(name, params, asked, false);
-    }
-
-    fn launch(&mut self, name: String, params: Value, asked: Value, own_connection: bool) {
         if self.cx_action(&name, &params) {
             return;
         }
@@ -57,7 +44,7 @@ impl App {
         let queue = self.action_queue(&name, &params);
         if !queue.is_some_and(|queue| {
             queue.submit(move |worker| {
-                let reply = run_action(&rt, worker, &name, params, change, connect, own_connection);
+                let reply = run_action(&rt, worker, &name, params, change, connect);
                 let mut result =
                     reply.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
                 cx::requests::attach(&mut result, &asked);
@@ -132,13 +119,12 @@ pub(super) fn run_action(
     params: Value,
     change: Option<backend::ConnectionChange>,
     connect: Option<Arc<AtomicBool>>,
-    own_connection: bool,
 ) -> backend::CallResult {
     if let Some(change) = change {
         change.call(name, params)
     } else if let Some(cancelled) = connect {
         cx::queued::connect(&cancelled, params, |name, params| worker.call(name, params))
-    } else if own_connection || Backend::independent_action(name) {
+    } else if Backend::independent_action(name) {
         worker.call(name, params)
     } else {
         rt.call_on_window_connection(name, params)

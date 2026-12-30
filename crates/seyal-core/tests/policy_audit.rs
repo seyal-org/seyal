@@ -745,9 +745,11 @@ const SITES: &[Site] = &[
         file: "runtime/sessions_tests.rs",
         spawns: &["pane.new", "session.create"],
         complete: Some(&[
+            "pane.attach",
             "pane.close",
             "pane.detach",
             "pane.reopen",
+            "pane.split",
             "session.close",
             "session.list",
             "session.resume",

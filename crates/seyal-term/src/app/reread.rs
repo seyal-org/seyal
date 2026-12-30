@@ -86,19 +86,17 @@ impl Reread {
     }
 }
 
-/// Whether a refusal is one the service will repeat, so asking again changes nothing.
-pub(super) fn settled(code: &str) -> bool {
-    matches!(
-        code,
-        "not_found" | "unknown_method" | "invalid_params" | "denied" | "disabled"
-    )
+/// Whether a failure says that the service could not answer now. Any other one is its answer, and
+/// asking again changes nothing.
+pub(super) fn unanswered(code: &str) -> bool {
+    matches!(code, "busy" | "unavailable" | "timeout" | "shutting_down")
 }
 
-/// The reply of a read, or `None` when it did not answer. A settled refusal is a reply
+/// The reply of a read, or `None` when it did not answer. A refusal is a reply
 /// (`{"error": ..}`, which callers read as their default).
 pub(super) fn answer_of(method: &str, result: backend::CallResult) -> Option<Value> {
     match result {
-        Err(e) if !settled(&e.code) => None,
+        Err(e) if unanswered(&e.code) => None,
         result => Some(reply_value(method, result)),
     }
 }

@@ -108,8 +108,6 @@ pub(super) enum DeferredInput {
     Text(String),
     OpenTerminal(Value, Option<Value>),
     Focus(FocusTarget),
-    /// A key binding pressed while another was still running.
-    Bound(String, Value),
 }
 
 pub(super) enum FocusTarget {
@@ -134,10 +132,6 @@ impl InputTransition {
         self.pending
     }
 
-    pub(super) fn has_events(&self) -> bool {
-        !self.events.is_empty()
-    }
-
     pub(super) fn push(&mut self, input: DeferredInput) {
         if self.events.len() < QUEUE_CAPACITY && !self.overflow {
             self.events.push_back(input);
@@ -151,7 +145,7 @@ impl InputTransition {
     fn discard_until_next_focus(&mut self) {
         let mut after_focus = false;
         self.events.retain(|input| {
-            let focus = matches!(input, DeferredInput::Focus(_) | DeferredInput::Bound(..));
+            let focus = matches!(input, DeferredInput::Focus(_));
             after_focus |= focus;
             focus || matches!(input, DeferredInput::OpenTerminal(..)) || after_focus
         });
@@ -425,9 +419,6 @@ impl App {
                     self.open_terminal(tab, workspace);
                 }
                 Some(DeferredInput::Focus(target)) => self.change_focus(target),
-                Some(DeferredInput::Bound(action, params)) => {
-                    self.run_user_binding(&action, &params);
-                }
                 None => break,
             }
         }

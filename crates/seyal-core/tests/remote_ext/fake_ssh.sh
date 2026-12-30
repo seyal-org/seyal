@@ -46,6 +46,10 @@ if [ -n "$op" ]; then
   case "$op" in
     check) case "$host" in probe.*) wait_release;; esac
       [ -e "$D/hang-$host" ] && exec sleep 12
+      if mv "$D/$host.gate" "$D/$host.probing" 2>/dev/null; then
+        n=0; while [ ! -e "$D/$host.release" ] && [ $n -lt 300 ]; do sleep 0.02; n=$((n+1)); done
+        echo "Control socket connect($ctl): No such file or directory" >&2; exit 255
+      fi
       [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
     exit) rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
