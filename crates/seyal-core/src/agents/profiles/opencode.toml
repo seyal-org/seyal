@@ -1,7 +1,7 @@
 # Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
 
 id = "opencode"
-version = "2026.12.31.1"
+version = "2026.12.31.2"
 engine = 1
 display = "OpenCode"
 
@@ -110,6 +110,7 @@ const types = [
   "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",
+  "session.execution.interrupted",
 ]
 
 export default Plugin.define({
@@ -154,6 +155,15 @@ report = "hook"
 [[integration.hooks.events]]
 event = "session.execution.failed"
 report = "hook"
+
+[[integration.hooks.events]]
+event = "session.execution.interrupted"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "session.execution.interrupted"
+when = { field = "data.reason", values = ["user"] }
+out = { state = "idle" }
 
 [[integration.hooks.rules]]
 event = "session.execution.started"

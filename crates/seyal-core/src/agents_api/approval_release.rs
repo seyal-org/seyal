@@ -67,10 +67,13 @@ pub(super) fn pane_approval_finished(
     generation: u64,
     now: Instant,
     limits: Limits,
+    native_background: bool,
 ) -> bool {
     guard.answer.is_none()
         && !guard.ambiguous
-        && guard.recognized
+        // Some providers emit PermissionRequest even when their own policy allows
+        // a background command without ever painting an interactive approval.
+        && (guard.recognized || native_background)
         && guard.generation == generation
         && snap.generation > guard.screen_gen
         && snap.output_at.is_some_and(|at| at > guard.at)

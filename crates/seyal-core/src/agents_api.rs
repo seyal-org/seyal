@@ -656,6 +656,10 @@ impl Runtime {
                 live_observed,
             )
         });
+        let native_background = screen_wait == Some(crate::agent::WaitKind::Background)
+            && report
+                .as_ref()
+                .is_some_and(|report| report.state == State::Idle);
         let pane_terminal = live_observed == State::Idle
             && !snap.output_ended
             && approval_guard.is_some_and(|guard| {
@@ -666,6 +670,7 @@ impl Runtime {
                     generation,
                     now,
                     lim,
+                    native_background,
                 )
             });
         let approval_answered = explicit_terminal
@@ -719,7 +724,7 @@ impl Runtime {
             if native_cancel || pane_terminal {
                 ag.reported_work = None;
                 ag.awaiting_reported_idle = false;
-                if pane_terminal && background_report {
+                if pane_terminal && (background_report || native_background) {
                     (action_state, action_source) = (State::Idle, Source::Reported);
                 }
             }
