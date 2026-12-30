@@ -289,3 +289,43 @@ fn a_persons_own_checkout_of_a_former_branch_takes_no_record() {
     git(&r.0, &["worktree", "add", "-q", "mine", &made.branch], None).unwrap();
     assert!(provenance(&r.0, 1).is_null());
 }
+
+#[test]
+fn rollback_keeps_an_unfinished_checkout_containing_another_repositories_worktree() {
+    let outer = repo("wt-undo-outer");
+    let foreign = repo("wt-undo-foreign");
+    let made = create(&outer.0, &want("outer")).unwrap();
+    let inner = made.path.join("worktrees/foreign");
+    fs::create_dir_all(inner.parent().unwrap()).unwrap();
+    git(
+        &foreign.0,
+        &["worktree", "add", "--detach", inner.to_str().unwrap()],
+        None,
+    )
+    .unwrap();
+    fs::write(inner.join("saved.txt"), "unfinished work").unwrap();
+    let record_path = prov_file(&outer.0.join(".git"), "outer");
+    let before = fs::read(&record_path).unwrap();
+    let attempt = super::Attempt {
+        top: &outer.0,
+        path: &made.path,
+        branch: &made.branch,
+        record: record_path.clone(),
+        base_ref: format!("refs/{DIR}/base/outer"),
+        previous_record: None,
+        previous_base: None,
+        was_registered: false,
+        was_empty_dir: false,
+        new_branch: Some(made.baseline.clone()),
+        added: true,
+        new_base: Some(made.baseline),
+    };
+    let reason = attempt.undo("outer", "create failed".into());
+    assert!(reason.contains("nested_worktree"), "{reason}");
+    assert_eq!(
+        fs::read_to_string(inner.join("saved.txt")).unwrap(),
+        "unfinished work"
+    );
+    assert_eq!(fs::read(record_path).unwrap(), before);
+    assert!(has_ref(&outer.0, &format!("refs/heads/{DIR}/outer")));
+}

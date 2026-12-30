@@ -1998,3 +1998,49 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
 mod resolver;
 #[path = "agents_finish/run_identity.rs"]
 mod run_identity;
+
+#[test]
+fn worktree_remove_protects_a_nested_checkout_from_another_repository() {
+    let r = rt();
+    let outer_repo = repo("wnest-other-outer", &[("a.txt", "outer")]);
+    let other_repo = repo("wnest-other-inner", &[("b.txt", "inner")]);
+    let outer = PathBuf::from(
+        ok(
+            &r,
+            "worktree.create",
+            json!({"repo": outer_repo, "name": "outer"}),
+        )["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let inner = outer.join("worktrees/other");
+    git(
+        &other_repo,
+        &["worktree", "add", "--detach", inner.to_str().unwrap()],
+    );
+    std::fs::write(inner.join("precious.txt"), "unsaved work").unwrap();
+    for force in [false, true] {
+        assert_eq!(
+            code(
+                &r,
+                "worktree.remove",
+                json!({"repo": outer_repo, "name": "outer", "force": force})
+            ),
+            "nested_worktree"
+        );
+        assert_eq!(
+            std::fs::read_to_string(inner.join("precious.txt")).unwrap(),
+            "unsaved work"
+        );
+    }
+    git(
+        &other_repo,
+        &["worktree", "remove", "--force", inner.to_str().unwrap()],
+    );
+    ok(
+        &r,
+        "worktree.remove",
+        json!({"repo": outer_repo, "name": "outer"}),
+    );
+    assert!(!outer.exists());
+}
