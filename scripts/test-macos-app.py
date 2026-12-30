@@ -382,10 +382,19 @@ def check_keys(seyal, window_pid, hid):
         wait_for(f"Ctrl+{letter} in the program", lambda: len(got.read_bytes()) >= len(want), 10)
         assert got.read_bytes() == want, f"after Ctrl+{letter}: {got.read_bytes()!r}"
     # Seyal frees the usual Hide and Minimize chords for the terminal.
-    hid.key(LETTERS["h"], CMD)
-    hid.key(LETTERS["m"], CMD)
-    hid.key(LETTERS["a"])
-    wait_for("typing after Cmd+H and Cmd+M", lambda: got.read_bytes().endswith(b"a"), 10)
+    for chord in "hm":
+        before = len(got.read_bytes())
+        hid.key(LETTERS[chord], CMD)
+        time.sleep(1)
+        hid.key(LETTERS["a"])
+        try:
+            wait_for(f"typing after Cmd+{chord.upper()}", lambda: got.read_bytes()[before:].endswith(b"a"), 10)
+        except AssertionError as failed:
+            state = osa(f"""const app = se.processes.whose({{unixId: {window_pid}}})[0];
+                return JSON.stringify({{hidden: !app.visible(), front: app.frontmost(),
+                    minimised: app.windows().map(w => w.attributes.byName('AXMinimized').value())}});""")
+            raise AssertionError(f"{failed}; received {got.read_bytes()[before:]!r}; window {state}; "
+                                 f"{seyal.try_ctl('window.list')}") from failed
     print("ok: every Ctrl+letter arrived once, and Cmd+H and Cmd+M left the window alone")
 
     def full_screen():
