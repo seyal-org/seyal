@@ -550,7 +550,7 @@ impl App {
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
         // A held key moves and edits on any surface; it never presses anything.
-        if input.repeat && self.surface_has_keys() && !rules::repeats(&key, self.modifiers) {
+        if input.repeat && self.surface_has_keys() && !self.held_key_goes_on(&key) {
             return;
         }
         self.typed_before = self.last_typed_at;

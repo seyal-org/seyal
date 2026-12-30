@@ -53,9 +53,12 @@ Click once in the text area to clear a Seyal drag selection, including when you 
 | Delete to the line start | Cmd+Backspace | |
 | Select all, copy, cut, paste | Cmd+A / C / X / V | Ctrl+A / C / X / V |
 | Undo / redo | Cmd+Z / Cmd+Shift+Z | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
+| Paste, copy, cut with Insert and Delete (**Not in release 0.0.1-beta.6**) | | Shift+Insert / Ctrl+Insert / Shift+Delete |
 | Run the form from a multiline box | Cmd+Return | Ctrl+Enter |
 
 Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control. The palette search, the Settings search and the rename boxes do not have these keys yet.
+
+**Not in release 0.0.1-beta.6.** The comment box and the send sheet's message edit the same way. In them and in form boxes, holding a key repeats typing, new lines, undo and redo, movement and delete, but never sends or presses a button. An input method shows its candidates at the text caret. The wheel over a comment longer than its box scrolls the comment, and at its end the diff. On Linux, **Alt** with a letter types nothing; **AltGr** characters type as usual.
 
 ## Use the command palette
 

@@ -47,6 +47,8 @@ pub(in crate::app) struct SendSheet {
     pub stale: bool,
     pub error: Option<String>,
     pub window: Cell<usize>,
+    /// Set while the wheel has scrolled the message away from its caret.
+    pub browsing: Cell<Option<(usize, usize)>>,
 }
 
 impl SendSheet {
@@ -83,6 +85,7 @@ impl SendSheet {
             stale: false,
             error,
             window: Cell::new(0),
+            browsing: Cell::new(None),
         }
     }
 
@@ -123,9 +126,22 @@ impl SendSheet {
         );
         layout.page_rows = lines;
         let line = layout.line_of(caret, self.message.upstream());
-        let first = layout.first_visible(self.window.get(), line, lines);
+        let still = preedit.is_empty() && self.browsing.get() == Some(self.place_of_caret());
+        let first = if still {
+            self.window
+                .get()
+                .min(layout.line_count().saturating_sub(lines))
+        } else {
+            self.browsing.set(None);
+            layout.first_visible(self.window.get(), line, lines)
+        };
         self.window.set(first);
         (layout, first)
+    }
+
+    /// What [`SendSheet::browsing`] keeps of the caret.
+    pub(in crate::app) fn place_of_caret(&self) -> (usize, usize) {
+        (self.message.caret(), self.message.text().len())
     }
 
     /// The agent rows and message lines that fit a card at most `most` tall: the agents give

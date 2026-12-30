@@ -1445,10 +1445,12 @@ impl PanelsState {
 mod changes_split;
 #[path = "panels/strip.rs"]
 mod strip;
+#[cfg(test)]
+pub(super) use changes_split::counts as changes_counts;
 pub(super) use changes_split::{
-    ChangesHit, accessible_hit as changes_node, changes_hit, counts as changes_counts,
-    cut_name as changes_cut_name, diff_lines, items as changes_items,
-    keep_file as changes_keep_file, order as changes_order, strip as changes_strip,
+    ChangesHit, accessible_hit as changes_node, changes_hit, cut_name as changes_cut_name,
+    diff_lines, items as changes_items, keep_file as changes_keep_file, order as changes_order,
+    strip as changes_strip,
 };
 pub(super) use strip::Strip;
 

@@ -488,7 +488,11 @@ pub(super) fn accessibility_tree(
                             + usize::from(field.text.ends_with('\n'));
                         let ids: Vec<NodeId> = (0..lines).map(|_| take()).collect();
                         let all = form.selected.then_some(0..field.text.len());
-                        super::a11y_text::describe(&mut node, field, all, &ids, &mut nodes);
+                        let selected = all.or_else(|| field.selection());
+                        let (text, caret) = (&field.text, field.caret());
+                        super::a11y_text::describe(
+                            &mut node, text, caret, selected, &ids, &mut nodes,
+                        );
                     }
                 }
                 nodes.push((id, node));
@@ -970,10 +974,20 @@ pub(super) fn accessibility_tree(
         group.set_label(safe_text(&panel.label, 120));
         if super::cx::owns(panel.id) {
             // An open overlay holds the keyboard: the reader is put on it.
+            // The comment box's or the sheet's control with the keys comes before a chosen
+            // view mode or file.
+            let writing = |row: &&(u64, String, bool)| {
+                matches!(
+                    super::panels::review_node(row.0),
+                    Some(super::panels::ReviewHit::Card(_) | super::panels::ReviewHit::Sheet(_))
+                )
+            };
             let at = panel
                 .rows
                 .iter()
-                .find(|row| row.2)
+                .filter(|row| row.2)
+                .find(writing)
+                .or_else(|| panel.rows.iter().find(|row| row.2))
                 .map_or(panel.id, |row| row.0);
             focus = NodeId::from(at);
         }

@@ -55,6 +55,8 @@ mod dispatch;
 mod dragpos;
 #[path = "dropfiles.rs"]
 mod dropfiles;
+#[path = "app/editor_keys.rs"]
+mod editor_keys;
 #[path = "app/events.rs"]
 mod events;
 #[path = "failed_marks.rs"]

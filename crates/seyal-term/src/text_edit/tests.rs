@@ -459,3 +459,143 @@ fn scrolling_moves_only_as_far_as_the_caret_needs() {
     assert_eq!(l.first_visible(2, 1, 3), 1);
     assert_eq!(l.first_visible(9, 4, 3), 2);
 }
+
+#[test]
+fn linux_takes_the_insert_and_delete_clipboard_keys_and_macos_does_not() {
+    use EditCommand as C;
+    let (insert, delete) = (named(NamedKey::Insert), named(NamedKey::Delete));
+    let linux = |key: &WinitKey, mods| command(key.clone(), mods, Platform::Linux);
+    assert_eq!(linux(&insert, SHIFT), Some(C::Paste));
+    assert_eq!(linux(&insert, CTRL), Some(C::Copy));
+    assert_eq!(linux(&delete, SHIFT), Some(C::Cut));
+    assert_eq!(linux(&insert, NONE), None);
+    assert_eq!(linux(&insert, CTRL | SHIFT), None);
+    assert_eq!(linux(&delete, NONE), Some(C::Delete(Motion::CharRight)));
+    assert_eq!(linux(&delete, CTRL), Some(C::Delete(Motion::WordRight)));
+    let mac = |key: &WinitKey, mods| command(key.clone(), mods, Platform::Mac);
+    assert_eq!(mac(&insert, SHIFT), None);
+    assert_eq!(mac(&insert, CTRL), None);
+    assert_eq!(mac(&delete, SHIFT), Some(C::Delete(Motion::CharRight)));
+}
+
+#[test]
+fn select_all_forgets_the_column_vertical_moves_kept() {
+    let mut e = at("a long first line\nab\nanother long line", 12);
+    e.apply(EditCommand::Move(Motion::LineDown));
+    assert_eq!(e.caret(), 20, "held to the short line's end");
+    e.apply(EditCommand::SelectAll);
+    e.apply(EditCommand::Move(Motion::LineUp));
+    // From the end of the text, column 17, not the column 12 kept before.
+    assert_eq!(e.caret(), 20);
+    e.apply(EditCommand::Move(Motion::LineUp));
+    assert_eq!(e.caret(), 17);
+}
+
+fn boundaries(text: &str) -> Vec<usize> {
+    let mut all: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).collect();
+    all.push(text.len());
+    all
+}
+
+#[test]
+fn joining_text_never_leaves_the_caret_inside_a_character() {
+    // Deleting the break before a combining mark joins the mark to the letter.
+    let mut e = at("a\n\u{301}b", 2);
+    e.apply(EditCommand::Delete(Motion::CharLeft));
+    assert_eq!((e.text(), e.caret()), ("a\u{301}b", 3));
+    // Typing a letter before a mark makes one character of them.
+    let mut e = at("\u{301}b", 0);
+    assert!(e.insert("a"));
+    assert_eq!(e.caret(), 3);
+    // Deleting what parts two halves of a flag.
+    let mut e = at("\u{1f1ee}x\u{1f1f3}", 5);
+    e.apply(EditCommand::Delete(Motion::CharLeft));
+    assert_eq!((e.text(), e.caret()), (FLAG, FLAG.len()));
+    // A line's end before a CRLF break is not between its two bytes.
+    let mut e = at("ab\r\ncd", 0);
+    e.apply(EditCommand::Move(Motion::LineEnd));
+    assert_eq!(e.caret(), 2);
+}
+
+#[test]
+fn any_run_of_edits_keeps_the_caret_and_anchor_between_characters() {
+    use EditCommand as C;
+    use Motion as M;
+    const PIECES: [&str; 14] = [
+        "a",
+        " ",
+        ".",
+        "\n",
+        "\r\n",
+        "\u{301}",
+        "\u{200d}",
+        "\u{1f469}",
+        "\u{1f4bb}",
+        "\u{1f1ee}",
+        "\u{1f1f3}",
+        "\u{754c}",
+        "\u{fe0f}",
+        "\u{915}\u{94d}",
+    ];
+    const MOTIONS: [Motion; 12] = [
+        M::CharLeft,
+        M::CharRight,
+        M::WordLeft,
+        M::WordRight,
+        M::LineUp,
+        M::LineDown,
+        M::LineStart,
+        M::LineEnd,
+        M::DocStart,
+        M::DocEnd,
+        M::PageUp,
+        M::PageDown,
+    ];
+    // Xorshift with a fixed seed: the same run every time, on every platform.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % n as u64).unwrap_or(0)
+    };
+    for round in 0..400 {
+        let text: String = (0..below(12))
+            .map(|_| PIECES[below(PIECES.len())])
+            .collect();
+        let mut e = edit(&text);
+        for step in 0..60 {
+            let motion = MOTIONS[below(MOTIONS.len())];
+            let at = below(e.text().len() + 1);
+            let command = match below(9) {
+                0 => C::Move(motion),
+                1 => C::Extend(motion),
+                2 => C::Delete(motion),
+                3 => C::SelectAll,
+                4 => C::SelectWordAt(at),
+                5 => C::SelectLineAt(at),
+                6 => C::ExtendTo(at),
+                7 => C::SetCaret(at),
+                _ if below(2) == 0 => C::Undo,
+                _ => C::Redo,
+            };
+            let typed = below(3) == 0;
+            if typed {
+                e.insert(PIECES[below(PIECES.len())]);
+            } else if below(2) == 0 {
+                e.apply(command);
+            } else {
+                let layout = EditLayout::new(e.text(), Some(25.0), 10.0, MONO);
+                e.apply_in(command, &layout);
+            }
+            let ok = boundaries(e.text());
+            assert!(
+                ok.contains(&e.caret()) && ok.contains(&e.anchor()),
+                "round {round} step {step} typed {typed} {command:?}: caret {} anchor {} in {:?}",
+                e.caret(),
+                e.anchor(),
+                e.text()
+            );
+        }
+    }
+}

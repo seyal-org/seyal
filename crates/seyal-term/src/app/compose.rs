@@ -1087,30 +1087,8 @@ impl App {
                     Instant::now(),
                 );
             }
-            if let (Some(window), Some(cursor)) = (
-                &window,
-                self.screen.as_ref().and_then(|screen| screen.cursor),
-            ) {
-                window.set_ime_cursor_area(
-                    winit::dpi::PhysicalPosition::new(
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.x) * self.cell.0 + offset[0])
-                        },
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.y) * self.cell.1 + offset[1])
-                        },
-                    ),
-                    winit::dpi::PhysicalSize::new(
-                        self.cell.0.max(1.0) as u32,
-                        self.cell.1.max(1.0) as u32,
-                    ),
-                );
+            if let Some(window) = &window {
+                self.place_ime(window, cols);
             }
             // Built only when a screen reader is attached: nothing here runs otherwise.
             if let Some(mut adapter) = self.accessibility.take() {
@@ -1306,7 +1284,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        accessibility_tree(
+        let mut tree = accessibility_tree(
             ids,
             accessible_panes,
             &self.focused,
@@ -1389,7 +1367,9 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
-        )
+        );
+        self.describe_editors(&mut tree);
+        tree
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to

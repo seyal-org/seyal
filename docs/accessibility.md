@@ -28,6 +28,8 @@ Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`
 
 The focused text field of a form has one text run per line, each with its character lengths, and a text selection (caret and anchor). A text of more than 4096 bytes, or one that is read out with escaped characters, has its value only. Soft-wrapped lines are not separate runs, and no run has bounds. Tested on the node data; not yet heard with a screen reader.
 
+The diff comment box and the send sheet's message are multi-line text inputs. While one has the keys it has the accessibility focus, with the same text runs, caret and selection; in the side panel and the wide view. (**Not in release 0.0.1-beta.6**)
+
 ## Verified / unverified
 | Item | Status | Evidence |
 |---|---|---|

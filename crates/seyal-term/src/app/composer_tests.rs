@@ -47,6 +47,10 @@ fn open(app: &mut App) {
     app.open_comment_form(target);
 }
 
+fn boxed(app: &App) -> &crate::app::panels::review_composer::Composer {
+    app.panels.review.composer.as_ref().expect("the box")
+}
+
 fn named(k: NamedKey) -> WinitKey {
     WinitKey::Named(k)
 }
@@ -584,5 +588,258 @@ fn the_sheet_has_the_keys_and_the_pointer_while_it_is_up() {
         app.left_release();
         assert!(app.panels.review.sheet.is_none());
         assert_eq!(outside(&app), before);
+    }
+}
+
+#[test]
+fn a_held_key_types_breaks_undoes_and_deletes_in_the_box_and_submits_nothing() {
+    let primary = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let none = ModifiersState::empty();
+    for view in [false, true] {
+        let mut app = app_with(view);
+        let held = |app: &mut App, key: WinitKey, mods, text: Option<&str>| {
+            send(app, key, mods, text, true);
+        };
+        let text = |app: &App| boxed(app).editor.text().to_owned();
+        held(&mut app, letter("a"), none, Some("a"));
+        held(&mut app, named(NamedKey::Space), none, Some(" "));
+        held(&mut app, letter("b"), none, Some("b"));
+        held(&mut app, named(NamedKey::Enter), none, None);
+        held(&mut app, named(NamedKey::Enter), none, None);
+        assert_eq!(text(&app), "a b\n\n", "view={view}");
+        held(&mut app, named(NamedKey::Backspace), none, None);
+        assert_eq!(text(&app), "a b\n");
+        held(&mut app, letter("z"), primary, None);
+        assert_eq!(text(&app), "a b\n\n");
+        held(&mut app, letter("z"), primary | ModifiersState::SHIFT, None);
+        assert_eq!(text(&app), "a b\n");
+        held(&mut app, named(NamedKey::ArrowLeft), none, None);
+        assert_eq!(boxed(&app).editor.caret(), 3);
+        // Submit and the buttons take one press at a time.
+        held(&mut app, named(NamedKey::Enter), primary, None);
+        assert!(!boxed(&app).busy && boxed(&app).error.is_none());
+        send(&mut app, named(NamedKey::Tab), none, None, false);
+        for key in [NamedKey::Enter, NamedKey::Space] {
+            held(&mut app, named(key), none, None);
+        }
+        assert_eq!(text(&app), "a b\n", "Cancel was not pressed again");
+    }
+}
+
+#[test]
+fn a_held_key_edits_the_sheets_message_and_sends_nothing() {
+    let none = ModifiersState::empty();
+    let mut app = app_with(false);
+    app.composer_text("a comment");
+    app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+        {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+    app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+    send(&mut app, letter("a"), none, Some("a"), true);
+    send(&mut app, named(NamedKey::Enter), none, None, true);
+    send(&mut app, named(NamedKey::Space), none, Some(" "), true);
+    let message = |app: &App| {
+        app.panels
+            .review
+            .sheet
+            .as_ref()
+            .map(|s| s.message.text().to_owned())
+    };
+    assert_eq!(message(&app).as_deref(), Some("a\n "));
+    // Tab to Cancel: held Return does not press it.
+    send(&mut app, named(NamedKey::Tab), none, None, false);
+    send(&mut app, named(NamedKey::Enter), none, None, true);
+    assert!(app.panels.review.sheet.is_some());
+}
+
+#[test]
+fn alt_types_nothing_on_linux_and_option_and_altgr_still_do() {
+    let take = |mac, mods, c: &str| composer_takes(mac, mods, &letter(c), None, Some(c), true);
+    let alt = ModifiersState::ALT;
+    let none = ModifiersState::empty();
+    assert_eq!(take(false, alt, "x"), Take::Swallow);
+    assert_eq!(take(false, alt | ModifiersState::SHIFT, "X"), Take::Swallow);
+    let space = named(NamedKey::Space);
+    assert_eq!(
+        composer_takes(false, alt, &space, None, Some(" "), true),
+        Take::Swallow
+    );
+    // Option makes characters; AltGr comes without Alt on Linux, or as Control with Alt.
+    assert_eq!(take(true, alt, "å"), Take::Type("å".into()));
+    assert_eq!(take(false, none, "@"), Take::Type("@".into()));
+    assert_eq!(
+        take(false, alt | ModifiersState::CONTROL, "@"),
+        Take::Type("@".into())
+    );
+}
+
+fn inside(area: [f64; 4], rect: [f32; 4], scale: f32) -> bool {
+    let [x, y, w, h] = rect.map(|v| f64::from(v * scale));
+    area[0] >= x - 0.5
+        && area[1] >= y - 0.5
+        && area[0] + area[2] <= x + w + 1.5
+        && area[1] + area[3] <= y + h + 0.5
+}
+
+const CURSOR: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+
+#[test]
+fn the_input_methods_candidates_sit_at_the_boxs_caret_and_after_its_unfinished_text() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.scale = 2.0;
+        app.composer_text("ab");
+        let text = app.composer_parts().expect("on screen").text;
+        let area = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(
+            inside(area, text, app.scale),
+            "view={view} {area:?} {text:?}"
+        );
+        app.panels.review.preedit = "にほん".into();
+        let composing = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(composing[0] > area[0], "{composing:?} {area:?}");
+        app.panels.review.preedit.clear();
+        app.composer_text("\n\n");
+        assert!(app.ime_area(None).expect("also with no cursor")[1] > area[1]);
+        // The keys go back to the terminal.
+        app.composer_close();
+        assert_eq!(app.ime_area(Some(CURSOR)), Some(CURSOR), "view={view}");
+    }
+}
+
+#[test]
+fn the_input_methods_candidates_sit_at_the_sheets_caret() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text("a comment");
+        app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+        app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+        app.ime_commit("hello".into());
+        let text = app.sheet_parts().expect("up").text;
+        let area = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(
+            inside(area, text, app.scale),
+            "view={view} {area:?} {text:?}"
+        );
+        assert!(area[0] > f64::from(text[0]), "after the text");
+    }
+}
+
+/// The node a screen reader is on, with its text runs' words.
+fn focused_node(app: &App) -> (accesskit::Node, String) {
+    let tree = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
+    let node = |id| tree.nodes.iter().find(|(at, _)| *at == id).map(|n| &n.1);
+    let focus = node(tree.focus).expect("the focused node").clone();
+    let runs = focus
+        .children()
+        .iter()
+        .filter_map(|id| node(*id)?.value())
+        .collect::<String>();
+    (focus, runs)
+}
+
+#[test]
+fn a_screen_reader_is_in_the_box_and_the_sheets_message_with_their_caret() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text("first\nsecond");
+        send(
+            &mut app,
+            named(NamedKey::ArrowLeft),
+            ModifiersState::SHIFT,
+            None,
+            false,
+        );
+        let (node, runs) = focused_node(&app);
+        assert_eq!(
+            node.role(),
+            accesskit::Role::MultilineTextInput,
+            "view={view}"
+        );
+        assert_eq!(node.value(), Some("first\nsecond"));
+        assert_eq!(node.label(), Some("Comment on line 2"));
+        assert_eq!(runs, "first\nsecond");
+        let selection = node.text_selection().expect("a selection");
+        assert_eq!(selection.anchor.character_index, 6);
+        assert_eq!(selection.focus.character_index, 5);
+        // On a button the keys, and the reader, have left the text.
+        send(
+            &mut app,
+            named(NamedKey::Tab),
+            ModifiersState::empty(),
+            None,
+            false,
+        );
+        assert_ne!(
+            focused_node(&app).0.role(),
+            accesskit::Role::MultilineTextInput
+        );
+        app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+        app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+        app.ime_commit("please".into());
+        let (node, runs) = focused_node(&app);
+        assert_eq!(
+            node.role(),
+            accesskit::Role::MultilineTextInput,
+            "view={view}"
+        );
+        assert_eq!(node.label(), Some("Message (optional)"));
+        assert_eq!(runs, "please");
+        assert_eq!(
+            node.text_selection()
+                .expect("a caret")
+                .focus
+                .character_index,
+            6
+        );
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_a_long_comment_and_the_view_stays_until_the_caret_moves() {
+    use winit::event::MouseScrollDelta::LineDelta;
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text(&"line\n".repeat(20));
+        let first = |app: &App| {
+            let parts = app.composer_parts().expect("on screen");
+            boxed(app).layout(parts.text[2], "").1
+        };
+        let bottom = first(&app);
+        assert!(bottom > 3, "it overflows: {bottom}");
+        let parts = app.composer_parts().expect("on screen");
+        app.cursor_moved(winit::dpi::PhysicalPosition::new(
+            f64::from((parts.text[0] + 10.0) * app.scale),
+            f64::from((parts.text[1] + 10.0) * app.scale),
+        ));
+        let diff = |app: &App| (app.panels.diff_first, app.panels.review.view.first);
+        let still = diff(&app);
+        let caret = boxed(&app).editor.caret();
+        app.wheel(LineDelta(0.0, 3.0));
+        assert_eq!(first(&app), bottom - 3, "view={view}");
+        assert_eq!(first(&app), bottom - 3, "drawing again keeps it");
+        assert_eq!((boxed(&app).editor.caret(), diff(&app)), (caret, still));
+        // The caret moves: it is shown again.
+        send(
+            &mut app,
+            named(NamedKey::ArrowLeft),
+            ModifiersState::empty(),
+            None,
+            false,
+        );
+        // Only as far as its line, the last but one, needs.
+        assert_eq!(first(&app), bottom - 1, "view={view}");
+        // Past an end the box takes nothing, so the diff may scroll.
+        app.wheel(LineDelta(0.0, -1.0));
+        assert_eq!(first(&app), bottom);
+        assert!(!app.composer_wheel(LineDelta(0.0, -1.0)));
+        app.wheel(LineDelta(0.0, 1000.0));
+        assert_eq!(first(&app), 0);
+        assert!(!app.composer_wheel(LineDelta(0.0, 1.0)));
     }
 }

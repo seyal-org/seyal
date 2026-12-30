@@ -551,3 +551,70 @@ fn a_screen_reader_meets_one_expand_and_no_shared_ids() {
     }
     assert!(crate::app::panels::changes_node(0x7C00_0000).is_some());
 }
+
+#[test]
+fn the_input_method_never_follows_the_terminal_while_the_box_is_off_screen() {
+    let cursor = Some([1.0, 2.0, 3.0, 4.0]);
+    let mut app = app_with(false);
+    open_box(&mut app, 2);
+    assert!(app.ime_area(cursor).is_some_and(|a| Some(a) != cursor));
+    reading(&mut app, &[], "", 'c');
+    assert!(app.composer_parts().is_none() && app.composer_focused());
+    assert_eq!(app.ime_area(cursor), None, "the box");
+    comments(&mut app, one_comment());
+    app.open_send_sheet(&agents(&[("fixer", "r1", false)]));
+    app.set_panel("changes", false, false);
+    assert_eq!(app.ime_area(cursor), None, "the sheet");
+    named(&mut app, NamedKey::Escape);
+    named(&mut app, NamedKey::Escape);
+    assert_eq!(app.ime_area(cursor), cursor, "given back");
+}
+
+#[test]
+fn losing_the_window_ends_a_drag_in_the_box() {
+    let mut app = app_with(false);
+    open_box(&mut app, 2);
+    type_words(&mut app, "some words");
+    let text = app.composer_parts().expect("the box").text;
+    let at = |x: f32| winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(text[1] + 4.0));
+    app.cursor_moved(at(text[0] + 2.0));
+    app.left_press();
+    app.window_focus_changed(false);
+    app.cursor_moved(at(text[0] + 40.0));
+    assert!(boxed(&app).editor.selection().is_none());
+}
+
+#[test]
+fn a_screen_reader_is_put_on_the_button_that_has_the_keys_in_the_wide_view() {
+    let mut app = app_with(true);
+    open_box(&mut app, 2);
+    named(&mut app, NamedKey::Tab);
+    let tree = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
+    let focus = tree.focus;
+    let label = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == focus)
+        .and_then(|(_, node)| node.label().map(str::to_owned));
+    assert_eq!(label.as_deref(), Some("Cancel"));
+}
+
+#[test]
+fn the_wheel_scrolls_a_long_sheet_message() {
+    let mut app = app_with(false);
+    comments(&mut app, one_comment());
+    app.open_send_sheet(&agents(&[("fixer", "r1", false)]));
+    app.composer_text(&"line\n".repeat(12));
+    let parts = app.sheet_parts().expect("the sheet");
+    let first = |app: &App| sheet(app).window.get();
+    sheet(&app).layout(parts.text[2], parts.lines, "");
+    let before = first(&app);
+    assert!(before > 0);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(parts.area[0] + 10.0),
+        f64::from(parts.area[1] + 10.0),
+    ));
+    app.wheel(winit::event::MouseScrollDelta::LineDelta(0.0, 2.0));
+    sheet(&app).layout(parts.text[2], parts.lines, "");
+    assert!(first(&app) < before, "{before} -> {}", first(&app));
+}

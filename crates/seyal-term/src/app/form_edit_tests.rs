@@ -381,3 +381,73 @@ fn an_input_method_text_replaces_the_selection() {
     app.ime_commit("日本".into());
     assert_eq!(field(&app, 0).text, "alpha 日本");
 }
+
+fn held(app: &mut App, key: WinitKey, mods: ModifiersState) {
+    app.modifiers = mods;
+    let text = match &key {
+        WinitKey::Character(c) => Some(c.to_string()),
+        _ => None,
+    };
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text,
+        repeat: true,
+    });
+    app.modifiers = ModifiersState::empty();
+}
+
+#[test]
+fn a_held_key_types_breaks_and_undoes_in_a_text_field_and_never_runs_the_form() {
+    let none = ModifiersState::empty();
+    let mut app = app_with_form("n", "ab");
+    named(&mut app, NamedKey::Tab, none);
+    held(&mut app, WinitKey::Named(NamedKey::Enter), none);
+    held(&mut app, WinitKey::Named(NamedKey::Space), none);
+    held(&mut app, WinitKey::Character("c".into()), none);
+    assert_eq!(field(&app, 1).text, "ab\n c");
+    held(&mut app, WinitKey::Character("z".into()), CHORD);
+    assert_eq!(field(&app, 1).text, "ab\n ");
+    app.form.as_mut().unwrap().fields[0].text.clear();
+    held(&mut app, WinitKey::Named(NamedKey::Enter), CHORD);
+    assert!(field(&app, 0).error.is_none(), "the form was not run");
+    // Return in a one-line field runs the form: once per press.
+    named(&mut app, NamedKey::Tab, ModifiersState::SHIFT);
+    held(&mut app, WinitKey::Named(NamedKey::Enter), none);
+    assert!(field(&app, 0).error.is_none());
+}
+
+#[test]
+fn alt_with_a_letter_types_it_only_where_it_is_how_characters_are_made() {
+    let mut app = app_with_form("", "");
+    letter(&mut app, "x", ModifiersState::ALT);
+    assert_eq!(field(&app, 0).text, if MAC { "x" } else { "" });
+}
+
+#[test]
+fn the_input_methods_candidates_sit_at_the_focused_fields_caret() {
+    let cursor = [1.0, 2.0, 3.0, 4.0];
+    let mut app = app_with_form("name", "one\ntwo");
+    app.scale = 2.0;
+    for at in [0, 1] {
+        app.form.as_mut().unwrap().focus = at;
+        let hit = area(&app, at).hit.map(|v| f64::from(v * app.scale));
+        let got = app.ime_area(Some(cursor)).expect("somewhere");
+        assert!(
+            got[0] > hit[0]
+                && got[0] < hit[0] + hit[2]
+                && got[1] >= hit[1]
+                && got[1] < hit[1] + hit[3],
+            "field {at}: {got:?} {hit:?}"
+        );
+        app.preedit = "にほん".into();
+        assert!(app.ime_area(Some(cursor)).expect("somewhere")[0] > got[0]);
+        app.preedit.clear();
+    }
+    // Not on a button, and not with the form closed.
+    app.form.as_mut().unwrap().focus = 2;
+    assert_eq!(app.ime_area(Some(cursor)), Some(cursor));
+    app.form = None;
+    app.set_overlay(Overlay::None);
+    assert_eq!(app.ime_area(Some(cursor)), Some(cursor));
+}

@@ -3,11 +3,13 @@
 
 use super::composer::Take;
 use super::*;
+use crate::app::panels::review_composer::LINE;
 use crate::app::panels::review_sheet::{self as sheet, At, Focus, Parts, SendSheet, SheetHit};
 use crate::app::panels::{Comment, SENDING, Sending, panel_layout};
 use crate::app::review_flow::{AgentRow, Reply, agent_rows};
 use crate::app::scene::contains;
 use crate::app::text_edit::{EditCommand, EditLayout};
+use winit::event::MouseScrollDelta;
 
 /// The sheet's width in the wide view.
 const WIDE: f32 = 360.0;
@@ -453,6 +455,36 @@ impl App {
         let (byte, upstream) = layout.byte_at(pointer[0] - parts.text[0], y);
         held.message.point(byte, upstream, extend);
         self.force_dirty = true;
+    }
+
+    /// The wheel over a message with more lines than show scrolls it, the caret left where it
+    /// is. False elsewhere and past an end.
+    pub(super) fn sheet_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        let pointer = self.logical_pointer();
+        let Some(parts) = self.sheet_parts().filter(|p| contains(p.area, pointer)) else {
+            return false;
+        };
+        let travel = self.wheel_points(delta, LINE);
+        let Some(held) = self.panels.review.sheet.as_ref() else {
+            return false;
+        };
+        let (layout, first) = held.layout(parts.text[2], parts.lines, &self.panels.review.preedit);
+        let most = layout.line_count().saturating_sub(parts.lines);
+        if most == 0 || (travel < 0.0 && first == 0) || (travel > 0.0 && first == most) {
+            self.composer_pointer.wheel = 0.0;
+            return false;
+        }
+        self.composer_pointer.wheel += travel;
+        let steps = (self.composer_pointer.wheel / LINE).trunc();
+        if steps != 0.0 {
+            self.composer_pointer.wheel -= steps * LINE;
+            let to = (first as isize + steps as isize).clamp(0, most as isize);
+            held.window.set(to as usize);
+            held.browsing.set(Some(held.place_of_caret()));
+            self.force_dirty = true;
+            self.sync();
+        }
+        true
     }
 
     pub(super) fn sheet_drag(&mut self) -> bool {
