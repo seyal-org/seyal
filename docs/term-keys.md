@@ -89,6 +89,8 @@ Single-line and multiline fields share one editor (`crates/seyal-term/src/text_e
 - Both: arrows move (with Shift they select), Home/End, Backspace and Delete, mouse click, drag, Shift+click, double-click a word, triple-click a line, wheel over a long multiline field. In a multiline field Up/Down and PageUp/PageDown move by visual line, Return adds a line and ⌘Return / Ctrl+Enter runs the form. Tab leaves the field.
 - macOS: ⌥←/→ words; ⌘←/→ line ends; ⌘↑/↓ text ends; ⌥⌫/⌥⌦ a word; ⌘⌫/⌘⌦ to the line's start or end; ⌘A/C/X/V/Z and ⇧⌘Z; ⌃A/E/F/B/N/P/D/H/K (⌃V also pastes).
 - Linux: Ctrl+←/→ words; Ctrl+Home/End text ends; Ctrl+Backspace/Delete a word; Ctrl+A/C/X/V/Z, Ctrl+Y and Ctrl+Shift+Z.
+- Linux also: Shift+Insert pastes, Ctrl+Insert copies, Shift+Delete cuts. Alt with a letter types nothing; AltGr characters type as usual. (**Not in release 0.0.1-beta.6**)
+- The comment box and the send sheet's message use the same editor. In them and in form fields a held key repeats typing, a new line, undo/redo, movement and delete, never submit or a button; the input method's candidates open at the caret; and the wheel over a comment longer than its box scrolls the comment, then the diff. (**Not in release 0.0.1-beta.6**)
 - While a form field has the keyboard, its undo and redo keys are the field's, not the window's zoom or reopen keys.
 - Not yet on this editor: the palette search, the Settings search and text settings, the rename prompts, find in scrollback, the confirmation word, and the Connections view and new-host fields.
 
