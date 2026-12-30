@@ -114,6 +114,36 @@ impl Session {
     }
 }
 
+impl crate::runtime::Runtime {
+    /// Each terminal's colours, their recent changes and its selection state: never its text.
+    pub(crate) fn terminal_diagnostics(&self) -> Vec<Value> {
+        let sessions: Vec<_> = self
+            .sessions
+            .locked()
+            .iter()
+            .map(|(id, session)| (id.clone(), session.clone()))
+            .collect();
+        let origins: std::collections::HashMap<String, &'static str> = self
+            .st
+            .meta
+            .locked()
+            .iter()
+            .filter_map(|(id, meta)| Some((id.clone(), meta.origin?)))
+            .collect();
+        let mut rows: Vec<Value> = sessions
+            .iter()
+            .map(|(id, session)| {
+                let mut row = session.diagnostic_state();
+                row["session"] = json!(id);
+                row["origin"] = json!(origins.get(id).copied().unwrap_or("started"));
+                row
+            })
+            .collect();
+        rows.sort_by(|a, b| a["session"].as_str().cmp(&b["session"].as_str()));
+        rows
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -34,7 +34,7 @@ use crate::{
 
 #[path = "live_socket.rs"]
 mod socket_rollback;
-use crate::service::managed;
+use crate::managed_service as managed;
 use socket_rollback::SocketRollback;
 
 const SCHEMA: &str = "seyal.handoff.live/5";
@@ -375,8 +375,10 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
         .map_err(|e| bad(e.message))?;
     let grant_work =
-        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
-            .map_err(|e| bad(e.message))?;
+        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &|name, session| {
+            agent_adoption.contains(name, session)
+        })
+        .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
 
@@ -803,7 +805,9 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
     if let Some(grant_work) = msg.get("grant_work") {
         serde_json::from_value::<crate::grant_work::handoff::HandoffWork>(grant_work.clone())
             .map_err(|_| fail(&mut conn, "grant ownership receipt is invalid".into()))?
-            .restore(rt, &adopted, &agent_adoption)
+            .restore(rt, &adopted, &|name, session| {
+                agent_adoption.contains(name, session)
+            })
             .map_err(|e| fail(&mut conn, e.message))?;
     }
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)

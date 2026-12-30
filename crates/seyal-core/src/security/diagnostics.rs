@@ -20,11 +20,9 @@ use seyal_protocol::limits::{
     DIAGNOSTICS_INLINE_TEXT_CHARS as INLINE_TEXT_CHARS,
 };
 
-use crate::engine::api::Rgb;
 use crate::platform::now_ms;
 use crate::redact::scrub_json;
 use crate::runtime::{CallResult, Runtime, err};
-use crate::sync::LockExt;
 
 /// Room kept below the budget for the cut markers and the note added after measuring.
 const MARKER_ROOM: usize = 512;
@@ -93,50 +91,6 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> 
     }
 }
 
-/// The colours a new terminal would start with now, to hold each pane of `terminals` against.
-/// A theme that cannot be read gives only its error code: the message can name a file.
-fn theme(rt: &Runtime) -> Value {
-    let mut out = json!({"system_dark": crate::system_theme::system_is_dark()});
-    match rt.effective_choice(None) {
-        Ok((theme, source)) => {
-            out["source"] = json!(source);
-            let hex = |Rgb(r, g, b): Rgb| format!("#{r:02x}{g:02x}{b:02x}");
-            out["background"] = json!(theme.as_ref().map(|t| hex(t.background)));
-            out["foreground"] = json!(theme.as_ref().map(|t| hex(t.foreground)));
-        }
-        Err(error) => out["error"] = json!(error.code),
-    }
-    out
-}
-
-/// Each terminal's colours, their recent changes and its selection state: never its text.
-fn terminals(rt: &Runtime) -> Vec<Value> {
-    let sessions: Vec<_> = rt
-        .sessions
-        .locked()
-        .iter()
-        .map(|(id, session)| (id.clone(), session.clone()))
-        .collect();
-    let origins: std::collections::HashMap<String, &'static str> = rt
-        .st
-        .meta
-        .locked()
-        .iter()
-        .filter_map(|(id, meta)| Some((id.clone(), meta.origin?)))
-        .collect();
-    let mut rows: Vec<Value> = sessions
-        .iter()
-        .map(|(id, session)| {
-            let mut row = session.diagnostic_state();
-            row["session"] = json!(id);
-            row["origin"] = json!(origins.get(id).copied().unwrap_or("started"));
-            row
-        })
-        .collect();
-    rows.sort_by(|a, b| a["session"].as_str().cmp(&b["session"].as_str()));
-    rows
-}
-
 fn collect(rt: &Arc<Runtime>, resources: Option<Value>, full: bool) -> Value {
     let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
     let rows = rt
@@ -180,7 +134,7 @@ fn collect(rt: &Arc<Runtime>, resources: Option<Value>, full: bool) -> Value {
         .filter_map(|n| rt.call("agent.explain", json!({"agent": n})).ok())
         .collect();
     json!({"schema": "seyal.diagnostics/1", "connections": rt.st.conns.view(), "detections": detections, "config_sources": config, "at_ms": now_ms(), "version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
-        "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "settings_summary": summary, "hosts": hosts, "agents": agents, "theme": theme(rt), "terminals": terminals(rt), "sessions": rt.sessions.locked().len(),
+        "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "settings_summary": summary, "hosts": hosts, "agents": agents, "theme": rt.theme_diagnostics(), "terminals": rt.terminal_diagnostics(), "sessions": rt.sessions.locked().len(),
         "agent_detection": "per-agent state shows its source (observed or reported); see agent.explain for the reasoning",
         "resources": resources, "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"})
 }
