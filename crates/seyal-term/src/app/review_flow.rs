@@ -393,5 +393,8 @@ impl App {
 }
 
 #[cfg(test)]
+#[path = "review_journey_tests.rs"]
+mod journey;
+#[cfg(test)]
 #[path = "review_flow_tests.rs"]
 mod tests;

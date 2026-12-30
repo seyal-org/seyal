@@ -94,6 +94,10 @@ Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `En
 
 These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full screen, file drops and the real key-event path are not captured; the key table and gesture rules are unit-tested.
 
+## Code review comments
+
+[`review/capture.sh`](review/capture.sh) scripts the commented diff, the comment list and the send form in dark and light on a synthetic repository and a synthetic agent, through the window's own keys and Core's `review.*` actions. No image is committed; set `SEYAL_SHOT_OUT` to write them elsewhere. (**Not in release 2026.12.16**)
+
 ## Panels (captures in `panels/`, made by `panels/capture.sh`; behaviour in [../panels.md](../panels.md))
 
 | Feature | Capture |
