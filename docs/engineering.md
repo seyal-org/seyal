@@ -42,10 +42,14 @@ script, workflow or root files changed. A newer commit cancels the previous run 
 to `main` and merge queue runs are never cancelled.
 
 [macOS CI](../.github/workflows/ci-macos.yml) runs the macOS Arm64 job (workspace unit/binary tests, the workspace-name
-action regression tests, shipped-code lints and the latency-bench tests) on `main` every two hours, because macOS
+action regression tests, live handoff, shipped-code lints, the latency-bench tests and the bundled app) on `main` every two hours, because macOS
 runners are scarce. A commit that already passed is not tested again. A failure opens the issue "macOS tests are
 failing on main" with the commits since the last pass, and the next pass closes it. A run that got no runner is
 `cancelled`: the commit is untested, no issue is opened, and the next run tries again.
+
+`scripts/test-macos-app.py` opens the bundled app on that runner and drives it with real key and pointer events: the Dock
+and Cmd+Tab, the menus, selection, pane colours and live handoff. It takes over the keyboard, pointer and clipboard, so it
+refuses to run anywhere else without `--disposable-mac`. Build the app for it with `make bundle CHANNEL=dev`.
 
 So a change can reach `main` before any macOS test. Add the `macos` label to a pull request that touches windows,
 rendering, PTYs, the terminal engine or other platform code: it then runs the macOS job on every push, and `ci-gate`
