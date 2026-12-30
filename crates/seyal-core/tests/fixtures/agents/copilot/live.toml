@@ -1,0 +1,111 @@
+[[record]]
+action = "start"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/start.json"
+
+[[record]]
+action = "wait"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/wait.json"
+
+[[record]]
+action = "answer"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/answer.json"
+
+[[record]]
+action = "handover"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/handover.json"
+
+[[record]]
+action = "result"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/result.json"
+
+[[record]]
+action = "reply"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/reply.json"
+
+[[record]]
+action = "mail"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/mail.json"
+
+[[record]]
+action = "transcript"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/transcript.json"
+
+[[record]]
+action = "acp"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/acp.json"
+
+[[record]]
+action = "hooks"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/hooks.json"
+
+[[record]]
+action = "mcp"
+cli_version = "1.0.129"
+origin = "no-account"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/mcp.json"
+
+[[record]]
+action = "resume"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/resume.json"
+
+[[record]]
+action = "worktree"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/worktree.json"
+
+[[record]]
+action = "access"
+cli_version = "1.0.129"
+origin = "stub-model"
+seyal_commit = "2174687be01d00181fba82720b40c91ec0df725b"
+outcome = "passed"
+evidence = "live/access.json"

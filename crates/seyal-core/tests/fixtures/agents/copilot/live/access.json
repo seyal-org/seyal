@@ -1,0 +1,17 @@
+{
+  "action": "access",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "A native read assignment was admitted while a competing writer was refused.",
+    "start_by_kind": true,
+    "existing_writer": true,
+    "second_writer": "shared_writer",
+    "read_granted": true,
+    "native_kind": "copilot",
+    "source_unchanged": true,
+    "action": "access",
+    "cli_version": "GitHub Copilot CLI 1.0.129.",
+    "candidate": "<hex-1>"
+  }
+}

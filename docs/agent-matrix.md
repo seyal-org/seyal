@@ -23,14 +23,14 @@
 
 | Kind | start | resume | wait | answer | handover | result | reply | transcript | acp | hooks | mcp | mail | worktree | access |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| claude | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| codex | S | ✔ M | S | ✔ M | ✔ A | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| gemini | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| opencode | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
+| claude | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
+| codex | L M | ✔ M · L M | S | ✔ M · L M | ✔ A · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
+| gemini | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
+| opencode | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M | L M | L M | L M |
 | amp | L A | ✔ A | S | ✔ A | ✔ A · L A | ✔ A · L A | S | ✔ A · L A | ◐ | ✔ A · L A | ✔ N | S | S | S |
-| pi | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
+| pi | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
-| copilot | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
+| copilot | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | bob | S | ✖ | S | ✖ | ✖ | S | S | ✖ | ◐ | ✖ | ✔ N | S | S | S |
 | antigravity | L A | ✔ A | S | ✔ M · L A | ✔ M · L A | L A | S | ✔ A | ✔ M | ✔ M | ✔ M | S | S | S |
 
@@ -51,13 +51,97 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 
 ## Live runs
 
+- **claude, start** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **claude, wait** partial (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **claude, answer** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **claude, handover** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **claude, result** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **claude, reply** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **claude, mail** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **claude, transcript** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **claude, acp** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **claude, hooks** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **claude, mcp** passed (N). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **claude, resume** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **claude, worktree** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **claude, access** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
+- **codex, start** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **codex, wait** partial (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **codex, answer** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **codex, handover** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **codex, result** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **codex, reply** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **codex, mail** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **codex, transcript** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **codex, acp** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **codex, hooks** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **codex, mcp** passed (N). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **codex, resume** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **codex, worktree** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **codex, access** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
+- **gemini, start** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **gemini, wait** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **gemini, answer** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **gemini, handover** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **gemini, result** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **gemini, reply** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **gemini, mail** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **gemini, transcript** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **gemini, acp** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **gemini, hooks** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **gemini, mcp** passed (N). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **gemini, resume** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **gemini, worktree** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **gemini, access** passed (M). CLI `0.74.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
+- **opencode, start** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **opencode, wait** partial (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **opencode, answer** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **opencode, handover** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **opencode, result** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **opencode, reply** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **opencode, mail** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **opencode, transcript** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **opencode, acp** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **opencode, hooks** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **opencode, mcp** partial (N). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **opencode, resume** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **opencode, worktree** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **opencode, access** passed (M). CLI `2.5.1`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **amp, hooks** passed (A). CLI `unrecorded`, Seyal `85c8d9c1`, evidence `account-live-error-events.jsonl`.
 - **amp, start** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
 - **amp, handover** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
 - **amp, result** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
 - **amp, transcript** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
+- **pi, start** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **pi, wait** partial (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **pi, answer** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **pi, handover** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **pi, result** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **pi, reply** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **pi, mail** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **pi, transcript** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **pi, acp** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **pi, hooks** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **pi, mcp** passed (N). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **pi, resume** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **pi, worktree** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **pi, access** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **droid, start** passed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-no-plan.cells.json`.
 - **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **copilot, start** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
+- **copilot, wait** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **copilot, answer** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
+- **copilot, handover** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
+- **copilot, result** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
+- **copilot, reply** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/reply.json`.
+- **copilot, mail** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mail.json`.
+- **copilot, transcript** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/transcript.json`.
+- **copilot, acp** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/acp.json`.
+- **copilot, hooks** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/hooks.json`.
+- **copilot, mcp** passed (N). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/mcp.json`.
+- **copilot, resume** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/resume.json`.
+- **copilot, worktree** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/worktree.json`.
+- **copilot, access** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **antigravity, start** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
 - **antigravity, answer** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
 - **antigravity, handover** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.

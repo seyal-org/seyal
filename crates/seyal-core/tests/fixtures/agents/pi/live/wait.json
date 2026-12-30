@@ -1,0 +1,561 @@
+{
+  "action": "wait",
+  "outcome": "partial",
+  "recording": {
+    "action": "wait",
+    "outcome": "partial",
+    "seyal_commit": "<hex-1>",
+    "phases": {
+      "wait_api": {
+        "outcome": "passed",
+        "detail": "Public agent.wait idle query",
+        "states": [],
+        "wait": {
+          "agents": [
+            {
+              "agent": "worker",
+              "source": "observed",
+              "state": "idle"
+            }
+          ],
+          "already_matched": true,
+          "note": "a state is what was seen or reported; idle or done does not mean the task succeeded",
+          "satisfied": true,
+          "timed_out": false,
+          "waited_ms": 0
+        }
+      },
+      "idle": {
+        "outcome": "passed",
+        "detail": "Live input composer after launch",
+        "states": [
+          {
+            "approval_pending": false,
+            "lifecycle_source": "observed",
+            "lifecycle_state": "unknown",
+            "observed_provider_session": null,
+            "pane": "p2",
+            "person_draft": false,
+            "report": null,
+            "session": "s1",
+            "source": "observed",
+            "state": "unknown",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "idle",
+            "observed_provider_session": null,
+            "pane": "p2",
+            "person_draft": false,
+            "report": null,
+            "session": "s1",
+            "source": "observed",
+            "state": "idle",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          }
+        ]
+      },
+      "working": {
+        "outcome": "passed",
+        "detail": "Observed working during native loopback stream",
+        "states": [
+          {
+            "approval_pending": false,
+            "lifecycle_source": "observed",
+            "lifecycle_state": "unknown",
+            "observed_provider_session": null,
+            "pane": "p2",
+            "person_draft": true,
+            "report": null,
+            "session": "s1",
+            "source": "observed",
+            "state": "unknown",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "working"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "working",
+            "observed_provider_session": null,
+            "pane": "p2",
+            "person_draft": false,
+            "report": null,
+            "session": "s1",
+            "source": "observed",
+            "state": "working",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          }
+        ]
+      },
+      "approve": {
+        "outcome": "passed",
+        "detail": "Answer sent, marker changed, and pane settled",
+        "states": [],
+        "screen": " live-approve\n ⚠️ Dangerous command:"
+      },
+      "deny": {
+        "outcome": "passed",
+        "detail": "Escape preserved bytes and mtime; fresh managed turn and close succeeded",
+        "states": [],
+        "screen": " live-deny\n ⚠️ Dangerous command:"
+      },
+      "question": {
+        "outcome": "partial",
+        "detail": "Stock Pi has no question tool; native loopback returned a normal reply",
+        "states": [
+          {
+            "approval_pending": false,
+            "lifecycle_source": "observed",
+            "lifecycle_state": "unknown",
+            "observed_provider_session": "<uuid>",
+            "pane": "p2",
+            "person_draft": true,
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "session": "s1",
+            "source": "reported",
+            "state": "idle",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "idle",
+            "observed_provider_session": "<uuid>",
+            "pane": "p2",
+            "person_draft": false,
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "session": "s1",
+            "source": "reported",
+            "state": "idle",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          }
+        ],
+        "screen": " Recorded local reply live-slow\n Recorded local reply live-question"
+      },
+      "background": {
+        "outcome": "partial",
+        "detail": "Stock Pi ran the timer in the foreground; no native background wait",
+        "states": [
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "working"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "working",
+            "observed_provider_session": null,
+            "pane": "p8",
+            "person_draft": false,
+            "report": null,
+            "session": "s4",
+            "source": "observed",
+            "state": "working",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "idle",
+            "observed_provider_session": "<uuid>",
+            "pane": "p8",
+            "person_draft": false,
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "session": "s4",
+            "source": "reported",
+            "state": "idle",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          }
+        ],
+        "screen": " live-background\n Recorded local reply after-tool"
+      },
+      "approved_background": {
+        "outcome": "partial",
+        "detail": "Stock Pi ran the timer in the foreground; no native background wait",
+        "states": [
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "working"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "working",
+            "observed_provider_session": null,
+            "pane": "p10",
+            "person_draft": false,
+            "report": null,
+            "session": "s5",
+            "source": "observed",
+            "state": "working",
+            "submission": {
+              "generation": 2,
+              "session": "s5"
+            },
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "idle",
+            "observed_provider_session": "<uuid>",
+            "pane": "p10",
+            "person_draft": false,
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "session": "s5",
+            "source": "reported",
+            "state": "idle",
+            "submission": {
+              "generation": 2,
+              "session": "s5"
+            },
+            "submission_settled": true,
+            "wait": null
+          }
+        ],
+        "screen": " live-background-approved\n Recorded local reply after-tool"
+      },
+      "failed_managed_1": {
+        "outcome": "passed",
+        "detail": "HTTP 400 projected as failed/error",
+        "states": [
+          {
+            "state": "unknown",
+            "lifecycle_state": "working",
+            "report": null,
+            "wait": null,
+            "submission": {
+              "generation": 3,
+              "session": "s6"
+            },
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "approval_pending": false,
+            "submission_settled": false
+          },
+          {
+            "state": "failed",
+            "lifecycle_state": "failed",
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "failed",
+              "via": "pane",
+              "wait": {
+                "confidence": "high",
+                "detail": "error",
+                "kind": "error",
+                "since_ms": 190,
+                "source": "reported"
+              }
+            },
+            "wait": {
+              "confidence": "low",
+              "detail": "Error: 400: {\"message\":\"Isolated model rejected the sample.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request\"}",
+              "kind": "error",
+              "since_ms": 0,
+              "source": "observed"
+            },
+            "submission": {
+              "generation": 3,
+              "session": "s6"
+            },
+            "detection": {
+              "inferred": true,
+              "rule": "api-error"
+            },
+            "approval_pending": false,
+            "submission_settled": false
+          }
+        ],
+        "received_http_400": true,
+        "native_event_types": [],
+        "terminal": {
+          "state": "failed",
+          "lifecycle_state": "failed",
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "failed",
+            "via": "pane",
+            "wait": {
+              "confidence": "high",
+              "detail": "error",
+              "kind": "error",
+              "since_ms": 190,
+              "source": "reported"
+            }
+          },
+          "wait": {
+            "confidence": "low",
+            "detail": "Error: 400: {\"message\":\"Isolated model rejected the sample.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request\"}",
+            "kind": "error",
+            "since_ms": 0,
+            "source": "observed"
+          },
+          "submission": {
+            "generation": 3,
+            "session": "s6"
+          },
+          "detection": {
+            "inferred": true,
+            "rule": "api-error"
+          },
+          "approval_pending": false,
+          "submission_settled": false
+        },
+        "rendered_error": " Error: 400: {\"message\":\"Isolated model rejected the",
+        "recovery": {
+          "outcome": "passed",
+          "detail": "Fresh native reply and cleared error wait",
+          "terminal": {
+            "state": "idle",
+            "lifecycle_state": "idle",
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "wait": null,
+            "submission": {
+              "generation": 3,
+              "session": "s6"
+            },
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "approval_pending": false,
+            "submission_settled": false
+          }
+        }
+      },
+      "failed_typed_1": {
+        "outcome": "passed",
+        "detail": "HTTP 400 projected as failed/error",
+        "states": [
+          {
+            "state": "unknown",
+            "lifecycle_state": "unknown",
+            "report": null,
+            "wait": null,
+            "submission": null,
+            "detection": null,
+            "approval_pending": false,
+            "submission_settled": false
+          },
+          {
+            "state": "failed",
+            "lifecycle_state": "failed",
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "failed",
+              "via": "pane",
+              "wait": {
+                "confidence": "high",
+                "detail": "error",
+                "kind": "error",
+                "since_ms": 201,
+                "source": "reported"
+              }
+            },
+            "wait": {
+              "confidence": "low",
+              "detail": "Error: 400: {\"message\":\"Isolated model rejected the sample.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request\"}",
+              "kind": "error",
+              "since_ms": 104,
+              "source": "observed"
+            },
+            "submission": null,
+            "detection": {
+              "inferred": true,
+              "rule": "api-error"
+            },
+            "approval_pending": false,
+            "submission_settled": false
+          }
+        ],
+        "received_http_400": true,
+        "native_event_types": [],
+        "terminal": {
+          "state": "failed",
+          "lifecycle_state": "failed",
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "failed",
+            "via": "pane",
+            "wait": {
+              "confidence": "high",
+              "detail": "error",
+              "kind": "error",
+              "since_ms": 201,
+              "source": "reported"
+            }
+          },
+          "wait": {
+            "confidence": "low",
+            "detail": "Error: 400: {\"message\":\"Isolated model rejected the sample.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request\"}",
+            "kind": "error",
+            "since_ms": 104,
+            "source": "observed"
+          },
+          "submission": null,
+          "detection": {
+            "inferred": true,
+            "rule": "api-error"
+          },
+          "approval_pending": false,
+          "submission_settled": false
+        },
+        "rendered_error": " Error: 400: {\"message\":\"Isolated model rejected the",
+        "recovery": {
+          "outcome": "passed",
+          "detail": "Fresh native reply and cleared error wait",
+          "terminal": {
+            "state": "idle",
+            "lifecycle_state": "idle",
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "wait": null,
+            "submission": null,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "approval_pending": false,
+            "submission_settled": false
+          }
+        }
+      },
+      "done_unseen": {
+        "outcome": "passed",
+        "detail": "Unseen completion appeared in activity.state and cleared after activity.seen",
+        "states": [
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "working"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "working",
+            "observed_provider_session": null,
+            "pane": "p2",
+            "person_draft": false,
+            "report": null,
+            "session": "s1",
+            "source": "observed",
+            "state": "working",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          },
+          {
+            "approval_pending": false,
+            "detection": {
+              "inferred": true,
+              "rule": "composer"
+            },
+            "lifecycle_source": "observed",
+            "lifecycle_state": "idle",
+            "observed_provider_session": "<uuid>",
+            "pane": "p2",
+            "person_draft": false,
+            "report": {
+              "seq": 0,
+              "stale": false,
+              "state": "idle",
+              "via": "pane",
+              "wait": null
+            },
+            "session": "s1",
+            "source": "reported",
+            "state": "idle",
+            "submission": null,
+            "submission_settled": false,
+            "wait": null
+          }
+        ],
+        "unseen_steps": [
+          false,
+          true,
+          false
+        ]
+      }
+    }
+  }
+}
