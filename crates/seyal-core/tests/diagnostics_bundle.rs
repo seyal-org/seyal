@@ -234,3 +234,70 @@ fn evidence_heavy_detections_stay_within_the_budget() {
     assert!(b["truncated_note"].is_string());
     rt.shutdown(Duration::from_secs(5));
 }
+
+/// #667: a pane in the wrong colours can be compared with a healthy one from the report alone,
+/// and the report holds nothing the panes show or run.
+#[test]
+fn the_report_compares_each_terminals_colours_without_its_text() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "term.theme", "value": "porcelain"}),
+    )
+    .unwrap();
+    let start = |script: &str| {
+        rt.call(
+            "session.create",
+            json!({"argv": ["sh", "-c", script, "ARG-MARKER"]}),
+        )
+        .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let healthy = start("echo TEXT-MARKER; exec sleep 30");
+    let own = start("printf '\\033]11;#010203\\007TEXT-MARKER'; exec sleep 30");
+    let lost = start("echo TEXT-MARKER; exec sleep 30");
+    for s in [&healthy, &own, &lost] {
+        let shown = rt
+            .call(
+                "session.wait",
+                json!({"session": s, "contains": "TEXT-MARKER", "timeout_ms": 30000}),
+            )
+            .unwrap();
+        assert_eq!(shown["matched"], true);
+    }
+    rt.call("session.theme", json!({"session": lost, "theme": null}))
+        .unwrap();
+    let mut admin = serve(&rt);
+    let row = |b: &Value, s: &str| {
+        b["terminals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["session"] == s)
+            .unwrap()
+            .clone()
+    };
+    let b = poll(&mut admin, |b| {
+        row(b, &lost)["drawn_background"] == "#000000"
+    });
+    let theme = &b["theme"]["background"];
+    assert_eq!(b["theme"]["source"], "setting");
+    assert_eq!(&row(&b, &healthy)["drawn_background"], theme);
+    assert_eq!(row(&b, &healthy)["program_set_background"], false);
+    assert_eq!(row(&b, &own)["drawn_background"], "#010203");
+    assert_eq!(&row(&b, &own)["theme_background"], theme);
+    assert_eq!(row(&b, &own)["program_set_background"], true);
+    assert_eq!(row(&b, &own)["color_changes"][1]["cause"], "program");
+    // The pane that lost its theme says so, and when.
+    assert_eq!(row(&b, &lost)["drawn_background"], "#000000");
+    assert_eq!(row(&b, &lost)["theme_background"], Value::Null);
+    assert_eq!(row(&b, &lost)["program_set_background"], false);
+    let changes = row(&b, &lost)["color_changes"].clone();
+    assert_eq!(changes[0]["cause"], "start");
+    assert_eq!(changes[1]["cause"], "client");
+    assert!(changes[1]["at_ms"].as_u64() >= changes[0]["at_ms"].as_u64());
+    let terminals = b["terminals"].to_string();
+    assert!(!terminals.contains("MARKER"), "{terminals}");
+}

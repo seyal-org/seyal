@@ -3,14 +3,16 @@ use super::*;
 
 impl App {
     pub(super) fn settings(&mut self) {
+        let Some(ui) = self.read_ui_settings() else {
+            return;
+        };
         #[cfg(target_os = "macos")]
         {
             self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
                 .as_bool()
                 .unwrap_or(true);
         }
-        self.appearance =
-            Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
+        self.appearance = Appearance::from_settings(&ui);
         process_manifest::install(
             self.call("settings.get", json!({"key":"ui.process_icons"}))["value"]
                 .as_str()
@@ -97,7 +99,6 @@ impl App {
         // Core applies a Light or Dark pin to the app theme; terminal colour overrides keep
         // following the operating system. The native window follows the pin.
         self.sync_native_appearance();
-        let appearance = if self.os_dark { "dark" } else { "light" };
         // The cursor shape and blink reach every terminal with the theme (a program's own
         // DECSCUSR still wins while it is active).
         let cursor_style = match cursor_style.as_str() {
@@ -111,25 +112,7 @@ impl App {
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
-        let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
-        self.theme_notice = resolved["error"]
-            .as_str()
-            .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
-        let shell_palette = resolved["source"] == "shell";
-        let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
-            .unwrap_or_else(|_| Theme::seyal_dark());
-        if self.current_theme != theme || self.shell_palette != shell_palette || cursor_changed {
-            self.current_theme = theme;
-            self.shell_palette = shell_palette;
-            self.themed_sessions.clear();
-            let sessions: HashSet<_> = self.views.iter().map(|view| view.session.clone()).collect();
-            for id in sessions {
-                if self.set_session_theme(&id, (!shell_palette).then(|| self.current_theme.clone()))
-                {
-                    self.themed_sessions.insert(id);
-                }
-            }
-        }
+        self.resolve_terminal_theme(cursor_changed);
         self.toast_mode = super::notices::Mode::parse(
             self.call("settings.get", json!({"key":"ui.toasts"}))["value"].as_str(),
         );

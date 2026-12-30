@@ -125,6 +125,8 @@ enum Msg {
     HandoffBarrier(mpsc::Sender<Result<(), String>>),
     /// The whole text and which screen it is, of one moment.
     Shown(mpsc::Sender<Option<Shown>>),
+    /// The input modes and colours the program set, as VT (see `VtEngine::carried_state`).
+    CarriedState(mpsc::Sender<String>),
     HistoryReplay(mpsc::Sender<Result<crate::engine::vt::history::Replay, EngineTimeout>>),
     Stop,
 }
@@ -189,6 +191,7 @@ impl Default for Start {
 #[derive(Default)]
 struct Shared {
     screen: Arc<Screen>,
+    colors: colors::ColorLog,
     shell_phase: ShellPhase,
     kube_front: Option<bool>,
     kube_fresh: bool,
@@ -330,8 +333,6 @@ pub struct Snapshot {
     /// Shared, immutable: cloning a snapshot copies a pointer, not the grid.
     pub screen: Arc<Screen>,
     pub generation: u64,
-    /// Whether the program has bracketed paste enabled in this same published engine state.
-    pub(crate) bracketed_paste: bool,
     pub(crate) output_at: Option<std::time::Instant>,
     pub(crate) viewport_baseline: Option<(std::time::Instant, u64)>,
     deferred_work_screen: Option<DeferredWorkScreen>,
@@ -1225,6 +1226,12 @@ impl Session {
             .map(Some)
     }
 
+    /// VT that gives a successor's terminal the input modes and colours this program set.
+    pub(crate) fn carried_state(&self) -> Result<String, EngineTimeout> {
+        self.ask(ENGINE_REPLY_TIMEOUT, Msg::CarriedState)?
+            .ok_or(EngineTimeout)
+    }
+
     /// Where `query` occurs in history and screen, oldest first. Blocks for the engine thread.
     pub fn search(
         &self,
@@ -1260,7 +1267,6 @@ impl Session {
         Snapshot {
             screen: Arc::clone(&s.screen),
             generation: s.generation,
-            bracketed_paste: s.bracketed,
             output_at: s.output_at,
             viewport_baseline: s.viewport_baseline,
             deferred_work_screen: s.deferred_work_screen,
@@ -1425,6 +1431,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
 }
 
+mod colors;
 mod engine_loop;
 mod handoff;
 mod interest;

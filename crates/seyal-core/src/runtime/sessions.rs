@@ -497,7 +497,7 @@ impl Runtime {
         self.remember_launch(id, &env);
         // Core decides the colours, so a program that asks for them right away gets the answer
         // (a client that draws re-applies the same theme).
-        let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);
+        let theme = self.start_theme();
         if let Some(t) = &theme {
             // The convention programs without a colour query read (vim, mutt, ...): foreground;background.
             let dark =
