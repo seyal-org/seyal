@@ -454,3 +454,174 @@ fn over_long_comment_text_is_refused_except_in_the_checkpoint_form() {
     );
     assert_eq!(one(&r, &d, &old["id"])["text"], "t".repeat(2000));
 }
+
+// ------------------------------------------------------------------ since sent
+
+/// The private refs kept for sends, as `(name, commit)`.
+fn marks(d: &Path) -> Vec<(String, String)> {
+    git(d, &["for-each-ref", "--format=%(refname) %(objectname)"])
+        .lines()
+        .filter(|l| l.contains("/begin/sent-"))
+        .map(|l| {
+            let (name, commit) = l.split_once(' ').unwrap();
+            (name.to_string(), commit.to_string())
+        })
+        .collect()
+}
+fn since(r: &Arc<Runtime>, d: &Path) -> Value {
+    ok(r, "review.list", json!({"path": d}))["since"].clone()
+}
+fn changed_since(r: &Arc<Runtime>, d: &Path) -> Value {
+    let begin = since(r, d)["begin"].clone();
+    ok(r, "changes.get", json!({"path": d, "begin": begin}))
+}
+
+#[test]
+fn the_changes_since_the_last_send_are_kept_under_one_ref() {
+    let state = common::unique_dir("since-state").join("layout.json");
+    let r = Runtime::with_state(Some(state.clone()));
+    let d = under_review("since");
+    write(&d, "dirty.txt", "there before\n");
+    let id = comment(&r, &d, "src.rs", 2, "one");
+    assert_eq!(since(&r, &d), Value::Null);
+    let dir = common::unique_dir("since-out");
+    recorder(&r, "a", &dir.join("a"), false);
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "a", "state": "blocked", "seq": 1}),
+    );
+    assert_eq!(
+        code(&r, "review.send", json!({"path": d, "agent": "a"})),
+        "blocked"
+    );
+    assert_eq!((since(&r, &d), marks(&d)), (Value::Null, vec![]));
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "a", "state": "idle", "seq": 2}),
+    );
+
+    recorder(&r, "b", &dir.join("b"), false);
+    let sent = ok(&r, "review.send", json!({"path": d, "agent": "b"}));
+    assert_eq!(sent["since"], true, "{sent}");
+    let first = marks(&d);
+    assert_eq!(first.len(), 1);
+    assert!(since(&r, &d)["at_ms"].as_u64().unwrap() > 0);
+    // Only what happened after the send; what was dirty before is named, not shown.
+    write(&d, "after.txt", "the agent\n");
+    let changed = changed_since(&r, &d);
+    assert_eq!(changed["files"].as_array().unwrap().len(), 1, "{changed}");
+    assert_eq!(changed["files"][0]["path"], "after.txt");
+    // A comment is made on that diff as on any other.
+    let on = ok(
+        &r,
+        "review.comment",
+        json!({"path": d, "tree": changed["tree"], "base": changed["base"], "file": "after.txt",
+            "line": 1, "text": "new one"}),
+    );
+    assert_eq!(on["state"], "current");
+
+    // Checkpoint sends and grants leave it where it is.
+    let cp = ok(&r, "checkpoint.create", json!({"path": d, "label": "c"}))["id"].clone();
+    ok(
+        &r,
+        "review.comment",
+        json!({"path": d, "checkpoint": cp, "file": "src.rs", "line": 3, "text": "cp"}),
+    );
+    recorder(&r, "c", &dir.join("c"), false);
+    ok(
+        &r,
+        "review.send",
+        json!({"path": d, "agent": "c", "checkpoint": cp}),
+    );
+    let mut grant = Caller::full();
+    let token = ok(
+        &r,
+        "token.issue",
+        json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 120,
+            "scopes": ["read", "input", "control"]}),
+    );
+    grant.token = Some(token["token_id"].as_str().unwrap().into());
+    grant.scopes = vec!["read".into(), "input".into(), "control".into()];
+    recorder(&r, "g", &dir.join("g"), false);
+    ok(&r, "files.roots", json!({"set": [d.to_str().unwrap()]}));
+    let by_grant = access::with_caller(Some(grant), || {
+        ok(&r, "review.send", json!({"path": d, "agent": "g"}))
+    });
+    assert_eq!(by_grant["since"], false, "{by_grant}");
+    assert_eq!(marks(&d), first);
+
+    // A person's next send replaces it: still one ref.
+    recorder(&r, "e", &dir.join("e"), false);
+    ok(&r, "review.send", json!({"path": d, "agent": "e"}));
+    let second = marks(&d);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].0, first[0].0);
+    assert_ne!(second[0].1, first[0].1);
+    assert_eq!(changed_since(&r, &d)["files"], json!([]));
+    drop(r);
+
+    let r = Runtime::with_state(Some(state));
+    assert_eq!(
+        since(&r, &d)["begin"].as_str().map(|s| &s[..5]),
+        Some("sent-")
+    );
+    // Kept while a comment of the checkout is left.
+    let all: Vec<Value> = listed(&r, &d).iter().map(|c| c["id"].clone()).collect();
+    for (n, comment) in all.iter().enumerate() {
+        assert_eq!(marks(&d).len(), 1, "{n}");
+        ok(&r, "review.delete", json!({"path": d, "id": comment}));
+    }
+    assert!(all.contains(&id));
+    assert_eq!((since(&r, &d), marks(&d)), (Value::Null, vec![]));
+}
+
+#[test]
+fn a_mark_belongs_to_its_checkout_and_goes_with_it() {
+    let r = Runtime::new();
+    let d = under_review("marks");
+    let made = ok(&r, "worktree.create", json!({"repo": d, "name": "side"}));
+    let side = std::fs::canonicalize(made["path"].as_str().unwrap()).unwrap();
+    write(&side, "src.rs", &SOURCE.replace("done();", "undone();"));
+    let dir = common::unique_dir("marks-out");
+    for (n, root) in [&d, &side].into_iter().enumerate() {
+        comment(&r, root, "src.rs", if n == 0 { 2 } else { 9 }, "note");
+        let name = format!("a{n}");
+        recorder(&r, &name, &dir.join(&name), false);
+        ok(&r, "review.send", json!({"path": root, "agent": name}));
+    }
+    // Linked checkouts share their refs: one each, and each sees only its own.
+    assert_eq!(marks(&d).len(), 2);
+    assert_ne!(since(&r, &d)["begin"], since(&r, &side)["begin"]);
+    // A ref that names another checkout is not believed.
+    let (own, other) = (
+        since(&r, &d)["begin"].clone(),
+        since(&r, &side)["begin"].clone(),
+    );
+    let named = |id: &Value| {
+        marks(&d)
+            .into_iter()
+            .find(|(n, _)| n.ends_with(id.as_str().unwrap()))
+            .unwrap()
+    };
+    git(&d, &["update-ref", &named(&own).0, &named(&other).1]);
+    assert_eq!(since(&r, &d), Value::Null);
+
+    ok(
+        &r,
+        "worktree.remove",
+        json!({"repo": d, "name": "side", "force": true}),
+    );
+    let left = marks(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].0.ends_with(own.as_str().unwrap()));
+
+    let gone = ok(
+        &r,
+        "privacy.delete",
+        json!({"what": ["review_comments"], "confirm": "delete"}),
+    );
+    assert_eq!(gone["complete"], true, "{gone}");
+    assert!(marks(&d).is_empty());
+}

@@ -463,8 +463,13 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         args.push("--force");
     }
     args.push(pstr);
+    // Read before it is gone: the snapshot of the last send is named after it.
+    let root = std::fs::canonicalize(&path).ok();
     git(&top, &args, None)?;
     let _ = std::fs::remove_file(prov_file(&common, name));
+    if let Some(root) = root {
+        let _ = drop_sent(&top, &root);
+    }
     Ok(
         json!({"removed": path, "branch": branch, "branch_kept": true,
         "note": "only the checkout was removed; the branch and its commits are untouched"}),
@@ -495,6 +500,43 @@ fn parse_name_status(out: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A review start that has no name yet: an unreferenced commit of the working tree as it is now.
+/// Its message keeps the head, what was already dirty, the time and the checkout it was taken in.
+pub(crate) struct Start {
+    commit: String,
+    head: String,
+    dirty: Vec<String>,
+}
+
+pub(crate) fn make_start(path: &Path) -> std::io::Result<Start> {
+    let run = |args: &[&str]| git(path, args, None).map_err(std::io::Error::other);
+    let root = crate::vcs::root_of(path)?;
+    let tree = snapshot_tree(path).map_err(std::io::Error::other)?;
+    let head = run(&["rev-parse", "HEAD"])?;
+    let dirty: Vec<String> = run(&["status", "--porcelain", "--untracked-files=all"])?
+        .lines()
+        .take(200)
+        .map(String::from)
+        .collect();
+    let msg = json!({"head": head, "dirty": dirty, "at_ms": crate::platform::now_ms(),
+        "root": root.to_string_lossy()})
+    .to_string();
+    let commit = run(&["commit-tree", &tree, "-p", &head, "-m", &msg])?;
+    Ok(Start {
+        commit,
+        head,
+        dirty,
+    })
+}
+
+/// Names `start` `id`, replacing what had that name.
+pub(crate) fn name_start(path: &Path, id: &str, start: &Start) -> std::io::Result<()> {
+    let name = private_ref(format_args!("begin/{id}"));
+    git(path, &["update-ref", &name, &start.commit], None)
+        .map(drop)
+        .map_err(std::io::Error::other)
+}
+
 /// Records where a review starts: the commit and the working tree as it is now (including
 /// anything already dirty), under a private ref. Later `changes` against it show only what
 /// happened after, and name what was dirty before.
@@ -502,31 +544,35 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
     if !valid(label) {
         return Err("label must be [A-Za-z0-9_-]{1,64}".into());
     }
-    let tree = snapshot_tree(path)?;
-    let head = git(path, &["rev-parse", "HEAD"], None)?;
-    let dirty: Vec<String> = git(
-        path,
-        &["status", "--porcelain", "--untracked-files=all"],
-        None,
-    )?
-    .lines()
-    .take(200)
-    .map(String::from)
-    .collect();
-    let msg = json!({"head": head, "dirty": dirty}).to_string();
-    let commit = git(path, &["commit-tree", &tree, "-p", &head, "-m", &msg], None)?;
+    let start = make_start(path).map_err(|e| e.to_string())?;
     let stamp = crate::platform::now_ms();
     let id = format!("{label}-{stamp}");
-    git(
-        path,
-        &[
-            "update-ref",
-            &private_ref(format_args!("begin/{id}")),
-            &commit,
-        ],
-        None,
-    )?;
-    Ok(json!({"id": id, "head": head, "dirty_at_start": dirty, "source": "observed"}))
+    name_start(path, &id, &start).map_err(|e| e.to_string())?;
+    Ok(json!({"id": id, "head": start.head, "dirty_at_start": start.dirty, "source": "observed"}))
+}
+
+/// The one review start a checkout keeps for what a person last sent to an agent. The name is per
+/// canonical root: linked worktrees share their refs.
+pub(crate) fn sent_id(root: &Path) -> String {
+    let hash = crate::agents::sha_hex(&[&root.to_string_lossy()]);
+    format!("sent-{}", &hash[..16])
+}
+
+/// `{begin, at_ms}` of the last send of the checkout at `root`, when one is kept.
+pub(crate) fn sent_since(root: &Path) -> Option<Value> {
+    let id = sent_id(root);
+    let (_, meta) = begin_ref(root, &id).ok()?;
+    (meta["root"].as_str() == Some(root.to_string_lossy().as_ref()))
+        .then(|| json!({"begin": id, "at_ms": meta["at_ms"]}))
+}
+
+/// Removes what is kept for the last send of the checkout at `root`, through the repository at
+/// `repo`. Nothing kept is not an error.
+pub(crate) fn drop_sent(repo: &Path, root: &Path) -> std::io::Result<()> {
+    let name = private_ref(format_args!("begin/{}", sent_id(root)));
+    git(repo, &["update-ref", "-d", &name], None)
+        .map(drop)
+        .map_err(std::io::Error::other)
 }
 
 fn begin_ref(path: &Path, id: &str) -> R<(String, Value)> {

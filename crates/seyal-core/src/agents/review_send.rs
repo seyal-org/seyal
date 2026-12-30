@@ -18,6 +18,7 @@ use crate::{
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
+    vcs::worktree::{make_start, name_start, sent_id},
 };
 
 /// Bytes of a prompt that keeps its line breaks (`agent.prompt`'s own limit).
@@ -296,6 +297,11 @@ impl Runtime {
                 "no comment fits in one prompt beside what goes with it; nothing was typed",
             ));
         }
+        // Taken before the text is typed, since the agent may edit at once, and named only when
+        // the send went through. A failure here never fails the send.
+        let start = (checkpoint.is_none() && !crate::access::current().is_grant())
+            .then(|| make_start(&scope.root).ok())
+            .flatten();
         if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
             return Err(replaced());
         }
@@ -307,6 +313,8 @@ impl Runtime {
             false,
             Self::grant_token().as_deref(),
         )?;
+        let since = start
+            .is_some_and(|start| name_start(&scope.root, &sent_id(&scope.root), &start).is_ok());
         let recorded = self.x_review_record_sent(
             &out.sent,
             &Sent {
@@ -318,7 +326,7 @@ impl Runtime {
         Ok(
             json!({"sent": out.sent.len(), "sent_ids": out.sent, "skipped_outdated": outdated,
             "skipped_resolved": resolved, "not_sent": out.not_sent, "agent": agent,
-            "run_id": run_id, "recorded": recorded, "prompt": prompt}),
+            "run_id": run_id, "recorded": recorded, "since": since, "prompt": prompt}),
         )
     }
 

@@ -592,9 +592,13 @@ impl Runtime {
         }
         let end = offset + comments.len();
         let more = end < total;
+        // Only the repository-wide form, for a caller that sees the whole checkout.
+        let since = (checkpoint.is_none() && scope.repo && scope.root_ok)
+            .then(|| crate::vcs::worktree::sent_since(&scope.root))
+            .flatten();
         Ok(
             json!({"checkpoint": checkpoint, "comments": comments, "total": total, "offset": offset,
-            "more": more, "next": more.then_some(end)}),
+            "more": more, "next": more.then_some(end), "since": since}),
         )
     }
 
@@ -743,16 +747,30 @@ impl Runtime {
         let id = id_of(p)?;
         let scope = self.x_review_scope(p, true)?;
         let file = self.review_file();
-        {
+        let emptied = {
             let mut d = file.edit()?;
-            let before = d.review_comments.len();
-            d.review_comments
-                .retain(|c| !c.known().is_some_and(|r| r.id == id && scope.sees(r)));
-            if d.review_comments.len() == before {
-                return Err(no_comment(id));
-            }
-        }
+            let found = d
+                .review_comments
+                .iter()
+                .position(|c| c.known().is_some_and(|r| r.id == id && scope.sees(r)))
+                .ok_or_else(|| no_comment(id))?;
+            let path = d
+                .review_comments
+                .remove(found)
+                .known()
+                .map(|r| r.path.clone());
+            path.filter(|path| {
+                !d.review_comments
+                    .iter()
+                    .filter_map(Stored::known)
+                    .any(|r| &r.path == path)
+            })
+        };
         file.commit()?;
+        // The last comment of a checkout takes the snapshot of the last send with it.
+        if let Some(root) = emptied.map(PathBuf::from) {
+            let _ = crate::vcs::worktree::drop_sent(&root, &root);
+        }
         Ok(json!({"id": id, "deleted": true}))
     }
 }
