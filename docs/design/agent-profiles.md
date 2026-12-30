@@ -22,16 +22,33 @@ counts rows between that row and the lower separator. Text there is a draft, inc
 when it spans several rows.
 
 Mark-based editors can set `inverted_hint = true` when the cursor covers an empty cell or
-the first glyph of the placeholder. This form requires full-width rules, a footer fragment,
-and the exact declared placeholder. Its tail uses the recorded faint style or the distinct
+the first glyph of a declared placeholder. This form requires full-width rules. The
+placeholder tail uses the recorded faint style or the distinct
 `input.painted_suggestion.plain_foreground`. An ordinary draft with the cursor on its first
-glyph remains a draft.
+glyph remains a draft. With `footer_rows_max` set, the profile declares an inclusive range
+from `footer_rows` to that maximum. This counts rows after the newest complete editor frame.
+`footer` can be omitted in this mode. When set, it matches the final footer row.
+`footer_indent` constrains every trailing row to the observed minimum indentation. The two full-width separators must match in glyph and
+style, the first editor row must start with the declared mark, and empty or placeholder text
+still requires a painted cursor. The viewport must be live and unscrolled. These checks reject
+ordinary output that only draws the text box and frames too far above the live bottom. Any
+text across several editor rows is treated as a draft.
+
+`[input.rendered_cursor.boxed]` uses that same footer range. It declares four `corners`
+in reading order, a `side` glyph and a fixed number of interior `rows`. The rail and side
+cells meet at the viewport edges and use the same style. `rail_labels = true` allows inline
+labels between the horizontal edge glyphs. `markless = true` allows an empty prefix before the
+painted cursor. Only the configured cursor cell may invert the ordinary blank colours in an
+empty interior. A box with an ambiguous boundary or an unverified empty cursor stays unknown.
 
 `[input.failure]` applies to both painted and visible cursors. `chrome` lists rows
 immediately above the input, in screen order, including its upper rule when present.
-A single glyph denotes its full-width rule. An optional `notice` matches the whole notice
-across wraps, with whitespace collapsed. The red banner and notice have distinct
-foregrounds. A banner can settle only a recognized, empty live composer.
+A single glyph denotes its full-width rule. `optional_chrome` lists the exact allowed spellings
+for one row directly above that chrome. Core skips that row only on a match. An optional `notice` matches the whole notice
+across wraps, with whitespace collapsed. Alternatively, `notice_id_prefix` matches one
+uniformly coloured notice beginning with the declared prefix, followed by a hexadecimal UUID
+and a hyphen-separated decimal suffix. The red banner and notice have distinct foregrounds.
+A banner can settle only a recognized, empty live composer.
 
 ### Session-bound transcript headers
 
