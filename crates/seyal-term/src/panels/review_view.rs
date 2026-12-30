@@ -570,7 +570,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
                 A11Y_DIFF + line as u64,
                 format!(
                     "{side}{}",
-                    row_words(&diff, &nos, line, &state.review.comments, &path)
+                    row_words(diff, nos, line, &state.review.comments, &path)
                 ),
                 view.cursor == line,
             ));

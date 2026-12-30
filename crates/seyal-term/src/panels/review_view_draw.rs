@@ -789,7 +789,7 @@ fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     let on_cursor = !f.writing && f.state.review.drag.is_none() && view.cursor == i;
     f.under(scene, r, i, view.right_side, on_cursor);
     let undo = f.state.review.drag.is_none()
-        && hunk_undoable(f.state, &f.lines, i)
+        && hunk_undoable(f.state, f.lines, i)
         && (contains(r, f.pointer) || view.cursor == i);
     let cut = if undo { UNDO_WIDTH + 12.0 } else { 0.0 };
     say(

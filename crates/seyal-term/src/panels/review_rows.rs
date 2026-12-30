@@ -226,7 +226,7 @@ pub(in crate::app) fn rows(
             card(&mut out, c, width, editing);
         }
     }
-    let body = diff_part(&lines, split);
+    let body = diff_part(lines, split);
     // The first row holding each diff line, found once: not once per row and comment.
     let mut row_of: Vec<Option<usize>> = vec![None; lines.len()];
     for (n, row) in body.iter().enumerate() {

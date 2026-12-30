@@ -932,10 +932,11 @@ impl App {
         // The file on screen stays the one on screen when others arrive beside it, and comes
         // back after a reading that failed in passing.
         let open = self.panels.file_open || self.panels.shown_file().is_some();
-        if changes.error.is_some() && same {
-            if let Some(path) = &kept {
-                self.panels.lost_file = Some((path.clone(), open, self.panels.diff_first));
-            }
+        if changes.error.is_some()
+            && same
+            && let Some(path) = &kept
+        {
+            self.panels.lost_file = Some((path.clone(), open, self.panels.diff_first));
         }
         let lost = (same && changes.error.is_none())
             .then(|| self.panels.lost_file.take())

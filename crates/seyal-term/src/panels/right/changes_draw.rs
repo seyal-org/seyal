@@ -363,7 +363,7 @@ pub(super) fn diff(
         diff_head(scene, layout, state, file, tray, pointer, colors);
     }
     review_draw::hint(scene, layout, state, tray, colors);
-    let marks = review_draw::Rows::new(state, &lines);
+    let marks = review_draw::Rows::new(state, lines);
     let left = marks.as_ref().map_or(10.0, review_draw::Rows::text_left);
     let place = |i: usize| {
         [
