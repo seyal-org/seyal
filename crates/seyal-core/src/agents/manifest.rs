@@ -465,6 +465,13 @@ pub struct Instructions {
     pub verified: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeHookRelaunch {
+    pub parent_arg: String,
+    pub child_args: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
@@ -476,6 +483,9 @@ pub struct KindManifest {
     /// Environment marker set on a child when the CLI re-executes the identical script invocation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_relaunch_env: Option<String>,
+    /// Arguments identifying a private native service started directly by the pane CLI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_native_relaunch: Option<NativeHookRelaunch>,
     /// Standalone glyphs that mark a resting OSC title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resting_title_marks: Vec<char>,
@@ -744,6 +754,19 @@ impl Manifest {
                         .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
             }) {
                 return Err(format!("{k}: invalid hook relaunch environment marker"));
+            }
+            if let Some(relaunch) = &m.hook_native_relaunch {
+                if relaunch.parent_arg.is_empty()
+                    || relaunch.child_args.is_empty()
+                    || relaunch.child_args.len() > 8
+                    || relaunch.child_args.iter().any(String::is_empty)
+                {
+                    return Err(format!("{k}: invalid native hook relaunch arguments"));
+                }
+                s(&relaunch.parent_arg, "native hook relaunch parent argument")?;
+                for arg in &relaunch.child_args {
+                    s(arg, "native hook relaunch child argument")?;
+                }
             }
             if m.resting_title_marks.len() > 16
                 || m.resting_title_marks

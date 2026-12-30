@@ -170,8 +170,14 @@ impl Loaded {
         let mut count = 0_u16;
         let mut last = None;
         let mut detail = None;
-        for i in end.saturating_sub(200)..end {
-            let row = row_text(&screen.rows[i]);
+        for (i, cells) in screen
+            .rows
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(end.saturating_sub(200))
+        {
+            let row = row_text(cells);
             let text = row.trim_end().trim_end_matches(spec.right_border).trim();
             if text.is_empty() {
                 continue;

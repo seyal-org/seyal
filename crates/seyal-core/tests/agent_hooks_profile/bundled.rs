@@ -501,6 +501,20 @@ sleep 15
 
 #[test]
 fn claude_background_stop_releases_the_approval_guard() {
+    claude_stop_after_pane_answer(true, "Stop");
+}
+
+#[test]
+fn claude_plain_stop_releases_the_approval_guard() {
+    claude_stop_after_pane_answer(false, "Stop");
+}
+
+#[test]
+fn claude_failed_stop_releases_the_approval_guard() {
+    claude_stop_after_pane_answer(false, "StopFailure");
+}
+
+fn claude_stop_after_pane_answer(background: bool, event: &str) {
     let (r, sock) = start();
     let files = common::unique_dir("claude-background-release");
     for (file, bytes) in [
@@ -510,8 +524,12 @@ fn claude_background_stop_releases_the_approval_guard() {
                 .as_slice(),
         ),
         (
-            "background",
-            include_bytes!("../fixtures/agents/claude/2.1.352-background-screen.txt").as_slice(),
+            "idle",
+            if background {
+                include_bytes!("../fixtures/agents/claude/2.1.352-background-screen.txt").as_slice()
+            } else {
+                include_bytes!("../fixtures/agents/claude/2.1.352-idle-after-reply.txt").as_slice()
+            },
         ),
         (
             "permission",
@@ -520,11 +538,25 @@ fn claude_background_stop_releases_the_approval_guard() {
         ),
         (
             "stop",
-            include_bytes!("../fixtures/agents/claude/2.1.352-hook-Stop-background.json")
-                .as_slice(),
+            if background {
+                include_bytes!("../fixtures/agents/claude/2.1.352-hook-Stop-background.json")
+                    .as_slice()
+            } else {
+                include_bytes!("../fixtures/agents/claude/2.1.352-hook-Stop.json").as_slice()
+            },
         ),
     ] {
         std::fs::write(files.join(file), bytes).unwrap();
+    }
+    if event == "StopFailure" {
+        std::fs::write(
+            files.join("failure"),
+            include_bytes!("../fixtures/agents/claude/2.1.352-hook-StopFailure.json"),
+        )
+        .unwrap();
+    }
+    if background {
+        std::fs::write(files.join("background"), []).unwrap();
     }
     let script = r#"
 export SEYAL_SOCKET="$2"
@@ -533,12 +565,23 @@ while [ ! -f draw ]; do sleep 0.04; done
 printf '\033[?25l'
 cat approval
 "$1" agent hook claude PermissionRequest < permission
+while [ ! -f try-stop ]; do sleep 0.04; done
+if [ -f background ]; then printf '\033[2J\033[Hawaiting external tool'; fi
+"$1" agent hook claude Stop < stop > early-stop 2>&1
+while [ ! -f redraw ]; do sleep 0.04; done
+printf '\033[2J\033[H'
+cat approval
+"$1" agent hook claude PermissionRequest < permission
 key="$(dd bs=1 count=1 2>/dev/null)"
 [ "$key" = "$(printf '\r')" ] || exit 1
 printf '\033[2J\033[H'
-printf '%s\033[22;3H\033[?25h' "$(cat background)"
+printf '%s\033[22;3H\033[?25h' "$(cat idle)"
 while [ ! -f stop-now ]; do sleep 0.04; done
-"$1" agent hook claude Stop < stop
+if [ "$3" = StopFailure ]; then
+    "$1" agent hook claude "$3" < failure
+else
+    "$1" agent hook claude "$3" < stop
+fi
 exec sleep 30
 "#;
     let agent = "claude-background-approval";
@@ -547,7 +590,7 @@ exec sleep 30
         "agent.start",
         json!({
             "kind":"claude","name":agent,"cwd":files,"placement":"tab",
-            "argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),sock]
+            "argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),sock,event]
         }),
     );
     ok(
@@ -570,47 +613,65 @@ exec sleep 30
             thread::sleep(std::time::Duration::from_millis(25));
         }
     };
-    wait("background approval", &|| {
+    let wait_for_dialog = || {
+        wait("recognised approval", &|| {
+            let view = ok(&r, "agent.get", json!({"agent":agent}));
+            let menu = ok(&r, "agent.blocked", json!({"agent":agent}));
+            (menu["can_approve"] == true
+                && view["approval_pending"] == true
+                && view["report"]["via"] == "pane"
+                && view["report"]["state"] == "blocked")
+                .then_some(menu)
+        })
+    };
+    wait_for_dialog();
+    std::fs::write(files.join("try-stop"), []).unwrap();
+    let early = wait("early authenticated Stop", &|| {
         let view = ok(&r, "agent.get", json!({"agent":agent}));
-        let menu = ok(&r, "agent.blocked", json!({"agent":agent}));
-        (menu["can_approve"] == true
-            && view["approval_pending"] == true
-            && view["report"]["via"] == "pane")
-            .then_some(menu)
+        (view["report"]["via"] == "pane" && view["report"]["state"] == "idle").then_some(view)
     });
+    assert_eq!(early["approval_pending"], true, "{early}");
+    std::fs::write(files.join("redraw"), []).unwrap();
+    wait_for_dialog();
     ok(
         &r,
         "session.send_key",
         json!({"session":begun["session"],"key":"Enter"}),
     );
-    let view = wait("background screen before Stop", &|| {
+    let idle = wait("idle screen before final Stop", &|| {
         let view = ok(&r, "agent.get", json!({"agent":agent}));
         view["text"]
             .as_str()
-            .is_some_and(|text| text.contains("1 shell still running"))
+            .is_some_and(|text| {
+                text.contains(if background {
+                    "1 shell still running"
+                } else {
+                    "← for agents"
+                })
+            })
             .then_some(view)
     });
-    assert_eq!(view["approval_pending"], true);
-    ok(
-        &r,
-        "agent.report",
-        json!({"agent":agent,"state":"idle","wait":{"kind":"background"}}),
-    );
-    assert_eq!(
-        ok(&r, "agent.get", json!({"agent":agent}))["approval_pending"],
-        true
-    );
+    assert_eq!(idle["approval_pending"], true, "{idle}");
     std::fs::write(files.join("stop-now"), []).unwrap();
-    let settled = wait("authenticated background Stop", &|| {
+    let expected = if event == "StopFailure" {
+        "failed"
+    } else {
+        "idle"
+    };
+    let settled = wait("authenticated Stop", &|| {
         let view = ok(&r, "agent.get", json!({"agent":agent}));
         (view["approval_pending"] == false
             && view["report"]["via"] == "pane"
-            && view["lifecycle_state"] == "idle")
+            && view["report"]["state"] == expected)
             .then_some(view)
     });
-    assert_eq!(settled["lifecycle_state"], "idle", "{settled}");
-    assert_eq!(settled["wait"]["kind"], "background", "{settled}");
-    assert_eq!(settled["wait"]["background"]["count"], 1, "{settled}");
+    assert_eq!(settled["lifecycle_state"], expected, "{settled}");
+    if background {
+        assert_eq!(settled["wait"]["kind"], "background", "{settled}");
+        assert_eq!(settled["wait"]["background"]["count"], 1, "{settled}");
+    } else if expected == "idle" {
+        assert!(settled["wait"].is_null(), "{settled}");
+    }
     ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
     common::remove_own(files).unwrap();
 }

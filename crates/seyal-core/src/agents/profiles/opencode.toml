@@ -8,7 +8,12 @@ display = "OpenCode"
 order = 4
 
 [detect]
+process_names = ["opencode"]
 drop_rules = ["*"]
+
+[detect.hook_native_relaunch]
+parent_arg = "--standalone"
+child_args = ["serve", "--stdio"]
 
 [[detect.rules]]
 id = "permission"

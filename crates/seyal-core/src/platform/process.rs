@@ -135,6 +135,14 @@ pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn full_executable_name(pid: u32) -> Option<String> {
+    executable_path(pid)?
+        .file_name()?
+        .to_str()
+        .map(str::to_owned)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn executable_path(pid: u32) -> Option<std::path::PathBuf> {
     let pid = libc::c_int::try_from(pid).ok()?;
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: path is writable for the advertised length and lives through the call.
@@ -146,10 +154,7 @@ pub(crate) fn full_executable_name(pid: u32) -> Option<String> {
         .ok()?
         .to_str()
         .ok()?;
-    std::path::Path::new(path)
-        .file_name()?
-        .to_str()
-        .map(str::to_owned)
+    Some(std::path::PathBuf::from(path))
 }
 
 #[cfg(target_os = "linux")]
@@ -405,13 +410,23 @@ pub(crate) use full_executable_name as executable_name;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn executable_name(pid: u32) -> Option<String> {
-    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let path = executable_path(pid)?;
     let name = path.file_name()?.to_str()?;
     Some(name.strip_suffix(" (deleted)").unwrap_or(name).to_owned())
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn executable_path(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn executable_name(_: u32) -> Option<String> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn executable_path(_: u32) -> Option<std::path::PathBuf> {
     None
 }
 

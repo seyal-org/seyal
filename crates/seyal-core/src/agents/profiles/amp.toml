@@ -8,6 +8,7 @@ display = "Amp"
 order = 5
 
 [detect]
+process_names = ["amp"]
 drop_rules = ["*"]
 
 [[detect.rules]]

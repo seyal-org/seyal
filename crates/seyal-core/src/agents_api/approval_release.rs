@@ -1,4 +1,4 @@
-//! Release evidence for approval dialogs that end with a native cancellation or background Stop.
+//! Release evidence for approval dialogs answered in their own pane.
 use super::*;
 use crate::agent::ApprovalGuard;
 
@@ -60,24 +60,28 @@ pub(super) fn native_approval_cancelled(
         )
 }
 
-pub(super) fn approval_background_finished(
+pub(super) fn pane_approval_finished(
     guard: ApprovalGuard,
     report: Option<&Report>,
+    snap: &Snapshot,
     generation: u64,
     now: Instant,
     limits: Limits,
 ) -> bool {
-    !guard.ambiguous
+    guard.answer.is_none()
+        && !guard.ambiguous
+        && guard.recognized
         && guard.generation == generation
+        && snap.generation > guard.screen_gen
+        && snap.output_at.is_some_and(|at| at > guard.at)
+        && guard.screen.is_some_and(|before| {
+            live_screen_fingerprint(&snap.screen).is_some_and(|after| after != before)
+        })
         && report.is_some_and(|report| {
             report.via == "pane"
-                && report.state == State::Idle
+                && matches!(report.state, State::Idle | State::Done | State::Failed)
                 && report.at > guard.at
                 && report.screen_gen >= guard.screen_gen
                 && report.is_fresh(now, limits)
-                && report
-                    .wait
-                    .as_ref()
-                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Background)
         })
 }

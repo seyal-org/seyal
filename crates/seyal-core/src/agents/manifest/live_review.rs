@@ -20,6 +20,9 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
     a.command != b.command
         || a.resume != b.resume
         || a.private_server_flag != b.private_server_flag
+        || a.hook_launcher_scripts != b.hook_launcher_scripts
+        || a.hook_relaunch_env != b.hook_relaunch_env
+        || a.hook_native_relaunch != b.hook_native_relaunch
         || a.model_args != b.model_args
         || a.effort_args != b.effort_args
         || a.mcp_list != b.mcp_list
@@ -211,6 +214,9 @@ impl Store {
             (
                 incoming,
                 Box::new(move |_, field| match field {
+                    "hook_launcher_scripts" => n.hook_launcher_scripts,
+                    "hook_relaunch_env" => n.hook_relaunch_env,
+                    "hook_native_relaunch" => n.hook_native_relaunch,
                     "resume" => n.resume,
                     "pane_env" => n.pane_env,
                     "mcp_list" | "mcp_add" | "mcp_manual_remove" | "mcp_ownership" => n.mcp,
@@ -235,6 +241,15 @@ impl Store {
                 continue;
             };
             let named = |field: &str| named(name.as_str(), field);
+            if !named("hook_launcher_scripts") {
+                kind.hook_launcher_scripts = active.hook_launcher_scripts.clone();
+            }
+            if !named("hook_relaunch_env") {
+                kind.hook_relaunch_env = active.hook_relaunch_env.clone();
+            }
+            if !named("hook_native_relaunch") {
+                kind.hook_native_relaunch = active.hook_native_relaunch.clone();
+            }
             let [
                 resume,
                 pane_env,
@@ -313,5 +328,44 @@ impl Store {
             }
         }
         Ok(incoming)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_profiles_inherit_hook_launcher_metadata() {
+        let store = Store::default();
+        let json = r#"{"version":1,"kinds":{
+            "copilot":{"process_names":["copilot"]},
+            "gemini":{"process_names":["gemini"]},
+            "opencode":{"process_names":["opencode"]}
+        }}"#;
+        let incoming = store.parse_incoming(json).unwrap();
+        assert_eq!(
+            incoming.kinds["copilot"].hook_launcher_scripts,
+            ["npm-loader.js"]
+        );
+        assert_eq!(
+            incoming.kinds["gemini"].hook_relaunch_env.as_deref(),
+            Some("GEMINI_CLI_NO_RELAUNCH"),
+        );
+        assert_eq!(
+            incoming.kinds["opencode"].hook_native_relaunch,
+            store.active.manifest.kinds["opencode"].hook_native_relaunch,
+        );
+
+        let toml =
+            "id = 'copilot'\nversion = '1'\nengine = 1\n[detect]\nprocess_names = ['copilot']\n";
+        let incoming = store.parse_incoming(toml).unwrap();
+        assert_eq!(
+            incoming.kinds["copilot"].hook_launcher_scripts,
+            ["npm-loader.js"]
+        );
+        let explicit = format!("{toml}hook_launcher_scripts = []\n");
+        let incoming = store.parse_incoming(&explicit).unwrap();
+        assert!(incoming.kinds["copilot"].hook_launcher_scripts.is_empty());
     }
 }

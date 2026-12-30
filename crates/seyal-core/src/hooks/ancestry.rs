@@ -3,7 +3,7 @@
 use crate::{
     agents::{
         identify::{Identified, Via},
-        manifest::{Manifest, SharedServer},
+        manifest::{Manifest, NativeHookRelaunch, SharedServer},
     },
     platform::process,
 };
@@ -122,6 +122,7 @@ pub(crate) fn pane_hook_rejection(
         .and_then(|hooks| hooks.shared_server.as_ref());
     let mut chain = AgentChain::default();
     let mut child_script = None;
+    let mut child_pid = None;
     let mut rejection = HookRejection::Unattributable;
     let inspected = inspect_with(
         peer.pid,
@@ -148,25 +149,32 @@ pub(crate) fn pane_hook_rejection(
                 .filter(|found| found.via == Via::Script)
                 .and_then(|found| {
                     let args = argv.get()?.as_ref()?;
-                    let marker = manifest
-                        .kinds
-                        .get(&found.kind)?
-                        .hook_relaunch_env
-                        .as_deref();
+                    let marker = manifest.kinds[&found.kind].hook_relaunch_env.as_deref()?;
                     ScriptInvocation::read(pid, args, marker)
                 });
             let child = std::mem::replace(&mut child_script, script);
             let script = child_script.as_ref();
-            let script_name = script
-                .and_then(|script| script.path.file_name())
-                .and_then(|name| name.to_str());
             let relaunched = script.zip(child.as_ref()).is_some_and(|(parent, child)| {
-                parent.relaunched == Some(false)
-                    && child.relaunched == Some(true)
+                !parent.relaunched
+                    && child.relaunched
                     && parent.path == child.path
                     && parent.arguments == child.arguments
             });
-            let nested = chain.observe(manifest, found, script_name, relaunched);
+            let previous_pid = child_pid.replace(pid);
+            let nested = chain.observe(manifest, found, relaunched, |profile| {
+                previous_pid.is_some_and(|child_pid| {
+                    private_native_child(
+                        profile,
+                        process::argv(pid).as_deref(),
+                        process::argv(child_pid).as_deref(),
+                        || {
+                            process::executable_path(pid)
+                                .zip(process::executable_path(child_pid))
+                                .is_some_and(|(parent, child)| parent == child)
+                        },
+                    )
+                })
+            });
             if shared {
                 rejection = HookRejection::SharedServer;
             } else if nested {
@@ -179,14 +187,37 @@ pub(crate) fn pane_hook_rejection(
     (inspected != Some(false)).then_some(rejection)
 }
 
+fn private_native_child(
+    profile: &NativeHookRelaunch,
+    parent: Option<&[String]>,
+    child: Option<&[String]>,
+    same_image: impl FnOnce() -> bool,
+) -> bool {
+    !profile.child_args.is_empty()
+        && parent.and_then(|args| args.get(1..)).is_some_and(|args| {
+            args.iter()
+                .take_while(|arg| *arg != "--")
+                .any(|arg| arg == &profile.parent_arg)
+        })
+        && child
+            .and_then(|args| args.get(1..))
+            .is_some_and(|args| args.starts_with(&profile.child_args))
+        && same_image()
+}
+
 struct ScriptInvocation {
     path: std::path::PathBuf,
     arguments: Vec<String>,
-    relaunched: Option<bool>,
+    relaunched: bool,
 }
 
 impl ScriptInvocation {
-    fn read(pid: u32, argv: &[String], marker: Option<&str>) -> Option<Self> {
+    fn read(pid: u32, argv: &[String], marker: &str) -> Option<Self> {
+        let relaunched = match process::environment(pid, &[marker])?.as_slice() {
+            [] => false,
+            [(_, value)] if value == "true" => true,
+            _ => return None,
+        };
         let at = argv
             .iter()
             .enumerate()
@@ -202,22 +233,10 @@ impl ScriptInvocation {
                 .canonicalize()
                 .ok()?
         };
-        let relaunched = marker
-            .and_then(|marker| process::environment(pid, &[marker]))
-            .and_then(|env| match env.as_slice() {
-                [] => Some(false),
-                [(_, value)] if value == "true" => Some(true),
-                _ => None,
-            });
         // Arguments are compared only for opted-in script relaunches and never reported.
-        let arguments = if relaunched.is_some() {
-            argv[at + 1..].to_vec()
-        } else {
-            Vec::new()
-        };
         Some(Self {
             path,
-            arguments,
+            arguments: argv[at + 1..].to_vec(),
             relaunched,
         })
     }
@@ -230,14 +249,14 @@ struct AgentChain {
 }
 
 impl AgentChain {
-    /// Walking from the hook toward the pane, a declared interpreter launcher can wrap its
-    /// immediate native child. A shell or another program between them ends that exception.
+    /// An interpreter can wrap its immediate same-kind native child. A shell or another
+    /// program between them ends the exception.
     fn observe(
         &mut self,
         manifest: &Manifest,
         found: Option<Identified>,
-        script: Option<&str>,
         relaunched: bool,
+        native_relaunch: impl FnOnce(&NativeHookRelaunch) -> bool,
     ) -> bool {
         let previous = std::mem::replace(&mut self.child, found);
         let Some(found) = self.child.as_ref() else {
@@ -259,17 +278,15 @@ impl AgentChain {
         {
             return false;
         }
-        if found.via == Via::Script
-            && previous
-                .as_ref()
-                .is_some_and(|child| child.via == Via::Name && child.kind == found.kind)
-            && script.is_some_and(|script| {
-                manifest.kinds.get(&found.kind).is_some_and(|kind| {
-                    kind.hook_launcher_scripts
-                        .iter()
-                        .any(|declared| declared == script)
-                })
-            })
+        if previous
+            .as_ref()
+            .is_some_and(|child| child.via == Via::Name && child.kind == found.kind)
+            && (found.via == Via::Script
+                || (found.via == Via::Name
+                    && manifest.kinds[&found.kind]
+                        .hook_native_relaunch
+                        .as_ref()
+                        .is_some_and(native_relaunch)))
         {
             return false;
         }
@@ -408,7 +425,7 @@ mod tests {
             let relaunched = node.same_script_and_args_as_child
                 && node.relaunch_child == Some(false)
                 && child.is_some_and(|c| c.relaunch_child == Some(true));
-            if chain.observe(manifest, found, node.script_basename.as_deref(), relaunched) {
+            if chain.observe(manifest, found, relaunched, |_| false) {
                 return Some(HookRejection::NestedAgent);
             }
             child = Some(node);
@@ -442,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_hook_launcher_cannot_hide_a_shell_tools_nested_process() {
+    fn an_immediate_same_kind_script_can_wrap_the_native_agent_but_a_shell_breaks_the_pair() {
         let manifest = Manifest::builtin();
         let mut case = recorded_chains()
             .find(|case| {
@@ -465,6 +482,8 @@ mod tests {
             .iter()
             .position(|node| node.script_basename.is_some())
             .unwrap();
+        case.nodes[at].script_basename = Some("wrapper.py".into());
+        assert_eq!(replay(&manifest, &case.nodes), None);
         case.nodes.insert(
             at,
             RecordedProcess {
@@ -481,6 +500,86 @@ mod tests {
             replay(&manifest, &case.nodes),
             Some(HookRejection::NestedAgent)
         );
+    }
+
+    #[test]
+    fn native_ancestry_uses_the_recorded_executable_basenames() {
+        let manifest = Manifest::builtin();
+        for kind in ["amp", "droid", "opencode"] {
+            let case = recorded_chains()
+                .find(|case| case.kind == kind && case.launch == "direct")
+                .unwrap();
+            let native = case.nodes.iter().find(|node| node.exe == kind).unwrap();
+            assert_eq!(
+                crate::agents::identify::kind_of(&manifest, &native.exe, || None, None),
+                Some(Identified {
+                    kind: kind.into(),
+                    via: Via::Name
+                }),
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_native_server_needs_the_launcher_flag_child_arguments_and_same_image() {
+        let manifest = Manifest::builtin();
+        let profile = manifest.kinds["opencode"]
+            .hook_native_relaunch
+            .as_ref()
+            .unwrap();
+        let parent = ["opencode", "--standalone"].map(String::from);
+        let child = ["opencode", "serve", "--stdio", "--port", "0"].map(String::from);
+        assert!(private_native_child(
+            profile,
+            Some(&parent),
+            Some(&child),
+            || true
+        ));
+        assert!(!private_native_child(
+            profile,
+            Some(&parent),
+            Some(&child),
+            || false
+        ));
+        assert!(!private_native_child(
+            profile,
+            Some(&parent[..1]),
+            Some(&child),
+            || true
+        ));
+        assert!(!private_native_child(
+            profile,
+            Some(&parent),
+            Some(&child[..1]),
+            || true
+        ));
+
+        let native = Identified {
+            kind: "opencode".into(),
+            via: Via::Name,
+        };
+        let mut adjacent = AgentChain::default();
+        assert!(!adjacent.observe(&manifest, Some(native.clone()), false, |_| false));
+        assert!(!adjacent.observe(&manifest, Some(native.clone()), false, |_| true));
+        let mut nested = AgentChain::default();
+        assert!(!nested.observe(&manifest, Some(native.clone()), false, |_| false));
+        assert!(!nested.observe(&manifest, None, false, |_| false));
+        assert!(nested.observe(&manifest, Some(native), false, |_| unreachable!()));
+    }
+
+    #[test]
+    fn a_native_nested_agent_is_detected_on_either_side_of_the_tool_shell() {
+        let manifest = Manifest::builtin();
+        for other in ["amp", "droid", "opencode"] {
+            for (inner, outer) in [("claude", other), (other, "claude")] {
+                let mut chain = AgentChain::default();
+                let identify =
+                    |exe| crate::agents::identify::kind_of(&manifest, exe, || None, None);
+                assert!(!chain.observe(&manifest, identify(inner), false, |_| false));
+                assert!(!chain.observe(&manifest, identify("sh"), false, |_| false));
+                assert!(chain.observe(&manifest, identify(outer), false, |_| unreachable!()));
+            }
+        }
     }
 
     #[test]

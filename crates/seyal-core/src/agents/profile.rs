@@ -15,7 +15,8 @@ use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
     GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks,
-    Manifest, McpRemoveConfig, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
+    Manifest, McpRemoveConfig, NativeHookRelaunch, Perm, Rule, ScreenReplyProfile,
+    TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -174,6 +175,10 @@ const TOP: &[(&str, N)] = &[
             ("process_names", Leaf),
             ("hook_launcher_scripts", Leaf),
             ("hook_relaunch_env", Leaf),
+            (
+                "hook_native_relaunch",
+                T(&[("parent_arg", Leaf), ("child_args", Leaf)]),
+            ),
             ("resting_title_marks", Leaf),
             ("identify", Leaf),
             ("drop_rules", Leaf),
@@ -479,9 +484,10 @@ struct Detect {
     #[serde(default)]
     process_names: Vec<String>,
     #[serde(default)]
-    hook_launcher_scripts: Vec<String>,
+    hook_launcher_scripts: Option<Vec<String>>,
     #[serde(default)]
     hook_relaunch_env: Option<String>,
+    hook_native_relaunch: Option<NativeHookRelaunch>,
     #[serde(default)]
     resting_title_marks: Vec<char>,
     #[serde(default)]
@@ -636,6 +642,9 @@ pub struct ProfileMeta {
 /// when the profile overrides it, like a JSON manifest entry).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Named {
+    pub hook_launcher_scripts: bool,
+    pub hook_relaunch_env: bool,
+    pub hook_native_relaunch: bool,
     pub resume: bool,
     pub pane_env: bool,
     pub mcp: bool,
@@ -903,6 +912,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         legacy = i.legacy;
     }
     let named = Named {
+        hook_launcher_scripts: detect.hook_launcher_scripts.is_some(),
+        hook_relaunch_env: detect.hook_relaunch_env.is_some(),
+        hook_native_relaunch: detect.hook_native_relaunch.is_some(),
         resume: !resume.is_empty(),
         pane_env: launch.pane_env.is_some(),
         mcp: named_mcp,
@@ -914,8 +926,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     };
     let kind = KindManifest {
         process_names: detect.process_names,
-        hook_launcher_scripts: detect.hook_launcher_scripts,
+        hook_launcher_scripts: detect.hook_launcher_scripts.unwrap_or_default(),
         hook_relaunch_env: detect.hook_relaunch_env,
+        hook_native_relaunch: detect.hook_native_relaunch,
         resting_title_marks: detect.resting_title_marks,
         identify: detect.identify,
         rules,

@@ -57,6 +57,10 @@ pub(crate) enum PaneRef<'a> {
     Resume,
 }
 
+pub(crate) fn hook_kind_mismatch(agent_kind: &str, hook_kind: &str) -> bool {
+    !matches!(agent_kind, "reported" | crate::agents::manifest::GENERIC) && agent_kind != hook_kind
+}
+
 /// The name of the agent on `session`, else a free one for its pane; and whether it exists.
 pub(crate) fn pane_agent(
     agents: &std::collections::HashMap<String, crate::agent::Agent>,
@@ -603,6 +607,24 @@ impl Runtime {
             hook: Option<Hook>,
         }
         let mut a: Rep = params(p)?;
+        let report_session = || {
+            let session = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.id == a.pane)
+                .map(|x| x.session.clone())
+                .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+            if let Some(caller) = crate::access::ambient()
+                && let Some(sessions) = caller.sessions
+                && !sessions.contains(&session)
+            {
+                return Err(err("denied", "pane session changed"));
+            }
+            Ok(session)
+        };
+        let mut hooked_session = None;
         let supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
         let mut hook_correlation: Option<(
@@ -625,12 +647,13 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
                 return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
             }
-            let profile = self
+            let (profile, marker) = self
                 .x_inner(|i| {
                     i.manifest
                         .active
                         .kind(&h.kind)
                         .and_then(|k| k.hooks.clone())
+                        .map(|profile| (profile, i.manifest.active_marker.clone()))
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -663,23 +686,41 @@ impl Runtime {
             if h.needs {
                 return Ok(crate::hooks::needs_answer(&profile, &h.event));
             }
+            let session = report_session()?;
+            let kind_mismatch = self.agents.locked().values().any(|agent| {
+                agent.session == session
+                    && agent.pane.as_deref() == Some(a.pane.as_str())
+                    && hook_kind_mismatch(&agent.kind, &h.kind)
+            });
+            if kind_mismatch {
+                self.note_ignored_hook(&a.pane, &session, "hook_kind_mismatch");
+                return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
+            }
             if let Some(peer) = crate::runtime::state::socket_peer()
-                && let Some(session) = self.caller_pane_token_session()
+                && let Some(own_session) = self.caller_pane_token_session()
             {
+                if own_session != session {
+                    return Err(err("denied", "pane session changed"));
+                }
                 let shell = self
                     .get(&session)
                     .ok()
                     .and_then(|pane| pane.leader_pid())
                     .and_then(|pid| u32::try_from(pid).ok());
                 let rejection = match shell {
-                    Some(shell) => self.x_inner(|inner| {
-                        crate::hooks::ancestry::pane_hook_rejection(
-                            &inner.manifest.active.manifest,
-                            &h.kind,
-                            peer,
-                            shell,
-                        )
-                    }),
+                    Some(shell) => {
+                        let manifest = self.x_inner(|inner| {
+                            (inner.manifest.active_marker == marker)
+                                .then(|| inner.manifest.active.manifest.clone())
+                        });
+                        let Some(manifest) = manifest else {
+                            return Err(err(
+                                "hook_profile_changed",
+                                "the hook profile changed during intake",
+                            ));
+                        };
+                        crate::hooks::ancestry::pane_hook_rejection(&manifest, &h.kind, peer, shell)
+                    }
                     None => Some(crate::hooks::ancestry::HookRejection::Unattributable),
                 };
                 if let Some(rejection) = rejection {
@@ -690,6 +731,16 @@ impl Runtime {
                         "ignored_reason":reason}));
                 }
             }
+            if self.x_inner(|inner| inner.manifest.active_marker != marker) {
+                return Err(err(
+                    "hook_profile_changed",
+                    "the hook profile changed during intake",
+                ));
+            }
+            if report_session()? != session {
+                return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
+            }
+            hooked_session = Some(session);
             // Only the fields the event's rules read, wherever they are in the payload: a cap on
             // the other fields can never hide one.
             let fields = Value::Object(crate::hooks::bound_named(
@@ -773,19 +824,9 @@ impl Runtime {
         if let Some(wait) = &supplied_wait {
             wait.validate(state)?;
         }
-        let session = self
-            .model
-            .locked()
-            .panes
-            .iter()
-            .find(|x| x.id == a.pane)
-            .map(|x| x.session.clone())
-            .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
-        if let Some(caller) = crate::access::ambient()
-            && let Some(sessions) = caller.sessions
-            && !sessions.contains(&session)
-        {
-            return Err(err("denied", "pane session changed"));
+        let session = report_session()?;
+        if hooked_session.is_some_and(|sampled| sampled != session) {
+            return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
         }
         let (name, created) = if a.details.submission.is_some() {
             let agents = self.agents.locked();
@@ -900,6 +941,59 @@ mod refused_names_tests {
 #[cfg(test)]
 mod report_race_tests {
     use super::*;
+
+    #[test]
+    fn another_kinds_hook_cannot_report_for_an_identified_pane() {
+        let rt = Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"outer","kind":"claude","placement":"tab","argv":["/bin/sleep","20"]
+                }),
+            )
+            .unwrap();
+        let result = rt
+            .call(
+                "pane.report",
+                json!({
+                    "pane":started["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
+                }),
+            )
+            .unwrap();
+        assert_eq!(result["ignored_reason"], "hook_kind_mismatch", "{result}");
+        let view = rt.call("agent.get", json!({"agent":"outer"})).unwrap();
+        assert!(view["report"].is_null(), "{view}");
+        assert_eq!(
+            view["diagnostics"]["ignored_reports"]["hook_kind_mismatch"],
+            1
+        );
+        rt.call("session.close", json!({"session":started["session"]}))
+            .unwrap();
+
+        let workspace = rt
+            .call("workspace.create", json!({"name":"unidentified"}))
+            .unwrap();
+        let tab = rt
+            .call(
+                "tab.create",
+                json!({
+                    "workspace":workspace["workspace"],"argv":["/bin/sleep","20"]
+                }),
+            )
+            .unwrap();
+        let result = rt
+            .call(
+                "pane.report",
+                json!({
+                    "pane":tab["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
+                }),
+            )
+            .unwrap();
+        assert_eq!(result["applied"], true, "{result}");
+        rt.call("session.close", json!({"session":tab["session"]}))
+            .unwrap();
+    }
 
     #[test]
     fn nested_process_cannot_replace_the_panes_hook_state_or_session() {

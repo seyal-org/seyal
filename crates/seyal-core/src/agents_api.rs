@@ -625,10 +625,15 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
+        let background_report = report
+            .as_ref()
+            .and_then(|r| r.wait.as_ref())
+            .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Background);
         // A pane can finish an explicitly answered turn before any sample saw it working.
         let explicit_terminal = approval_guard.is_some_and(|guard| {
             generation == guard.generation
                 && matches!(live_observed, State::Idle | State::Done | State::Failed)
+                && (!background_report || (guard.recognized && live_observed == State::Idle))
                 && !snap.output_ended
                 && explicit_approval_finished(
                     guard,
@@ -651,13 +656,13 @@ impl Runtime {
                 live_observed,
             )
         });
-        let background_stop = !snap.output_ended
-            && snap.screen.scroll.offset == 0
-            && !matches!(raw_observed, State::Blocked | State::Failed)
+        let pane_terminal = live_observed == State::Idle
+            && !snap.output_ended
             && approval_guard.is_some_and(|guard| {
-                approval_release::approval_background_finished(
+                approval_release::pane_approval_finished(
                     guard,
                     report.as_ref(),
+                    &snap,
                     generation,
                     now,
                     lim,
@@ -665,7 +670,7 @@ impl Runtime {
             });
         let approval_answered = explicit_terminal
             || native_cancel
-            || background_stop
+            || pane_terminal
             || approval_guard
                 .filter(|guard| !guard.ambiguous)
                 .is_some_and(|guard| {
@@ -711,14 +716,14 @@ impl Runtime {
                 (action_state, action_source) = (st, src);
                 wait = None;
             }
-            if native_cancel || background_stop {
+            if native_cancel || pane_terminal {
                 ag.reported_work = None;
                 ag.awaiting_reported_idle = false;
-                if background_stop && live_observed == State::Idle {
+                if pane_terminal && background_report {
                     (action_state, action_source) = (State::Idle, Source::Reported);
                 }
             }
-            if explicit_terminal
+            if (explicit_terminal || pane_terminal)
                 && !turn.submitted_by_core
                 && let Some(report) = &report
             {
@@ -921,6 +926,11 @@ impl Runtime {
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        if let Some((_, _, _, Some(identity))) = &occupant
+            && crate::pane_env::hook_kind_mismatch(&x.kind, &identity.kind)
+        {
+            return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
         }
         if !self.outcome_is_current(x, occupant.as_ref()) {
             return Ok(json!({"applied": false, "reason": "stale transcript outcome"}));

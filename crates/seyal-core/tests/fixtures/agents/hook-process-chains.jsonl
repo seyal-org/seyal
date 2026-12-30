@@ -37,3 +37,4 @@
 {"kind":"antigravity","launch":"wrapper","evidence":"running_process","expected":"allow","nodes":[{"exe":"antigravity","kind":"antigravity","via":"name"},{"exe":"bash","pane_leader":true}]}
 {"kind":"claude","launch":"shell-tool","evidence":"hook","event":"Stop","expected":"nested_agent","nodes":[{"exe":"seyalctl"},{"exe":"bash"},{"exe":"claude","kind":"claude","via":"name"},{"exe":"zsh"},{"exe":"claude","kind":"claude","via":"name","pane_leader":true}]}
 {"kind":"codex","launch":"shared-server","evidence":"hook","event":"SessionEnd","expected":"shared_server","nodes":[{"exe":"seyalctl"},{"exe":"zsh"},{"exe":"codex","kind":"codex","via":"name","role":"app-server","shared_server":true}]}
+{"kind":"codex","launch":"npm-spawn-fallback","evidence":"running_process","expected":"allow","nodes":[{"exe":"codex","kind":"codex","via":"name"},{"exe":"node","kind":"codex","via":"script","script_basename":"codex.js"}]}

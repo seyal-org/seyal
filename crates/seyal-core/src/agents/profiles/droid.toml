@@ -8,8 +8,7 @@ display = "Droid"
 order = 7
 
 [detect]
-
-
+process_names = ["droid"]
 drop_rules = ["*"]
 
 [[detect.rules]]
