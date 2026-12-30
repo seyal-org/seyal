@@ -9,13 +9,13 @@
 | Kind | working | approval | input | failed | done | background | idle | unknown |
 |---|---|---|---|---|---|---|---|---|
 | claude | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
+| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ◐ | ✖ | ✖ | ✔ | ✔ |
-| pi | ✔ | ✖ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
-| droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ✔ | ✔ |
-| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
+| pi | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
+| droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
@@ -24,11 +24,11 @@
 | Kind | start | resume | wait | answer | handover | result | reply | transcript | acp | hooks | mcp | mail | worktree | access |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | claude | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ |
+| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✔ | ✔ | ✔ | ✔ |
-| pi | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| pi | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✔ | ✖ | ✔ | ✖ | ✖ | ✔ | ✔ | ✖ | ◐ | ✖ | ✔ | ✔ | ✔ | ✔ |
@@ -49,18 +49,8 @@
 
 ## Limits
 
-- **codex, background** ◐: The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle.
-- **opencode, background** ◐: The recorded composer footer reports continuing work with no inferred count. The detached-shell plugin event is not a validated task-count report.
-- **amp, failed** ◐: The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified.
-- **amp, done** ✖: A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload.
-- **amp, background** ✖: No Amp-side signal confirms that background work is active.
-- **pi, approval** ✖: Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation.
-- **pi, done** ◐: The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result.
-- **pi, background** ✖: No stock background-task report was available from the installed CLI or its settled event.
-- **droid, failed** ◐: A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer.
-- **droid, done** ◐: Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field.
-- **droid, background** ◐: The signed-in composer footer reports a running process. Stop contains no structured task array.
-- **copilot, background** ◐: The recorded composer footer reports background shells with no inferred count. The agentStop event has no task list.
+- **amp, background** ✖: Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs.
+- **pi, background** ✖: A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs.
 - **bob, working** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, approval** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, input** ◐: Folder trust and browser sign-in recorded at both widths. Model questions require sign-in.
@@ -69,13 +59,9 @@
 - **bob, background** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, idle** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, unknown** ✖: Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in.
-- **codex, hooks** ◐: Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open.
-- **opencode, mcp** ◐: Global registration and idempotent listing are tested. The CLI has no remove subcommand and Seyal prints manual removal instructions.
-- **amp, transcript** ✖: The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner.
-- **amp, acp** ✖: The installed CLI rejects amp acp as an unknown command.
-- **amp, hooks** ✖: No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload.
-- **pi, answer** ✖: The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json.
-- **pi, acp** ✖: The installed CLI exposes its own RPC mode. No ACP command was available.
+- **amp, acp** ✖: Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded.
+- **pi, answer** ✔: Stock Pi never asks for tool approval. Tested with the permission example Pi ships, enabled by the user. Enter and Escape are available only while Yes is selected.
+- **pi, acp** ✔: The separately installed community pi-acp adapter completed a loopback turn, permission denial, cancellation and close through Seyal.
 - **bob, resume** ✖: Bob sign-in prevented generating a task to resume.
 - **bob, answer** ✖: No one-time tool approval choice was reachable before sign-in.
 - **bob, handover** ✖: No empty interactive composer was reachable before sign-in.

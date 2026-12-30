@@ -229,6 +229,38 @@ fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
 }
 
 #[test]
+fn background_evidence_belongs_to_the_live_composer_status_row() {
+    let loaded = loaded();
+    let (kind, _) = loaded
+        .manifest
+        .kinds
+        .iter()
+        .find(|(_, profile)| {
+            profile
+                .rules
+                .iter()
+                .any(|rule| rule.id == "background-terminal")
+        })
+        .unwrap();
+    let profile = loaded.manifest.input_for(kind);
+    let composer = format!("{} {}", profile.marks[0], profile.placeholders[0]);
+    let status = "  1 background terminal running · /ps to view · /stop to close";
+    let mut lines = [status, "", "", composer.as_str(), " keyboard hint"];
+    let draw = |lines: &[&str], scroll| screen(lines, Some((2, 3)), scroll);
+    let wait = |view: Screen| loaded.detect_live(kind, &view).rule.and_then(|r| r.wait);
+    assert_eq!(
+        wait(draw(&lines, 0)),
+        Some(crate::agents::manifest::HookWait::Background)
+    );
+    assert_eq!(wait(draw(&lines, 1)), None);
+    lines.swap(0, 1);
+    assert_eq!(wait(draw(&lines, 0)), None);
+    lines[0] = "  0 background terminal running · /ps to view · /stop to close";
+    lines[1] = "";
+    assert_eq!(wait(draw(&lines, 0)), None);
+}
+
+#[test]
 fn idle_cursor_prompt_is_supported_at_real_viewport_heights() {
     let loaded = loaded();
     for height in [14, 36, 72] {
@@ -303,6 +335,7 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             selected_rows: None,
             auto: false,
             wait: None,
+            background_row: None,
             detail: None,
         });
     let expected = long_tail.detect("generic", &cursor_window);
@@ -657,7 +690,11 @@ rail_labels = true
         assert_eq!(loaded.detect_live(kind, &double_cursor).state, "unknown");
 
         let mut stale = view.clone();
-        stale.rows.push(screen(&["output follows the editor"], None, 0).rows.remove(0));
+        stale.rows.push(
+            screen(&["output follows the editor"], None, 0)
+                .rows
+                .remove(0),
+        );
         assert_eq!(loaded.detect_live(kind, &stale).state, "unknown");
         assert_eq!(loaded.draft(kind, &stale), Draft::Unknown);
 

@@ -1,0 +1,10 @@
+  >_ OpenAI Codex (v0.180.0)
+     <workdir>
+
+› say hi in one word then wait
+• Hi
+  Worked for 1s • 12:41 AM
+› Ask Codex to do anything
+  GPT-6 Luna low · <workdir>/
+  codex · Greet briefly
+  ← for agents          ⚠ 1 · f2

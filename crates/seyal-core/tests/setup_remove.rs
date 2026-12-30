@@ -117,9 +117,34 @@ fn removal_runs_the_declared_form_and_keeps_what_is_not_this_installs() {
 
     // No remove form: reported, never guessed.
     assert_eq!(
-        unregister_in(&m, "opencode", true, false),
+        unregister_in(&m, "no-removal-recipe", true, false),
         (Removal::NotRemovable, vec![])
     );
+}
+
+#[test]
+fn a_config_remove_recipe_is_not_inherited_after_the_registration_destination_changes() {
+    let stock = Manifest::builtin();
+    let (kind, builtin) = stock
+        .kinds
+        .iter()
+        .find(|(_, k)| k.mcp_remove_config.is_some())
+        .unwrap();
+    let mut entry = serde_json::to_value(builtin).unwrap();
+    entry.as_object_mut().unwrap().remove("mcp_remove");
+    entry.as_object_mut().unwrap().remove("mcp_remove_config");
+    let load = |entry| {
+        let mut store = Store::default();
+        let json = json!({"version": 1, "kinds": {kind: entry}}).to_string();
+        store.load(&json, "inline", None).unwrap();
+        store.active.manifest.kinds[kind].mcp_remove_config.clone()
+    };
+    assert_eq!(load(entry.clone()), builtin.mcp_remove_config);
+    entry["mcp_add"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!("changed-scope"));
+    assert!(load(entry).is_none());
 }
 
 #[test]
@@ -239,23 +264,26 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
     assert_eq!(z.ran(), format!("detach {NAME}\n"));
     let again = setup(&["zeta", "--remove"]);
     assert!(out(&again).contains("zeta: not_registered"), "{again:?}");
-    let none = setup(&["opencode", "--remove"]);
-    assert!(!none.status.success(), "{none:?}");
-    assert!(out(&none).contains("not_removable"), "{none:?}");
-    assert!(
-        out(&none).contains("~/.config/opencode/opencode.json"),
-        "{none:?}"
-    );
+    let stock = Manifest::builtin();
+    let config_kind = stock
+        .kinds
+        .iter()
+        .find(|(_, k)| k.mcp_remove_config.is_some())
+        .unwrap()
+        .0;
+    let config_dry = setup(&[config_kind, "--remove", "--dry-run"]);
+    assert!(config_dry.status.success(), "{config_dry:?}");
+    assert!(out(&config_dry).contains("preview"), "{config_dry:?}");
     let result = rt
-        .call("integration.unregister", json!({"kind":"opencode"}))
+        .call("integration.unregister", json!({"kind":config_kind}))
         .unwrap();
-    assert_eq!(result["outcome"], "not_removable");
-    assert_eq!(result["removable"], false);
+    assert_eq!(result["outcome"], "preview");
+    assert_eq!(result["removable"], true);
+    assert_eq!(result["command"], json!([]));
     let why = result["why"].as_str().unwrap();
     assert!(
-        why.contains(&format!("`{NAME}` from `mcp.servers`")),
+        why.contains(&format!("owned {NAME} entry under")),
         "{result}"
     );
-    assert!(why.contains("~/.config/opencode/opencode.json"), "{result}");
     rt.shutdown(Duration::from_secs(5));
 }

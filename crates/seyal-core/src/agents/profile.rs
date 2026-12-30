@@ -15,7 +15,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
     GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks,
-    Manifest, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
+    Manifest, McpRemoveConfig, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -99,6 +99,16 @@ const RULE: &[(&str, N)] = &[
     ("state", Leaf),
     ("contains", Leaf),
     ("last_line", Leaf),
+    (
+        "background_row",
+        T(&[
+            ("offset", Leaf),
+            ("before", Leaf),
+            ("after", Leaf),
+            ("alternate_after", Leaf),
+            ("text", Leaf),
+        ]),
+    ),
     ("tail", Leaf),
     ("confidence", Leaf),
     ("approve_keys", Leaf),
@@ -257,13 +267,16 @@ const TOP: &[(&str, N)] = &[
                     ("blank", Leaf),
                     ("footer_gap", Leaf),
                     ("inverted_hint", Leaf),
-                    ("boxed", T(&[
-                        ("corners", Leaf),
-                        ("side", Leaf),
-                        ("rows", Leaf),
-                        ("markless", Leaf),
-                        ("rail_labels", Leaf),
-                    ])),
+                    (
+                        "boxed",
+                        T(&[
+                            ("corners", Leaf),
+                            ("side", Leaf),
+                            ("rows", Leaf),
+                            ("markless", Leaf),
+                            ("rail_labels", Leaf),
+                        ]),
+                    ),
                 ]),
             ),
             (
@@ -300,6 +313,10 @@ const TOP: &[(&str, N)] = &[
             ("register", Leaf),
             ("list", Leaf),
             ("remove", Leaf),
+            (
+                "remove_config",
+                T(&[("directory", Leaf), ("files", Leaf), ("servers", Leaf)]),
+            ),
             ("manual_remove", Leaf),
         ]),
     ),
@@ -321,6 +338,23 @@ const TOP: &[(&str, N)] = &[
             ("messages_path", Leaf),
             ("session_path", Leaf),
             ("session_file", Leaf),
+            (
+                "outcome",
+                T(&[
+                    ("event", Leaf),
+                    ("anchor_field", Leaf),
+                    ("record", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("started", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("anchor_id", Leaf),
+                    ("anchor_parent", Leaf),
+                    ("answer_id", Leaf),
+                    ("turn_id", Leaf),
+                    ("reason", Leaf),
+                    ("completed", Leaf),
+                    ("failed", Leaf),
+                    ("completed_when", T(&[("path", Leaf), ("equals", Leaf)])),
+                ]),
+            ),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
                 "text",
@@ -448,6 +482,7 @@ struct RuleDoc {
     #[serde(default)]
     auto: bool,
     wait: Option<super::manifest::HookWait>,
+    background_row: Option<super::manifest::BackgroundRow>,
     detail: Option<String>,
 }
 
@@ -510,6 +545,7 @@ struct Mcp {
     list: Vec<String>,
     /// Absent keeps the built-in form; an empty list removes it.
     remove: Option<Vec<String>>,
+    remove_config: Option<McpRemoveConfig>,
     manual_remove: Option<String>,
 }
 
@@ -716,8 +752,11 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     }
     let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
     let mcp_manual_remove = mcp.as_ref().and_then(|m| m.manual_remove.clone());
+    let mcp_remove_config = mcp.as_ref().and_then(|m| m.remove_config.clone());
     let named_mcp = mcp.is_some();
-    let named_remove = mcp.as_ref().is_some_and(|m| m.remove.is_some());
+    let named_remove = mcp
+        .as_ref()
+        .is_some_and(|m| m.remove.is_some() || m.remove_config.is_some());
     if let Some(m) = mcp {
         let program = launch.command.first();
         if !m.register.is_empty() {
@@ -771,6 +810,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             selected_rows: r.selected_rows,
             auto: r.auto,
             wait: r.wait,
+            background_row: r.background_row,
             detail: r.detail,
         })
         .collect();
@@ -844,6 +884,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp_list,
         mcp_add,
         mcp_remove,
+        mcp_remove_config,
         mcp_manual_remove,
         hide_presets: launch.hide_presets,
         pane_env: launch.pane_env.unwrap_or_default(),

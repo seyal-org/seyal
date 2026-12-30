@@ -80,9 +80,10 @@ file = "0.180.0-idle-quoted-prompt-120.txt"
 origin = "stub-model"
 
 [[case]]
-state = "idle"
+state = "background"
 file = "0.180.0-background-screen.txt"
 origin = "stub-model"
+cursor = [21, 3]
 
 [[case]]
 state = "unknown"
@@ -103,10 +104,6 @@ origin = "no-account"
 state = "input"
 file = "0.180.0-input-api-key.txt"
 origin = "no-account"
-
-[limits.background]
-status = "partial"
-reason = "The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle."
 
 [actions.start]
 status = "tested"
@@ -145,8 +142,8 @@ status = "tested"
 evidence = "acp/acp-initialize.jsonl"
 
 [actions.hooks]
-status = "partial"
-reason = "Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open."
+status = "tested"
+evidence = "0.180.0-private-hooks.json"
 
 [actions.mcp]
 status = "tested"
@@ -307,3 +304,34 @@ origin = "stub-model"
 state = "idle"
 file = "0.180.0-832-approval-settled.txt"
 origin = "stub-model"
+
+
+[[case]]
+state = "idle"
+file = "0.180.0-narrow-idle.txt"
+origin = "account"
+cursor = [7, 3]
+
+[[case]]
+state = "background"
+file = "0.180.0-background-48-1.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-48-2.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-80-1.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-80-2.cells.json"
+origin = "stub-model"
+styled = true

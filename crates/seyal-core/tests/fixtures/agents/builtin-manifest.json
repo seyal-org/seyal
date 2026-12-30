@@ -21,6 +21,87 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "session.start",
+      "report": "hook"
+     },
+     {
+      "event": "agent.start",
+      "report": "hook"
+     },
+     {
+      "event": "agent.end",
+      "report": "hook"
+     }
+    ],
+    "plugin": {
+     "path": [
+      ".config",
+      "amp",
+      "plugins",
+      "seyal.ts"
+     ],
+     "text": "import { spawn } from \"node:child_process\"\n\nexport default function (amp) {\n  const cli = process.env.SEYAL_CLI\n  if (!cli) return\n  let reportedThread\n  const turns = new Map()\n  let sent = Promise.resolve()\n\n  function threadId(event) {\n    const id = event.thread?.id\n    return typeof id === \"string\" && id.startsWith(\"T-\") ? id : undefined\n  }\n\n  function focused(thread) {\n    return thread !== undefined && amp.activeThread?.current?.id === thread\n  }\n\n  // Deliver notifications in order, without making Amp wait for the receiver.\n  function report(event, thread, fields = {}) {\n    const payload = JSON.stringify({ session_id: thread, ...fields })\n    sent = sent.then(() => new Promise(resolve => {\n      try {\n        if (!focused(thread)) {\n          resolve()\n          return\n        }\n        const child = spawn(cli, [\"agent\", \"hook\", \"amp\", event], {\n          stdio: [\"pipe\", \"ignore\", \"ignore\"],\n          timeout: 1000,\n        })\n        child.once(\"error\", resolve)\n        child.once(\"close\", resolve)\n        child.stdin.on(\"error\", () => {})\n        child.stdin.end(payload)\n        child.unref()\n      } catch {\n        resolve()\n      }\n    }))\n  }\n\n  // Secondary threads can emit the same events. Follow only the focused thread.\n  amp.on(\"session.start\", event => {\n    const thread = threadId(event)\n    if (!focused(thread) || thread === reportedThread) return\n    reportedThread = thread\n    report(\"session.start\", thread, { running: turns.has(thread) })\n  })\n  amp.on(\"agent.start\", event => {\n    const thread = threadId(event)\n    if (thread === undefined || event.id == null) return\n    turns.set(thread, event.id)\n    if (!focused(thread)) return\n    reportedThread = thread\n    report(\"agent.start\", thread)\n  })\n  amp.on(\"agent.end\", event => {\n    const thread = threadId(event)\n    if (thread === undefined || !turns.has(thread) || event.id !== turns.get(thread)) return\n    turns.delete(thread)\n    if (!focused(thread) || ![\"done\", \"error\", \"cancelled\"].includes(event.status)) return\n    reportedThread = thread\n    report(\"agent.end\", thread, { status: event.status })\n  })\n}\n"
+    },
+    "rules": [
+     {
+      "event": "session.start",
+      "out": {
+       "state": "working"
+      },
+      "when": {
+       "field": "running",
+       "values": [
+        true
+       ]
+      }
+     },
+     {
+      "event": "session.start",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "agent.start",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "agent.end",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "status",
+       "values": [
+        "done"
+       ]
+      }
+     },
+     {
+      "event": "agent.end",
+      "out": {
+       "fields": [
+        "status"
+       ],
+       "state": "failed"
+      },
+      "when": {
+       "field": "status",
+       "values": [
+        "error",
+        "cancelled"
+       ]
+      }
+     }
+    ],
+    "session_field": "session_id",
+    "settings": []
+   },
    "identify": [],
    "input": {
     "borders": [],
@@ -632,6 +713,48 @@
      "id": "generating",
      "state": "working",
      "tail": 6
+    },
+    {
+     "approve_keys": [],
+     "background_row": {
+      "after": " task(s) · /tasks",
+      "before": "",
+      "offset": 0
+     },
+     "confidence": "medium",
+     "contains": [
+      " task(s) · /tasks",
+      "? for shortcuts",
+      "────────",
+      ">"
+     ],
+     "deny_keys": [],
+     "id": "background-task",
+     "state": "idle",
+     "tail": 7,
+     "wait": "background"
+    },
+    {
+     "approve_keys": [],
+     "background_row": {
+      "after": " running",
+      "before": "● [",
+      "offset": 2,
+      "text": true
+     },
+     "confidence": "medium",
+     "contains": [
+      "● [",
+      " running",
+      "? for shortcuts",
+      "────────",
+      ">"
+     ],
+     "deny_keys": [],
+     "id": "background-task-row",
+     "state": "idle",
+     "tail": 9,
+     "wait": "background"
     },
     {
      "approve_keys": [],
@@ -2000,6 +2123,30 @@
     },
     {
      "approve_keys": [],
+     "background_row": {
+      "after": " background terminal running · /ps to view · /stop to close",
+      "alternate_after": [
+       " background terminals running · /ps to view · /stop to close",
+       " background terminal running · /ps to view ·",
+       " background terminals running · /ps to view ·"
+      ],
+      "before": "",
+      "offset": -3
+     },
+     "confidence": "medium",
+     "contains": [
+      " background terminal",
+      "› ask ",
+      " to do anything"
+     ],
+     "deny_keys": [],
+     "id": "background-terminal",
+     "state": "idle",
+     "tail": 8,
+     "wait": "background"
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "› ask ",
@@ -2640,14 +2787,9 @@
         "elicitation_dialog"
        ]
       }
-     },
-     {
-      "event": "Stop",
-      "out": {
-       "state": "idle"
-      }
      }
     ],
+    "session_field": "session_id",
     "settings": [
      ".factory",
      "settings.json"
@@ -2849,6 +2991,26 @@
     },
     {
      "approve_keys": [],
+     "background_row": {
+      "after": ") process running (press ↓ to view)",
+      "before": "(",
+      "offset": 2
+     },
+     "confidence": "medium",
+     "contains": [
+      ") process running (press ↓ to view)",
+      "│ >",
+      "╰──────",
+      "? for help"
+     ],
+     "deny_keys": [],
+     "id": "background-process",
+     "state": "idle",
+     "tail": 5,
+     "wait": "background"
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "│ >",
@@ -2862,6 +3024,49 @@
     }
    ],
    "transcript": {
+    "outcome": {
+     "anchor_field": "message_id",
+     "anchor_id": [
+      "id"
+     ],
+     "anchor_parent": [
+      "parentId"
+     ],
+     "answer_id": [
+      "answerMessageId"
+     ],
+     "completed": "completed",
+     "completed_when": {
+      "equals": "text",
+      "path": [
+       "resultKind"
+      ]
+     },
+     "event": "Stop",
+     "failed": [
+      "model_request_rejected",
+      "permission_rejected"
+     ],
+     "reason": [
+      "reason"
+     ],
+     "record": {
+      "equals": "agent_turn_outcome",
+      "path": [
+       "type"
+      ]
+     },
+     "started": {
+      "equals": "UserPromptSubmit",
+      "path": [
+       "message",
+       "hookEventName"
+      ]
+     },
+     "turn_id": [
+      "turnId"
+     ]
+    },
     "roots": [
      "~/.factory/sessions"
     ],
@@ -2872,6 +3077,9 @@
       "role"
      ]
     },
+    "session_path": [
+     "id"
+    ],
     "text": {
      "field": "text",
      "item_types": [
@@ -2932,7 +3140,8 @@
      "notice": "ℹ This request failed. Press F12 for diagnostics, or run /settings and change \"Error Verbosity\" to full for full details."
     },
     "marks": [
-     ">"
+     ">",
+     "*"
     ],
     "paste_submit_delay_ms": 75,
     "placeholders": [
@@ -3308,13 +3517,19 @@
     },
     {
      "approve_keys": [],
+     "background_row": {
+      "after": " background process",
+      "alternate_after": [
+       " background processes"
+      ],
+      "before": "",
+      "offset": -2
+     },
      "confidence": "medium",
      "contains": [
       " background process",
       "type your message or @path/to/file",
-      "workspace (/directory)",
-      "sandbox",
-      "/model"
+      "workspace (/directory)"
      ],
      "deny_keys": [],
      "id": "composer-background-process",
@@ -3338,9 +3553,7 @@
      "confidence": "medium",
      "contains": [
       "type your message or @path/to/file",
-      "workspace (/directory)",
-      "sandbox",
-      "/model"
+      "workspace (/directory)"
      ],
      "deny_keys": [],
      "id": "composer",
@@ -4138,6 +4351,19 @@
    ],
    "mcp_manual_remove": "Remove `{name}` from `mcp.servers` in `~/.config/opencode/opencode.json` (the global configuration).",
    "mcp_remove": [],
+   "mcp_remove_config": {
+    "directory": [
+     "opencode"
+    ],
+    "files": [
+     "opencode.json",
+     "opencode.jsonc"
+    ],
+    "servers": [
+     "mcp",
+     "servers"
+    ]
+   },
    "model_args": [],
    "models": [],
    "order": 4,
@@ -4194,6 +4420,19 @@
      ],
      "deny_keys": [],
      "id": "working-esc-interrupt",
+     "state": "working",
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc...rupt",
+      "ctrl+p commands",
+      "╹▀▀▀"
+     ],
+     "deny_keys": [],
+     "id": "working-esc-interrupt-clipped",
      "state": "working",
      "tail": 4
     },
@@ -4282,13 +4521,34 @@
       "extensions",
       "seyal.ts"
      ],
-     "text": "import { spawn } from \"node:child_process\";\n\nexport default function (pi) {\n  pi.on(\"agent_settled\", (event, ctx) => {\n    const cli = process.env.SEYAL_CLI;\n    if (!cli) return;\n\n    try {\n      const payload = JSON.stringify({\n        ...event,\n        session_id: ctx.sessionManager.getSessionId(),\n        transcript_path: ctx.sessionManager.getSessionFile(),\n      });\n      const child = spawn(cli, [\"agent\", \"hook\", \"pi\", \"agent_settled\"], {\n        stdio: [\"pipe\", \"ignore\", \"ignore\"],\n      });\n      child.on(\"error\", () => {});\n      child.stdin.on(\"error\", () => {});\n      child.stdin.end(payload);\n      child.unref();\n    } catch {\n      // Reporting is optional and must not interrupt the agent.\n    }\n  });\n}\n"
+     "text": "import { spawn } from \"node:child_process\";\n\nexport default function (pi) {\n  let stopReason;\n  pi.on(\"agent_start\", () => { stopReason = undefined; });\n  pi.on(\"agent_end\", (event) => {\n    stopReason = event.messages.findLast((message) => message.role === \"assistant\")?.stopReason;\n  });\n  pi.on(\"agent_settled\", (event, ctx) => {\n    const settledReason = event.aborted ? undefined : stopReason;\n    stopReason = undefined;\n    const cli = process.env.SEYAL_CLI;\n    if (!cli) return;\n\n    try {\n      const payload = JSON.stringify({\n        stop_reason: settledReason,\n        session_id: ctx.sessionManager.getSessionId(),\n        transcript_path: ctx.sessionManager.getSessionFile(),\n      });\n      const child = spawn(cli, [\"agent\", \"hook\", \"pi\", \"agent_settled\"], {\n        stdio: [\"pipe\", \"ignore\", \"ignore\"],\n      });\n      child.on(\"error\", () => {});\n      child.stdin.on(\"error\", () => {});\n      child.stdin.end(payload);\n      child.unref();\n    } catch {\n      // Reporting is optional and must not interrupt the agent.\n    }\n  });\n}\n"
     },
     "rules": [
      {
       "event": "agent_settled",
       "out": {
+       "fields": [
+        "stop_reason"
+       ],
+       "state": "failed"
+      },
+      "when": {
+       "field": "stop_reason",
+       "values": [
+        "error"
+       ]
+      }
+     },
+     {
+      "event": "agent_settled",
+      "out": {
        "state": "idle"
+      },
+      "when": {
+       "field": "stop_reason",
+       "values": [
+        "stop"
+       ]
       }
      }
     ],
@@ -4378,6 +4638,38 @@
      "state": "blocked",
      "tail": 13,
      "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?yes→ no↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [],
+     "id": "permission-example-no",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?→ yesno↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-example-yes",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
     },
     {
      "approve_keys": [],

@@ -130,8 +130,8 @@ mod wait;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
     AgentReports, ApprovalAnswerEvidence, approval_answered_on_screen,
-    approval_terminal_matches_guard, capture_report_screen, explicit_approval_finished, live_screen_fingerprint,
-    report_identity, report_in_force, session_exit_failure,
+    approval_terminal_matches_guard, capture_report_screen, explicit_approval_finished,
+    live_screen_fingerprint, report_identity, report_in_force, session_exit_failure,
 };
 pub(crate) use state_evidence::{StateEvidence, turn_ended};
 
@@ -601,28 +601,34 @@ impl Runtime {
                 )
         });
         let approval_answered = explicit_terminal
-            || approval_guard.filter(|guard| !guard.ambiguous).is_some_and(|guard| {
-                let confirmed_idle = approval_terminal_matches_guard(
-                    guard, generation, submission_report.as_ref(), now, lim,
-                );
-                let changed_after_baseline = guard.screen.is_some_and(|screen| {
-                    !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
-                });
-                approval_answered_on_screen(
-                    guard,
-                    ApprovalAnswerEvidence {
-                        shell_back,
-                        observed: live_observed,
-                        submission_generation: generation,
-                        screen_generation: snap.generation,
-                        output_at: snap.output_at,
-                        screen: live_screen_fingerprint(&snap.screen),
-                        changed_after_baseline,
-                        confirmed_idle,
+            || approval_guard
+                .filter(|guard| !guard.ambiguous)
+                .is_some_and(|guard| {
+                    let confirmed_idle = approval_terminal_matches_guard(
+                        guard,
+                        generation,
+                        submission_report.as_ref(),
                         now,
-                    },
-                )
-            });
+                        lim,
+                    );
+                    let changed_after_baseline = guard.screen.is_some_and(|screen| {
+                        !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
+                    });
+                    approval_answered_on_screen(
+                        guard,
+                        ApprovalAnswerEvidence {
+                            shell_back,
+                            observed: live_observed,
+                            submission_generation: generation,
+                            screen_generation: snap.generation,
+                            output_at: snap.output_at,
+                            screen: live_screen_fingerprint(&snap.screen),
+                            changed_after_baseline,
+                            confirmed_idle,
+                            now,
+                        },
+                    )
+                });
         if approval_answered && session.matches_screen(snap.generation, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
@@ -1004,6 +1010,9 @@ impl Runtime {
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        if !self.outcome_is_current(x, occupant.as_ref()) {
+            return Ok(json!({"applied": false, "reason": "stale transcript outcome"}));
         }
         let correlated = submission.is_some();
         if let Some(submission) = &submission

@@ -38,6 +38,28 @@ fn recorded_screens_read_as_what_they_show() {
 }
 
 #[test]
+fn the_empty_composer_does_not_depend_on_a_recognized_footer() {
+    let manifest = Store::default().active;
+    let (kind, _) = manifest
+        .manifest
+        .kinds
+        .iter()
+        .find(|(_, profile)| {
+            profile
+                .rules
+                .iter()
+                .any(|rule| rule.id == "background-terminal")
+        })
+        .unwrap();
+    let idle = screen(&format!("{kind}-narrow-idle.txt"));
+    assert_eq!(manifest.detect(kind, &idle).state, "idle");
+    let with_different_hint = idle.replace("← for agents", "unrecognized hint");
+    assert_eq!(manifest.detect(kind, &with_different_hint).state, "idle");
+    let interruptible = idle.replace("← for agents", "esc to interrupt");
+    assert_eq!(manifest.detect(kind, &interruptible).state, "working");
+}
+
+#[test]
 fn a_screen_no_rule_reads_stays_unknown_and_other_kinds_do_not_borrow_rules() {
     let manifest = Store::default().active;
     // Not claimed as an idle composer: no kind rule applies to a kind with none.

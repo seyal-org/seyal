@@ -46,12 +46,42 @@ fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
     common::wait_ready(&sock);
     sock
 }
-fn zeta(rt: &Arc<Runtime>) {
-    let m = json!({"version": 1, "kinds": {"zeta": {"command": ["zeta-not-installed"]}}});
-    ok(rt, "agent.manifest_load", json!({"json": m.to_string()}));
+/// Give the fake shell dialogs explicit rules while retaining each kind's routing identity.
+fn install_approval_fixtures(rt: &Arc<Runtime>, auto: bool) {
+    use seyal_core::agents::manifest::Manifest;
+
+    let mut manifest = Manifest::builtin();
+    let confirm = manifest.kinds["generic"]
+        .rules
+        .iter()
+        .find(|rule| rule.id == "yn-prompt")
+        .unwrap()
+        .clone();
+    let auto_rule: Option<seyal_core::agents::manifest::Rule> = auto.then(|| {
+        serde_json::from_value(json!({
+            "id": "auto-ask", "state": "blocked", "contains": ["(yes/no)"],
+            "wait": "approval", "last_line": ["allow? (yes/no)"], "approve_keys": ["y", "Enter"],
+            "deny_keys": ["n", "Enter"], "auto": true
+        }))
+        .unwrap()
+    });
+    for kind in KINDS.into_iter().chain(["generic"]) {
+        let entry = manifest.kinds.entry(kind.to_owned()).or_default();
+        entry.rules.retain(|rule| rule.id != confirm.id);
+        entry.rules.insert(0, confirm.clone());
+        if let Some(rule) = &auto_rule {
+            entry.rules.insert(0, rule.clone());
+        }
+    }
+    ok(
+        rt,
+        "agent.manifest_load",
+        json!({"json": serde_json::to_string(&manifest).unwrap()}),
+    );
 }
 
 fn roomy(rt: &Arc<Runtime>) {
+    install_approval_fixtures(rt, false);
     ok(
         rt,
         "settings.set",
@@ -209,7 +239,6 @@ fn set_rules(rt: &Arc<Runtime>, rules: Value) {
 fn a_childs_prompt_is_one_request_and_only_a_person_answers_it() {
     let rt = Runtime::new();
     roomy(&rt);
-    zeta(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
     for kind in KINDS {
@@ -325,11 +354,7 @@ const AUTO_ASK: &str =
 
 /// Loads the opt-in rule for every kind and returns its digest, as `agent.blocked` shows it.
 fn load_auto_rule(rt: &Arc<Runtime>) -> String {
-    let m = json!({"version": 1, "kinds": {"generic": {"rules": [{
-        "id": "auto-ask", "state": "blocked", "contains": ["(yes/no)"],
-        "last_line": ["allow? (yes/no)"], "approve_keys": ["y", "Enter"],
-        "deny_keys": ["n", "Enter"], "auto": true}]}}});
-    ok(rt, "agent.manifest_load", json!({"json": m.to_string()}));
+    install_approval_fixtures(rt, true);
     ok(
         rt,
         "agent.start",
@@ -345,7 +370,6 @@ fn load_auto_rule(rt: &Arc<Runtime>) -> String {
 fn a_user_rule_decides_without_a_person_and_is_recorded() {
     let rt = Runtime::new();
     roomy(&rt);
-    zeta(&rt);
     let digest = load_auto_rule(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);

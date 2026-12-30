@@ -662,7 +662,9 @@ from pathlib import Path
 marker, answer, change = sys.argv[1:]
 def capture(timeout):
     if select.select([0], [], [], timeout)[0]:
-        Path(answer).write_bytes(os.read(0, 4096))
+        pending = Path(answer).with_suffix(".incoming")
+        pending.write_bytes(os.read(0, 4096))
+        pending.replace(answer)
 
 print('Allow change? (y/n)', flush=True)
 while not Path(marker).exists():
@@ -686,10 +688,15 @@ elif change == 'foreground':
     os.waitpid(child, 0)
 "#;
         let name = format!("manual-{change}");
-        let start = rt.call("agent.start", json!({
-            "name": name, "kind": "kind-a", "placement": "tab",
-            "argv": ["python3", "-c", script, marker, input, change]
-        })).unwrap();
+        let start = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name": name, "kind": "kind-a", "placement": "tab",
+                    "argv": ["python3", "-c", script, marker, input, change]
+                }),
+            )
+            .unwrap();
         let sid = start["session"].as_str().unwrap();
         let session = rt.get(sid).unwrap();
         let end = Instant::now() + Duration::from_secs(5);
@@ -698,7 +705,11 @@ elif change == 'foreground':
             if blocked["can_approve"] == true {
                 break blocked;
             }
-            assert!(Instant::now() < end, "{blocked}: {:?}", rt.call("agent.read", json!({"agent":name})));
+            assert!(
+                Instant::now() < end,
+                "{blocked}: {:?}",
+                rt.call("agent.read", json!({"agent":name}))
+            );
             let generation = session.generation();
             session.wait_change(generation, Duration::from_millis(50));
         };
@@ -723,9 +734,12 @@ elif change == 'foreground':
                 }
             });
         }
-        let answer = rt.call("agent.answer", json!({
-            "agent": name, "fingerprint": blocked["fingerprint"], "choice": "approve"
-        }));
+        let answer = rt.call(
+            "agent.answer",
+            json!({
+                "agent": name, "fingerprint": blocked["fingerprint"], "choice": "approve"
+            }),
+        );
         if change == "unchanged" {
             assert_eq!(answer.unwrap()["keys"], json!(["y", "Enter"]));
             let end = Instant::now() + Duration::from_secs(2);
@@ -735,7 +749,11 @@ elif change == 'foreground':
             }
             assert_eq!(std::fs::read_to_string(&input).unwrap(), "y\n");
         } else {
-            let code = if change == "foreground" { "foreground_changed" } else { "not_ready" };
+            let code = if change == "foreground" {
+                "foreground_changed"
+            } else {
+                "not_ready"
+            };
             assert_eq!(answer.unwrap_err().code, code);
             assert!(!rt.x_inner(|i| i.approvals.routes.contains_key(sid)));
             let end = Instant::now() + Duration::from_secs(4);

@@ -78,14 +78,21 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     };
     if let Some(guard) = &h.shared_server {
         let literal = |s: &str| {
-            !s.is_empty() && s.len() <= 64
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
         };
-        if !literal(&guard.executable) || guard.argv.is_empty() || guard.argv.len() > 8
+        if !literal(&guard.executable)
+            || guard.argv.is_empty()
+            || guard.argv.len() > 8
             || !guard.argv.iter().all(|s| literal(s))
-            || h.plugin.is_some() || h.events.iter().any(|event| event.report != "hook")
+            || h.plugin.is_some()
+            || h.events.iter().any(|event| event.report != "hook")
         {
-            return Some(format!("{k}: a shared-server guard needs a process basename, literal argv markers and JSON hooks"));
+            return Some(format!(
+                "{k}: a shared-server guard needs a process basename, literal argv markers and JSON hooks"
+            ));
         }
     }
     match (&h.plugin, h.settings.is_empty()) {
@@ -247,11 +254,31 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     None
 }
 
+pub(super) fn supports_transcript_outcome(
+    hooks: Option<&HookProfile>,
+    outcome: &TranscriptOutcomeProfile,
+) -> bool {
+    hooks.is_some_and(|hooks| {
+        hooks.session_field.is_some()
+            && hooks.transcript_field.is_some()
+            && hooks
+                .events
+                .iter()
+                .any(|event| event.event == outcome.event && event.report == "hook")
+            && !hooks.rules.iter().any(|rule| rule.event == outcome.event)
+            && hooks
+                .correlation
+                .as_ref()
+                .is_none_or(|c| c.stop_event != outcome.event)
+    })
+}
+
 /// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
 /// that are absolute (or under `~/`) with no `..`.
 pub(super) fn validate_transcript(
     k: &str,
     launch: &[String],
+    hooks: Option<&HookProfile>,
     t: &TranscriptProfile,
 ) -> Option<String> {
     let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
@@ -264,15 +291,30 @@ pub(super) fn validate_transcript(
             && !rest.split('/').any(|c| c == "..")
     };
     if let Some(parts) = &t.session_file
-        && (!t.command.is_empty() || t.session_path.is_some() || t.reply.is_some()
-            || parts.len() < 2 || parts.len() > 8
-            || parts[..parts.len() - 1].iter().filter(|s| s.as_str() == "{session}").count() != 1
+        && (!t.command.is_empty()
+            || t.session_path.is_some()
+            || t.reply.is_some()
+            || parts.len() < 2
+            || parts.len() > 8
+            || parts[..parts.len() - 1]
+                .iter()
+                .filter(|s| s.as_str() == "{session}")
+                .count()
+                != 1
             || !parts.last().is_some_and(|s| s.ends_with(".jsonl"))
-            || !parts.iter().all(|s| s == "{session}" ||
-                (s != "." && s != ".." && !s.is_empty() && s.len() <= 64
-                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))))
+            || !parts.iter().all(|s| {
+                s == "{session}"
+                    || (s != "."
+                        && s != ".."
+                        && !s.is_empty()
+                        && s.len() <= 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+            }))
     {
-        return Some(format!("{k}: session_file needs one {{session}} directory and a JSONL filename"));
+        return Some(format!(
+            "{k}: session_file needs one {{session}} directory and a JSONL filename"
+        ));
     }
     if t.command.is_empty() {
         if t.messages_path.is_some()
@@ -303,6 +345,38 @@ pub(super) fn validate_transcript(
         .is_some_and(|path| !path.is_empty() && !keys(path))
     {
         return Some(format!("{k}: bad transcript.messages_path"));
+    }
+    if let Some(o) = &t.outcome
+        && (!t.command.is_empty()
+            || t.session_path.is_none()
+            || !supports_transcript_outcome(hooks, o)
+            || !plain(&o.anchor_field, false)
+            || [
+                &o.record.path,
+                &o.started.path,
+                &o.anchor_id,
+                &o.anchor_parent,
+                &o.answer_id,
+                &o.turn_id,
+                &o.reason,
+                &o.completed_when.path,
+            ]
+            .iter()
+            .any(|path| !keys(path))
+            || o.failed.is_empty()
+            || o.failed.len() > 8
+            || o.failed.contains(&o.completed)
+            || [
+                &o.record.equals,
+                &o.started.equals,
+                &o.completed,
+                &o.completed_when.equals,
+            ]
+            .into_iter()
+            .chain(&o.failed)
+            .any(|s| s.is_empty() || !when_value_ok(s)))
+    {
+        return Some(format!("{k}: invalid file transcript outcome profile"));
     }
     if !keys(&t.select.path)
         || t.select.equals.is_empty()

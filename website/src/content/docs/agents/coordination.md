@@ -33,7 +33,9 @@ The live checks were local trials on development builds before this release. The
 - **Scale:** large numbers of workers were tested with stand-in programs. Real provider sessions at that scale are not qualified.
 - **Accessibility:** the run panel has not been tested with a screen reader.
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. A background wait inferred from the terminal footer has no task count. (**Not in release 0.0.1-beta.6**)
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. (**Not in release 0.0.1-beta.6**)
+
+**Not in release 0.0.1-beta.6.** A verified idle composer can still show a background wait while the provider lists running work in its status row. Screen-inferred background waits have no task count. A narrow pane can shorten the footer or show a running-task row in its place. Codex remains idle at its empty composer when its keyboard hint changes with the pane width.
 
 ## Follow multiple agents
 
@@ -90,6 +92,8 @@ When calling `agent.start` or starting a new receiver with `agent.handover` from
 The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
 
 Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+
+**Not in release 0.0.1-beta.6.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
 
 An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
 

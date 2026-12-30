@@ -269,8 +269,8 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
     let refusal = r
         .call(
             "pane.report",
-            json!({"pane": pane, "hook": {"kind": "amp", "event": "Stop",
-            "fields": {"transcript_path": path}}}),
+            json!({"pane": pane, "hook": {"kind": seyal_core::agents::manifest::GENERIC,
+            "event": "Stop", "fields": {"transcript_path": path}}}),
         )
         .unwrap_err();
     assert_eq!(refusal.code, "invalid_params");

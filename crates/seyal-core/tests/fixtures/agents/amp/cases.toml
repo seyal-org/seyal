@@ -80,17 +80,27 @@ file = "boxed-draft-80.cells.json"
 origin = "account"
 styled = true
 
-[limits.failed]
-status = "partial"
-reason = "The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified."
+[[case]]
+state = "working"
+file = "account-hook-agent-start.json"
+origin = "account"
+event = "agent.start"
 
-[limits.done]
-status = "blocked"
-reason = "A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload."
+[[case]]
+state = "done"
+file = "account-hook-agent-done.json"
+origin = "account"
+event = "agent.end"
+
+[[case]]
+state = "failed"
+file = "account-hook-agent-cancelled.json"
+origin = "account"
+event = "agent.end"
 
 [limits.background]
 status = "none"
-reason = "No Amp-side signal confirms that background work is active."
+reason = "Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs."
 
 [actions.start]
 status = "tested"
@@ -137,13 +147,14 @@ status = "tested"
 evidence = "account-resume-80.txt"
 
 [actions.transcript]
-status = "blocked"
-reason = "The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner."
+status = "tested"
+evidence = "account-export-reply.json"
 
 [actions.hooks]
-status = "blocked"
-reason = "No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload."
+status = "tested"
+evidence = "account-hook-agent-done.json"
 
 [actions.acp]
-status = "none"
-reason = "The installed CLI rejects amp acp as an unknown command."
+status = "blocked"
+evidence = "acp-seyal-guarded.json"
+reason = "Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded."

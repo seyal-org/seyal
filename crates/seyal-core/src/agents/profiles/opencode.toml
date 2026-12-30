@@ -1,7 +1,7 @@
 # Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
 
 id = "opencode"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "OpenCode"
 
@@ -33,6 +33,12 @@ id = "working-esc-interrupt"
 state = "working"
 tail = 4
 contains = ["esc interrupt", "ctrl+p commands", "╹▀▀▀"]
+
+[[detect.rules]]
+id = "working-esc-interrupt-clipped"
+state = "working"
+tail = 4
+contains = ["esc...rupt", "ctrl+p commands", "╹▀▀▀"]
 
 [[detect.rules]]
 id = "composer-background"
@@ -78,6 +84,11 @@ command = ["opencode", "acp"]
 register = ["opencode", "mcp", "add", "--global", "{name}", "--", "{launch...}"]
 list = ["opencode", "mcp", "list"]
 manual_remove = "Remove `{name}` from `mcp.servers` in `~/.config/opencode/opencode.json` (the global configuration)."
+
+[mcp.remove_config]
+directory = ["opencode"]
+files = ["opencode.json", "opencode.jsonc"]
+servers = ["mcp", "servers"]
 
 [integration]
 mechanism = "plugin-file"

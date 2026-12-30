@@ -22,6 +22,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+pub(crate) mod outcome;
+
 use super::manifest::TranscriptProfile;
 use crate::{
     platform::clip,
@@ -291,13 +293,27 @@ fn check_session_file(
     roots: &[PathBuf],
     session: Option<&str>,
 ) -> Result<(), Refusal> {
-    let Some(parts) = &profile.session_file else { return Ok(()); };
-    let id = session.filter(|id| super::launch::resume_id_ok(id)).ok_or(Refusal::Changed)?;
-    let relative: PathBuf = parts.iter().map(|part|
-        if part == "{session}" { id } else { part.as_str() }
-    ).collect();
-    roots.iter().any(|root| Path::new(path) == root.join(&relative))
-        .then_some(()).ok_or(Refusal::Changed)
+    let Some(parts) = &profile.session_file else {
+        return Ok(());
+    };
+    let id = session
+        .filter(|id| super::launch::resume_id_ok(id))
+        .ok_or(Refusal::Changed)?;
+    let relative: PathBuf = parts
+        .iter()
+        .map(|part| {
+            if part == "{session}" {
+                id
+            } else {
+                part.as_str()
+            }
+        })
+        .collect();
+    roots
+        .iter()
+        .any(|root| Path::new(path) == root.join(&relative))
+        .then_some(())
+        .ok_or(Refusal::Changed)
 }
 
 pub(crate) fn valid_session_header(
@@ -691,7 +707,8 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             return unavailable(agent, "no transcript has been reported for this agent");
         };
         if named.kind != kind
-            || (profile.session_path.is_none() && profile.session_file.is_none()
+            || (profile.session_path.is_none()
+                && profile.session_file.is_none()
                 && !provider_session
                     .as_deref()
                     .is_some_and(|id| belongs_to_session(named, id)))
@@ -1406,22 +1423,42 @@ mod conversation_directory_tests {
     #[test]
     fn antigravity_transcript_uses_the_replayed_conversation_directory() {
         let home = std::env::temp_dir().join(crate::agents::random_token().unwrap());
-        let path = home.join(".gemini/antigravity-cli/brain/session-a/.system_generated/logs/transcript_full.jsonl");
+        let path = home.join(
+            ".gemini/antigravity-cli/brain/session-a/.system_generated/logs/transcript_full.jsonl",
+        );
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let fixture = include_str!("../../tests/fixtures/agents/antigravity/1.6.6-transcript-message.json");
+        let fixture =
+            include_str!("../../tests/fixtures/agents/antigravity/1.6.6-transcript-message.json");
         let reply: Value = serde_json::from_str(fixture).unwrap();
-        let data = format!("{}\n{}\n", serde_json::json!({"type":"USER_MESSAGE","content":"ignored"}), reply);
+        let data = format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"USER_MESSAGE","content":"ignored"}),
+            reply
+        );
         std::fs::write(&path, data).unwrap();
         let bundled = super::super::manifest::Manifest::builtin();
         let profile = bundled.kinds["antigravity"].transcript.as_ref().unwrap();
         let path = path.to_str().unwrap();
-        assert!(valid_session_header(path, profile, Some(&home), "session-a"));
+        assert!(valid_session_header(
+            path,
+            profile,
+            Some(&home),
+            "session-a"
+        ));
         assert_eq!(
-            read(path, profile, Some(&home), Some("session-a"), 10, &[]).unwrap().entries,
+            read(path, profile, Some(&home), Some("session-a"), 10, &[])
+                .unwrap()
+                .entries,
             ["Recorded local reply."]
         );
-        assert_eq!(read(path, profile, Some(&home), Some("session-b"), 10, &[]), Err(Refusal::Changed));
-        assert_eq!(read(path, profile, Some(&home), None, 10, &[]), Err(Refusal::Changed));
+        assert_eq!(
+            read(path, profile, Some(&home), Some("session-b"), 10, &[]),
+            Err(Refusal::Changed)
+        );
+        assert_eq!(
+            read(path, profile, Some(&home), None, 10, &[]),
+            Err(Refusal::Changed)
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 }

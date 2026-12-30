@@ -29,11 +29,13 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | Claude Code | `~/.claude/settings.json` | Prompt submission, notifications, turn stop, and sub-agent start or stop |
 | Codex | `~/.codex/hooks.json` | Prompt submission, permission requests, and turn stop |
 
+**Not in release 0.0.1-beta.6.** Preview Amp's lifecycle plugin with `seyalctl hook install amp`, then repeat with `--yes` to write `~/.config/amp/plugins/seyal.ts`. Restart Amp or run its **Reload Configuration** command. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
+
 A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
 The hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
 
-The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
+The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex 0.180.0 delivered reports from private processes in separate panes, including after resume. Hooks from its shared server are suppressed.
 
 The older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
@@ -83,13 +85,15 @@ An agent kind with a manifest entry can carry a `hooks` profile, and then `hook 
 
 Hooks are mapped by the daemon with the manifest in effect, for built-in kinds as well, so an override of a built-in kind's events, fields or transcript field applies to what the installed hook reports. Seyal reads only the fields the rules of an event name, and `transcript_field`, wherever they are in the payload: string fields up to 8 KiB, and for a `background` field up to 32 unfinished task objects with their short `type`, `status`, `description` and `summary` (finished tasks are left out before that limit, so they never hide running ones). A payload with at most 32 string or list fields that fits one control frame (64 KiB) is forwarded with only these limits applied. Otherwise the hook process asks Seyal which fields the event's rules read and cuts only what cannot change the outcome. A fitted report carries the profile revision. If the profile changes before the report arrives, Seyal refuses it with `hook_profile_changed` and the hook process retries within its deadline. A value a `when` compares is sent exactly as it is, or left out only when it cannot equal any listed value (longer than 256 bytes or containing a control character). Every unfinished task in a `background` list is kept, though its text may be shortened or left out, so the count stays the same. The transcript path is sent whole or not at all. Other text, such as a `detail`, `reply` or `failed` field, is shortened first and left out last. If the event still does not fit, or Seyal cannot say which fields it reads, the hook reports nothing rather than a different state, and the agent's state comes from its screen until the next report. A valid profile always fits. Everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated. Adding a kind with a `hooks` profile or changing an existing profile needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
 
-Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Adding or changing `transcript` or `hooks.transcript_field` needs the `approve` scope, like the rest of the profile. Codex's transcript layout has yet to be verified against a live Codex session.
+Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Adding or changing `transcript` or `hooks.transcript_field` needs the `approve` scope, like the rest of the profile. Live loopback sessions verified Codex's transcript reader and Antigravity's conversation-directory transcript binding.
 
 A profile can also opt in to task replies from that file. Set `transcript.reply` to an object such as `{"session_path":["sessionId"],"turn_path":["turnId"]}` only if the assistant records contain the same session and turn identifiers as the correlated submit and stop hooks. Seyal records the file position at submission and reads only newly appended text after the turn settles. It rejects replacement, truncation, a changed prefix and ambiguous matches. A matching hook reply takes precedence. Without a qualified match, Seyal leaves the reply unavailable.
 
 **Not in release 0.0.1-beta.6.** A profile with a transcript export sets `transcript.command` to an argv array that starts with the kind’s launch executable and ends with a whole `{session}` argument. The kind’s authenticated pane hook reports that ID through `hooks.session_field`. Set `transcript.messages_path` to the key path of the message array in a JSON document, or omit it for JSONL. `select` and `text` apply within each message. An optional `session_path` verifies the ID in the JSON document or first JSONL record. Calling `thread.transcript` runs the CLI in the verified pane directory with a deadline and output limit. File roots and per-turn reply inference apply to file sources. A file profile can use `transcript.session_file` to bind a specific JSONL path under a configured root to the conversation ID that the pane reported.
 
 Profiles that declare `integration.plugin` install a whole file in the agent’s extension or plugin directory. Preview before confirming. Seyal keeps a backup when replacing its own earlier file and refuses to overwrite a file you changed. During uninstall, only the owned, unchanged file is removed. Event settings such as `agent.hook_post_tool` apply to generated JSON hooks. The plugin’s event selection comes from its own code. (**Not in release 0.0.1-beta.6**)
+
+**Not in release 0.0.1-beta.6.** Some settlement hooks fire after both a completed turn and a provider error. After Droid's Stop hook, Seyal checks the local transcript for the matching completed or rejected turn. Pi's extension reports the final assistant message's stop reason after the run has settled. A Stop hook without confirming evidence leaves the outcome unconfirmed.
 
 ## Verify or remove a hook
 
@@ -119,11 +123,11 @@ Claude's manual approval preset uses the spelling advertised by the installed CL
 
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 
-If the profile has no removal command, `seyalctl setup <kind> --remove` reports the manual instructions. For OpenCode’s global registration, remove the named entry from `mcp.servers` in `~/.config/opencode/opencode.json`. Turn off automatic registration first if you want the entry to stay removed. (**Not in release 0.0.1-beta.6**)
+If the profile has no removal command, `seyalctl setup <kind> --remove` reports the manual instructions. OpenCode 2.5.1 uses a profile-declared file edit for global removal. Turn off automatic registration first if you want the entry to stay removed. (**Not in release 0.0.1-beta.6**)
 
 ## Resume a provider conversation
 
-Seyal knows launch forms for Claude Code and Codex when you supply a provider session ID to `agent.start` as `resume`. Use the ID from the agent provider, which differs from Seyal's agent name, pane ID, and terminal session ID. Live provider resume is unverified. Keep the provider's own resume instructions available when recovering after a service restart.
+Seyal knows launch forms for Claude Code and Codex when you supply a provider session ID to `agent.start` as `resume`. Use the ID from the agent provider, which differs from Seyal's agent name, pane ID, and terminal session ID. A live Codex 0.180.0 session resumed in a new private pane and reported its next turn from that pane. Keep the provider's own resume instructions available when recovering after a service restart.
 
 Set `hooks.opt_in_events` to the hook events installed only when `agent.hook_post_tool` is on. The default is `["PostToolUse"]`. An empty list installs all profile events regardless of that setting.
 
@@ -136,6 +140,15 @@ Session start and end events do not make a prompt ready. The profile can report 
 ## Use an ACP adapter from a profile
 
 Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+
+**Not in release 0.0.1-beta.6.** The development profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter. The tested versions were Pi ACP 0.0.36 and Amp ACP 0.15.0.
+
+```sh
+npm install -g pi-acp
+npm install -g amp-acp
+```
+
+Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. Amp’s adapter started and opened a session with CLI execution guarded. A signed-in Amp turn has yet to be verified. Follow the adapter’s authentication instructions before sending Amp work.
 
 For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
 
@@ -158,7 +171,7 @@ For OpenCode, local trials used OpenCode 2.5.1 and an existing sign-in. Choose a
 command = ["opencode", "acp"]
 ```
 
-Select `driver: "acp"` for a structured run. Terminal launch remains the default. Sign in through the adapter before starting. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
+Select `driver: "acp"` for a structured run. Terminal launch remains the default. Configure the provider or sign in as required by the adapter. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
 
 ### Continue a structured session
 

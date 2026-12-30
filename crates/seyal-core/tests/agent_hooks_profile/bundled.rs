@@ -117,6 +117,7 @@ fn the_hook_command_accepts_a_dotted_event_and_maps_nested_fields() {
 #[test]
 fn named_hooks_preserve_other_entries_and_emit_an_empty_json_response() {
     let runtime = Runtime::new();
+    let settings = settings_dir("named-layout");
     let profile = |with_tool: bool| {
         let mut events: Vec<_> = ["SessionStart", "PreInvocation", "PostInvocation", "Stop"]
             .iter()
@@ -125,11 +126,11 @@ fn named_hooks_preserve_other_entries_and_emit_an_empty_json_response() {
         if with_tool {
             events.push(json!({"event":"PreToolUse","report":"hook"}));
         }
-        json!({"settings":[".gemini","config","hooks.json"],"shape":"named","events":events,
+        json!({"settings":[settings,"config","hooks.json"],"shape":"named","events":events,
                "matcher_events":if with_tool { vec!["PreToolUse"] } else { vec![] }})
     };
     load_zeta(&runtime, profile(true)).unwrap();
-    let file = home().join(".gemini/config/hooks.json");
+    let file = home().join(&settings).join("config/hooks.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let foreign = r#""another": { "Stop": [{"command":"foreign", "type":"command"}] }"#;
     let prior = format!("{{ {foreign} }}\n");

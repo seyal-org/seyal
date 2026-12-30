@@ -1,0 +1,4 @@
+{"type":"session_start","id":"fixture-session"}
+{"type":"message","id":"fixture-anchor","parentId":"fixture-turn"}
+{"type":"message","parentId":"fixture-anchor"}
+{"type":"agent_turn_outcome","reason":"permission_rejected","resultKind":"text","turnId":"fixture-turn","answerMessageId":"fixture-anchor"}
