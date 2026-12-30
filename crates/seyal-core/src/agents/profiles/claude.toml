@@ -56,6 +56,14 @@ wait = "input"
 tail = 10
 contains = ["select login method:", "claude account with subscription", "anthropic console account"]
 
+[[detect.rules]]
+id = "bypass-confirmation"
+state = "blocked"
+wait = "input"
+tail = 20
+contains = ["running in bypass permissions mode", "yes, i accept", "no, exit"]
+last_line = ["enter to confirm · esc to cancel"]
+
 # A multiple-choice question or a picker (a model list, the question tool): its footer says how to
 # navigate. A permission prompt has no such footer, so it must come after this rule.
 [[detect.rules]]
@@ -141,6 +149,15 @@ tail = 18
 contains = ["❯ 4.", "1. yes"]
 last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
 
+# The fallback approval uses unnumbered choices. Keep it for manual review.
+[[detect.rules]]
+id = "auto-check-unavailable"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["so this one needs your", "do you want to proceed?", "❯ no"]
+last_line = ["tab to amend · esc to cancel"]
+
 # The footer of the input box shows the interrupt hint while a reply is written or a tool runs.
 [[detect.rules]]
 id = "working-footer"
@@ -164,31 +181,40 @@ plain_foreground = [95, 95, 95]
 command = ["claude"]
 resume = ["claude", "--resume", "{session}"]
 model_args = ["--model", "{value}"]
-default_permission = "default"
+default_permission = "manual"
 
 [[launch.permissions]]
 name = "default"
 args = []
+weakens = true
+about = "Uses Claude’s configured mode, which may allow edits and commands automatically"
+
+[[launch.permissions]]
+name = "manual"
+args = ["--permission-mode", "manual"]
 weakens = false
-about = "Asks before editing files or running commands"
+about = "Uses manual approval for tools that require permission"
 
 [[launch.permissions]]
 name = "plan"
 args = ["--permission-mode", "plan"]
 weakens = false
-about = "Reads and plans; changes nothing until you approve"
+about = "Uses plan mode. Tool access follows Claude’s permission policy"
 
 [[launch.permissions]]
 name = "accept-edits"
 args = ["--permission-mode", "acceptEdits"]
 weakens = true
-about = "Edits files without asking; still asks before commands"
+about = "Allows file edits and common shell commands without asking"
 
 [[launch.permissions]]
 name = "bypass"
 args = ["--dangerously-skip-permissions"]
 weakens = true
-about = "Never asks: edits files and runs any command"
+about = "Disables tool permission checks after Claude’s startup confirmation"
+
+[drivers.acp]
+command = ["claude-agent-acp"]
 
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]

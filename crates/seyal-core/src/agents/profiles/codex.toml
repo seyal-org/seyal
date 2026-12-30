@@ -182,19 +182,22 @@ default_permission = "workspace-write"
 name = "read-only"
 args = ["--sandbox", "read-only"]
 weakens = false
-about = "Reads files only; asks before any change"
+about = "Blocks writes in the sandbox. Codex can request approval for an escalation"
 
 [[launch.permissions]]
 name = "workspace-write"
 args = ["--sandbox", "workspace-write"]
 weakens = false
-about = "Edits and runs commands inside this folder only"
+about = "Allows workspace writes. Codex can request approval for an escalation"
 
 [[launch.permissions]]
 name = "full-access"
 args = ["--sandbox", "danger-full-access"]
 weakens = true
-about = "No sandbox: may change anything on this computer"
+about = "Runs commands without filesystem sandbox restrictions"
+
+[drivers.acp]
+command = ["codex-acp"]
 
 [mcp]
 register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]

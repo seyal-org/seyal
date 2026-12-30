@@ -175,8 +175,8 @@ status = "partial"
 reason = "The CLI wrote a real transcript and Stop payload, but the live agent had no bound provider session or transcript pointer."
 
 [actions.acp]
-status = "none"
-reason = "The installed CLI help lists no ACP command."
+status = "tested"
+evidence = "acp/acp-initialize.jsonl"
 
 [actions.hooks]
 status = "tested"
@@ -365,4 +365,14 @@ origin = "stub-model"
 [[case]]
 state = "idle"
 file = "2.1.352-832-approval-settled.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-cc3-bypass-confirm.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-cc3-plan-shell-approval.txt"
 origin = "stub-model"
