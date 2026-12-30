@@ -432,9 +432,9 @@ fn still_running(pids: impl Iterator<Item = i32>) -> Vec<i32> {
         .lines()
         .filter_map(|l| {
             let (pid, stat) = l.trim().split_once(' ')?;
-            stat.trim_start()
-                .starts_with('Z')
-                .then(|| pid.parse().ok())?
+            // `Zl`: only the main thread has ended, and other threads still run.
+            let stat = stat.trim_start();
+            (stat.starts_with('Z') && !stat.contains('l')).then(|| pid.parse().ok())?
         })
         .collect();
     existing

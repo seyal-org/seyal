@@ -816,7 +816,7 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     assert_ne!(o.status.code(), Some(0));
     assert!(o.stdout.is_empty());
     let methods = served.join().unwrap();
-    assert!(!methods.iter().any(|m| m == "pane.report"), "{methods:?}");
+    assert_eq!(methods, ["core.info", "core.auth"]);
 }
 
 #[test]
