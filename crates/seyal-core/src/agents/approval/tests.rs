@@ -369,7 +369,7 @@ fn blocked_agent(rt: &Arc<Runtime>, name: &str) -> (String, ScreenRule, String, 
     .unwrap();
     let end = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Ok((view, sid, det)) = rt.blocked_info(name)
+        if let Ok((view, sid, det, _)) = rt.blocked_info(name)
             && det.state == "blocked"
             && let Some(rule) = det.rule
         {

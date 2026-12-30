@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     agent::{State, WaitKind},
-    agents::manifest::{HookOut, HookProfile, HookShape, HookWait},
+    agents::manifest::{HookOut, HookProfile, HookShape},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
 };
@@ -28,6 +28,7 @@ use crate::{
 /// Ends every profile command we write.
 const MARK: &str = "# seyal-hook";
 mod json_spans;
+mod named;
 mod plugin;
 mod report;
 pub(crate) use json_spans::Removals;
@@ -96,11 +97,9 @@ pub(crate) fn lookup<'a>(payload: &'a Value, name: &str) -> Option<&'a Value> {
 pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<Mapped> {
     let rule = profile.rules.iter().find(|r| {
         r.event == event
-            && r.when.as_ref().is_none_or(|w| {
-                lookup(payload, &w.field)
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| w.values.iter().any(|x| x == v))
-            })
+            && r.when
+                .as_ref()
+                .is_none_or(|w| lookup(payload, &w.field).is_some_and(|v| w.values.contains(v)))
     })?;
     let field = |f: &str| lookup(payload, f).and_then(Value::as_str);
     Some(match &rule.out {
@@ -109,13 +108,15 @@ pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<
             wait: None,
             reply: None,
         },
+        HookOut::Background => Mapped {
+            state: State::Idle,
+            wait: Some(wait_json(WaitKind::Background, None, None)),
+            reply: None,
+        },
         HookOut::Blocked { wait, detail } => Mapped {
             state: State::Blocked,
             wait: Some(wait_json(
-                match wait {
-                    HookWait::Approval => WaitKind::Approval,
-                    HookWait::Input => WaitKind::Input,
-                },
+                wait.kind(),
                 detail.as_deref().and_then(field),
                 None,
             )),
@@ -138,10 +139,10 @@ pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<
         HookOut::Idle { background, reply } => {
             let tasks: Vec<&Value> = background
                 .as_deref()
-                .and_then(|f| lookup(payload, f)?.as_array())
+                .and_then(|f| lookup(payload, f))
                 .into_iter()
-                .flatten()
-                .filter(|t| !t["status"].as_str().is_some_and(|s| TERMINAL.contains(&s)))
+                .flat_map(task_values)
+                .filter(|t| unfinished(t))
                 .collect();
             Mapped {
                 state: State::Idle,
@@ -184,24 +185,34 @@ const MAX_TASK_TEXT: usize = 256;
 fn bound_value(value: &Value) -> Option<Value> {
     match value {
         Value::String(t) => Some(json!(crate::platform::clip(t, MAX_TEXT))),
-        Value::Array(list) => Some(bound_tasks(list)),
+        Value::Bool(_) => Some(value.clone()),
+        Value::Array(_) | Value::Object(_) => Some(bound_tasks(value)),
         _ => None,
     }
 }
 
-/// A list of tasks, bounded. Finished ones (a `TERMINAL` status) are left out first, so the cap
-/// never hides running work listed after them; then at most 32 objects, each keeping only its
-/// short `type`, `status`, `description` and `summary` strings.
-fn bound_tasks(list: &[Value]) -> Value {
+/// Iterate a reported collection of tasks without treating an individual job event as a list.
+fn task_values(value: &Value) -> impl Iterator<Item = &Value> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(value.as_object().into_iter().flat_map(Map::values))
+        .filter(|value| value.is_object())
+}
+
+fn unfinished(task: &Value) -> bool {
+    !task["status"]
+        .as_str()
+        .is_some_and(|s| TERMINAL.contains(&s))
+}
+
+/// Project up to 32 unfinished tasks, keeping only short display fields.
+fn bound_tasks(value: &Value) -> Value {
     let keep = ["type", "status", "description", "summary"];
     Value::Array(
-        list.iter()
-            .filter_map(Value::as_object)
-            .filter(|o| {
-                !o.get("status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| TERMINAL.contains(&s))
-            })
+        task_values(value)
+            .filter(|task| unfinished(task))
             .take(MAX_TASKS)
             .map(|o| {
                 Value::Object(
@@ -234,7 +245,7 @@ pub fn bound_fields(payload: &Value) -> Value {
 fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
     let mut out = Map::new();
     for (k, v) in payload.as_object().into_iter().flatten() {
-        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_)) {
+        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_) | Value::Bool(_)) {
             continue;
         }
         if out.len() >= MAX_FIELDS {
@@ -463,7 +474,7 @@ fn handlers(entry: &Value, shape: HookShape) -> &[Value] {
             .get("hooks")
             .and_then(Value::as_array)
             .map_or(&[], Vec::as_slice),
-        HookShape::Flat => std::slice::from_ref(entry),
+        HookShape::Flat | HookShape::Named => std::slice::from_ref(entry),
     }
 }
 
@@ -472,7 +483,7 @@ fn new_entry(command: &str, shape: HookShape) -> Value {
     let handler = json!({"type": "command", shape.command_key(): command});
     match shape {
         HookShape::Nested => json!({"hooks": [handler]}),
-        HookShape::Flat => handler,
+        HookShape::Flat | HookShape::Named => handler,
     }
 }
 
@@ -752,6 +763,9 @@ fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
     let root = doc
         .as_object()
         .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
+    if shape == HookShape::Named {
+        return Ok(());
+    }
     let Some(hooks) = root.get("hooks") else {
         return Ok(());
     };
@@ -770,16 +784,18 @@ fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
                 )
             })?;
             let commands: &[Value] = match shape {
-                HookShape::Nested => group
-                    .get("hooks")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| {
-                        err(
-                            "refused",
-                            format!("hooks.{event}[{group_index}].hooks must be an array"),
-                        )
-                    })?,
-                HookShape::Flat => std::slice::from_ref(&list[group_index]),
+                HookShape::Nested => {
+                    group
+                        .get("hooks")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| {
+                            err(
+                                "refused",
+                                format!("hooks.{event}[{group_index}].hooks must be an array"),
+                            )
+                        })?
+                }
+                HookShape::Flat | HookShape::Named => std::slice::from_ref(&list[group_index]),
             };
             let key = shape.command_key();
             for (command_index, command) in commands.iter().enumerate() {
@@ -787,7 +803,7 @@ fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
                     HookShape::Nested => {
                         format!("hooks.{event}[{group_index}].hooks[{command_index}]")
                     }
-                    HookShape::Flat => format!("hooks.{event}[{group_index}]"),
+                    HookShape::Flat | HookShape::Named => format!("hooks.{event}[{group_index}]"),
                 };
                 // Only a command handler is read here. Others (http, prompt, agent, whatever the
                 // agent adds next) keep their own fields and pass through untouched.
@@ -804,11 +820,15 @@ fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
                 // is allowed there; a present one must be text.
                 let bad_command = match shape {
                     HookShape::Nested => !handler.get(key).is_some_and(Value::is_string),
-                    HookShape::Flat => handler.get(key).is_some_and(|v| !v.is_string()),
+                    HookShape::Flat | HookShape::Named => {
+                        handler.get(key).is_some_and(|v| !v.is_string())
+                    }
                 };
                 // A handler that names a command must also say it is one; one with neither a
                 // type nor a command is some other agent's own entry and passes through.
-                if kind == Some(None) || runs_command && kind.is_none() || runs_command && bad_command
+                if kind == Some(None)
+                    || runs_command && kind.is_none()
+                    || runs_command && bad_command
                 {
                     return Err(err(
                         "refused",
@@ -1077,6 +1097,9 @@ fn merge_with_spans(
     removals: &mut Removals,
     ownership: &mut HookOwnership,
 ) -> Result<(Value, Vec<Value>), ErrorBody> {
+    if profile.shape == HookShape::Named {
+        return named::merge(doc, agent, profile, install, post_tool, ownership);
+    }
     let mut out = doc.clone();
     let known = |event: &str, cmd: &str| profile_commands(agent, event).any(|c| c == cmd);
     let mut rows: Vec<(String, Option<String>)> = profile
@@ -1389,8 +1412,9 @@ impl Runtime {
             let shared = profile.as_ref().is_some_and(|p| {
                 !p.settings.is_empty()
                     && kinds.iter().any(|(name, k)| {
-                    *name != a.agent && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
-                })
+                        *name != a.agent
+                            && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
+                    })
             });
             (profile, shared)
         });
@@ -1421,116 +1445,4 @@ impl Runtime {
 mod tests;
 
 #[cfg(test)]
-mod settings_transaction_tests {
-    use super::*;
-
-    #[test]
-    fn legacy_commit_refuses_a_swapped_parent_for_json_and_toml() {
-        let root = super::tests::tmp("transaction-parent")
-            .canonicalize()
-            .unwrap();
-        let parent = root.join("settings");
-        let moved = root.join("moved");
-        let other = root.join("other");
-        for dir in [&parent, &other] {
-            std::fs::create_dir(dir).unwrap();
-            std::fs::write(dir.join("settings.json"), "{}").unwrap();
-            std::fs::write(dir.join("settings.toml"), "value = 1").unwrap();
-        }
-        let dir = open_settings_parent(&parent.join("settings.json"), false)
-            .unwrap()
-            .unwrap();
-        let _lock = lock_settings(&dir).unwrap();
-        let files = [("settings.json", "{}"), ("settings.toml", "value = 1")];
-        let snapshots =
-            files.map(|(name, _)| read_settings_at(&dir, Path::new(name), MAX_FILE).unwrap());
-        std::fs::rename(&parent, &moved).unwrap();
-        std::os::unix::fs::symlink(&other, &parent).unwrap();
-        for ((name, contents), snapshot) in files.into_iter().zip(snapshots) {
-            let error = commit_locked_settings(
-                &dir,
-                &parent.join(name),
-                snapshot.as_ref(),
-                "changed",
-                MAX_FILE,
-                ".seyal.bak",
-                None,
-            )
-            .unwrap_err();
-            assert_eq!(error.code, "refused");
-            for directory in [&moved, &other] {
-                assert_eq!(
-                    std::fs::read_to_string(directory.join(name)).unwrap(),
-                    contents
-                );
-                assert!(!directory.join(format!("{name}.seyal.bak")).exists());
-            }
-        }
-    }
-
-    #[test]
-    fn tracked_commit_refuses_a_byte_identical_replacement_during_preparation() {
-        let root = super::tests::tmp("transaction-identity")
-            .canonicalize()
-            .unwrap();
-        let target = root.join("settings.toml");
-        let original = "value = 1";
-        std::fs::write(&target, original).unwrap();
-        let dir = open_settings_parent(&target, false).unwrap().unwrap();
-        let _lock = lock_settings(&dir).unwrap();
-        let snapshot = read_settings_with_identity_at(&dir, Path::new("settings.toml"), MAX_FILE)
-            .unwrap()
-            .unwrap();
-        let error = commit_locked_settings_with(
-            &dir,
-            &target,
-            SettingsPrior {
-                snapshot: Some((snapshot.text.as_str(), snapshot.mode)),
-                identity: Some(snapshot.identity),
-            },
-            "value = 2",
-            MAX_FILE,
-            ".seyal.bak",
-            |_| {
-                let replacement = root.join("editor-copy.toml");
-                std::fs::write(&replacement, original).unwrap();
-                std::fs::rename(replacement, &target).unwrap();
-                Ok(None)
-            },
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "conflict");
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
-        assert!(!root.join("settings.toml.seyal.bak").exists());
-    }
-
-    #[test]
-    fn commit_preserves_an_external_edit_after_the_snapshot() {
-        let root = super::tests::tmp("transaction-update")
-            .canonicalize()
-            .unwrap();
-        let path = root.join("settings.json");
-        std::fs::write(&path, "{}").unwrap();
-        let dir = open_settings_parent(&path, false).unwrap().unwrap();
-        let _lock = lock_settings(&dir).unwrap();
-        let snapshot = read_settings_at(&dir, Path::new("settings.json"), MAX_FILE).unwrap();
-        let provider_edit = r#"{"preference":true}"#;
-        std::fs::write(&path, provider_edit).unwrap();
-        let error = commit_locked_settings(
-            &dir,
-            &path,
-            snapshot.as_ref(),
-            r#"{"hooks":{}}"#,
-            MAX_FILE,
-            ".before-seyal",
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.message,
-            "settings changed during the edit; nothing was written"
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), provider_edit);
-        assert!(!path.with_file_name("settings.json.before-seyal").exists());
-    }
-}
+mod settings_transaction_tests;

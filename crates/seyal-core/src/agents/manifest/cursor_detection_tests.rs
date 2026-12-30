@@ -290,6 +290,8 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             confidence: "high".into(),
             approve_keys: vec![],
             deny_keys: vec![],
+            selected: None,
+            selected_rows: None,
             auto: false,
             wait: None,
             detail: None,

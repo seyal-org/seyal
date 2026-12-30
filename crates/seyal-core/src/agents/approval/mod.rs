@@ -303,7 +303,7 @@ impl Runtime {
         kind: &str,
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
-        let (view, sid, det) = self.blocked_info(name)?;
+        let (view, sid, det, _) = self.blocked_info(name)?;
         if sid != session || view["state"] != "blocked" || det.state != "blocked" {
             return Ok(());
         }
@@ -792,7 +792,7 @@ impl Runtime {
         request: Option<&str>,
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
-        let (view, sid, det) = self.blocked_info(name)?;
+        let (view, sid, det, selected) = self.blocked_info(name)?;
         let now_digest = det
             .rule
             .as_ref()
@@ -874,7 +874,12 @@ impl Runtime {
         }
         // Queued, not awaited: this runs on the supervisor tick, which must not block on the
         // program's reaction (the next tick sees it, or escalates when the prompt stays).
-        if let Err(e) = self.queue_chords(session, &chords) {
+        let queued = if let Some(evidence) = selected {
+            self.queue_styled_answer(name, session, evidence, None, &chords)
+        } else {
+            self.queue_chords(session, &chords)
+        };
+        if let Err(e) = queued {
             self.refund_grant(&decider);
             // Nothing is known to have been typed: reopen, and ask a person after a few failures.
             let give_up = self.x_inner(|i| {

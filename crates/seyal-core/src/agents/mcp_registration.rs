@@ -31,12 +31,40 @@ pub(crate) fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// Whether a listing line is the entry named exactly [`NAME`]: the name, then `:` or a space or
-/// the end. Another server whose name only starts with it (`seyal-other`) is not ours (BIN-04).
+/// The text after an exact registration name, with an optional status glyph before the name.
+fn entry_suffix(line: &str) -> Option<&str> {
+    static STATUS: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{S}+\s+"));
+    let line = line.trim_start();
+    let line = STATUS
+        .as_ref()
+        .ok()
+        .and_then(|pattern| pattern.find(line))
+        .map_or(line, |prefix| &line[prefix.end()..]);
+    let rest = line.strip_prefix(NAME)?;
+    (rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())).then_some(rest)
+}
+
 pub(crate) fn names_entry(line: &str) -> bool {
-    line.trim_start().strip_prefix(NAME).is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())
-    })
+    entry_suffix(line).is_some()
+}
+
+pub fn manual_removal(manifest: &Manifest, kind: &str) -> String {
+    let guidance = manifest.kinds.get(kind).and_then(|recipe| {
+        recipe
+            .mcp_manual_remove
+            .as_ref()
+            .map(|hint| hint.replace("{name}", NAME))
+            .or_else(|| {
+                recipe.command.first().map(|program| {
+                    format!("See `{program} mcp --help` for managing the `{NAME}` entry.")
+                })
+            })
+    });
+    let guidance = guidance.unwrap_or_else(|| {
+        format!("Remove the `{NAME}` entry from the agent's MCP configuration.")
+    });
+    format!("The profile declares no mcp_remove form. {guidance}")
 }
 
 /// The program path a registration listing line names when that path no longer exists. A line
@@ -172,7 +200,7 @@ impl Removal {
 /// Whether a listing line's program is this install's, or is gone. The program must read as an
 /// absolute path; anything else cannot be told apart and is left alone.
 fn ours_or_gone(line: &str, forms: &[String]) -> bool {
-    let after = line.trim_start().strip_prefix(NAME).unwrap_or_default();
+    let after = entry_suffix(line).unwrap_or_default();
     let after = after.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
     after.starts_with('/')
         && (missing_registered_program(line, None).is_some()
@@ -282,6 +310,9 @@ pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
         "removable": removal != Removal::NotRemovable});
     if let Removal::Failed(why) = &removal {
         out["why"] = json!(crate::redact::scrub(why, &[]));
+    }
+    if removal == Removal::NotRemovable {
+        out["why"] = json!(crate::redact::scrub(&manual_removal(&manifest, kind), &[]));
     }
     // The app registers again at its next start while this stays on; nothing is changed here.
     let auto = rt

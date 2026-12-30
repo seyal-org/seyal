@@ -77,7 +77,7 @@ fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
         ),
         // A built-in without a resume form never gets one invented.
         (
-            json!({"name": "a", "kind": "pi", "resume": "abc"}),
+            json!({"name": "a", "kind": "amp", "resume": "abc"}),
             "unsupported",
         ),
         (
@@ -128,7 +128,9 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .filter(|(_, r)| *r)
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        ["claude", "codex", "bob"]
+        [
+            "claude", "codex", "gemini", "opencode", "pi", "copilot", "bob"
+        ]
     );
     // Every installed or unavailable launch profile appears in the shared preset catalogue.
     let presets = ok(&r, "agent.presets", json!({"verify": false}));
@@ -175,7 +177,7 @@ fn installed_launch_only_profiles_start_with_their_own_defaults() {
 
     let r = rt();
     let dir = common::unique_dir("launch-only-programs");
-    let kinds = ["amp", "bob", "copilot", "droid", "gemini", "opencode", "pi"];
+    let kinds = ["amp", "bob", "copilot", "droid", "opencode", "pi"];
     for kind in kinds {
         let program = dir.join(kind);
         std::fs::write(&program, "#!/bin/sh\nexec /bin/cat\n").unwrap();

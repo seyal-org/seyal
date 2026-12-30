@@ -484,8 +484,13 @@ pub fn wait_for(
     if reported.is_some() {
         return reported;
     }
-    (state == State::Blocked && source == Source::Observed).then_some(Wait {
-        kind: screen_wait.unwrap_or(WaitKind::Approval),
+    let kind = match (state, source, screen_wait) {
+        (State::Blocked, Source::Observed, wait) => wait.unwrap_or(WaitKind::Approval),
+        (State::Idle, _, Some(WaitKind::Background)) => WaitKind::Background,
+        _ => return None,
+    };
+    Some(Wait {
+        kind,
         source: Source::Observed,
         confidence: Confidence::Low,
         detail: None,

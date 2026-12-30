@@ -55,22 +55,17 @@ fn token_of(r: &Arc<Runtime>, agent: &str) -> String {
     })
 }
 
-/// A stand-in that prints its token, paints the lines its arguments name (the idle markers of the
-/// kind's own screen rules), says it is ready, then answers each line it is given.
-const SCRIPT: &str = "printf 'TOK=%s\\n' \"$SEYAL_AGENT_TOKEN\"; for m in \"$@\"; do printf '%s\\n' \"$m\"; done; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
+/// The same synthetic conversation for each kind. The mark is chosen by the active profile
+/// so a ready report can be corroborated by an empty input line.
+const SCRIPT: &str = "printf 'TOK=%s\\n' \"$SEYAL_AGENT_TOKEN\"; echo standin-ready; printf '%s ' \"$1\"; while IFS= read -r line; do echo \"got: $line\"; printf '%s ' \"$1\"; done";
 
-/// The argv of a stand-in for `kind`: its own first idle rule's markers, one per line, so the
-/// kind's rules read the screen as the kind's idle screen. A kind with no idle rule paints none.
 fn standin(kind: &str) -> Value {
-    let markers: Vec<String> = profile::bundled()
-        .kinds
-        .get(kind)
-        .and_then(|k| k.rules.iter().find(|r| r.state == "idle"))
-        .map(|r| r.contains.clone())
-        .unwrap_or_default();
-    let mut argv = vec!["/bin/sh".to_owned(), "-c".into(), SCRIPT.into(), "standin".into()];
-    argv.extend(markers);
-    json!(argv)
+    let input = profile::bundled().input_for(kind);
+    let mark = input
+        .marks
+        .first()
+        .expect("the profile inherits a prompt mark");
+    json!(["/bin/sh", "-c", SCRIPT, "standin", mark])
 }
 
 fn start(r: &Arc<Runtime>, kind: &str, name: &str, extra: Value) -> Value {
@@ -139,57 +134,167 @@ fn journey(kind: &str) {
     assert_eq!(worker["kind"], kind, "{}", say("the record names the kind"));
     let worker_pane = worker["pane"].as_str().unwrap().to_owned();
     let alone = ok(&r, "agent.get", json!({"agent": "worker"}));
-    assert_eq!(alone["tab"]["panes"], 1, "{}", say("a tab placement is a tab of its own"));
+    assert_eq!(
+        alone["tab"]["panes"],
+        1,
+        "{}",
+        say("a tab placement is a tab of its own")
+    );
     assert_eq!(alone["tab"]["name"], "worker");
 
     // A split goes beside its anchor, in the same tab.
-    start(&r, kind, "sibling", json!({"placement": "split", "anchor": worker_pane}));
+    start(
+        &r,
+        kind,
+        "sibling",
+        json!({"placement": "split", "anchor": worker_pane}),
+    );
     ready(&r, "sibling");
     let beside = ok(&r, "agent.get", json!({"agent": "sibling"}));
-    assert_eq!(beside["tab"]["id"], alone["tab"]["id"], "{}", say("a split joins the anchor's tab"));
+    assert_eq!(
+        beside["tab"]["id"],
+        alone["tab"]["id"],
+        "{}",
+        say("a split joins the anchor's tab")
+    );
     assert_eq!(beside["tab"]["panes"], 2);
     assert_eq!(beside["pane_parent"], worker_pane);
 
-    // agent.wait: a stand-in at its prompt settles as idle for the kind's rules, and the wait says so.
-    let waited = ok(&r, "agent.wait", json!({"agents": ["worker", "sibling"], "mode": "all", "timeout_ms": 20000}));
-    assert_eq!(waited["satisfied"], true, "{}: {waited}", say("wait"));
-    assert!(
-        waited["agents"].as_array().unwrap().iter().all(|a| a["state"] == "idle"),
-        "{}: {waited}", say("idle")
+    // Missing screen evidence cannot settle a wait for a kind that has no idle rule.
+    if !profile::bundled()
+        .rules_for(kind)
+        .any(|(_, rule)| rule.state == "idle")
+    {
+        let unknown = ok(
+            &r,
+            "agent.wait",
+            json!({"agents":["worker"],"timeout_ms":150}),
+        );
+        assert_eq!(unknown["satisfied"], false, "{kind}: {unknown}");
+        assert_eq!(
+            unknown["agents"][0]["state"], "unknown",
+            "{kind}: {unknown}"
+        );
+    }
+    // Give this stand-in a local composer rule. Real screen readiness and approvals are
+    // exercised separately with the bundled rules against the recorded CLI screens.
+    let bundled = profile::bundled();
+    let mut entry = serde_json::to_value(&bundled.kinds[kind]).unwrap();
+    let marks = bundled.input_for(kind).marks;
+    entry["rules"].as_array_mut().unwrap().push(json!({
+        "id":"fixture-composer","state":"idle","last_line":marks
+    }));
+    let local = json!({"version":1,"kinds":{(kind):entry}});
+    ok(&r, "agent.manifest_load", json!({"json":local.to_string()}));
+    let waited = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["worker", "sibling"], "mode": "all", "timeout_ms": 20000}),
     );
+    assert_eq!(waited["satisfied"], true, "{}: {waited}", say("wait"));
+    assert_eq!(waited["timed_out"], false, "{kind}: {waited}");
+    let waiting = waited["agents"].as_array().unwrap();
+    assert_eq!(waiting.len(), 2, "{kind}: {waited}");
+    for (row, expected) in waiting.iter().zip(["worker", "sibling"]) {
+        assert_eq!(row["agent"], expected, "{kind}: {waited}");
+        assert_eq!(row["state"], "idle", "{kind}: {waited}");
+        assert_eq!(row["source"], "observed", "{kind}: {row}");
+    }
 
     // Mail: send as the lead (its token proves it), read, acknowledge.
-    ok(&r, "agent.mail_grant", json!({"agent": "worker", "from": "lead"}));
-    let sent = ok(&r, "agent.mail_send", json!({"from": "lead", "token": lead_token, "to": "worker", "subject": "hello", "body": "mail for the worker"}));
-    assert!(sent.get("id").is_some() || sent.get("ids").is_some() || sent["sent"] == true || sent["delivered"].is_boolean() || sent.is_object(), "{sent}");
-    let mail = ok(&r, "agent.mail_read", json!({"agent": "worker", "unread_only": true}));
-    let messages = mail["messages"].as_array().unwrap_or_else(|| panic!("{}: {mail}", say("mail")));
+    ok(
+        &r,
+        "agent.mail_grant",
+        json!({"agent": "worker", "from": "lead"}),
+    );
+    let sent = ok(
+        &r,
+        "agent.mail_send",
+        json!({"from": "lead", "token": lead_token, "to": "worker", "subject": "hello", "body": "mail for the worker"}),
+    );
+    assert!(sent["id"].is_u64(), "{sent}");
+    assert_eq!(sent["to"], "worker");
+    assert_eq!(sent["from"], "lead");
+    assert_eq!(sent["verified_sender"], true);
+    let mail = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent": "worker", "unread_only": true}),
+    );
+    let messages = mail["messages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}: {mail}", say("mail")));
     assert_eq!(messages.len(), 1, "{}: {mail}", say("one unread"));
     assert_eq!(messages[0]["body"], "mail for the worker");
     assert_eq!(messages[0]["from"], "lead");
-    let id = messages[0]["id"].clone();
-    ok(&r, "agent.mail_ack", json!({"agent": "worker", "ids": [id]}));
-    let after = ok(&r, "agent.mail_read", json!({"agent": "worker", "unread_only": true}));
-    assert_eq!(after["messages"], json!([]), "{}", say("acknowledged mail is read"));
+    assert_eq!(messages[0]["subject"], "hello");
+    assert_eq!(messages[0]["id"], sent["id"]);
+    assert_eq!(messages[0]["thread"], sent["thread"]);
+    let ack = ok(
+        &r,
+        "agent.mail_ack",
+        json!({"agent": "worker", "ids": [sent["id"]]}),
+    );
+    assert_eq!(ack["marked"], 1, "{ack}");
+    let after = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent": "worker", "unread_only": true}),
+    );
+    assert_eq!(
+        after["messages"],
+        json!([]),
+        "{}",
+        say("acknowledged mail is read")
+    );
 
     // Access: the first writer has the folder; a second one is refused by name unless the task reads,
     // shares or takes its own worktree.
-    let first = ok(&r, "agent.task", json!({"from": "lead", "to": "worker", "task": "change things"}));
+    let first = ok(
+        &r,
+        "agent.task",
+        json!({"from": "lead", "to": "worker", "task": "change things"}),
+    );
     let denied = r
-        .call("agent.task", json!({"from": "lead", "to": "sibling", "task": "change things too"}))
+        .call(
+            "agent.task",
+            json!({"from": "lead", "to": "sibling", "task": "change things too"}),
+        )
         .unwrap_err();
-    assert_eq!(denied.code, "shared_writer", "{}: {}", say("second writer"), denied.message);
+    assert_eq!(
+        denied.code,
+        "shared_writer",
+        "{}: {}",
+        say("second writer"),
+        denied.message
+    );
     assert!(denied.message.contains("worktree:true"));
-    let reader = ok(&r, "agent.task", json!({"from": "lead", "to": "sibling", "task": "read only", "access": "read"}));
+    let reader = ok(
+        &r,
+        "agent.task",
+        json!({"from": "lead", "to": "sibling", "task": "read only", "access": "read"}),
+    );
     assert_ne!(reader["task"], first["task"]);
 
     // A delegation's result comes back as labelled data, and agent.reply reads exactly that task's.
     let task = first["task"].as_str().unwrap().to_owned();
-    eprintln!("{kind}: first {first}");
     let worker_token = token_of(&r, "worker");
-    ok(&r, "agent.result", json!({"task": task, "result": "done by the worker", "token": worker_token}));
-    let awaited = ok(&r, "agent.await", json!({"tasks": [task], "timeout_ms": 20000}));
-    assert_eq!(awaited["done"][0]["status"], "done", "{}: {awaited}", say("await"));
+    ok(
+        &r,
+        "agent.result",
+        json!({"task": task, "result": "done by the worker", "token": worker_token}),
+    );
+    let awaited = ok(
+        &r,
+        "agent.await",
+        json!({"tasks": [task], "timeout_ms": 20000}),
+    );
+    assert_eq!(
+        awaited["done"][0]["status"],
+        "done",
+        "{}: {awaited}",
+        say("await")
+    );
     assert_eq!(awaited["done"][0]["result"]["untrusted"], true);
     let reply = until(&say("reply available"), || {
         let reply = ok(&r, "agent.reply", json!({"task": task}));
@@ -201,15 +306,33 @@ fn journey(kind: &str) {
     // A handover to a third agent of the kind reports through the same path.
     start(&r, kind, "third", json!({"placement": "tab"}));
     ready(&r, "third");
-    let handed = ok(&r, "agent.handover", json!({"from": "lead", "to": "third", "task": "carry on", "access": "read"}));
+    let handed = ok(
+        &r,
+        "agent.handover",
+        json!({"from": "lead", "to": "third", "task": "carry on", "access": "read"}),
+    );
     let handed = handed["task"].as_str().unwrap().to_owned();
     until(&say("handover delivered"), || {
-        (ok(&r, "agent.handovers", json!({"task": handed}))["delivery"] == "delivered").then_some(())
+        (ok(&r, "agent.handovers", json!({"task": handed}))["delivery"] == "delivered")
+            .then_some(())
     });
     let third_token = token_of(&r, "third");
-    ok(&r, "agent.result", json!({"task": handed, "result": "carried on", "token": third_token}));
-    let finished = ok(&r, "agent.await", json!({"tasks": [handed], "timeout_ms": 20000}));
-    assert_eq!(finished["done"][0]["result"]["text"], "carried on", "{}: {finished}", say("handover result"));
+    ok(
+        &r,
+        "agent.result",
+        json!({"task": handed, "result": "carried on", "token": third_token}),
+    );
+    let finished = ok(
+        &r,
+        "agent.await",
+        json!({"tasks": [handed], "timeout_ms": 20000}),
+    );
+    assert_eq!(
+        finished["done"][0]["result"]["text"],
+        "carried on",
+        "{}: {finished}",
+        say("handover result")
+    );
 
     // A task in its own worktree of a repository: a new agent of the kind starts in a checkout that
     // is not the repository folder, so it can write beside the other writers.
@@ -217,13 +340,71 @@ fn journey(kind: &str) {
         common::skipped("git is not installed");
         return;
     }
-    let source = repo(kind);
+    let disposable = repo(kind);
+    let source = disposable.canonicalize().unwrap();
+    for name in ["writer", "other-writer"] {
+        start(&r, kind, name, json!({"cwd":source,"placement":"tab"}));
+        ready(&r, name);
+    }
+    let writer = ok(
+        &r,
+        "agent.task",
+        json!({"from":"lead","to":"writer","task":"work in the source"}),
+    );
+    assert_eq!(writer["to"], "writer", "{writer}");
     let given = ok(
         &r,
         "agent.task",
         json!({"from": "lead", "task": "work apart", "worktree": true,
                "new": {"kind": kind, "name": "apart", "argv": standin(kind), "cwd": source.display().to_string()}}),
     );
-    eprintln!("{}", say(&format!("worktree task {given}")));
-    let _ = common::remove_own(&source);
+    assert_eq!(given["created"], true, "{kind}: {given}");
+    assert_eq!(given["to"], "apart", "{kind}: {given}");
+    ready(&r, "apart");
+    let apart = ok(&r, "agent.get", json!({"agent":"apart"}));
+    assert_eq!(apart["kind"], kind);
+    assert_eq!(apart["pane"], given["placement"]["pane"]);
+    let path = Path::new(apart["home"]["path"].as_str().unwrap());
+    assert_ne!(path, source, "{kind}: {apart}");
+    let listing = Command::new("git")
+        .current_dir(&source)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let output = String::from_utf8(listing.stdout).unwrap();
+    let paths: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(Path::new)
+        .collect();
+    assert_eq!(paths, [source.as_path(), path], "{kind}: {output}");
+    assert_eq!(
+        std::fs::read_to_string(path.join("a.txt")).unwrap(),
+        "one\n"
+    );
+    let denied = r
+        .call(
+            "agent.task",
+            json!({"from":"lead","to":"other-writer","task":"compete in the source"}),
+        )
+        .unwrap_err();
+    assert_eq!(denied.code, "shared_writer", "{kind}: {denied}");
+    for agent in [
+        "apart",
+        "other-writer",
+        "writer",
+        "third",
+        "sibling",
+        "worker",
+        "lead",
+    ] {
+        ok(&r, "agent.close", json!({"agent":agent}));
+    }
+    common::remove_own(&disposable).unwrap();
 }
+
+#[path = "agent_every_kind/approval.rs"]
+mod approval;
+#[path = "common/recorded_cells.rs"]
+mod recorded_cells;

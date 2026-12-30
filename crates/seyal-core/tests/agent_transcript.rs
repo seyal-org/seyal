@@ -158,11 +158,15 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
     let got = ok(&r, "thread.transcript", json!({"agent": agent}));
     assert_eq!(got["available"], false, "{got}");
     // A hook for a kind with no `transcript_field` (a launch-only kind) names nothing.
-    let _ = r.call(
-        "pane.report",
-        json!({"pane": pane, "hook": {"kind": "gemini", "event": "Stop",
+    let refusal = r
+        .call(
+            "pane.report",
+            json!({"pane": pane, "hook": {"kind": "amp", "event": "Stop",
             "fields": {"transcript_path": path}}}),
-    );
+        )
+        .unwrap_err();
+    assert_eq!(refusal.code, "invalid_params");
+    assert!(refusal.message.contains("no hook profile"));
     none(&r);
     // A path beside the state is no parameter of `pane.report` at all, for any kind.
     for kind in ["gemini", "claude"] {

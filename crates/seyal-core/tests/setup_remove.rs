@@ -117,7 +117,7 @@ fn removal_runs_the_declared_form_and_keeps_what_is_not_this_installs() {
 
     // No remove form: reported, never guessed.
     assert_eq!(
-        unregister_in(&m, "gemini", true, false),
+        unregister_in(&m, "opencode", true, false),
         (Removal::NotRemovable, vec![])
     );
 }
@@ -239,8 +239,23 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
     assert_eq!(z.ran(), format!("detach {NAME}\n"));
     let again = setup(&["zeta", "--remove"]);
     assert!(out(&again).contains("zeta: not_registered"), "{again:?}");
-    let none = setup(&["gemini", "--remove"]);
+    let none = setup(&["opencode", "--remove"]);
     assert!(!none.status.success(), "{none:?}");
     assert!(out(&none).contains("not_removable"), "{none:?}");
+    assert!(
+        out(&none).contains("~/.config/opencode/opencode.json"),
+        "{none:?}"
+    );
+    let result = rt
+        .call("integration.unregister", json!({"kind":"opencode"}))
+        .unwrap();
+    assert_eq!(result["outcome"], "not_removable");
+    assert_eq!(result["removable"], false);
+    let why = result["why"].as_str().unwrap();
+    assert!(
+        why.contains(&format!("`{NAME}` from `mcp.servers`")),
+        "{result}"
+    );
+    assert!(why.contains("~/.config/opencode/opencode.json"), "{result}");
     rt.shutdown(Duration::from_secs(5));
 }

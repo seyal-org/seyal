@@ -209,6 +209,8 @@ mod tests {
             confidence: "high".into(),
             approve_keys: approve.iter().map(|s| s.to_string()).collect(),
             deny_keys: deny.iter().map(|s| s.to_string()).collect(),
+            selected: None,
+            selected_rows: None,
             auto,
             wait: None,
             detail: None,

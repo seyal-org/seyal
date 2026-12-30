@@ -70,6 +70,13 @@ tail = 4
 contains = ["working ctrl+c interrupt", "╹▀"]
 
 [[detect.rules]]
+id = "composer-background-shells"
+state = "idle"
+wait = "background"
+tail = 5
+contains = ["● waiting for background shells ·", "╹▀", "┃"]
+
+[[detect.rules]]
 id = "composer"
 state = "idle"
 tail = 5

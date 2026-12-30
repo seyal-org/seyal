@@ -120,6 +120,7 @@ impl Node {
         after: &Value,
         removals: &Removals,
         path: &mut Vec<String>,
+        replace: &HashSet<&str>,
         edits: &mut Edits,
     ) -> Result<(), ErrorBody> {
         let mut survivor = None;
@@ -140,7 +141,16 @@ impl Node {
                 } else {
                     path.push(index.to_string());
                 }
-                member.value.edits(next, removals, path, edits)?;
+                if path.len() == 1
+                    && member
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| replace.contains(key))
+                {
+                    edits.push((member.value.start..member.value.end, next.to_string()));
+                } else {
+                    member.value.edits(next, removals, path, replace, edits)?;
+                }
                 path.pop();
                 survivor = Some(member);
             } else {
@@ -208,7 +218,19 @@ pub(super) fn rewrite(
         )
     } else {
         let mut edits = Vec::new();
-        tree.edits(after, removals, &mut Vec::new(), &mut edits)?;
+        // A named entry is managed as a whole. Other top-level values still retain their bytes.
+        let replace = if shape == super::HookShape::Named {
+            before
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| after.get(*key).is_some_and(|next| next != *value))
+                .map(|(key, _)| key.as_str())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        tree.edits(after, removals, &mut Vec::new(), &replace, &mut edits)?;
         edits.sort_unstable_by_key(|(span, _)| (span.start, span.end));
         let mut out = String::new();
         let mut cursor = 0;

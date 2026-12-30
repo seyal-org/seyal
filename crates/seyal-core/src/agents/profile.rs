@@ -14,8 +14,8 @@ use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
-    GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
-    Rule, ScreenReplyProfile, TranscriptProfile,
+    GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks,
+    Manifest, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -103,6 +103,8 @@ const RULE: &[(&str, N)] = &[
     ("confidence", Leaf),
     ("approve_keys", Leaf),
     ("deny_keys", Leaf),
+    ("selected", Leaf),
+    ("selected_rows", T(&[("options", Leaf), ("style", Leaf)])),
     ("auto", Leaf),
     ("wait", Leaf),
     ("detail", Leaf),
@@ -202,6 +204,7 @@ const TOP: &[(&str, N)] = &[
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
                     ("opt_in_events", Leaf),
+                    ("matcher_events", Leaf),
                     (
                         "correlation",
                         T(&[
@@ -268,7 +271,12 @@ const TOP: &[(&str, N)] = &[
     ),
     (
         "mcp",
-        T(&[("register", Leaf), ("list", Leaf), ("remove", Leaf)]),
+        T(&[
+            ("register", Leaf),
+            ("list", Leaf),
+            ("remove", Leaf),
+            ("manual_remove", Leaf),
+        ]),
     ),
     (
         "capabilities",
@@ -406,6 +414,8 @@ struct RuleDoc {
     approve_keys: Vec<String>,
     #[serde(default)]
     deny_keys: Vec<String>,
+    selected: Option<String>,
+    selected_rows: Option<super::manifest::SelectedRows>,
     #[serde(default)]
     auto: bool,
     wait: Option<super::manifest::HookWait>,
@@ -470,6 +480,7 @@ struct Mcp {
     list: Vec<String>,
     /// Absent keeps the built-in form; an empty list removes it.
     remove: Option<Vec<String>>,
+    manual_remove: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -674,6 +685,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         }
     }
     let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
+    let mcp_manual_remove = mcp.as_ref().and_then(|m| m.manual_remove.clone());
     let named_mcp = mcp.is_some();
     let named_remove = mcp.as_ref().is_some_and(|m| m.remove.is_some());
     if let Some(m) = mcp {
@@ -725,6 +737,8 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             tail: r.tail.unwrap_or(25),
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,
+            selected: r.selected,
+            selected_rows: r.selected_rows,
             auto: r.auto,
             wait: r.wait,
             detail: r.detail,
@@ -799,6 +813,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp_list,
         mcp_add,
         mcp_remove,
+        mcp_manual_remove,
         hide_presets: launch.hide_presets,
         pane_env: launch.pane_env.unwrap_or_default(),
         order: doc.order,

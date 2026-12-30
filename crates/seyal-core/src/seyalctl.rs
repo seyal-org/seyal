@@ -623,7 +623,9 @@ fn remove_registrations(
             None => {
                 let (removal, command) =
                     crate::integrations::unregister_in(manifest, kind, any_install, true);
-                (removal.name().to_string(), command, None)
+                let why = (removal == crate::integrations::Removal::NotRemovable)
+                    .then(|| crate::integrations::manual_removal(manifest, kind));
+                (removal.name().to_string(), command, why)
             }
         };
         failed |= matches!(outcome.as_str(), "failed" | "other_install")
@@ -632,7 +634,6 @@ fn remove_registrations(
             "other_install" => {
                 " (kept: it starts another install; add --any-install to remove it)".to_string()
             }
-            "not_removable" => " (its manifest entry declares no mcp_remove form)".to_string(),
             _ => why.map(|w| format!(" ({w})")).unwrap_or_default(),
         };
         let command = if command.is_empty() {

@@ -34,9 +34,41 @@ file = "hook-SessionStart.json"
 origin = "stub-model"
 event = "SessionStart"
 
-[limits.approval]
-status = "blocked"
-reason = "Headless exec returned permission_denied without offering a choice. The interactive CLI requires Factory sign-in even with the local custom model configured."
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-create-narrow.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-create.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit-narrow.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit-short.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 
 [limits.input]
 status = "partial"

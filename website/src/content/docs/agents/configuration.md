@@ -7,6 +7,8 @@ This page is for agents and the people who write them. It shows how to find out 
 
 The examples use `seyal --ctl`. With the separate headless runtime use `seyalctl`; the output is the same. The outputs below were captured from a headless runtime started with an empty private home and state, so paths show that test's folder.
 
+The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) lists verified agent integrations. An active profile can add variables to new panes with `launch.pane_env`. A value from `terminal.pane_env` takes precedence over one from an agent profile. (**Not in release 2026.12.16**)
+
 ## Learn what can be configured
 
 Ask the running Seyal, never a remembered list. Settings differ between versions.

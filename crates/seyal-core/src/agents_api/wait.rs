@@ -357,10 +357,7 @@ impl Runtime {
                 .rule
                 .as_ref()
                 .and_then(|rule| rule.wait)
-                .map(|wait| match wait {
-                    crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                    crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-                });
+                .map(crate::agents::manifest::HookWait::kind);
             let state = detection.observed();
             let detail = if state == State::Failed {
                 detection.evidence.first().cloned()

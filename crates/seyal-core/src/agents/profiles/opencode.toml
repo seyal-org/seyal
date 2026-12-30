@@ -15,7 +15,10 @@ id = "permission"
 state = "blocked"
 wait = "approval"
 tail = 9
-contains = ["△ permission required", "allow once", "always allow", "reject", "⇆ select"]
+contains = ["△ permission required", "allow once   always allow   reject", "⇆ select"]
+selected = "allow once"
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
 
 [[detect.rules]]
 id = "question"
@@ -30,6 +33,13 @@ id = "working-esc-interrupt"
 state = "working"
 tail = 4
 contains = ["esc interrupt", "ctrl+p commands", "╹▀▀▀"]
+
+[[detect.rules]]
+id = "composer-background"
+state = "idle"
+wait = "background"
+tail = 5
+contains = [" shell  ctrl+p commands", "╹▀▀▀", "┃"]
 
 [[detect.rules]]
 id = "composer-idle"
@@ -66,6 +76,7 @@ command = ["opencode", "acp"]
 [mcp]
 register = ["opencode", "mcp", "add", "--global", "{name}", "--", "{launch...}"]
 list = ["opencode", "mcp", "list"]
+manual_remove = "Remove `{name}` from `mcp.servers` in `~/.config/opencode/opencode.json` (the global configuration)."
 
 [integration]
 mechanism = "plugin-file"

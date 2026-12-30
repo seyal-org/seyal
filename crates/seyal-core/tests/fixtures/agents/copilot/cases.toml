@@ -14,21 +14,25 @@ event = "userPromptSubmitted"
 [[case]]
 state = "approval"
 file = "1.0.129-approval-80.txt"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 origin = "stub-model"
 
 [[case]]
 state = "approval"
 file = "1.0.129-approval-120.txt"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 origin = "stub-model"
 
 [[case]]
 state = "approval"
 file = "1.0.129-persistent-choice-80.txt"
+answer = { approve = [], deny = [] }
 origin = "stub-model"
 
 [[case]]
 state = "approval"
 file = "1.0.129-reject-selected-120.txt"
+answer = { approve = [], deny = [] }
 origin = "stub-model"
 
 [[case]]
@@ -84,9 +88,10 @@ file = "1.0.129-error-occurred.json"
 origin = "stub-model"
 event = "ErrorOccurred"
 
-[limits.background]
-status = "partial"
-reason = "The CLI reported a running asynchronous shell on screen, but agentStop has no task list and screen rules cannot report background work."
+[[case]]
+state = "background"
+origin = "stub-model"
+file = "1.0.129-background-120.txt"
 
 [actions.access]
 status = "tested"
@@ -105,8 +110,8 @@ status = "tested"
 evidence = "1.0.129-handover.json"
 
 [actions.hooks]
-status = "partial"
-reason = "Native flat hooks delivered recorded payloads. Installing their format through Seyal needs the flat hook installer."
+status = "tested"
+evidence = "seyal-hooks-live.json"
 
 [actions.mail]
 status = "tested"
@@ -134,7 +139,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.transcript]
 status = "partial"
-reason = "The CLI recorded assistant.message JSONL and reported its path. The Seyal installer and transcript attachment need the flat hook installer."
+reason = "The installed hooks reported a completed turn. The transcript reader did not attach the CLI's JSONL in that pane."
 
 [actions.wait]
 status = "tested"

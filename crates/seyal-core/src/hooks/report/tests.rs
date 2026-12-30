@@ -1,6 +1,7 @@
 use super::super::tests::{CLAUDE, KINDS, prof};
 use super::super::*;
 use super::*;
+use crate::agents::manifest::HookWait;
 
 fn report_fits(r: &Value) -> bool {
     seyal_protocol::frame::check_request("pane.report", r).is_ok()
@@ -450,7 +451,7 @@ fn competing_profile() -> HookProfile {
     let when = |field: &str, value: String| {
         Some(HookWhen {
             field: field.into(),
-            values: vec![value],
+            values: vec![value.into()],
         })
     };
     let rule = |when, out| HookRule {
@@ -460,6 +461,7 @@ fn competing_profile() -> HookProfile {
     };
     HookProfile {
         shape: Default::default(),
+        matcher_events: vec![],
         plugin: None,
         opt_in_events: None,
         correlation: None,
@@ -636,7 +638,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
             event: "Stop".into(),
             when: Some(HookWhen {
                 field: name('w', i),
-                values: vec![value.clone()],
+                values: vec![value.clone().into()],
             }),
             out: HookOut::Idle {
                 background: Some(name('b', i)),
@@ -646,6 +648,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         .collect();
     let profile = HookProfile {
         shape: Default::default(),
+        matcher_events: vec![],
         plugin: None,
         opt_in_events: None,
         correlation: None,
@@ -813,4 +816,90 @@ fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
     let (r, probes, _) = run(1, false);
     assert!(r.is_err());
     assert_eq!(probes, 1);
+}
+
+#[test]
+fn a_nested_error_message_survives_the_hook_wire_projection() {
+    let event = "session.execution.failed";
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events": [{"event": event, "report": "hook"}],
+        "rules": [{"event": event, "when": {"field": "error.kind", "values": ["provider"]},
+                   "out": {"state": "failed", "fields": ["error.message"]}}]
+    }))
+    .unwrap();
+    let payload =
+        json!({"error": {"kind": "provider", "message": "fixture error", "ignored": "private"}});
+    let report = hook_report("p1", "zeta", event, &payload, || needs_of(&profile, event)).unwrap();
+    assert!(report_fits(&report));
+    let names = fields_read(&profile, event);
+    let sent = json!({"error.kind": "provider", "error.message": "fixture error"});
+    assert_eq!(report["hook"]["fields"], sent);
+    assert_eq!(Value::Object(bound_named(&payload, &names)), sent);
+    for fields in [payload, sent] {
+        let mapped = map_event(&profile, event, &fields).unwrap();
+        assert_eq!(mapped.state, crate::agent::State::Failed);
+        assert_eq!(mapped.wait.unwrap()["detail"], "fixture error");
+    }
+}
+
+#[test]
+fn an_idle_hook_can_report_a_named_map_of_background_tasks() {
+    let event = "session.settled";
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events": [{"event":event,"report":"hook"}],
+        "rules": [{"event":event,"out":{"state":"idle","background":"data.tasks"}}]
+    }))
+    .unwrap();
+    let payload = json!({"data":{"tasks":{
+        "task-a":{"type":"shell","status":"running","description":"fixture shell","private":"discard"},
+        "task-b":{"type":"shell","status":"finished"}
+    }}});
+    let report = hook_report("p1", "zeta", event, &payload, || needs_of(&profile, event)).unwrap();
+    let fields = &report["hook"]["fields"];
+    assert_eq!(
+        fields,
+        &json!({"data.tasks":[{"type":"shell","status":"running","description":"fixture shell"}]})
+    );
+    let expected = map_event(&profile, event, &payload).unwrap().wait.unwrap();
+    let observed = map_event(&profile, event, fields).unwrap().wait.unwrap();
+    assert_eq!(expected, observed);
+    assert_eq!(observed["background"], json!({"count":1,"types":["shell"]}));
+}
+
+#[test]
+fn a_boolean_settlement_marker_and_an_error_reason_survive_the_wire() {
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events":[{"event":"Stop","report":"hook"}],
+        "rules":[
+            {"event":"Stop","when":{"field":"terminationReason","values":["ERROR"]},
+             "out":{"state":"failed","fields":["error"]}},
+            {"event":"Stop","when":{"field":"fullyIdle","values":[false]},
+             "out":{"state":"background"}},
+            {"event":"Stop","when":{"field":"fullyIdle","values":[true]},
+             "out":{"state":"idle"}},
+        ]
+    }))
+    .unwrap();
+    for (payload, state, wait) in [
+        (json!({"fullyIdle":false}), State::Idle, Some("background")),
+        (json!({"fullyIdle":true}), State::Idle, None),
+        (
+            json!({"fullyIdle":false,"terminationReason":"ERROR","error":"fixture error"}),
+            State::Failed,
+            Some("error"),
+        ),
+    ] {
+        let report = hook_report("p1", "zeta", "Stop", &payload, || {
+            needs_of(&profile, "Stop")
+        })
+        .unwrap();
+        let names = fields_read(&profile, "Stop");
+        let fields = Value::Object(bound_named(&report["hook"]["fields"], &names));
+        let mapped = map_event(&profile, "Stop", &fields).unwrap();
+        assert_eq!(mapped.state, state);
+        let observed = mapped.wait.unwrap_or_default();
+        assert_eq!(observed["kind"].as_str(), wait);
+        assert!(observed["background"].is_null(), "{observed}");
+    }
+    assert!(map_event(&profile, "Stop", &json!({"fullyIdle":"false"})).is_none());
 }

@@ -81,15 +81,15 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.transcript]
 status = "partial"
-reason = "Pi persisted assistant messages to JSONL. The extension retrieved its path, but Core could not install the extension or bind the transcript."
+reason = "The installed extension reported a settled turn. Its dated JSONL file did not attach in this build."
 
 [actions.acp]
 status = "none"
 reason = "The installed CLI exposes its own RPC mode. No ACP command was available."
 
 [actions.hooks]
-status = "partial"
-reason = "Pi loaded the recording extension and emitted agent_settled. Core's plugin-file installer is pending."
+status = "tested"
+evidence = "seyal-hooks-live.json"
 
 [actions.mcp]
 status = "tested"

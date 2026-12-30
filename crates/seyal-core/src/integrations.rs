@@ -11,7 +11,9 @@ use crate::agents::mcp_registration::{
     NAME, current_launch_forms, list_registrations, mcp_binary, missing_registered_program,
     names_entry, other_install_program,
 };
-pub use crate::agents::mcp_registration::{Outcome, Removal, app_launch, unregister_in};
+pub use crate::agents::mcp_registration::{
+    Outcome, Removal, app_launch, manual_removal, unregister_in,
+};
 use crate::{agent_path, agents::manifest::Manifest, server};
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so

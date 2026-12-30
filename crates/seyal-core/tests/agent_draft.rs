@@ -536,13 +536,13 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
     child(
         &mut orch,
         "asking",
-        "opencode",
+        "fixture",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     child(
         &mut orch,
         "drafty",
-        "claude",
+        "fixture",
         "printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done",
     );
     until("asking is blocked", || {

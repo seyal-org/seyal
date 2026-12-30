@@ -1040,6 +1040,16 @@ impl Session {
             .map(|_| ())
     }
 
+    /// Queue an answer only while the observed screen still permits it and human input is quiet.
+    pub(crate) fn try_submit_answer(
+        &self,
+        key: KeyPress,
+        expected_screen: u64,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::Key(key), expected_screen, true)
+            .map(|_| ())
+    }
+
     fn try_submit(
         &self,
         msg: Msg,

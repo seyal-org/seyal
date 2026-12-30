@@ -13,11 +13,13 @@ origin = "stub-model"
 [[case]]
 state = "approval"
 file = "approval120.txt"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 origin = "stub-model"
 
 [[case]]
 state = "approval"
 file = "persistent120.txt"
+answer = { approve = [], deny = [] }
 origin = "stub-model"
 
 [[case]]
@@ -60,9 +62,10 @@ origin = "no-account"
 status = "partial"
 reason = "The recorded API failure leaves a painted cursor. Core's failure detector requires a hardware cursor and a contiguous error-colored banner."
 
-[limits.background]
-status = "partial"
-reason = "The real CLI footer reports a background process. AfterAgent carries no task list, and Core's screen rules cannot emit a background wait."
+[[case]]
+state = "background"
+origin = "stub-model"
+file = "background120.txt"
 
 [actions.start]
 status = "tested"

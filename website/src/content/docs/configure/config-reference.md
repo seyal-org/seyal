@@ -124,7 +124,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `budget.team_enforce` | `"warn"` | When the team budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
 | `budget.day_tokens` | `0` | Token budget (input plus output) for one day. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
 | `budget.day_enforce` | `"warn"` | When the day budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
-| `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
+| `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. The development branch uses every installed CLI whose active profile declares MCP registration and requires `mcp.grant` to be on. See the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md). (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | The outcome Seyal recorded for the latest automatic registration. |
 
 ### Notifications

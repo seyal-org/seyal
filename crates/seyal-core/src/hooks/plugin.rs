@@ -40,9 +40,9 @@ impl HookOwnership {
     /// Whether this ledger says `agent` installed a plugin file holding exactly `text`.
     fn owns_plugin(&self, agent: &str, text: &str) -> bool {
         let print = fingerprint(text);
-        self.groups.iter().any(|r| {
-            r.event == EVENT && r.kind.as_deref() == Some(agent) && r.fingerprint == print
-        })
+        self.groups
+            .iter()
+            .any(|r| r.event == EVENT && r.kind.as_deref() == Some(agent) && r.fingerprint == print)
     }
 
     /// Replaces the plugin records of `agent` with one for `text` (none: forgets them).
@@ -77,7 +77,10 @@ pub(super) fn run(
     confirm: bool,
     install: bool,
 ) -> CallResult {
-    let file = plugin.path.iter().fold(home.to_path_buf(), |p, s| p.join(s));
+    let file = plugin
+        .path
+        .iter()
+        .fold(home.to_path_buf(), |p, s| p.join(s));
     let (name, directories) = plugin
         .path
         .split_last()
@@ -102,7 +105,10 @@ pub(super) fn run(
         (None, Some(_)) => Some("added"),
         (Some(have), Some(want)) if have == want => None,
         (Some(_), _) if !owned => {
-            return Err(refuse_foreign(&file, if install { "overwrite" } else { "delete" }));
+            return Err(refuse_foreign(
+                &file,
+                if install { "overwrite" } else { "delete" },
+            ));
         }
         (Some(_), Some(_)) => Some("updated"),
         (Some(_), None) => Some("removed"),
@@ -115,8 +121,12 @@ pub(super) fn run(
         "applied": false, "changes": action.map_or(vec![], |a| vec![json!({"event": EVENT, "command": file.display().to_string(), "action": a})])});
     if !confirm || (action.is_none() && !adopt) {
         // A stale record of a file that is gone is dropped only by a confirmed run.
-        let stale = !install && current.is_none() && ownership.groups.iter().any(|g| g.event == EVENT);
-        if confirm && stale && let Some(parent) = &parent {
+        let stale =
+            !install && current.is_none() && ownership.groups.iter().any(|g| g.event == EVENT);
+        if confirm
+            && stale
+            && let Some(parent) = &parent
+        {
             ownership.set_plugin(agent, None);
             HookOwnership::save(ownership.prepare(state, &file, parent)?)?;
         }
@@ -152,7 +162,11 @@ pub(super) fn run(
             ".before-seyal",
             prepared,
         )? {
-            r["backup"] = json!(file.with_file_name(format!("{name}.before-seyal")).display().to_string());
+            r["backup"] = json!(
+                file.with_file_name(format!("{name}.before-seyal"))
+                    .display()
+                    .to_string()
+            );
         }
     } else {
         verify_settings(&parent, &file, current, None, MAX_FILE)?;

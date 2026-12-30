@@ -62,7 +62,7 @@ const RECEIPT_FIELDS: &[&str] = &[
 /// The payload fields the rules of `event` read under `profile`, and the transcript path field:
 /// what a report has to carry for the event to mean something.
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
-    use super::HookOut::{Blocked, Failed, Idle, Working};
+    use super::HookOut::{Background, Blocked, Failed, Idle, Working};
     let mut names: Vec<String> = profile.transcript_field.iter().cloned().collect();
     if let Some(c) = &profile.correlation {
         if event == c.submit_event {
@@ -82,7 +82,7 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         names.extend(rule.when.iter().map(|w| w.field.clone()));
         match &rule.out {
-            Working => {}
+            Working | Background => {}
             Blocked { detail, .. } => names.extend(detail.clone()),
             Failed { fields } => names.extend(fields.iter().cloned()),
             Idle { background, reply } => {
@@ -223,6 +223,7 @@ fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
             Cut::Tasks
         }
         Value::Array(_) => Cut::Keep,
+        Value::Bool(_) if compared => Cut::Keep,
         Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
             Cut::Keep
         }
@@ -336,8 +337,13 @@ pub fn hook_report(
         .is_some_and(|fields| fields.values().any(Value::is_object));
     let early = (complete && nested).then(|| needed.take().and_then(|ask| ask()));
     if let Some(Some(known)) = &early {
-        let dotted: Vec<String> = known.fields.iter().filter(|n| n.contains('.')).cloned().collect();
-        all.extend(super::bound_named(payload, &dotted));
+        let nested_names: Vec<String> = known
+            .fields
+            .iter()
+            .filter(|n| n.contains('.') || payload.get(n).is_some_and(Value::is_object))
+            .cloned()
+            .collect();
+        all.extend(super::bound_named(payload, &nested_names));
     }
     if complete {
         let whole = request(pane, kind, event, &all, None);

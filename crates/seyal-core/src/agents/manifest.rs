@@ -34,7 +34,12 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod input;
+mod integration_validation;
+use integration_validation::{
+    validate_hooks, validate_legacy_hooks, validate_pane_env, validate_transcript,
+};
 mod painted_suggestion;
+mod styled_selection;
 pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +63,12 @@ pub struct Rule {
     pub approve_keys: Vec<String>,
     #[serde(default)]
     pub deny_keys: Vec<String>,
+    /// An option label in contains whose background must differ from its peers on the live row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
+    /// The ordered labels and style axis for menus with one option per row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_rows: Option<SelectedRows>,
     /// The rule's author opts in to unattended answers by a user rule or a grant (AGT-069). Needs
     /// `last_line`, so the prompt must be the last thing on the screen. Never defaulted on, and
     /// a rule loaded with it set needs the `approve` scope like any change of what an answer types.
@@ -96,9 +107,28 @@ impl Rule {
         {
             a.push(serde_json::json!(w));
         }
+        if let Some(selected) = &self.selected
+            && let Some(fields) = j.as_array_mut()
+        {
+            fields.push(serde_json::json!({"selected": selected, "rows": self.selected_rows}));
+        }
         sha_hex(&[&j.to_string()])[..16].to_string()
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectedRows {
+    pub options: Vec<String>,
+    pub style: SelectionAxis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionAxis {
+    Bold,
+    Foreground,
+    Background,
+}
+
 fn tail_default() -> usize {
     25
 }
@@ -119,12 +149,24 @@ pub struct Perm {
     pub about: Option<String>,
 }
 
-/// What a blocked hook rule waits for.
+/// What a screen or hook rule waits for. Background is only valid on idle screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HookWait {
     Approval,
     Input,
+    Background,
+}
+
+impl HookWait {
+    pub(crate) fn kind(self) -> crate::agent::WaitKind {
+        use crate::agent::WaitKind;
+        match self {
+            Self::Approval => WaitKind::Approval,
+            Self::Input => WaitKind::Input,
+            Self::Background => WaitKind::Background,
+        }
+    }
 }
 
 /// An event the agent's own settings file gets a hook for, and what that hook runs: `report` is a
@@ -136,11 +178,11 @@ pub struct HookEvent {
     pub report: String,
 }
 
-/// Selects a rule by one payload field: its string value is one of `values`.
+/// Selects a rule by one payload field equal to one of the configured strings or booleans.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookWhen {
     pub field: String,
-    pub values: Vec<String>,
+    pub values: Vec<serde_json::Value>,
 }
 
 /// What a rule makes of the pane's agent. Payload fields are named, never carried whole.
@@ -155,6 +197,8 @@ pub enum HookOut {
     },
     /// The agent is working again.
     Working,
+    /// The turn settled with background work. The report does not carry a task count.
+    Background,
     /// The turn ended in an error: the first of these fields that holds text is the detail.
     Failed { fields: Vec<String> },
     /// The turn is over. `background` names the field listing tasks that may still run, `reply`
@@ -203,6 +247,9 @@ pub struct HookProfile {
     /// How the settings file lays an entry out.
     #[serde(default, skip_serializing_if = "HookShape::is_nested")]
     pub shape: HookShape,
+    /// Events in a named entry that use a matcher group rather than direct handlers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matcher_events: Vec<String>,
     /// A plugin file Seyal owns whole, for an agent that loads one instead of reading hooks from
     /// its settings: its text runs `agent hook <kind> <event>` for the events listed here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +279,8 @@ pub enum HookShape {
     Nested,
     /// `{"version":1,"hooks":{"<event>":[{"type":"command","bash":"..."}]}}`: the entry is the handler.
     Flat,
+    /// Top-level named entries, with direct handler lists or declared matcher groups.
+    Named,
 }
 
 impl HookShape {
@@ -242,7 +291,7 @@ impl HookShape {
     /// The key of the handler that holds the command line.
     pub(crate) fn command_key(self) -> &'static str {
         match self {
-            Self::Nested => "command",
+            Self::Nested | Self::Named => "command",
             Self::Flat => "bash",
         }
     }
@@ -376,9 +425,12 @@ pub struct KindManifest {
     /// one argument, is the server name. Empty means Seyal cannot remove its registration.
     #[serde(default)]
     pub mcp_remove: Vec<String>,
+    /// Human instructions for removing the entry when the CLI has no removal form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_manual_remove: Option<String>,
     /// `NAME=value` variables every new pane gets while this profile is active, because a person
     /// can type this agent's name in any shell. Merged with `terminal.pane_env`, which wins on a
-    /// clash. Names are checked by [`crate::pane_env::parse_entry`] and the safety floor.
+    /// clash. Names are checked by [`crate::childenv::parse_env_entry`] and the safety floor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pane_env: Vec<String>,
     /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
@@ -568,6 +620,12 @@ impl Manifest {
             if !m.mcp_add.is_empty() && (m.command.is_empty() || m.mcp_list.is_empty()) {
                 return Err(format!("{k}: mcp_add needs a command and mcp_list"));
             }
+            if let Some(hint) = &m.mcp_manual_remove {
+                s(hint, "MCP removal instructions")?;
+                if hint.trim().is_empty() {
+                    return Err(format!("{k}: empty MCP removal instructions"));
+                }
+            }
             if !m.mcp_remove.is_empty() {
                 if m.command.is_empty() || m.mcp_list.is_empty() {
                     return Err(format!("{k}: mcp_remove needs a command and mcp_list"));
@@ -602,6 +660,60 @@ impl Manifest {
                     if rule.state != "blocked" || detail.trim().is_empty() {
                         return Err(format!("{k}/{}: detail is for blocked rules", rule.id));
                     }
+                }
+                if let Some(rows) = &rule.selected_rows {
+                    let mut labels = std::collections::HashSet::new();
+                    if !(2..=8).contains(&rows.options.len())
+                        || rows.options.iter().any(|option| {
+                            option.is_empty()
+                                || option.trim() != option
+                                || s(option, "option text").is_err()
+                                || !rule.contains.contains(option)
+                                || !labels.insert(option.to_lowercase())
+                        })
+                        || !rule
+                            .selected
+                            .as_ref()
+                            .is_some_and(|selected| rows.options.contains(selected))
+                    {
+                        return Err(format!(
+                            "{k}/{}: selected_rows needs distinct options from contains, including selected",
+                            rule.id
+                        ));
+                    }
+                }
+                if let Some(selected) = &rule.selected {
+                    s(selected, "selected option")?;
+                    if rule.state != "blocked"
+                        || !matches!(rule.wait, None | Some(HookWait::Approval))
+                        || rule.auto
+                        || rule.approve_keys.len() > 1
+                        || rule.deny_keys.len() > 1
+                        || selected.trim().is_empty()
+                        || selected.trim() != selected
+                        || (rule.selected_rows.is_none()
+                            && styled_selection::option_group(&rule.contains, selected).is_none())
+                    {
+                        return Err(format!(
+                            "{k}/{}: selected needs an option group in contains and only single-key manual choices",
+                            rule.id
+                        ));
+                    }
+                }
+                match rule.wait {
+                    Some(HookWait::Background) if rule.state != "idle" => {
+                        return Err(format!(
+                            "{k}/{}: background wait needs an idle rule",
+                            rule.id
+                        ));
+                    }
+                    Some(HookWait::Approval | HookWait::Input) if rule.state != "blocked" => {
+                        return Err(format!(
+                            "{k}/{}: approval or input wait needs a blocked rule",
+                            rule.id
+                        ));
+                    }
+                    _ => {}
                 }
                 if rule.state == "failed"
                     && (rule.contains.is_empty()
@@ -740,253 +852,6 @@ pub(crate) fn when_value_ok(v: &str) -> bool {
     v.len() <= MAX_STR && !v.chars().any(|c| c.is_control())
 }
 
-/// The longest `[integration.plugin]` text.
-const MAX_PLUGIN: usize = 12 * 1024;
-
-/// The most `launch.pane_env` entries a profile may hold.
-const MAX_PANE_ENV: usize = 8;
-
-/// The first problem with a kind's `launch.pane_env`, if any: `NAME=value` entries with a plain
-/// name that is off the safety floor (`SEYAL_`, loader, shell and runtime start-up variables, `PATH`).
-fn validate_pane_env(k: &str, entries: &[String]) -> Option<String> {
-    if entries.len() > MAX_PANE_ENV {
-        return Some(format!("{k}: launch.pane_env takes at most {MAX_PANE_ENV} entries"));
-    }
-    entries.iter().find_map(|entry| {
-        (entry.len() > MAX_STR
-            || entry.chars().any(char::is_control)
-            || crate::pane_env::parse_entry(entry, &[]).is_none()).then(|| {
-            format!(
-                "{k}: launch.pane_env entry {entry:?} must be NAME=value with a plain name that is not refused (SEYAL_*, loader, shell and runtime start-up variables, PATH)"
-            )
-        })
-    })
-}
-
-/// The first problem with a kind's older-installer data, if any.
-fn validate_legacy_hooks(k: &str, l: &LegacyHooks) -> Option<String> {
-    let max = match l.mechanism {
-        LegacyMechanism::Json => MAX_HOOK_EVENTS,
-        LegacyMechanism::TomlNotify => 1,
-    };
-    if l.events.is_empty() || l.events.len() > max {
-        return Some(format!(
-            "{k}: legacy_hooks.events takes 1 to {max} entries for this mechanism"
-        ));
-    }
-    if l.remove.len() > MAX_HOOK_EVENTS
-        || (l.mechanism == LegacyMechanism::TomlNotify && !l.remove.is_empty())
-    {
-        return Some(format!(
-            "{k}: legacy_hooks.remove is for json only, at most {MAX_HOOK_EVENTS} entries"
-        ));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for (e, st) in &l.events {
-        if !plain(e, true)
-            || !seen.insert(e.as_str())
-            || !matches!(st.as_str(), "working" | "blocked" | "idle")
-        {
-            return Some(format!(
-                "{k}: legacy_hooks events are unique plain names with a state of working, blocked or idle"
-            ));
-        }
-    }
-    if !l.remove.iter().all(|e| plain(e, true)) {
-        return Some(format!("{k}: legacy_hooks.remove takes plain event names"));
-    }
-    None
-}
-
-/// The first problem with a kind's hook profile, if any.
-fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
-    let path_ok = |c: &str| {
-        !c.is_empty()
-            && c.len() <= 64
-            && c != "."
-            && c != ".."
-            && !c
-                .chars()
-                .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
-    };
-    let places = |parts: &[String]| !parts.is_empty() && parts.len() <= 4 && parts.iter().all(|c| path_ok(c));
-    match (&h.plugin, h.settings.is_empty()) {
-        (None, _) if !places(&h.settings) => {
-            return Some(format!(
-                "{k}: hooks.settings is 1 to 4 plain names under the home directory (no '..' or separators)"
-            ));
-        }
-        (Some(_), false) => {
-            return Some(format!(
-                "{k}: a plugin and hooks.settings are alternatives; declare one"
-            ));
-        }
-        (Some(p), true) if !places(&p.path) || p.text.is_empty() || p.text.len() > MAX_PLUGIN => {
-            return Some(format!(
-                "{k}: plugin.path is 1 to 4 plain names under the home directory, and plugin.text is 1 to {MAX_PLUGIN} bytes"
-            ));
-        }
-        _ => {}
-    }
-    if h.events.is_empty() || h.events.len() > MAX_HOOK_EVENTS {
-        return Some(format!(
-            "{k}: hooks.events takes 1 to {MAX_HOOK_EVENTS} entries"
-        ));
-    }
-    if h.rules.len() > MAX_HOOK_RULES {
-        return Some(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
-    }
-    for (i, e) in h.events.iter().enumerate() {
-        if !event_name(&e.event) || h.events[..i].iter().any(|o| o.event == e.event) {
-            return Some(format!(
-                "{k}: hooks event {:?} must be a unique plain name",
-                e.event
-            ));
-        }
-        if !matches!(
-            e.report.as_str(),
-            "working"
-                | "idle"
-                | "blocked"
-                | "done"
-                | "failed"
-                | "hook"
-                | "subagent start"
-                | "subagent stop"
-        ) {
-            return Some(format!(
-                "{k}/{}: hooks report is a state, `hook`, `subagent start` or `subagent stop`",
-                e.event
-            ));
-        }
-    }
-    let plain_field = |f: &str| plain(f, false);
-    let field = |f: &str| field_path(f);
-    if h.transcript_field.as_deref().is_some_and(|f| !plain_field(f)) {
-        return Some(format!(
-            "{k}: hooks.transcript_field must be a plain payload field name"
-        ));
-    }
-    if let Some(c) = &h.correlation {
-        let declared = |event: &str| {
-            h.events
-                .iter()
-                .any(|e| e.event == event && e.report == "hook")
-        };
-        let unique_fields: std::collections::HashSet<&str> = [
-            c.session_field.as_str(),
-            c.submit_key_field.as_str(),
-            c.prompt_field.as_str(),
-            c.reply_field.as_str(),
-        ]
-        .into_iter()
-        .collect();
-        if !event_name(&c.submit_event)
-            || !event_name(&c.stop_event)
-            || c.submit_event == c.stop_event
-            || !declared(&c.submit_event)
-            || !declared(&c.stop_event)
-            || [&c.session_field, &c.submit_key_field, &c.prompt_field, &c.reply_field]
-                .iter()
-                .any(|f| !plain_field(f))
-            || unique_fields.len() != 4
-            || c.prompt_envelope
-                .as_deref()
-                .is_some_and(|envelope| envelope != "pasted_content_v1")
-            || !h.rules.iter().any(|r| r.event == c.submit_event && matches!(r.out, HookOut::Working))
-            || !h.rules.iter().any(|r| r.event == c.stop_event
-                && matches!(&r.out, HookOut::Idle { reply: Some(field), .. } if field == &c.reply_field))
-        {
-            return Some(format!("{k}: hooks.correlation needs distinct declared hook events and plain field names"));
-        }
-    }
-    if let Some(list) = &h.opt_in_events
-        && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !event_name(e)))
-    {
-        return Some(format!(
-            "{k}: hooks.opt_in_events takes at most {MAX_HOOK_EVENTS} plain event names"
-        ));
-    }
-    for r in &h.rules {
-        if !h
-            .events
-            .iter()
-            .any(|e| e.event == r.event && e.report == "hook")
-        {
-            return Some(format!(
-                "{k}: hooks rule for {:?} needs an event with report `hook`",
-                r.event
-            ));
-        }
-        if let Some(w) = &r.when
-            && (!field(&w.field)
-                || w.values.is_empty()
-                || w.values.len() > MAX_HOOK_VALUES
-                || w.values.iter().any(|v| !when_value_ok(v)))
-        {
-            return Some(format!("{k}/{}: bad hooks `when`", r.event));
-        }
-        let fields_ok = match &r.out {
-            HookOut::Blocked { detail, .. } => detail.as_deref().is_none_or(field),
-            HookOut::Working => true,
-            HookOut::Failed { fields } => {
-                !fields.is_empty() && fields.len() <= 8 && fields.iter().all(|f| field(f))
-            }
-            HookOut::Idle { background, reply } => {
-                background.as_deref().is_none_or(field) && reply.as_deref().is_none_or(field)
-            }
-        };
-        if !fields_ok {
-            return Some(format!(
-                "{k}/{}: bad payload field name in hooks out",
-                r.event
-            ));
-        }
-    }
-    None
-}
-
-/// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
-/// that are absolute (or under `~/`) with no `..`.
-fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
-    let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
-    let root_ok = |r: &str| {
-        let rest = r.strip_prefix("~/").unwrap_or(r);
-        (r.starts_with("~/") || r.starts_with('/'))
-            && r.len() <= MAX_STR
-            && !r.chars().any(|c| c.is_control())
-            && rest.trim_matches('/').len() > 1
-            && !rest.split('/').any(|c| c == "..")
-    };
-    if t.roots.is_empty() || t.roots.len() > 4 || !t.roots.iter().all(|r| root_ok(r)) {
-        return Some(format!(
-            "{k}: transcript.roots takes 1 to 4 absolute or `~/` directories with no '..'"
-        ));
-    }
-    if !keys(&t.select.path)
-        || t.select.equals.is_empty()
-        || t.select.equals.len() > 64
-        || t.select.equals.chars().any(|c| c.is_control())
-    {
-        return Some(format!("{k}: bad transcript.select"));
-    }
-    if !keys(&t.text.path)
-        || t.text.item_types.is_empty()
-        || t.text.item_types.len() > 4
-        || !t.text.item_types.iter().all(|x| plain(x, true))
-        || !plain(&t.text.field, false)
-    {
-        return Some(format!("{k}: bad transcript.text"));
-    }
-    if t.reply
-        .as_ref()
-        .is_some_and(|reply| !keys(&reply.session_path) || !keys(&reply.turn_path))
-    {
-        return Some(format!("{k}: bad transcript.reply identity paths"));
-    }
-    None
-}
-
 #[derive(Clone)]
 pub struct Loaded {
     pub manifest: Manifest,
@@ -1115,6 +980,8 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
                 && r.contains == new.contains
                 && r.last_line == new.last_line
                 && r.tail == new.tail
+                && r.selected == new.selected
+                && r.selected_rows == new.selected_rows
                 && r.approve_keys == new.approve_keys
                 && r.deny_keys == new.deny_keys
                 && r.auto == new.auto
@@ -1214,7 +1081,7 @@ impl Store {
                 Box::new(move |_, field| match field {
                     "resume" => n.resume,
                     "pane_env" => n.pane_env,
-                    "mcp_list" | "mcp_add" => n.mcp,
+                    "mcp_list" | "mcp_add" | "mcp_manual_remove" => n.mcp,
                     // Tracked apart: an `[mcp]` table written before `remove` keeps it.
                     "mcp_remove" => n.mcp_remove,
                     "hooks" => n.hooks,
@@ -1259,6 +1126,9 @@ impl Store {
                 }
                 if !named(mcp_add) {
                     kind.mcp_add = active.mcp_add.clone();
+                }
+                if !named("mcp_manual_remove") {
+                    kind.mcp_manual_remove = active.mcp_manual_remove.clone();
                 }
                 // An entry that emptied its listing opted out; a remove form needs the listing.
                 if !named(mcp_remove) && !kind.mcp_list.is_empty() {
@@ -1555,9 +1425,14 @@ impl Loaded {
                     .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
                     .collect();
                 let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
+                let mut rule = rule.clone();
+                if rule.selected.is_some() {
+                    rule.approve_keys.clear();
+                    rule.deny_keys.clear();
+                }
                 return Detection {
                     state: want,
-                    rule: Some(rule.clone()),
+                    rule: Some(rule),
                     scope,
                     evidence: ev,
                     fingerprint: fp,

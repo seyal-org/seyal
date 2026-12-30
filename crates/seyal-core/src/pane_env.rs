@@ -34,24 +34,8 @@ pub(crate) const DEFAULT_PANE_ENV: &str = "TERM_PROGRAM=ghostty";
 /// user's own list (`env.refused_names`), which adds to the floor.
 fn parse_pane_env(text: &str, extra: &[String]) -> Vec<(String, String)> {
     text.split([',', '\n'])
-        .filter_map(|entry| parse_entry(entry, extra))
+        .filter_map(|entry| crate::childenv::parse_env_entry(entry, extra))
         .collect()
-}
-
-/// One `NAME=value` entry, or `None` for a malformed one, a name that is not a plain identifier,
-/// a name on the safety floor or in `extra`, or a value holding a NUL.
-pub(crate) fn parse_entry(entry: &str, extra: &[String]) -> Option<(String, String)> {
-    let (name, value) = entry.split_once('=')?;
-    let (name, value) = (name.trim(), value.trim());
-    let plain = name
-        .chars()
-        .enumerate()
-        .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
-    (plain
-        && !name.is_empty()
-        && !crate::childenv::is_refused_env_name_with(name, extra)
-        && !value.contains('\0'))
-    .then(|| (name.to_string(), value.to_string()))
 }
 
 /// Which pane a new session belongs to.
@@ -379,8 +363,11 @@ impl Runtime {
         let from_profiles = profiles
             .iter()
             .flat_map(|(_, entries)| entries)
-            .filter_map(|entry| parse_entry(entry, &extra));
-        for (name, value) in parse_pane_env(&setting, &extra).into_iter().chain(from_profiles) {
+            .filter_map(|entry| crate::childenv::parse_env_entry(entry, &extra));
+        for (name, value) in parse_pane_env(&setting, &extra)
+            .into_iter()
+            .chain(from_profiles)
+        {
             if !env.iter().any(|(k, _)| *k == name) {
                 env.push((name, value));
             }

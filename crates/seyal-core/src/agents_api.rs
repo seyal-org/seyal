@@ -319,10 +319,7 @@ impl Runtime {
             .rule
             .as_ref()
             .and_then(|rule| rule.wait)
-            .map(|wait| match wait {
-                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-            });
+            .map(crate::agents::manifest::HookWait::kind);
         (
             detection.observed(),
             detection.rule.map(|rule| rule.id),
@@ -520,7 +517,14 @@ impl Runtime {
                 background: None,
             })
         } else {
-            wait_for(report.as_ref(), st, src, now, lim, screen_wait)
+            wait_for(
+                report.as_ref(),
+                st,
+                src,
+                now,
+                lim,
+                screen_wait.filter(|_| live_observed == st),
+            )
         };
         let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();

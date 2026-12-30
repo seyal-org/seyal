@@ -1,9 +1,11 @@
 ---
 title: Agent integrations
-description: Connect Claude Code or Codex, install optional lifecycle hooks, and check provider resume support.
+description: Connect an agent CLI, install optional lifecycle hooks or plugins, and check provider support.
 ---
 
 Seyal can observe an agent's terminal, accept status reports from a hook, and provide tools to an agent over MCP. Enable the parts you need for your workflow.
+
+The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) records what each profile can do, the CLI version exercised, and where features need an account or further testing. (**Not in release 2026.12.16**)
 
 ## Install lifecycle hooks
 
@@ -85,6 +87,8 @@ The frame is visible in the terminal. Keep it as the final output until the turn
 
 **Not in release 2026.12.16.** A profile can also opt in to task replies from that file. Set `transcript.reply` to an object such as `{"session_path":["sessionId"],"turn_path":["turnId"]}` only if the assistant records contain the same session and turn identifiers as the correlated submit and stop hooks. Seyal records the file position at submission and reads only newly appended text after the turn settles. It rejects replacement, truncation, a changed prefix and ambiguous matches. A matching hook reply takes precedence. Without a qualified match, Seyal leaves the reply unavailable.
 
+Profiles that declare `integration.plugin` install a whole file in the agent’s extension or plugin directory. Preview before confirming. Seyal keeps a backup when replacing its own earlier file and refuses to overwrite a file you changed. During uninstall, only the owned, unchanged file is removed. Event settings such as `agent.hook_post_tool` apply to generated JSON hooks. The plugin’s event selection comes from its own code. (**Not in release 2026.12.16**)
+
 ## Verify or remove a hook
 
 Open an agent in a Seyal pane. From a second shell, use `seyal --ctl agent.list` to check the agent’s state and `source`. Release 2026.12.16 does not bundle `seyalctl`. Without a separately discoverable helper, `SEYAL_CLI` is unset and hooks that use it cannot report. Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
@@ -99,13 +103,15 @@ To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal -
 
 ## Connect MCP
 
-The production desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. It uses the running service's active agent manifest, so saved/configured custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. If the service is down, `seyalctl setup --dry-run` previews saved and configuration-directory profiles without changing them. Automatic registration also requires `mcp.grant` to be on. Beta and Dev use explicit setup with their own server names. (**Not in release 2026.12.16**)
+The production desktop attempts to register its MCP server with every installed agent CLI whose active profile declares an MCP registration at startup when `integrations.auto_register` is on, which is the default. It uses the running service's active agent manifest, so saved/configured custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. If the service is down, `seyalctl setup --dry-run` previews saved and configuration-directory profiles without changing them. Automatic registration also requires `mcp.grant` to be on. Beta and Dev use explicit setup with their own server names. (**Not in release 2026.12.16**)
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
 
 **Not in release 2026.12.16.** Seyal finds agent programs using `agents.command_path`, the app's PATH, and the login shell's PATH, in that order. Direct launch, presets, parallel attempts and native resume use that search order. Each parallel attempt starts in its own worktree. A malformed argument list stops the launch. Once a new agent session has loaded the Seyal MCP tools, you can ask it to open a new Seyal pane and run an installed coding agent there.
 
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
+
+If the profile has no removal command, `seyalctl setup <kind> --remove` reports the manual instructions. For OpenCode’s global registration, remove the named entry from `mcp.servers` in `~/.config/opencode/opencode.json`. Turn off automatic registration first if you want the entry to stay removed. (**Not in release 2026.12.16**)
 
 ## Resume a provider conversation
 

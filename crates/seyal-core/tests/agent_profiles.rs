@@ -122,7 +122,8 @@ fn flat(m: &Manifest) -> Value {
 #[test]
 fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     let got = flat(&profile::bundled());
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/builtin-manifest.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/builtin-manifest.json");
     if std::env::var_os("SEYAL_UPDATE_BUILTIN_MANIFEST").is_some_and(|v| v == "1") {
         // One-space indent, sorted keys, no final newline: the fixture's existing form.
         let mut bytes = vec![];
@@ -154,7 +155,21 @@ fn bob_profile_contains_only_documented_launch_acp_and_hook_facts() {
     let bob = manifest.kinds.get("bob").expect("bundled Bob profile");
     assert_eq!(bob.process_names, ["bob"]);
     assert!(bob.identify.is_empty(), "no recorded screen fixture");
-    assert!(bob.rules.is_empty(), "no recorded TUI state fixture");
+    assert_eq!(
+        bob.rules
+            .iter()
+            .map(|rule| rule.id.as_str())
+            .collect::<Vec<_>>(),
+        ["bob-folder-trust", "bob-browser-sign-in"]
+    );
+    for rule in &bob.rules {
+        assert_eq!(rule.state, "blocked");
+        assert_eq!(
+            rule.wait,
+            Some(seyal_core::agents::manifest::HookWait::Input)
+        );
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    }
     assert!(manifest.interpreters.contains(&"node".to_string()));
     assert_eq!(bob.command, ["bob", "chat"]);
     // The profile parser keeps `{session}` as the final runtime argument, so the manifest stores
@@ -715,7 +730,10 @@ fn kind_name_lines(text: &str, names: &[String]) -> usize {
                     return has_word(&low, n);
                 }
                 // Odd-numbered pieces of a line split at quotes are inside a literal.
-                low.split('"').skip(1).step_by(2).any(|lit| has_word(lit, n))
+                low.split('"')
+                    .skip(1)
+                    .step_by(2)
+                    .any(|lit| has_word(lit, n))
             })
         })
         .count()
@@ -726,11 +744,16 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             // A directory of unit tests (`ui_tests/`, `tests/`) is test code like `*tests.rs`.
-            if !p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("tests")) {
+            if !p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with("tests"))
+            {
                 rust_files(&p, out);
             }
         } else if p.extension().is_some_and(|x| x == "rs")
-            && !p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("tests.rs"))
+            && !p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with("tests.rs"))
         {
             out.push(p);
         }
@@ -744,7 +767,10 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn agent_kind_names_do_not_appear_in_shipped_rust() {
     let names = bundled_kind_names();
     for want in ["claude", "codex", "amp", "pi", "bob"] {
-        assert!(names.iter().any(|n| n == want), "{want} is not bundled: {names:?}");
+        assert!(
+            names.iter().any(|n| n == want),
+            "{want} is not bundled: {names:?}"
+        );
     }
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for krate in ["seyal-core", "seyal-term"] {
@@ -764,9 +790,21 @@ fn agent_kind_names_do_not_appear_in_shipped_rust() {
     }
     let probe = |text: &str| kind_name_lines(text, &names);
     assert_eq!(probe("let a = \"Claude\";\n"), 1);
-    assert_eq!(probe("let a = \"run amp now\";\n"), 1, "short names count in literals");
-    assert_eq!(probe("let amp = 1; let pi = 3; let bob = 2;\n"), 0, "and only there");
-    assert_eq!(probe("let a = \"a&amp;b\";\n"), 1, "an entity is the word amp");
+    assert_eq!(
+        probe("let a = \"run amp now\";\n"),
+        1,
+        "short names count in literals"
+    );
+    assert_eq!(
+        probe("let amp = 1; let pi = 3; let bob = 2;\n"),
+        0,
+        "and only there"
+    );
+    assert_eq!(
+        probe("let a = \"a&amp;b\";\n"),
+        1,
+        "an entity is the word amp"
+    );
     assert_eq!(probe("// claude\nlet claudette = 1;\n"), 0);
 }
 
@@ -780,11 +818,14 @@ fn every_profile_file_is_a_bundled_kind() {
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            (p.extension()? == "toml").then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
+            (p.extension()? == "toml")
+                .then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
         })
         .collect();
     files.sort();
-    let mut kinds: Vec<String> = profile::bundled().kinds.keys().cloned().collect();
+    let bundled = profile::bundled();
+    bundled.validate().unwrap();
+    let mut kinds: Vec<String> = bundled.kinds.keys().cloned().collect();
     kinds.sort();
     assert_eq!(kinds, files);
     assert!(kinds.iter().any(|k| k == GENERIC));
@@ -810,7 +851,10 @@ fn every_blocked_rule_in_every_bundled_profile_declares_what_it_waits_for() {
     }
     assert!(blocked > 40, "the shared rules are missing: {blocked}");
     undeclared.sort();
-    assert!(undeclared.is_empty(), "blocked rules without `wait`: {undeclared:?}");
+    assert!(
+        undeclared.is_empty(),
+        "blocked rules without `wait`: {undeclared:?}"
+    );
 }
 
 /// Naming `approval` (what an unset rule already means) leaves the digest a grant is bound to;
@@ -829,7 +873,11 @@ fn declaring_wait_keeps_an_approval_digest_and_changes_an_input_one() {
     assert_eq!(rule.wait, Some(HookWait::Approval));
     let declared = rule.digest();
     rule.wait = None;
-    assert_eq!(rule.digest(), declared, "the unset default and `approval` are one rule");
+    assert_eq!(
+        rule.digest(),
+        declared,
+        "the unset default and `approval` are one rule"
+    );
     rule.wait = Some(HookWait::Input);
     assert_ne!(rule.digest(), declared, "`input` is a different rule");
 }
@@ -878,7 +926,10 @@ fn a_kinds_own_rule_wins_within_a_state_and_a_shared_prompt_is_never_hidden_acro
     assert_eq!((both.state, both.scope), ("blocked", "kind"));
     assert_eq!(both.rule.unwrap().id, "own-ask");
     let shared_only = m.detect("zeta", "do you want to go on?");
-    assert_eq!((shared_only.state, shared_only.scope), ("blocked", "generic"));
+    assert_eq!(
+        (shared_only.state, shared_only.scope),
+        ("blocked", "generic")
+    );
     // Same state, working: the kind's own before the shared `esc to interrupt`.
     let busy = m.detect("zeta", "zeta busy marker\nesc to interrupt");
     assert_eq!((busy.state, busy.scope), ("working", "kind"));
@@ -894,13 +945,19 @@ fn a_kinds_own_rule_wins_within_a_state_and_a_shared_prompt_is_never_hidden_acro
         );
     }
     // The explicit ways for a kind to win: drop the shared rule, or redefine its id.
-    let dropped = store_with(&format!("{OWN_KIND}\n[detect]\ndrop_rules = [\"do-you-want\"]\n"));
-    let won = dropped.active.detect("zeta", "zeta busy marker\ndo you want to go on?");
+    let dropped = store_with(&format!(
+        "{OWN_KIND}\n[detect]\ndrop_rules = [\"do-you-want\"]\n"
+    ));
+    let won = dropped
+        .active
+        .detect("zeta", "zeta busy marker\ndo you want to go on?");
     assert_eq!((won.state, won.scope), ("working", "kind"));
     let replaced = store_with(&format!(
         "{OWN_KIND}\n[[detect.rules]]\nid = \"do-you-want\"\nstate = \"blocked\"\nwait = \"approval\"\ncontains = [\"zeta asks first\"]\n"
     ));
-    let won = replaced.active.detect("zeta", "zeta busy marker\ndo you want to go on?");
+    let won = replaced
+        .active
+        .detect("zeta", "zeta busy marker\ndo you want to go on?");
     assert_eq!((won.state, won.scope), ("working", "kind"));
 }
 
@@ -916,9 +973,17 @@ fn pane_env_profile(entries: &str) -> String {
 fn a_profiles_pane_environment_is_bounded_checked_and_refused_on_the_safety_floor() {
     use profile::ProfileError as E;
     let parse = |entries: &str| profile::parse(&pane_env_profile(entries));
-    let kind = parse(r#"["ZETA_FLAG=1", "ZETA_NAME=two words"]"#).unwrap().kind;
+    let kind = parse(r#"["ZETA_FLAG=1", "ZETA_NAME=two words"]"#)
+        .unwrap()
+        .kind;
     assert_eq!(kind.pane_env, ["ZETA_FLAG=1", "ZETA_NAME=two words"]);
-    let too_many = format!("[{}]", (0..9).map(|i| format!("\"ZETA_{i}=1\"")).collect::<Vec<_>>().join(","));
+    let too_many = format!(
+        "[{}]",
+        (0..9)
+            .map(|i| format!("\"ZETA_{i}=1\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     for bad in [
         r#"["noequals"]"#,
         r#"["bad name=1"]"#,
@@ -945,32 +1010,69 @@ fn a_pane_gets_the_setting_and_the_active_profiles_variables_and_the_setting_win
     use seyal_core::access::{Caller, with_caller};
     let r = Runtime::new();
     let probe = |tag: &str| {
-        let ws = ok(&r, "workspace.create", json!({"name": tag}))["workspace"].as_str().unwrap().to_owned();
-        let script = format!("echo \"{tag} flag=${{ZETA_FLAG-unset}} other=${{ZETA_OTHER-unset}} tp=${{TERM_PROGRAM-unset}}\"; sleep 30");
-        let tab = ok(&r, "tab.create", json!({"workspace": ws, "argv": ["/bin/sh", "-c", script]}));
+        let ws = ok(&r, "workspace.create", json!({"name": tag}))["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let script = format!(
+            "echo \"{tag} flag=${{ZETA_FLAG-unset}} other=${{ZETA_OTHER-unset}} tp=${{TERM_PROGRAM-unset}}\"; sleep 30"
+        );
+        let tab = ok(
+            &r,
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", script]}),
+        );
         until("probe output", || {
             let session = tab["session"].as_str()?;
-            let text = ok(&r, "session.read", json!({"session": session}))["text"].as_str()?.to_owned();
+            let text = ok(&r, "session.read", json!({"session": session}))["text"]
+                .as_str()?
+                .to_owned();
             text.lines().find(|l| l.starts_with(tag)).map(str::to_owned)
         })
     };
     let load = |entries: &str| {
-        ok(&r, "agent.manifest_load", json!({"json": pane_env_profile(entries)}));
+        ok(
+            &r,
+            "agent.manifest_load",
+            json!({"json": pane_env_profile(entries)}),
+        );
     };
     load(r#"["ZETA_FLAG=1"]"#);
-    assert_eq!(probe("a"), "a flag=1 other=unset tp=ghostty", "a profile's variable reaches a plain pane");
+    assert_eq!(
+        probe("a"),
+        "a flag=1 other=unset tp=ghostty",
+        "a profile's variable reaches a plain pane"
+    );
     // The setting wins a clash and adds its own; an unrelated profile entry stays.
-    ok(&r, "settings.set", json!({"key": "terminal.pane_env", "value": "ZETA_FLAG=mine,ZETA_OTHER=x"}));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": "ZETA_FLAG=mine,ZETA_OTHER=x"}),
+    );
     assert!(probe("b").starts_with("b flag=mine other=x tp="));
     // Loading a profile that changes the variables is an environment change for every pane: approval.
     let mut tuner = Caller::full();
     tuner.scopes.retain(|s| s != "approve");
     let denied = with_caller(Some(tuner), || {
-        r.call("agent.manifest_load", json!({"json": pane_env_profile(r#"["ZETA_FLAG=2"]"#)}))
+        r.call(
+            "agent.manifest_load",
+            json!({"json": pane_env_profile(r#"["ZETA_FLAG=2"]"#)}),
+        )
     });
     assert_eq!(denied.unwrap_err().code, "denied");
     // Naming `[launch]` again without the key keeps the kind's variables, as for other capabilities.
-    ok(&r, "settings.set", json!({"key": "terminal.pane_env", "value": ""}));
-    ok(&r, "agent.manifest_load", json!({"json": "id = \"zeta\"\nversion = \"2\"\nengine = 1\n[launch]\ncommand = [\"/usr/bin/true\"]\n"}));
-    assert!(probe("c").starts_with("c flag=unset other=unset tp="), "a made-up kind is replaced as written");
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": ""}),
+    );
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": "id = \"zeta\"\nversion = \"2\"\nengine = 1\n[launch]\ncommand = [\"/usr/bin/true\"]\n"}),
+    );
+    assert!(
+        probe("c").starts_with("c flag=unset other=unset tp="),
+        "a made-up kind is replaced as written"
+    );
 }

@@ -56,6 +56,13 @@ tail = 12
 contains = ["(esc to cancel,", "? for shortcuts", "type your message or @path/to/file", "workspace (/directory)"]
 
 [[detect.rules]]
+id = "composer-background-process"
+state = "idle"
+wait = "background"
+tail = 7
+contains = [" background process", "type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
+
+[[detect.rules]]
 id = "composer"
 state = "idle"
 tail = 7

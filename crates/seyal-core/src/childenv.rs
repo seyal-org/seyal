@@ -105,6 +105,19 @@ pub fn is_refused_env_name_with(name: &str, extra: &[String]) -> bool {
     })
 }
 
+/// One `NAME=value` entry, or `None` for a malformed one, a name that is not a plain identifier,
+/// a name on the safety floor or in `extra`, or a value holding a NUL.
+pub(crate) fn parse_env_entry(entry: &str, extra: &[String]) -> Option<(String, String)> {
+    let (name, value) = entry.split_once('=')?;
+    let (name, value) = (name.trim(), value.trim());
+    let plain = name
+        .chars()
+        .enumerate()
+        .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+    (plain && !name.is_empty() && !is_refused_env_name_with(name, extra) && !value.contains('\0'))
+        .then(|| (name.to_string(), value.to_string()))
+}
+
 /// Whether an environment variable name carries the socket path.
 pub fn is_socket_var(name: &OsStr) -> bool {
     name.to_str()

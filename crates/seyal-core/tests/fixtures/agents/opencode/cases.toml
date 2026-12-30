@@ -13,11 +13,13 @@ origin = "stub-model"
 [[case]]
 state = "approval"
 file = "2.5.1-approval-80.txt"
+answer = { approve = [], deny = [] }
 origin = "stub-model"
 
 [[case]]
 state = "approval"
 file = "2.5.1-approval-120.txt"
+answer = { approve = [], deny = [] }
 origin = "stub-model"
 
 [[case]]
@@ -58,9 +60,28 @@ file = "2.5.1-succeeded.json"
 origin = "stub-model"
 event = "session.execution.succeeded"
 
-[limits.background]
-status = "partial"
-reason = "The CLI reported a detached shell under data.info in experimental.job.updated. The hook engine expects a top-level array of tasks on an idle report."
+[[case]]
+state = "background"
+origin = "stub-model"
+file = "2.5.1-background-80.txt"
+
+[[case]]
+state = "approval"
+origin = "stub-model"
+file = "2.5.1-selection-allow-once-80.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "stub-model"
+file = "2.5.1-selection-always-allow-80.cells.json"
+answer = { approve = [], deny = [] }
+
+[[case]]
+state = "approval"
+origin = "stub-model"
+file = "2.5.1-selection-reject-80.cells.json"
+answer = { approve = [], deny = [] }
 
 [actions.access]
 status = "tested"
@@ -71,17 +92,16 @@ status = "tested"
 evidence = "acp/acp-initialize.jsonl"
 
 [actions.answer]
-status = "partial"
-reason = "Enter allowed once and two Right keys then Enter rejected. The highlight is color-only, so the screen rule cannot safely bind those keys."
+status = "tested"
+evidence = "seyal-hooks-live.json"
 
 [actions.handover]
 status = "tested"
 evidence = "2.5.1-handover.json"
 
 [actions.hooks]
-status = "partial"
-evidence = "2.5.1-pane-routing.json"
-reason = "The guarded plugin forwarded only from a private stdio server in both-mode testing. Seyal installation and dotted event dispatch still need engine support."
+status = "tested"
+evidence = "seyal-hooks-live.json"
 
 [actions.mail]
 status = "tested"

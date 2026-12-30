@@ -19,6 +19,8 @@ Use the agent's registered name from `agent.list` when calling an `agent.*` acti
 
 ## Start a tracked agent
 
+Choose a `kind` from the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) and check which actions it supports. A kind’s launch, resume, and lifecycle integrations depend on the active profile. (**Not in release 2026.12.16**)
+
 From a shell whose current directory is your project, replace `/absolute/path/to/project` with that directory. This example opens a new tab without taking focus. It assumes Claude Code is installed and available to the runtime.
 
 ```sh

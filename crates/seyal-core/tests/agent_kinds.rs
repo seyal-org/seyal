@@ -201,9 +201,16 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     set(format!("{NAME} -- /nonexistent-seyal-dir/seyal-mcp\n"));
     assert!(matches!(setup(), Outcome::Failed(ref t) if t.contains("no longer exists")));
     // A kind with no registration form fails plainly instead of guessing one.
+    m.kinds.insert(
+        "without-mcp".into(),
+        seyal_core::agents::manifest::KindManifest {
+            command: vec!["/bin/false".into()],
+            ..Default::default()
+        },
+    );
     assert!(matches!(
-        register_in(&m, "gemini", true, None).0,
-        Outcome::Failed(_)
+        register_in(&m, "without-mcp", true, None).0,
+        Outcome::Failed(ref reason) if reason.contains("declares no MCP registration")
     ));
 }
 
@@ -461,7 +468,10 @@ register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &config)
             .env("XDG_STATE_HOME", root.join("xdg-state"))
-            .env("SEYAL_CONFIG", config.join(seyal_client::channel::DIR).join("config.toml"))
+            .env(
+                "SEYAL_CONFIG",
+                config.join(seyal_client::channel::DIR).join("config.toml"),
+            )
             .env("SEYAL_STATE_DIR", &state)
             .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
             .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
@@ -1183,4 +1193,69 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         "pane.terminate",
         json!({"pane": anchor["pane"], "confirm": true}),
     );
+}
+
+#[test]
+fn recorded_mcp_listings_make_registration_idempotent() {
+    const NAME: &str = seyal_client::channel::DIR;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents");
+    let mut manifest = Manifest::builtin();
+    for (kind, file, probe) in [
+        ("amp", "mcp-local.txt", "fixture-probe"),
+        ("bob", "mcp-local.txt", "fixture-probe"),
+        ("claude", "mcp-list.txt", "fixture-probe"),
+        ("codex", "mcp-list.txt", "fixture-probe"),
+        ("copilot", "1.0.129-mcp-list.txt", "seyal-dev"),
+        ("droid", "mcp-local.txt", "fixture-probe"),
+        ("gemini", "mcp.txt", "fixture"),
+        ("opencode", "2.5.1-mcp-list.txt", "seyal-dev"),
+        ("pi", "mcp.txt", "fixture"),
+    ] {
+        let recorded = std::fs::read_to_string(fixtures.join(kind).join(file)).unwrap();
+        let listing = if let Some((_, rest)) = recorded.split_once(&format!("% {kind} mcp list\n"))
+        {
+            rest.split_once("exit=0").unwrap().0
+        } else if let Some((_, rest)) = recorded.split_once("add exit 0\n") {
+            rest.split_once("list exit 0").unwrap().0
+        } else {
+            &recorded
+        };
+        let render = |name: &str| {
+            listing
+                .replace("/fixture/bin/mcp-stub", "/bin/sh")
+                .replace("python3 mcp-probe.py", "/bin/sh")
+                .replace("/usr/bin/true", "/bin/sh")
+                .replace(probe, name)
+        };
+        let dir = common::unique_dir(&format!("mcp-listing-{kind}"));
+        let program = dir.join("cli");
+        let recipe = manifest.kinds.get_mut(kind).unwrap();
+        let list = recipe.mcp_list.join(" ");
+        let add = recipe.mcp_add.join(" ").replace("{name}", NAME);
+        std::fs::write(dir.join("recorded"), render(NAME)).unwrap();
+        // A different registration exists before setup, and the same name preceded by a word
+        // is unrelated descriptive output. Neither should suppress the actual add.
+        std::fs::write(
+            dir.join("before"),
+            format!(
+                "{}\nStatus {NAME} connected\n",
+                render(&format!("{NAME}-other"))
+            ),
+        )
+        .unwrap();
+        std::fs::write(&program, format!(
+            "#!/bin/sh\ncd -- '{dir}' || exit 9\ncase \"$*\" in\n  '{list}') if [ -f added ]; then cat recorded; else cat before; fi;;\n  '{add} /bin/sh') echo once >> added;;\n  *) exit 2;;\nesac\n",
+            dir = dir.display(),
+        )).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        recipe.command = vec![program.to_str().unwrap().into()];
+        let register = || register_in(&manifest, kind, false, Some(vec!["/bin/sh".into()])).0;
+        assert_eq!(register(), Outcome::Registered, "{kind}");
+        assert_eq!(register(), Outcome::AlreadyRegistered, "{kind}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("added")).unwrap(),
+            "once\n",
+            "{kind}"
+        );
+    }
 }

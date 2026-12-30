@@ -4,6 +4,12 @@
 //! agents; anything else needs a stated limit. Rewrite the docs table with
 //! `SEYAL_WRITE_AGENT_MATRIX=1 scripts/test.sh --release --locked -p seyal-core --test agent_matrix`.
 mod common;
+#[allow(
+    dead_code,
+    reason = "the live approval replay uses the same cells with ANSI styles"
+)]
+#[path = "common/recorded_cells.rs"]
+mod recorded_cells;
 
 use std::{
     collections::BTreeMap,
@@ -75,6 +81,8 @@ struct Case {
     event: Option<String>,
     /// 1-based row and column: draw the screen in a pane with the cursor there and read it live.
     cursor: Option<[u16; 2]>,
+    #[serde(rename = "answer")]
+    _answer: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -129,6 +137,7 @@ fn read_text(manifest: &Loaded, kind: &str, text: &str) -> String {
         ("blocked", Some(HookWait::Approval)) => "approval".into(),
         ("blocked", Some(HookWait::Input)) => "input".into(),
         ("blocked", None) => "blocked without a wait kind".into(),
+        ("idle", Some(HookWait::Background)) => "background".into(),
         (s, _) => s.into(),
     }
 }
@@ -157,18 +166,41 @@ fn read_hook(manifest: &Loaded, kind: &str, event: &str, text: &str) -> String {
 
 fn read_pane(r: &Arc<Runtime>, name: &str, kind: &str, path: &Path, c: &Case) -> String {
     let [row, col] = c.cursor.unwrap();
-    let script = format!(
-        "cat '{}'; printf '\\033[{row};{col}H'; sleep 60",
-        path.display()
-    );
     let call = |m: &str, p: Value| {
         r.call(m, p)
             .unwrap_or_else(|e| panic!("{m}: {}", e.message))
     };
+    let script = format!(
+        "if [ \"$2\" = failed ]; then stty -echo; printf 'fixture ready\n'; IFS= read -r prompt || exit 1; fi; printf '\\033[2J\\033[H'; cat \"$1\"; printf '\\033[{row};{col}H'; sleep 60"
+    );
     call(
         "agent.start",
-        json!({"name": name, "kind": kind, "argv": ["sh", "-c", script]}),
+        json!({"name": name, "kind": kind, "argv": ["/bin/sh", "-c", script, "fixture", path, c.state]}),
     );
+    if c.state == "failed" {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !call("agent.read", json!({"agent":name}))["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fixture ready")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "{kind}: PTY was not ready for the fixture submission"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let submitted = call(
+            "agent.prompt",
+            json!({"agent":name,"text":"fixture turn","timeout_ms":100}),
+        );
+        assert!(
+            submitted["submission"]["generation"]
+                .as_u64()
+                .is_some_and(|n| n > 0),
+            "{kind}: replay did not submit a turn: {submitted}"
+        );
+    }
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         let v = call("agent.get", json!({"agent": name}));
@@ -179,6 +211,28 @@ fn read_pane(r: &Arc<Runtime>, name: &str, kind: &str, path: &Path, c: &Case) ->
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_failed_pane_case_replays_after_a_submission() {
+    let r = Runtime::new();
+    let scratch = common::unique_dir("matrix-failed-pane");
+    let path = scratch.join("failure.txt");
+    std::fs::write(
+        &path,
+        "\x1b[38;2;180;35;60m■ You’ve hit your usage limit. Try again at 9:30 PM.\x1b[0m\n\n› Ask Codex to do anything\n\n  ? for shortcuts",
+    )
+    .unwrap();
+    let case = Case {
+        state: "failed".into(),
+        file: "failure.txt".into(),
+        origin: "synthetic".into(),
+        event: None,
+        cursor: Some([3, 3]),
+        _answer: None,
+    };
+    assert_eq!(read_pane(&r, "failure", "codex", &path, &case), "failed");
+    common::remove_own(&scratch).unwrap();
 }
 
 #[test]
@@ -205,7 +259,15 @@ fn every_recorded_case_reads_as_the_state_it_shows() {
             let got = match (&c.event, c.cursor) {
                 (Some(event), _) => read_hook(&manifest, &kind, event, &text),
                 (None, Some(_)) => read_pane(&r, &format!("{kind}-{i}"), &kind, &path, c),
-                (None, None) => read_text(&manifest, &kind, &text),
+                (None, None) => {
+                    if c.file.ends_with(".cells.json") {
+                        let cells: recorded_cells::RecordedCells = serde_json::from_str(&text)
+                            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                        read_text(&manifest, &kind, &cells.text())
+                    } else {
+                        read_text(&manifest, &kind, &text)
+                    }
+                }
             };
             if got != c.state {
                 wrong.push(format!("{kind} {}: wanted {}, read {got}", c.file, c.state));

@@ -7,6 +7,8 @@ Keep implementation and review moving in separate panes. For example, let one ag
 
 A PTY agent profile can set `input.paste_submit_delay_ms` from 0 to 250. This gives the agent time to process a paste before Seyal sends Enter. The Gemini profile uses 75 ms. If a delivered prompt remains in the agent’s input and no work starts, Seyal marks the handover as needing attention. (**Not in release 2026.12.16**)
 
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. A background wait inferred from the terminal footer has no task count. (**Not in release 2026.12.16**)
+
 ## Follow multiple agents
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).

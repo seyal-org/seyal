@@ -59,3 +59,12 @@ evidence = "agent_launch::a_test_name"   # a test, or a fixture in this folder; 
 
 A recording comes from the real program. `stub-model` means the program was real and its model was a local
 stand-in; hand-written screens or payloads are never a case. Mask names, paths, account details and tokens.
+
+
+Approval recordings can set `answer = { approve = ["Enter"], deny = ["Escape"] }`.
+Use empty lists for a selection with no safe keys. A `.cells.json` recording stores
+`cols` and the compact `rows` cells returned by `session.screen`. The approval replay
+paints those cells in a private PTY and checks both actions against `agent.get`.
+A failed pane case with `cursor` sends one fixture turn before painting the screen.
+
+Raw ACP exchanges and provider transcripts use the reserved `acp-` and `transcript-` prefixes when kept next to recorder envelopes.

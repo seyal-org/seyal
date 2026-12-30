@@ -19,9 +19,21 @@
    "efforts": [],
    "hide_presets": false,
    "identify": [],
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
    "model_args": [],
    "models": [],
    "order": 5,
@@ -29,7 +41,23 @@
    "process_names": [],
    "queue": false,
    "resume": [],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "No API key found. Starting login flow..."
+     ],
+     "deny_keys": [],
+     "id": "amp-sign-in",
+     "last_line": [
+      "Would you like to log in to Amp? [(y)es, (n)o]:"
+     ],
+     "state": "blocked",
+     "tail": 2,
+     "wait": "input"
+    }
+   ]
   },
   "bob": {
    "command": [
@@ -97,9 +125,25 @@
     ]
    },
    "identify": [],
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "--scope",
+    "global",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "--scope",
+    "global",
+    "{name}"
+   ],
    "model_args": [],
    "models": [],
    "order": 9,
@@ -113,7 +157,39 @@
     "chat",
     "--resume"
    ],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Do you trust this folder?",
+      "Trusting a folder allows Bob Shell",
+      "Trust parent folder",
+      "Don't trust",
+      "Press ESC or CTRL+C to exit"
+     ],
+     "deny_keys": [],
+     "id": "bob-folder-trust",
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Complete sign-in in your browser…"
+     ],
+     "deny_keys": [],
+     "id": "bob-browser-sign-in",
+     "last_line": [
+      "(Press ESC or Ctrl+C to exit)"
+     ],
+     "state": "blocked",
+     "tail": 2,
+     "wait": "input"
+    }
+   ]
   },
   "claude": {
    "command": [
@@ -734,6 +810,76 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "userPromptSubmitted",
+      "report": "hook"
+     },
+     {
+      "event": "PermissionRequest",
+      "report": "hook"
+     },
+     {
+      "event": "agentStop",
+      "report": "hook"
+     },
+     {
+      "event": "ErrorOccurred",
+      "report": "hook"
+     }
+    ],
+    "rules": [
+     {
+      "event": "userPromptSubmitted",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "PermissionRequest",
+      "out": {
+       "detail": "toolName",
+       "state": "blocked",
+       "wait": "approval"
+      }
+     },
+     {
+      "event": "agentStop",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "stopReason",
+       "values": [
+        "end_turn"
+       ]
+      }
+     },
+     {
+      "event": "ErrorOccurred",
+      "out": {
+       "fields": [
+        "error"
+       ],
+       "state": "failed"
+      },
+      "when": {
+       "field": "error_context",
+       "values": [
+        "model_call"
+       ]
+      }
+     }
+    ],
+    "settings": [
+     ".copilot",
+     "hooks",
+     "seyal.json"
+    ],
+    "shape": "flat",
+    "transcript_field": "transcriptPath"
+   },
    "identify": [
     "copilot v"
    ],
@@ -747,9 +893,21 @@
     ],
     "placeholders": []
    },
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
    "model_args": [],
    "models": [],
    "order": 8,
@@ -762,19 +920,64 @@
     "copilot-linux-x64"
    ],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "copilot",
+    "--resume"
+   ],
    "rules": [
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
       "do you trust the files in this folder?",
-      "yes, and remember this folder for future sessions"
+      "enter to select · esc to cancel"
      ],
      "deny_keys": [],
      "id": "folder-trust",
      "state": "blocked",
-     "tail": 9
+     "tail": 11,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "please use /login to sign in to use copilot",
+      "manual approval · / commands"
+     ],
+     "deny_keys": [],
+     "id": "sign-in",
+     "state": "blocked",
+     "tail": 6,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ session in use",
+      "1. resume anyway",
+      "2. go back (esc)"
+     ],
+     "deny_keys": [],
+     "id": "session-in-use",
+     "state": "blocked",
+     "tail": 13,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "copilot needs information.",
+      "other (type your answer)",
+      "enter accept · ctrl+d decline · esc cancel"
+     ],
+     "deny_keys": [],
+     "id": "question",
+     "state": "blocked",
+     "tail": 11,
+     "wait": "input"
     },
     {
      "approve_keys": [
@@ -792,30 +995,61 @@
      ],
      "id": "command-allow-once",
      "state": "blocked",
-     "tail": 8
+     "tail": 9,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
       "do you want to run this command?",
-      "no, and tell copilot"
+      "│ ❯ 2. yes, and don't ask again",
+      "│   3. no, and tell copilot"
      ],
      "deny_keys": [],
      "id": "command-confirmation",
      "state": "blocked",
-     "tail": 8
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to run this command?",
+      "│ ❯ 3. no, and tell copilot"
+     ],
+     "deny_keys": [],
+     "id": "command-reject-selected",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
-      "working ctrl+c interrupt"
+      "working ctrl+c interrupt",
+      "╹▀"
      ],
      "deny_keys": [],
      "id": "working",
      "state": "working",
      "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "● waiting for background shells ·",
+      "╹▀",
+      "┃"
+     ],
+     "deny_keys": [],
+     "id": "composer-background-shells",
+     "state": "idle",
+     "tail": 5,
+     "wait": "background"
     },
     {
      "approve_keys": [],
@@ -842,20 +1076,109 @@
      "state": "idle",
      "tail": 5
     }
-   ]
+   ],
+   "transcript": {
+    "roots": [
+     "~/.copilot/session-state"
+    ],
+    "select": {
+     "equals": "assistant.message",
+     "path": [
+      "type"
+     ]
+    },
+    "text": {
+     "field": "content",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "data",
+      "content"
+     ]
+    }
+   }
   },
   "droid": {
    "command": [
     "droid"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "sign-in-to"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "SessionStart",
+      "report": "hook"
+     },
+     {
+      "event": "SessionEnd",
+      "report": "hook"
+     },
+     {
+      "event": "UserPromptSubmit",
+      "report": "hook"
+     },
+     {
+      "event": "PreToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "PostToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "Stop",
+      "report": "hook"
+     }
+    ],
+    "rules": [
+     {
+      "event": "UserPromptSubmit",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "PostToolUse",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [
+     ".factory",
+     "settings.json"
+    ],
+    "transcript_field": "transcript_path"
+   },
    "identify": [],
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
    "model_args": [],
    "models": [],
    "order": 7,
@@ -863,19 +1186,141 @@
    "process_names": [],
    "queue": false,
    "resume": [],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Please login with your Factory account to continue.",
+      "Sign in to a Factory Custom Deployment"
+     ],
+     "deny_keys": [],
+     "id": "factory-sign-in",
+     "last_line": [
+      "Exit"
+     ],
+     "state": "blocked",
+     "tail": 6,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│  yes, allow",
+      "yes, allow",
+      "yes, and always allow low impact commands",
+      "no, cancel",
+      "↑↓ navigate",
+      "enter select",
+      "esc cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "file-approval",
+     "selected": "yes, allow",
+     "selected_rows": {
+      "options": [
+       "yes, allow",
+       "yes, and always allow low impact commands",
+       "no, cancel"
+      ],
+      "style": "bold"
+     },
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│  yes, allow",
+      "yes, allow",
+      "yes, and always allow medium impact commands",
+      "no, cancel",
+      "↑↓ navigate",
+      "enter select",
+      "esc cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "command-approval",
+     "selected": "yes, allow",
+     "selected_rows": {
+      "options": [
+       "yes, allow",
+       "yes, and always allow medium impact commands",
+       "no, cancel"
+      ],
+      "style": "bold"
+     },
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    }
+   ],
+   "transcript": {
+    "roots": [
+     "~/.factory/sessions"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "message",
+      "role"
+     ]
+    },
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "message",
+      "content"
+     ]
+    }
+   }
   },
   "gemini": {
    "command": [
     "gemini"
    ],
-   "default_permission": null,
+   "default_permission": "default",
    "drop_rules": [
     "*"
    ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "AfterAgent",
+      "report": "hook"
+     }
+    ],
+    "rules": [
+     {
+      "event": "AfterAgent",
+      "out": {
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [
+     ".gemini",
+     "settings.json"
+    ],
+    "transcript_field": "transcript_path"
+   },
    "identify": [
     "gemini cli v"
    ],
@@ -899,31 +1344,93 @@
      ]
     }
    },
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
-   "model_args": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "--scope",
+    "user",
+    "{name}"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "--scope",
+    "user",
+    "{name}"
+   ],
+   "model_args": [
+    "--model",
+    "{}"
+   ],
    "models": [],
    "order": 3,
-   "permissions": [],
+   "permissions": [
+    {
+     "args": [
+      "--approval-mode",
+      "default"
+     ],
+     "name": "default",
+     "weakens": false
+    }
+   ],
    "process_names": [
     "gemini",
     "gemini-cli"
    ],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "gemini",
+    "--resume"
+   ],
    "rules": [
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
       "do you trust the files in this folder?",
-      "don't trust"
+      "trust folder (",
+      "trust parent folder (",
+      "3. don't trust"
      ],
      "deny_keys": [],
      "id": "folder-trust",
      "state": "blocked",
-     "tail": 11
+     "tail": 15,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "how would you like to authenticate for this project?",
+      "sign in with google",
+      "use gemini api key",
+      "(use enter to select)"
+     ],
+     "deny_keys": [],
+     "id": "authentication-choice",
+     "state": "blocked",
+     "tail": 17,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ answer questions",
+      "enter a custom value",
+      "enter to select · ↑/↓ to navigate · esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "answer-questions",
+     "state": "blocked",
+     "tail": 14,
+     "wait": "input"
     },
     {
      "approve_keys": [
@@ -941,30 +1448,53 @@
      ],
      "id": "shell-allow-once",
      "state": "blocked",
-     "tail": 7
+     "tail": 7,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
-      "allow execution of",
-      "allow once"
+      "│ allow execution of [shell]?",
+      "allow once",
+      "allow for this session",
+      "no, suggest changes (esc)"
      ],
      "deny_keys": [],
-     "id": "execution-confirmation",
+     "id": "shell-confirmation",
      "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "(esc to cancel,",
+      "? for shortcuts",
+      "type your message or @path/to/file",
+      "workspace (/directory)"
+     ],
+     "deny_keys": [],
+     "id": "working",
+     "state": "working",
      "tail": 12
     },
     {
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
-      "(esc to cancel,"
+      " background process",
+      "type your message or @path/to/file",
+      "workspace (/directory)",
+      "sandbox",
+      "/model"
      ],
      "deny_keys": [],
-     "id": "working",
-     "state": "working",
-     "tail": 12
+     "id": "composer-background-process",
+     "state": "idle",
+     "tail": 7,
+     "wait": "background"
     },
     {
      "approve_keys": [],
@@ -980,7 +1510,27 @@
      "state": "idle",
      "tail": 7
     }
-   ]
+   ],
+   "transcript": {
+    "roots": [
+     "~/.gemini/tmp"
+    ],
+    "select": {
+     "equals": "gemini",
+     "path": [
+      "type"
+     ]
+    },
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "content"
+     ]
+    }
+   }
   },
   "generic": {
    "command": [],
@@ -1651,12 +2201,65 @@
   },
   "opencode": {
    "command": [
-    "opencode"
+    "opencode",
+    "--standalone"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "session.execution.started",
+      "report": "hook"
+     },
+     {
+      "event": "session.execution.succeeded",
+      "report": "hook"
+     },
+     {
+      "event": "session.execution.failed",
+      "report": "hook"
+     }
+    ],
+    "plugin": {
+     "path": [
+      ".config",
+      "opencode",
+      "plugins",
+      "seyal.js"
+     ],
+     "text": "import { Plugin } from \"@opencode/plugin\"\nimport { spawn } from \"node:child_process\"\n\nconst types = [\n  \"session.execution.started\",\n  \"session.execution.succeeded\",\n  \"session.execution.failed\",\n]\n\nexport default Plugin.define({\n  id: \"seyal\",\n  setup(ctx) {\n    const cli = process.env.SEYAL_CLI\n    // A managed server keeps the environment of the pane that started it.\n    // Accept only the private stdio server command used by OpenCode 2.5.1.\n    const args = process.argv.slice(2)\n    if (!cli || args.length !== 4 || args[0] !== \"serve\" ||\n        args[1] !== \"--stdio\" || args[2] !== \"--port\" || args[3] !== \"0\") return\n    const controller = new AbortController()\n    void (async () => {\n      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {\n        try {\n          const child = spawn(cli, [\"agent\", \"hook\", \"opencode\", event.type], {\n            stdio: [\"pipe\", \"ignore\", \"ignore\"],\n            timeout: 1000,\n          })\n          child.on(\"error\", () => {})\n          child.stdin.on(\"error\", () => {})\n          child.stdin.end(JSON.stringify(event))\n        } catch {}\n      }\n    })().catch(() => {})\n    return () => controller.abort()\n  },\n})\n"
+    },
+    "rules": [
+     {
+      "event": "session.execution.started",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "session.execution.succeeded",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "session.execution.failed",
+      "out": {
+       "fields": [
+        "type"
+       ],
+       "state": "failed"
+      }
+     }
+    ],
+    "settings": []
+   },
    "identify": [],
    "input": {
     "borders": [
@@ -1682,8 +2285,18 @@
      "suffix": "\""
     }
    },
-   "mcp_add": [],
-   "mcp_list": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "--global",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_manual_remove": "Remove `{name}` from `mcp.servers` in `~/.config/opencode/opencode.json` (the global configuration).",
    "mcp_remove": [],
    "model_args": [],
    "models": [],
@@ -1691,18 +2304,71 @@
    "permissions": [],
    "process_names": [],
    "queue": false,
-   "resume": [],
+   "resume": [
+    "opencode",
+    "--standalone",
+    "--session"
+   ],
    "rules": [
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "△ permission required",
+      "allow once   always allow   reject",
+      "⇆ select"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission",
+     "selected": "allow once",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "┃  questions",
+      "type your own answer",
+      "↑↓ select  enter submit  esc dismiss"
+     ],
+     "deny_keys": [],
+     "id": "question",
+     "state": "blocked",
+     "tail": 18,
+     "wait": "input"
+    },
     {
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
-      "esc interrupt"
+      "esc interrupt",
+      "ctrl+p commands",
+      "╹▀▀▀"
      ],
      "deny_keys": [],
      "id": "working-esc-interrupt",
      "state": "working",
-     "tail": 25
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      " shell  ctrl+p commands",
+      "╹▀▀▀",
+      "┃"
+     ],
+     "deny_keys": [],
+     "id": "composer-background",
+     "state": "idle",
+     "tail": 5,
+     "wait": "background"
     },
     {
      "approve_keys": [],
@@ -1715,7 +2381,7 @@
      "deny_keys": [],
      "id": "composer-idle",
      "state": "idle",
-     "tail": 25
+     "tail": 18
     }
    ]
   },
@@ -1724,21 +2390,135 @@
     "pi"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "agent_settled",
+      "report": "hook"
+     }
+    ],
+    "plugin": {
+     "path": [
+      ".pi",
+      "agent",
+      "extensions",
+      "seyal.ts"
+     ],
+     "text": "import { spawn } from \"node:child_process\";\n\nexport default function (pi) {\n  pi.on(\"agent_settled\", (event, ctx) => {\n    const cli = process.env.SEYAL_CLI;\n    if (!cli) return;\n\n    try {\n      const payload = JSON.stringify({\n        ...event,\n        session_id: ctx.sessionManager.getSessionId(),\n        transcript_path: ctx.sessionManager.getSessionFile(),\n      });\n      const child = spawn(cli, [\"agent\", \"hook\", \"pi\", \"agent_settled\"], {\n        stdio: [\"pipe\", \"ignore\", \"ignore\"],\n      });\n      child.on(\"error\", () => {});\n      child.stdin.on(\"error\", () => {});\n      child.stdin.end(payload);\n      child.unref();\n    } catch {\n      // Reporting is optional and must not interrupt the agent.\n    }\n  });\n}\n"
+    },
+    "rules": [
+     {
+      "event": "agent_settled",
+      "out": {
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [],
+    "transcript_field": "transcript_path"
+   },
    "identify": [],
-   "mcp_add": [],
-   "mcp_list": [],
-   "mcp_remove": [],
-   "model_args": [],
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
+   "model_args": [
+    "--model",
+    "{}"
+   ],
    "models": [],
    "order": 6,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "pi"
+   ],
    "queue": false,
-   "resume": [],
-   "rules": []
+   "resume": [
+    "pi",
+    "--session"
+   ],
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "warning: no models available. use /login to log into a provider via oauth or",
+      "api key. see:",
+      "0.0%/0 (auto)",
+      "unknown"
+     ],
+     "deny_keys": [],
+     "id": "no-model",
+     "state": "blocked",
+     "tail": 16,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select authentication method:",
+      "sign in with an account",
+      "sign in with an api key",
+      "↑↓ navigate  enter select  escape/ctrl+c cancel"
+     ],
+     "deny_keys": [],
+     "id": "authentication-choice",
+     "state": "blocked",
+     "tail": 13,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      " working ────────────"
+     ],
+     "deny_keys": [],
+     "id": "working",
+     "state": "working",
+     "tail": 5
+    }
+   ],
+   "transcript": {
+    "roots": [
+     "~/.pi/agent/sessions"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "message",
+      "role"
+     ]
+    },
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "message",
+      "content"
+     ]
+    }
+   }
   }
  },
  "launchers": [

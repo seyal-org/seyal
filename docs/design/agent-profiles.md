@@ -7,19 +7,25 @@
 - Parsed and stored, not acted on yet: `aliases`, `[instructions]`, the ADR keys of `[integration]` (`config`, `shape`, `authority`, `min_version`, `[[integration.events]]`, `[integration.fields]`), `[capabilities]` other than `queue`. `[drivers.acp]` supplies the structured driver command.
 - Engine 1 differences from the sketch below: `[[detect.rules]]` take the keys the screen engine has today (`contains`, `last_line`, `tail`, `confidence`, `approve_keys`, `deny_keys`, `wait`: `approval` (the default) or `input`, the kind a blocked screen match waits for); `region`, `any`, `not`, `line_regex` and `priority` are errors until the engine implements them. `launch.resume`, `mcp.register` and `mcp.remove` must have the forms the engine can express (`{session}` last; `{launch...}` last; `{name}` as exactly one argument of `mcp.remove`). `mcp.remove` is optional; a profile without it keeps a built-in kind's form. `{value}` is the preset placeholder. Added keys carry today's behaviour until the single `agent hook` slice: `order`, `launch.hide_presets`, `detect.drop_rules`, `detect.wrappers`, `detect.interpreters`, `detect.launchers`, `[integration.hooks]`, `[integration.legacy]`, `[transcript]`.
 - Merge rules: a file or load for an existing kind replaces the sections it names and keeps the capability sections it omits (resume, MCP, hooks, legacy hooks, transcript); `generic` rules merge with the shared ones as before. Order: bundled, saved loads, then `<config>/agents/*.toml`.
-- Not done: recorded real-provider fixtures and live qualification (Bob remains unqualified); environment-hint wiring (`identify::kind_of` takes the hint; no caller passes one yet).
+- Live coverage is recorded per kind, version and mode. Environment-hint wiring is still pending (`identify::kind_of` takes the hint; no caller passes one yet).
 
 ### Styled input hints on the development branch
 
 A profile can set `[input.styled]` for a single-line hint whose text changes. The bundled `opencode.toml` is a complete example. `mark` and `gap` locate the text. `prefix`, `suffix` and `quote` constrain its variable part. `mode_label`, `rule`, `rule_fill` and `rule_fill_cells` describe the surrounding rows. `footer_key`, `footer_caption` and `footer_right` identify the footer at an offset from the right edge. The hint must share the caption’s foreground and differ from the key. A wrap or mismatch leaves the normal draft checks in effect. Verify the empty field, copied hint with the cursor at the start, and a wrapped draft against the provider before distributing a rule.
 
-### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
-| Place | What | Later slice |
-|---|---|---|
-| `mcp_tools.rs:206,211` | tool description examples naming two kinds | generate from the active profiles (A5 catalog) |
-| `settings/defs.rs:460,597,603` | setting descriptions naming two kinds | reword neutrally with the next settings pass |
-| `agents/integ.rs:39,580` | installer description and a refusal message | mechanism installers (A2 hook slice) |
-No quoted kind-name literal remains in shipped Rust; the test fails when any file gains a line.
+### Agent kinds and evidence
+
+The build bundles each TOML in the profile directory. Shipped Core and Term Rust use the manifest for kind names, including desktop MCP registration, which takes the running service's active recipes. The kind-name guard covers both source trees. The [support matrix](../agent-matrix.md) is generated from the per-kind cases and records where coverage is partial or blocked.
+
+### Screen state and authority
+
+A kind's rules are evaluated before shared rules for the same state. Blocked outranks working and idle, since a composer or spinner can remain beneath a real prompt. An explicit `drop_rules` entry can remove a shared match. Changes that weaken blocking or change available answer keys require approval.
+
+Use `wait = "approval"` for an approval prompt and `wait = "input"` for other input. Naming approval preserves the digest of a rule that used the default. A change to input or to a styled selection changes the digest and ends grants bound to the old rule. An idle rule can set `wait = "background"` when its composer and footer show continuing work. A screen observation has no task count.
+
+A blocked approval rule can declare `selected = "allow once"` (an option label in a `contains` marker that lists the options separated by at least two spaces). The live screen must show that label with a uniform background different from all other options on the same unwrapped row. The rule declares at most one key per choice. Without a current styled selection the rule still reports approval and provides no keys. Key admission checks the screen generation and active profile again, and defers to current human input.
+
+For a vertical menu, `selected_rows = { options = [...], style = "bold" }` lists the labels in row order. They must agree on a column. Only the selected label may use bold. Profiles can instead compare `foreground` or `background` against the common colour of the other labels.
 
 ## Design constraints
 - Detection: one versioned TOML per agent, rules with priority, screen region, `contains`/`any`/
@@ -28,7 +34,7 @@ No quoted kind-name literal remains in shipped Rust; the test fails when any fil
 - Hooks are trusted for state per agent/version only: for some agents hooks report the session id only, because hooks do not cover every permission cancellation and user interrupt, so state stays screen-detected. Claude/Codex hooks also report `transcript_path`.
 - No file-change or worktree reporting from hooks.
 
-## Today in Seyal (to be replaced)
+## Before the profile migration
 | File | Knowledge | Kinds |
 |---|---|---|
 | `agents/manifest.rs` | detection rules, command, model/effort/permission flags, wrappers | generic, claude, codex |
@@ -36,6 +42,10 @@ No quoted kind-name literal remains in shipped Rust; the test fails when any fil
 | `hooks.rs` | hook events → `$SEYAL_CLI agent report`, settings path | claude, codex |
 | `agents/integ.rs` | second installer: snippets, JSON + TOML `notify` block → `SEYAL_AGENT_REPORT` | 8 names, 2 snippets |
 | `integrations.rs` | `mcp add` argv | claude, codex |
+
+## Pane environment
+
+`[launch].pane_env` can supply up to eight `NAME=value` entries of at most 256 bytes each. The entries apply to new panes because users may start the CLI from any shell, including a shell with no agent record. Names and values pass the same safety checks as `terminal.pane_env`. A pane's explicit environment wins, followed by the user's setting, then active profiles in kind-name order. Changing the recipe requires approval.
 
 ## Profile schema (v1)
 ```toml
@@ -120,7 +130,13 @@ removes only entries carrying the marker.
 - `toml-block`: one managed block between marker lines; never replaces a user's own key (ports
   `agents/integ.rs` TOML path).
 - `command`: run the profile's `register`/`list` argv with a dry run first (ports `integrations.rs`).
-- `plugin-file`: deferred until a qualified agent needs it; one template per plugin runtime.
+- `plugin-file`: `[integration.plugin]` declares the file path as components under HOME and its text (up to 12 KiB). Declare events and rules in `[integration.hooks]` and omit `settings`. Seyal owns the whole installed file, refuses to replace edited or other files, and keeps one backup when it updates its own text. Removing the owned file needs confirmation. `opt_in_events` and `agent.hook_post_tool` control generated JSON entries. Plugin event filters live in the plugin text.
+
+In `[integration.hooks]`, default `shape = "nested"` adds a command at `hooks.<Event>[].hooks[]`. `shape = "flat"` adds `{type="command", bash="..."}` at `hooks.<Event>[]` in a document with `version = 1`. Missing parents are created for confirmed installation. Hook event names can include dots or hyphens. Rules can read object fields such as `error.message` to a depth of four. An idle report's `background` field can name a task array or a task map. A hook can compare booleans as well as strings in `when.values`. Use `out = { state = "background" }` when the event confirms background work without listing tasks.
+
+`shape = "named"` installs a single channel- and kind-specific top-level entry. Lifecycle events have direct handler arrays. List events that expect a matcher group in `matcher_events`. A named command writes an empty JSON object to stdout after attempting the report. Seyal updates or removes a named entry only while its fingerprint matches its ownership record.
+
+`[mcp].manual_remove` can describe the configuration entry or command a person uses when the profile has no `remove` recipe. Seyal substitutes the running channel's registration name for `{name}`.
 
 The installed command is the same for every kind:
 `[ -z "$SEYAL_CLI" ] || "$SEYAL_CLI" agent hook <kind> <event> >/dev/null 2>&1 || true # seyal-hook`.

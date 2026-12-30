@@ -20,6 +20,28 @@ tail = 6
 contains = ["Please login with your Factory account to continue.", "Sign in to a Factory Custom Deployment"]
 last_line = ["Exit"]
 
+[[detect.rules]]
+id = "file-approval"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│  yes, allow", "yes, allow", "yes, and always allow low impact commands", "no, cancel", "↑↓ navigate", "enter select", "esc cancel"]
+selected = "yes, allow"
+selected_rows = { options = ["yes, allow", "yes, and always allow low impact commands", "no, cancel"], style = "bold" }
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "command-approval"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│  yes, allow", "yes, allow", "yes, and always allow medium impact commands", "no, cancel", "↑↓ navigate", "enter select", "esc cancel"]
+selected = "yes, allow"
+selected_rows = { options = ["yes, allow", "yes, and always allow medium impact commands", "no, cancel"], style = "bold" }
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
 [launch]
 command = ["droid"]
 

@@ -700,7 +700,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "unsupported",
                     format!(
                         "automatic install here exists for these kinds: {}; a kind whose manifest entry has a `hooks` profile installs with hooks.install, and integration.hook_snippet shows what any kind would get",
-                        if with_installer.is_empty() { "none".to_string() } else { with_installer.join(", ") }
+                        if with_installer.is_empty() {
+                            "none".to_string()
+                        } else {
+                            with_installer.join(", ")
+                        }
                     ),
                 ));
             };
@@ -750,15 +754,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 install,
                 kind,
             )?;
-            let proposed =
-                crate::hooks::rewrite_json_settings(
-                    original,
-                    &before,
-                    &doc,
-                    &removals,
-                    false,
-                    crate::agents::manifest::HookShape::Nested,
-                )?;
+            let proposed = crate::hooks::rewrite_json_settings(
+                original,
+                &before,
+                &doc,
+                &removals,
+                false,
+                crate::agents::manifest::HookShape::Nested,
+            )?;
             let unchanged = doc == before;
             let mut result = json!({"applied": false, "changes": changes, "idempotent": true});
             if !ownership.kept_user_entries.is_empty() {

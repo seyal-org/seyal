@@ -435,7 +435,7 @@ fn a_kind_without_a_profile_has_no_installer() {
         "agent.manifest_load",
         json!({"json": json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}}).to_string()}),
     );
-    for k in ["gemini", "nope", "zeta"] {
+    for k in ["amp", "nope", "zeta"] {
         assert_eq!(
             code(&r, "hooks.install", json!({"agent": k, "confirm": true})),
             "invalid_params",
@@ -586,7 +586,7 @@ fn a_reported_hook_event_maps_by_the_kinds_profile() {
     assert!(a["wait"].is_null(), "{a}");
 
     // A kind with no profile maps nothing and says so.
-    for k in ["gemini", "nope"] {
+    for k in ["amp", "nope"] {
         let e = r
             .call(
                 "pane.report",
@@ -1150,7 +1150,8 @@ fn flat_profile(dir: &str) -> Value {
 }
 
 #[test]
-fn a_flat_hook_layout_installs_idempotently_next_to_the_users_entries_and_uninstalls_only_its_own() {
+fn a_flat_hook_layout_installs_idempotently_next_to_the_users_entries_and_uninstalls_only_its_own()
+{
     let r = Runtime::new();
     let dir = settings_dir("flat");
     load_zeta(&r, flat_profile(&dir)).unwrap();
@@ -1163,30 +1164,60 @@ fn a_flat_hook_layout_installs_idempotently_next_to_the_users_entries_and_uninst
 
     // A dry run shows the change and writes nothing.
     let d = ok(&r, "hooks.install", json!({"agent": "zeta"}));
-    assert_eq!((&d["would_change"], &d["applied"]), (&json!(true), &json!(false)));
+    assert_eq!(
+        (&d["would_change"], &d["applied"]),
+        (&json!(true), &json!(false))
+    );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     assert!(!backup.exists());
 
-    let w = ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
+    let w = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
     assert_eq!(w["applied"], true, "{w}");
-    assert_eq!(std::fs::read_to_string(&backup).unwrap(), original, "backup on first edit");
+    assert_eq!(
+        std::fs::read_to_string(&backup).unwrap(),
+        original,
+        "backup on first edit"
+    );
     let doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(doc["version"], 1);
-    let bash = |event: &str, at: usize| doc["hooks"][event][at]["bash"].as_str().unwrap_or_default().to_owned();
+    let bash = |event: &str, at: usize| {
+        doc["hooks"][event][at]["bash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
     assert_eq!(bash("Done", 0), "echo mine");
     assert_eq!(doc["hooks"]["Done"][0]["timeoutSec"], 5);
     assert!(bash("Done", 1).contains("agent hook zeta Done"), "{doc}");
     assert!(bash("Begin", 0).contains("agent report working"), "{doc}");
     assert_eq!(doc["hooks"]["Begin"][0]["type"], "command");
-    assert!(doc["hooks"]["Begin"][0].get("hooks").is_none(), "an entry is the handler: {doc}");
+    assert!(
+        doc["hooks"]["Begin"][0].get("hooks").is_none(),
+        "an entry is the handler: {doc}"
+    );
 
     // Again: nothing to do.
-    let again = ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
-    assert_eq!((&again["would_change"], &again["applied"]), (&json!(false), &json!(false)));
+    let again = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(
+        (&again["would_change"], &again["applied"]),
+        (&json!(false), &json!(false))
+    );
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
 
     // Uninstalling removes our entries and the events we created; the user's stay.
-    let un = ok(&r, "hooks.uninstall", json!({"agent": "zeta", "confirm": true}));
+    let un = ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent": "zeta", "confirm": true}),
+    );
     assert_eq!(un["applied"], true, "{un}");
     let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(after, theirs);
@@ -1196,13 +1227,27 @@ fn a_flat_hook_layout_installs_idempotently_next_to_the_users_entries_and_uninst
     std::fs::write(&target, "{}").unwrap();
     std::fs::remove_file(&file).unwrap();
     std::os::unix::fs::symlink(&target, &file).unwrap();
-    assert_eq!(code(&r, "hooks.install", json!({"agent": "zeta", "confirm": true})), "refused");
+    assert_eq!(
+        code(
+            &r,
+            "hooks.install",
+            json!({"agent": "zeta", "confirm": true})
+        ),
+        "refused"
+    );
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "{}");
     std::fs::remove_file(&file).unwrap();
 
     // A handler whose command is not text is refused, as in the nested layout.
     std::fs::write(&file, r#"{"hooks":{"Done":[{"type":"command","bash":5}]}}"#).unwrap();
-    assert_eq!(code(&r, "hooks.install", json!({"agent": "zeta", "confirm": true})), "refused");
+    assert_eq!(
+        code(
+            &r,
+            "hooks.install",
+            json!({"agent": "zeta", "confirm": true})
+        ),
+        "refused"
+    );
 }
 
 fn plugin_profile(dir: &str, text: &str) -> Value {
@@ -1224,46 +1269,103 @@ fn a_plugin_file_is_owned_whole_installed_idempotently_and_never_taken_over() {
 
     // A dry run shows the file and writes nothing, not even its folder.
     let d = ok(&r, "hooks.install", json!({"agent": "zeta"}));
-    assert_eq!((&d["would_change"], &d["applied"]), (&json!(true), &json!(false)));
+    assert_eq!(
+        (&d["would_change"], &d["applied"]),
+        (&json!(true), &json!(false))
+    );
     assert_eq!(d["changes"][0]["action"], "added", "{d}");
     assert!(!file.exists() && !file.parent().unwrap().exists());
 
-    let w = ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
+    let w = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
     assert_eq!(w["applied"], true, "{w}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-    let again = ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
-    assert_eq!((&again["would_change"], &again["applied"]), (&json!(false), &json!(false)));
+    let again = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(
+        (&again["would_change"], &again["applied"]),
+        (&json!(false), &json!(false))
+    );
 
     // A new text of ours replaces the old one, which is kept once as the backup.
     load_zeta(&r, plugin_profile(&dir, "// version two\n")).unwrap();
-    let up = ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
-    assert_eq!((up["changes"][0]["action"].as_str(), up["applied"].as_bool()), (Some("updated"), Some(true)), "{up}");
+    let up = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(
+        (up["changes"][0]["action"].as_str(), up["applied"].as_bool()),
+        (Some("updated"), Some(true)),
+        "{up}"
+    );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "// version two\n");
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), text);
 
     // Uninstalling deletes the file; doing it again changes nothing.
-    let un = ok(&r, "hooks.uninstall", json!({"agent": "zeta", "confirm": true}));
-    assert_eq!((un["changes"][0]["action"].as_str(), un["applied"].as_bool()), (Some("removed"), Some(true)), "{un}");
+    let un = ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(
+        (un["changes"][0]["action"].as_str(), un["applied"].as_bool()),
+        (Some("removed"), Some(true)),
+        "{un}"
+    );
     assert!(!file.exists());
-    let none = ok(&r, "hooks.uninstall", json!({"agent": "zeta", "confirm": true}));
+    let none = ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent": "zeta", "confirm": true}),
+    );
     assert_eq!(none["would_change"], false);
 
     // A file whose content is not ours is neither overwritten nor deleted.
     std::fs::write(&file, "// my own plugin\n").unwrap();
-    for (m, shown) in [("hooks.install", "overwrite"), ("hooks.uninstall", "delete")] {
-        let e = r.call(m, json!({"agent": "zeta", "confirm": true})).unwrap_err();
+    for (m, shown) in [
+        ("hooks.install", "overwrite"),
+        ("hooks.uninstall", "delete"),
+    ] {
+        let e = r
+            .call(m, json!({"agent": "zeta", "confirm": true}))
+            .unwrap_err();
         assert_eq!(e.code, "refused", "{m}");
         assert!(e.message.contains(shown), "{}", e.message);
-        assert_eq!(code(&r, m, json!({"agent": "zeta"})), "refused", "{m} dry run");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "// my own plugin\n");
+        assert_eq!(
+            code(&r, m, json!({"agent": "zeta"})),
+            "refused",
+            "{m} dry run"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "// my own plugin\n"
+        );
     }
 
     // The file we installed and then edited by hand is theirs now too.
     std::fs::remove_file(&file).unwrap();
     load_zeta(&r, plugin_profile(&dir, text)).unwrap();
-    ok(&r, "hooks.install", json!({"agent": "zeta", "confirm": true}));
+    ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
     std::fs::write(&file, format!("{text}// edited\n")).unwrap();
-    assert_eq!(code(&r, "hooks.uninstall", json!({"agent": "zeta", "confirm": true})), "refused");
+    assert_eq!(
+        code(
+            &r,
+            "hooks.uninstall",
+            json!({"agent": "zeta", "confirm": true})
+        ),
+        "refused"
+    );
     assert!(file.exists());
     std::fs::remove_file(&file).unwrap();
 
@@ -1271,7 +1373,14 @@ fn a_plugin_file_is_owned_whole_installed_idempotently_and_never_taken_over() {
     let target = home().join(&dir).join("target.js");
     std::fs::write(&target, "// target\n").unwrap();
     std::os::unix::fs::symlink(&target, &file).unwrap();
-    assert_eq!(code(&r, "hooks.install", json!({"agent": "zeta", "confirm": true})), "refused");
+    assert_eq!(
+        code(
+            &r,
+            "hooks.install",
+            json!({"agent": "zeta", "confirm": true})
+        ),
+        "refused"
+    );
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "// target\n");
 }
 
@@ -1307,6 +1416,17 @@ fn a_plugin_profile_is_validated_and_changing_its_text_needs_approval() {
     let denied = with_caller(Some(tuner), || {
         r.call("agent.manifest_load", json!({"json": m("two").to_string()}))
     });
-    assert_eq!(denied.unwrap_err().code, "denied", "a new plugin text runs in the agent: approve");
-    ok(&r, "agent.manifest_load", json!({"json": m("two").to_string()}));
+    assert_eq!(
+        denied.unwrap_err().code,
+        "denied",
+        "a new plugin text runs in the agent: approve"
+    );
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": m("two").to_string()}),
+    );
 }
+
+#[path = "agent_hooks_profile/bundled.rs"]
+mod bundled;

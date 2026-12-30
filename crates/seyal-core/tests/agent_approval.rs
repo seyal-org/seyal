@@ -15,9 +15,7 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 // These stand-ins use generic y/n approval rules. The dedicated Copilot and Gemini menus
 // have independent fixtures in agent_screens.
-const KINDS: [&str; 8] = [
-    "claude", "codex", "opencode", "amp", "pi", "droid", "bob", "zeta",
-];
+const KINDS: [&str; 7] = ["claude", "codex", "standin", "amp", "droid", "bob", "zeta"];
 const ASK: &str = "printf 'Do you want to proceed? (y/n) '; read a; echo GOT:$a; sleep 120";
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
@@ -335,7 +333,7 @@ fn load_auto_rule(rt: &Arc<Runtime>) -> String {
     ok(
         rt,
         "agent.start",
-        json!({"name": "probe", "kind": "pi", "argv": ["/bin/sh", "-c", AUTO_ASK]}),
+        json!({"name": "probe", "kind": "droid", "argv": ["/bin/sh", "-c", AUTO_ASK]}),
     );
     until("the probe blocks", || {
         let b = ok(rt, "agent.blocked", json!({"agent": "probe"}));
@@ -395,7 +393,7 @@ fn nothing_is_automated_without_opt_in_anchor_digest_and_a_single_matching_rule(
     start_child(
         &mut c,
         "amb",
-        "pi",
+        "droid",
         "printf 'Allow? (y/n)\\nAllow? (yes/no)\\n'; read a; echo GOT:$a; sleep 120",
     );
     until("asked", || pending_for(&rt, "amb").pop());
@@ -409,7 +407,7 @@ fn nothing_is_automated_without_opt_in_anchor_digest_and_a_single_matching_rule(
         &rt,
         json!([{"rule": "auto-ask", "digest": "0000000000000000", "decision": "approve"}]),
     );
-    start_child(&mut c, "moved", "pi", AUTO_ASK);
+    start_child(&mut c, "moved", "droid", AUTO_ASK);
     until("asked", || pending_for(&rt, "moved").pop());
     assert!(!screen(&rt, "moved").contains("GOT:"));
     // A caller that holds only `control` cannot load an opt-in rule or redefine one.
@@ -468,7 +466,7 @@ fn a_grant_to_an_ancestor_is_scoped_expiring_and_revocable() {
     let g = ok(
         &rt,
         "agent.grant",
-        json!({"session": pane["session"], "rules": [rule], "kinds": ["codex", "pi"],
+        json!({"session": pane["session"], "rules": [rule], "kinds": ["codex", "droid"],
             "expires_secs": 60, "max_uses": 1}),
     );
     assert_eq!(g["scope"], "subtree");
@@ -486,15 +484,15 @@ fn a_grant_to_an_ancestor_is_scoped_expiring_and_revocable() {
     let g = ok(
         &rt,
         "agent.grant",
-        json!({"session": pane["session"], "rules": [rule], "kinds": ["pi"], "expires_secs": 60}),
+        json!({"session": pane["session"], "rules": [rule], "kinds": ["droid"], "expires_secs": 60}),
     );
-    start_child(&mut other, "g3", "pi", AUTO_ASK);
+    start_child(&mut other, "g3", "droid", AUTO_ASK);
     until("asked", || pending_for(&rt, "g3").pop());
     start_child(&mut c, "g4", "claude", AUTO_ASK);
     until("asked", || pending_for(&rt, "g4").pop());
     // Revoked: a person is asked again.
     ok(&rt, "agent.grant", json!({"revoke": g["grant"]}));
-    start_child(&mut c, "g5", "pi", AUTO_ASK);
+    start_child(&mut c, "g5", "droid", AUTO_ASK);
     until("asked", || pending_for(&rt, "g5").pop());
     // A grant must expire, name its prompts with their digest.
     for p in [
@@ -520,7 +518,7 @@ fn a_new_prompt_withdraws_the_stale_request() {
     start_child(
         &mut c,
         "moving",
-        "opencode",
+        "standin",
         "printf 'Run tool A? (y/n) '; sleep 2; printf '\\nRun tool B? (y/n) '; read a; echo GOT:$a; sleep 120",
     );
     let first = until("first request", || pending_for(&rt, "moving").pop());
@@ -559,13 +557,13 @@ fn a_top_level_agent_and_a_prompt_without_keys_get_no_request() {
     ok(
         &rt,
         "agent.start",
-        json!({"name": "top", "kind": "pi", "argv": ["/bin/sh", "-c", ASK]}),
+        json!({"name": "top", "kind": "standin", "argv": ["/bin/sh", "-c", ASK]}),
     );
     // A sign-in screen has no keys: attention only, never typed.
     start_child(
         &mut c,
         "signin",
-        "pi",
+        "standin",
         "printf 'Please authenticate: '; sleep 120",
     );
     thread::sleep(Duration::from_millis(2500));
@@ -601,7 +599,7 @@ fn an_answer_is_bound_to_the_full_prompt_that_was_shown() {
     roomy(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
-    start_child(&mut c, "swap", "pi", SWAP);
+    start_child(&mut c, "swap", "standin", SWAP);
     let first = until("first request", || pending_for(&rt, "swap").pop());
     assert!(first["detail"].as_str().unwrap().contains("cat README"));
     let second = until("second request", || {
@@ -710,7 +708,7 @@ fn an_automatic_answer_never_goes_after_a_persons_partial_input() {
     start_child(
         &mut c,
         "typing",
-        "pi",
+        "droid",
         "sleep 1; printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let session = ok(&rt, "agent.get", json!({"agent": "typing"}))["session"].clone();
@@ -740,7 +738,7 @@ fn an_agent_cannot_cancel_its_own_request_and_a_flapping_prompt_is_one_request()
     start_child(
         &mut c,
         "flap",
-        "opencode",
+        "standin",
         "while :; do printf '\\033[2J\\033[HBash: ls\\nDo you want to proceed? (y/n)\\n'; sleep 1; done",
     );
     let req = until("request", || pending_for(&rt, "flap").pop());
@@ -781,7 +779,7 @@ fn keys_that_change_nothing_and_an_outside_answer_leave_a_record_and_a_new_ask()
     start_child(
         &mut c,
         "deaf",
-        "pi",
+        "droid",
         "stty -echo; printf 'Bash: ls\\nAllow? (yes/no)\\n'; sleep 120",
     );
     until("keys sent", || {
@@ -796,7 +794,7 @@ fn keys_that_change_nothing_and_an_outside_answer_leave_a_record_and_a_new_ask()
     start_child(
         &mut c,
         "raw",
-        "pi",
+        "standin",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; read a; printf '\\033[2J\\033[H$ '; sleep 60",
     );
     until("asked", || pending_for(&rt, "raw").pop());
@@ -888,7 +886,7 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
     start_child(
         &mut c,
         "typed",
-        "opencode",
+        "standin",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do printf '\\033[2J\\033[H'; echo GOT:$a; done; sleep 60",
     );
     let req = until("request", || pending_for(&rt, "typed").pop());
@@ -954,7 +952,7 @@ fn input_without_approve_is_refused_on_every_input_path_while_a_prompt_is_open()
         start_child(
             &mut c,
             name,
-            "opencode",
+            "standin",
             "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
         );
     }
@@ -1012,7 +1010,7 @@ fn one_sent_record(rt: &Arc<Runtime>, name: &str) {
     ok(
         rt,
         "agent.start",
-        json!({"name": name, "kind": "opencode", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
+        json!({"name": name, "kind": "standin", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
     );
     let b = until("blocked", || {
         let b = rt.call("agent.blocked", json!({"agent": name})).ok()?;
@@ -1078,7 +1076,7 @@ fn a_child_redrawing_its_prompt_gets_one_request_and_cannot_flood_the_log() {
     start_child(
         &mut c,
         "churn",
-        "opencode",
+        "standin",
         "n=0; while :; do n=$((n+1)); printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done",
     );
     until("a request", || pending_for(&rt, "churn").pop());
@@ -1118,7 +1116,7 @@ fn an_agent_answer_before_the_first_tick_is_claimed_and_types_once() {
     start_child(
         &mut c,
         "early",
-        "pi",
+        "droid",
         "printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     // Answer as soon as the prompt reads as blocked, racing the supervisor's route.
@@ -1170,7 +1168,7 @@ fn a_blocked_childs_own_subagent_hook_still_gets_through_the_gate() {
     start_child(
         &mut c,
         "hooked",
-        "opencode",
+        "standin",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     until("asks", || pending_for(&rt, "hooked").pop());
@@ -1210,7 +1208,7 @@ fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
     start_child(
         &mut c,
         "settles",
-        "opencode",
+        "standin",
         "for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done; printf '\\033[2J\\033[HBash: final-command\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let churn = until("the churn request", || {
