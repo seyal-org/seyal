@@ -29,6 +29,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | Claude Code | `~/.claude/settings.json` | Prompt submission, notifications, turn stop, and sub-agent start or stop |
 | Codex | `~/.codex/hooks.json` | Prompt submission, permission requests, and turn stop |
 
+**Not in release 0.0.1-beta.6.** Preview Amp's lifecycle plugin with `seyalctl hook install amp`, then repeat with `--yes` to write `~/.config/amp/plugins/seyal.ts`. Restart Amp or run its **Reload Configuration** command. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
+
 **Not in release 2026.12.16.** A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
 **Not in release 2026.12.16:** the hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
@@ -131,7 +133,16 @@ Session start and end events do not make a prompt ready. The profile can report 
 
 ## Use an ACP adapter from a profile
 
-**Unreleased.** Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+**Unreleased.** To override an adapter command, copy the full built-in profile for your agent to `<config>/agents/<kind>.toml` and set `[drivers.acp].command`. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+
+**Not in release 0.0.1-beta.6.** The development profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter.
+
+```sh
+npm install -g pi-acp@0.0.36
+npm install -g amp-acp@0.15.0
+```
+
+Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. Amp’s adapter started and opened a session with CLI execution guarded. A signed-in Amp turn has yet to be verified. Follow the adapter’s authentication instructions before sending Amp work.
 
 For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
 
@@ -154,7 +165,7 @@ For OpenCode, the development build was tested with OpenCode 2.5.1 and an existi
 command = ["opencode", "acp"]
 ```
 
-Select `driver: "acp"` for a structured run. Terminal launch remains the default. Sign in through the adapter before starting. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
+Select `driver: "acp"` for a structured run. Terminal launch remains the default. Configure the provider or sign in as required by the adapter. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
 
 ### Continue a structured session
 

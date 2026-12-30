@@ -15,7 +15,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
     GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks,
-    Manifest, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
+    Manifest, McpRemoveConfig, Perm, Rule, ScreenReplyProfile, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -304,6 +304,10 @@ const TOP: &[(&str, N)] = &[
             ("register", Leaf),
             ("list", Leaf),
             ("remove", Leaf),
+            (
+                "remove_config",
+                T(&[("directory", Leaf), ("files", Leaf), ("servers", Leaf)]),
+            ),
             ("manual_remove", Leaf),
         ]),
     ),
@@ -530,6 +534,7 @@ struct Mcp {
     list: Vec<String>,
     /// Absent keeps the built-in form; an empty list removes it.
     remove: Option<Vec<String>>,
+    remove_config: Option<McpRemoveConfig>,
     manual_remove: Option<String>,
 }
 
@@ -736,8 +741,11 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     }
     let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
     let mcp_manual_remove = mcp.as_ref().and_then(|m| m.manual_remove.clone());
+    let mcp_remove_config = mcp.as_ref().and_then(|m| m.remove_config.clone());
     let named_mcp = mcp.is_some();
-    let named_remove = mcp.as_ref().is_some_and(|m| m.remove.is_some());
+    let named_remove = mcp
+        .as_ref()
+        .is_some_and(|m| m.remove.is_some() || m.remove_config.is_some());
     if let Some(m) = mcp {
         let program = launch.command.first();
         if !m.register.is_empty() {
@@ -864,6 +872,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp_list,
         mcp_add,
         mcp_remove,
+        mcp_remove_config,
         mcp_manual_remove,
         hide_presets: launch.hide_presets,
         pane_env: launch.pane_env.unwrap_or_default(),

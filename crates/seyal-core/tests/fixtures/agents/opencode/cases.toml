@@ -204,9 +204,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.mcp]
-status = "partial"
-evidence = "2.5.1-mcp-list.txt"
-reason = "Global registration and idempotent listing are tested. The CLI has no remove subcommand and Seyal prints manual removal instructions."
+status = "tested"
+evidence = "2.5.1-mcp-removal.json"
 
 [actions.reply]
 status = "tested"

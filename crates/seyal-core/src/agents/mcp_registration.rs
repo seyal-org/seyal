@@ -11,6 +11,8 @@ use crate::{
     runtime::{CallResult, Runtime, err, str_arg},
 };
 
+mod config;
+
 /// The registration name: a development build registers beside the released app, never over it.
 pub(crate) const NAME: &str = seyal_client::channel::DIR;
 
@@ -88,15 +90,25 @@ pub(crate) fn missing_registered_program(line: &str, current: Option<&str>) -> O
 /// MCP server: the explicit launch, the canonical `seyal-mcp`, and the canonical `seyal-term --mcp`
 /// (what the app registers, see [`app_launch`]).
 pub(crate) fn current_launch_forms(launch: &[String]) -> Vec<String> {
-    let mut forms = vec![launch.join(" ")];
+    current_launch_argv(launch)
+        .into_iter()
+        .map(|argv| argv.join(" "))
+        .collect()
+}
+
+fn current_launch_argv(launch: &[String]) -> Vec<Vec<String>> {
+    let mut forms: Vec<_> = (!launch.is_empty())
+        .then(|| launch.to_vec())
+        .into_iter()
+        .collect();
     if let Some(p) = mcp_binary() {
-        forms.push(p.to_string_lossy().into_owned());
+        forms.push(vec![p.to_string_lossy().into_owned()]);
     }
     if let Ok(exe) = std::env::current_exe()
         && let Ok(real) = std::fs::canonicalize(exe)
         && let Ok(l) = app_launch(&real.with_file_name("seyal-term"))
     {
-        forms.push(l.join(" "));
+        forms.push(l);
     }
     forms
 }
@@ -170,6 +182,8 @@ pub(crate) fn list_registrations(
 pub enum Removal {
     /// The command that would run; nothing was run.
     Preview,
+    /// The user configuration change that confirmation would apply.
+    ConfigPreview(String),
     Removed,
     /// There is no `seyal` registration to remove.
     NotRegistered,
@@ -186,13 +200,20 @@ pub enum Removal {
 impl Removal {
     pub fn name(&self) -> &'static str {
         match self {
-            Removal::Preview => "preview",
+            Removal::Preview | Removal::ConfigPreview(_) => "preview",
             Removal::Removed => "removed",
             Removal::NotRegistered => "not_registered",
             Removal::NotInstalled => "not_installed",
             Removal::NotRemovable => "not_removable",
             Removal::OtherInstall => "other_install",
             Removal::Failed(_) => "failed",
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Removal::ConfigPreview(note) | Removal::Failed(note) => Some(note),
+            _ => None,
         }
     }
 }
@@ -226,6 +247,15 @@ fn unregister_on_path(
     preview: bool,
     command_path: &str,
 ) -> (Removal, Vec<String>) {
+    if let Some(recipe) = manifest
+        .kinds
+        .get(agent)
+        .and_then(|k| k.mcp_remove_config.as_ref())
+    {
+        let result =
+            config::run(recipe, preview).unwrap_or_else(|error| Removal::Failed(error.message));
+        return (result, vec![]);
+    }
     let Some(km) = manifest
         .kinds
         .get(agent)
@@ -308,7 +338,7 @@ pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
     );
     let mut out = json!({"kind": kind, "outcome": removal.name(), "command": command,
         "removable": removal != Removal::NotRemovable});
-    if let Removal::Failed(why) = &removal {
+    if let Some(why) = removal.detail() {
         out["why"] = json!(crate::redact::scrub(why, &[]));
     }
     if removal == Removal::NotRemovable {

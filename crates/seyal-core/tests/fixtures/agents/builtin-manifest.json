@@ -21,6 +21,87 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "session.start",
+      "report": "hook"
+     },
+     {
+      "event": "agent.start",
+      "report": "hook"
+     },
+     {
+      "event": "agent.end",
+      "report": "hook"
+     }
+    ],
+    "plugin": {
+     "path": [
+      ".config",
+      "amp",
+      "plugins",
+      "seyal.ts"
+     ],
+     "text": "import { spawn } from \"node:child_process\"\n\nexport default function (amp) {\n  const cli = process.env.SEYAL_CLI\n  if (!cli) return\n  let reportedThread\n  const turns = new Map()\n  let sent = Promise.resolve()\n\n  function threadId(event) {\n    const id = event.thread?.id\n    return typeof id === \"string\" && id.startsWith(\"T-\") ? id : undefined\n  }\n\n  function focused(thread) {\n    return thread !== undefined && amp.activeThread?.current?.id === thread\n  }\n\n  // Deliver notifications in order, without making Amp wait for the receiver.\n  function report(event, thread, fields = {}) {\n    const payload = JSON.stringify({ session_id: thread, ...fields })\n    sent = sent.then(() => new Promise(resolve => {\n      try {\n        if (!focused(thread)) {\n          resolve()\n          return\n        }\n        const child = spawn(cli, [\"agent\", \"hook\", \"amp\", event], {\n          stdio: [\"pipe\", \"ignore\", \"ignore\"],\n          timeout: 1000,\n        })\n        child.once(\"error\", resolve)\n        child.once(\"close\", resolve)\n        child.stdin.on(\"error\", () => {})\n        child.stdin.end(payload)\n        child.unref()\n      } catch {\n        resolve()\n      }\n    }))\n  }\n\n  // Secondary threads can emit the same events. Follow only the focused thread.\n  amp.on(\"session.start\", event => {\n    const thread = threadId(event)\n    if (!focused(thread) || thread === reportedThread) return\n    reportedThread = thread\n    report(\"session.start\", thread, { running: turns.has(thread) })\n  })\n  amp.on(\"agent.start\", event => {\n    const thread = threadId(event)\n    if (thread === undefined || event.id == null) return\n    turns.set(thread, event.id)\n    if (!focused(thread)) return\n    reportedThread = thread\n    report(\"agent.start\", thread)\n  })\n  amp.on(\"agent.end\", event => {\n    const thread = threadId(event)\n    if (thread === undefined || !turns.has(thread) || event.id !== turns.get(thread)) return\n    turns.delete(thread)\n    if (!focused(thread) || ![\"done\", \"error\", \"cancelled\"].includes(event.status)) return\n    reportedThread = thread\n    report(\"agent.end\", thread, { status: event.status })\n  })\n}\n"
+    },
+    "rules": [
+     {
+      "event": "session.start",
+      "out": {
+       "state": "working"
+      },
+      "when": {
+       "field": "running",
+       "values": [
+        true
+       ]
+      }
+     },
+     {
+      "event": "session.start",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "agent.start",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "agent.end",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "status",
+       "values": [
+        "done"
+       ]
+      }
+     },
+     {
+      "event": "agent.end",
+      "out": {
+       "fields": [
+        "status"
+       ],
+       "state": "failed"
+      },
+      "when": {
+       "field": "status",
+       "values": [
+        "error",
+        "cancelled"
+       ]
+      }
+     }
+    ],
+    "session_field": "session_id",
+    "settings": []
+   },
    "identify": [],
    "input": {
     "borders": [],
@@ -4204,6 +4285,19 @@
    ],
    "mcp_manual_remove": "Remove `{name}` from `mcp.servers` in `~/.config/opencode/opencode.json` (the global configuration).",
    "mcp_remove": [],
+   "mcp_remove_config": {
+    "directory": [
+     "opencode"
+    ],
+    "files": [
+     "opencode.json",
+     "opencode.jsonc"
+    ],
+    "servers": [
+     "mcp",
+     "servers"
+    ]
+   },
    "model_args": [],
    "models": [],
    "order": 4,
@@ -4465,6 +4559,38 @@
      "state": "blocked",
      "tail": 13,
      "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?yes→ no↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [],
+     "id": "permission-example-no",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?→ yesno↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-example-yes",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
     },
     {
      "approve_keys": [],
