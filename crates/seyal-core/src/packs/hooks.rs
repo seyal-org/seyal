@@ -162,9 +162,9 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     /// returns at once when it has nothing to do with the session, reads no pack state, and takes
     /// no lock ranked before `sessions`.
     fn on_session_input(&self, _ctx: &PackCtx, _session: &str, _bytes: &[u8], _typed: bool) {}
-    /// A person or program asked to close a session: drop what is kept about it. Asked of every
-    /// pack, on or off, before the close proceeds (`on_session_end` comes after a session ended by
-    /// itself or by the close, and only reaches packs that are on).
+    /// A session is ending, whichever way (its own close, its pane's, an expired undo): drop what
+    /// is kept about it. Asked of every pack, on or off, before its program is stopped
+    /// (`on_session_end` only reaches packs that are on).
     fn on_session_forget(&self, _ctx: &PackCtx, _session: &str) {}
     /// Core removed the agent `name` in `session` from its table: mark what was open with it, drop
     /// what is kept under its name, and say what was marked. Asked of every pack, on or off, with

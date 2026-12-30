@@ -1,20 +1,70 @@
 use super::*;
 use serde_json::json;
 
+/// How far past the focused card its halo reaches, in points.
+pub(super) const FOCUS_HALO_REACH: f32 = 12.0;
+
+/// The halo's bands round `card`, outermost first.
+fn focus_halo(card: [f32; 4], colors: chrome::ChromeColors) -> [super::gpu::UiShape; 3] {
+    let [x, y, w, h] = card;
+    [(FOCUS_HALO_REACH, 4.0, 6), (8.0, 4.0, 14), (4.0, 3.5, 36)].map(|(grow, width, alpha)| {
+        let mut ink = colors.accent;
+        ink[3] = alpha;
+        super::gpu::UiShape {
+            rect: [x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow],
+            border: ink,
+            border_width: Some(width),
+            radii: [colors.metrics.pane_radius + grow; 4],
+            ..super::gpu::UiShape::default()
+        }
+    })
+}
+
+/// The halo reaches past the pane grid, where the title bar, the bottom margin and the side
+/// panels are painted over the cards' layer and would cut it off along a hard edge. This draws
+/// the part on each such `surface` again on top of it, so the halo fades out as it does between
+/// cards. Only pixels inside a surface are drawn, so nothing is blended twice.
+pub(super) fn draw_focus_halo_over(
+    scene: &mut UiScene,
+    card: [f32; 4],
+    colors: chrome::ChromeColors,
+    surfaces: impl IntoIterator<Item = [f32; 4]>,
+) {
+    let [x, y, w, h] = card;
+    let reach = FOCUS_HALO_REACH;
+    for surface in surfaces {
+        let [sx, sy, sw, sh] = surface;
+        let reached = sw > 0.0
+            && sh > 0.0
+            && x - reach < sx + sw
+            && x + w + reach > sx
+            && y - reach < sy + sh
+            && y + h + reach > sy;
+        if !reached {
+            continue;
+        }
+        for mut band in focus_halo(card, colors) {
+            band.clip = Some(surface);
+            scene.shape(band);
+        }
+    }
+}
+
 impl App {
     /// The focus ring around the focused card when a tab has more than one pane. It glides
     /// (spring, `motion::MID`) from the card that had focus, on its own layer over the cards, so
-    /// no terminal content moves; without motion, or on another tab, it snaps.
+    /// no terminal content moves; without motion, or on another tab, it snaps. Returns where it
+    /// was drawn, for [`draw_focus_halo_over`].
     pub(super) fn draw_focus_ring(
         &mut self,
         underlay: &mut UiScene,
         card: Option<[f32; 4]>,
         colors: chrome::ChromeColors,
-    ) {
+    ) -> Option<[f32; 4]> {
         let Some(card) = card else {
             self.focus_ring = None;
             self.focus_ring_settled = true;
-            return;
+            return None;
         };
         let now = Instant::now();
         let motion_ok = self.motion_allowed();
@@ -31,32 +81,25 @@ impl App {
             }
         };
         self.focus_ring_settled = ring.is_done(now);
-        let [x, y, w, h] = ring.at(now);
+        let drawn = ring.at(now);
+        let [x, y, w, h] = drawn;
         let radius = colors.metrics.pane_radius;
         // The design's focus tokens: a 1.5 pt line at 75% accent, a 14% halo band behind it, and
         // a soft glow of two fainter bands (a blurred shadow would bleed over the card).
-        let with_alpha = |alpha: u8| {
-            let mut c = colors.accent;
-            c[3] = alpha;
-            c
-        };
         underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
-        for (grow, width, alpha) in [(12.0, 4.0, 6), (8.0, 4.0, 14), (4.0, 3.5, 36)] {
-            underlay.shape(super::gpu::UiShape {
-                rect: [x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow],
-                border: with_alpha(alpha),
-                border_width: Some(width),
-                radii: [radius + grow; 4],
-                ..super::gpu::UiShape::default()
-            });
+        for band in focus_halo(drawn, colors) {
+            underlay.shape(band);
         }
+        let mut line = colors.accent;
+        line[3] = super::tokens::FOCUS_RING_ALPHA;
         underlay.shape(super::gpu::UiShape {
             rect: [x - 0.5, y - 0.5, w + 1.0, h + 1.0],
-            border: with_alpha(super::tokens::FOCUS_RING_ALPHA),
+            border: line,
             border_width: Some(super::tokens::FOCUS_RING_WIDTH),
             radii: [radius + 0.5; 4],
             ..super::gpu::UiShape::default()
         });
+        Some(drawn)
     }
 
     /// The rect a side panel is drawn at: its layout rect, eased from the previous one over

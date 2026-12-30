@@ -1,13 +1,9 @@
 //! Child reaping after the output side of a PTY has ended.
 
-use crate::sync::LockExt;
-use std::{
-    sync::{Mutex, mpsc::SyncSender},
-    thread,
-};
+use std::{sync::mpsc::SyncSender, thread};
 
 use super::{Msg, REAP_MAX_GAP};
-use crate::pty::Child;
+use crate::{lockrank::Ranked, pty::Child};
 
 /// A signal description from the PTY library, cut to a short bound.
 pub(super) fn bounded_signal(s: &str) -> String {
@@ -24,7 +20,7 @@ pub static REAP_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// at 2 ms and backs off to `REAP_MAX_GAP`, and ends when the session is dropped (which kills the
 /// child). A child that exits first is found on the first check.
 pub(super) fn reap_after_eof(
-    child: &Mutex<Box<dyn Child + Send + Sync>>,
+    child: &Ranked<Box<dyn Child + Send + Sync>>,
     closing: &std::sync::atomic::AtomicBool,
     out: &SyncSender<Msg>,
 ) {

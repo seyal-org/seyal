@@ -142,12 +142,14 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// Runs `cmd` in the pane's shell and returns what it printed between two markers.
+/// Runs `cmd` in the pane's shell and returns what it printed between two markers. The markers
+/// are typed with an empty quote inside, so only the shell's output ever spells them: the echoed
+/// command line cannot be mistaken for it, wherever the prompt's width makes that line wrap.
 fn run_in(r: &Arc<Runtime>, session: &str, cmd: &str, tag: &str) -> String {
     ok(
         r,
         "session.type_text",
-        json!({"session": session, "text": format!("echo {tag}-BEGIN; {cmd}; echo {tag}-END\n")}),
+        json!({"session": session, "text": format!("echo {tag}''-BEGIN; {cmd}; echo {tag}''-END\n")}),
     );
     let mut text = String::new();
     wait_for(&format!("{tag} output"), || {
@@ -155,7 +157,7 @@ fn run_in(r: &Arc<Runtime>, session: &str, cmd: &str, tag: &str) -> String {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        text.matches(&format!("{tag}-END")).count() >= 2
+        text.contains(&format!("{tag}-END"))
     });
     let start = text.rfind(&format!("{tag}-BEGIN\n")).unwrap() + tag.len() + 7;
     let end = text.rfind(&format!("{tag}-END")).unwrap();

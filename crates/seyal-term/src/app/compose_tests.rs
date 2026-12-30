@@ -1020,3 +1020,32 @@ fn the_cursor_blinks_only_with_motion_in_a_focused_visible_window() {
         "no cursor shown, nothing scheduled"
     );
 }
+
+#[test]
+fn the_halo_is_redrawn_only_on_the_painted_surfaces_it_reaches() {
+    let app = window_on(&serve_for_window_tests(Runtime::new()));
+    let colors = app.chrome_colors();
+    // A card 5 pt inside a grid that starts under a title bar and beside a sidebar.
+    let card = [205.0, 59.0, 400.0, 300.0];
+    let title = [0.0, 0.0, 1000.0, 54.0];
+    let sidebar = [0.0, 54.0, 200.0, 400.0];
+    let far = [900.0, 54.0, 100.0, 400.0];
+    let empty = [0.0, 54.0, 0.0, 400.0];
+    let mut scene = gpu::UiScene::default();
+    compose_motion::draw_focus_halo_over(&mut scene, card, colors, [title, sidebar, far, empty]);
+    let shapes = scene.shapes();
+    let clips: Vec<_> = shapes.iter().filter_map(|s| s.clip).collect();
+    assert_eq!(clips.len(), shapes.len(), "nothing is drawn unclipped");
+    assert_eq!(clips, [[title; 3], [sidebar; 3]].concat());
+    // The same bands as under the cards: the outermost ends a full reach past the card.
+    let reach = compose_motion::FOCUS_HALO_REACH;
+    assert_eq!(
+        shapes[0].rect,
+        [
+            card[0] - reach,
+            card[1] - reach,
+            card[2] + 2.0 * reach,
+            card[3] + 2.0 * reach
+        ]
+    );
+}
