@@ -64,6 +64,15 @@ fn bare_relative(token: &str) -> bool {
     !last.is_empty() && last.trim_start_matches('.').contains('.') && !name.ends_with('/')
 }
 
+fn has_uri_scheme(token: &str) -> bool {
+    token.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+    })
+}
+
 const HINT_TRIM: &str = ",.;:()[]{}<>\"";
 const MAX_HINT_BYTES: usize = 2048;
 
@@ -220,7 +229,7 @@ fn screen_hints_in(screen: &crate::engine::api::Screen, links: bool) -> Vec<Valu
                         .next()
                         .is_some_and(|name| name.trim_start_matches('.').contains('.'));
                 let kind = hint_kind(&token).filter(|kind| *kind != "hash").unwrap_or(
-                    if !editor_path && (token.contains(':') || token.starts_with('#')) {
+                    if !editor_path && (has_uri_scheme(&token) || token.starts_with('#')) {
                         "url"
                     } else {
                         "path"

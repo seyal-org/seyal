@@ -20,7 +20,7 @@ window side; both have tests).
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
   `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
-  agent state, a chip with the state in words. The active tab is the raised lens. A tab with more than
+  agent state, a status icon. Hover a tab to read its panes’ states. The active tab is the raised lens. A tab with more than
   one pane shows a disclosure chevron and its panes nested below it as small rows, the focused pane
   carrying the lens (`ui.sidebar_mode = panes`; `tabs` lists only tabs); a tab with one pane has no
   chevron and no rows. With `ui.sidebar_mode = workspaces` (Settings: **Workspaces & tabs**) the header

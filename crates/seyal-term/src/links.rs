@@ -115,17 +115,10 @@ pub(super) fn file_path(url: &str) -> Result<PathBuf, &'static str> {
     Ok(found)
 }
 
-/// Why a path must not even be revealed, if so: an executable, an application bundle, a script
-/// or an installer is what an attacker wants a click to start.
-pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
-    use std::os::unix::fs::PermissionsExt;
-    // A link named like a note may lead to a program: judge where it ends up as well.
-    if let Ok(real) = std::fs::canonicalize(path)
-        && real != path
-        && refuse_reveal(&real).is_some()
-    {
-        return Some("refused: the target is a program, script or bundle");
-    }
+const UNSAFE_FILE: &str = "refused: the target is a program, script or bundle";
+
+/// Checks the spelling of the link and the resolved target for restricted types.
+fn risky_file_name(path: &Path) -> bool {
     const RISKY: &[&str] = &[
         "app",
         "bundle",
@@ -203,10 +196,22 @@ pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
                     .any(|ext| e.eq_ignore_ascii_case(ext))
             })
     });
-    let exec =
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    (ext_risky || bundle_part || exec)
-        .then_some("refused: the target is a program, script or bundle")
+    ext_risky || bundle_part
+}
+
+fn executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.is_file() && meta.permissions().mode() & 0o111 != 0
+}
+
+/// Refuses to reveal programs, scripts and bundles, including through a symlink.
+pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
+    let real = path.canonicalize().ok();
+    let target = real.as_deref().unwrap_or(path);
+    (risky_file_name(path)
+        || risky_file_name(target)
+        || target.metadata().is_ok_and(|meta| executable(&meta)))
+    .then_some(UNSAFE_FILE)
 }
 
 /// What to run to open a web link: `(program, args)`; the same plan whatever the platform
@@ -246,17 +251,21 @@ fn open_file_plan(
     path: &Path,
     macos: bool,
 ) -> Result<(&'static str, Vec<String>, &'static str), &'static str> {
-    if let Some(why) = refuse_reveal(path) {
-        return Err(why);
+    if risky_file_name(path) {
+        return Err(UNSAFE_FILE);
     }
     let real = path.canonicalize().map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "the file does not exist",
         _ => "the file is unavailable",
     })?;
+    let target = real.to_str().ok_or("the resolved file path is not text")?;
     let meta = real.metadata().map_err(|_| "the file is unavailable")?;
+    if risky_file_name(&real) || executable(&meta) {
+        return Err(UNSAFE_FILE);
+    }
     if meta.is_file() && document_type(path) && document_type(&real) {
         let program = if macos { "open" } else { "xdg-open" };
-        return Ok((program, vec![real.display().to_string()], "Opened"));
+        return Ok((program, vec![target.to_owned()], "Opened"));
     }
     if meta.is_file() || meta.is_dir() {
         return reveal_plan(&real, macos)
@@ -615,6 +624,13 @@ mod tests {
         }
         assert_eq!(open_file_plan(&rust, true).unwrap().2, "Opened");
         assert_eq!(open_file_plan(&unknown, true).unwrap().2, "Revealed");
+        let executable_doc = dir.join("executable.txt");
+        std::fs::write(&executable_doc, "fixture").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable_doc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let executable_alias = dir.join("source.txt");
+        std::os::unix::fs::symlink(&executable_doc, &executable_alias).unwrap();
+        assert_eq!(open_file_plan(&executable_alias, true), Err(UNSAFE_FILE));
         let alias = dir.join("notes.txt");
         std::os::unix::fs::symlink(&unknown, &alias).unwrap();
         assert_eq!(open_file_plan(&alias, true).unwrap().2, "Revealed");
