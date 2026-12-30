@@ -140,6 +140,9 @@ fn a_gitdir_path_is_taken_byte_for_byte_as_git_takes_it() {
     reads_run_nothing(&sup, &mark);
 }
 
+/// macOS file systems refuse such a name, so no checkout can be there to enter; the entry alone is
+/// checked by the next test, on every system.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_submodule_at_a_path_that_is_not_utf8_is_neutralized() {
     let d = tmp("bytes");
@@ -149,6 +152,21 @@ fn a_submodule_at_a_path_that_is_not_utf8_is_neutralized() {
     arm(&sub.join(".git"), &sub, &mark);
     control_runs(&sup, &mark);
     reads_run_nothing(&sup, &mark);
+}
+
+/// A commit can record a submodule at such a path where the file system cannot hold it: there is
+/// nothing to enter, and the repository stays readable.
+#[test]
+fn a_recorded_submodule_whose_path_is_not_utf8_and_not_checked_out_stays_readable() {
+    let d = tmp("bytes-entry");
+    let sup = d.join("super");
+    repo(&sup);
+    let sha = "1234567890123456789012345678901234567890";
+    let entry = [format!("160000,{sha},s").as_bytes(), b"\xff"].concat();
+    let args = [b"update-index".as_slice(), b"--add", b"--cacheinfo", &entry];
+    git(&sup, &args.map(OsStr::from_bytes));
+    let out = gitsafe::git(sup.to_str().unwrap(), &["status", "--porcelain"]).unwrap();
+    assert!(out.contains("s\\377"), "{out}");
 }
 
 #[test]
