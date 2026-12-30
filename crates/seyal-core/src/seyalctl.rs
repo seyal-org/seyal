@@ -487,9 +487,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // in effect (the one the installer wrote the hook from, overrides included), which this
             // short-lived process does not have: it forwards bounded fields of the payload.
             // No `core.hello` here (nor in `agent report` and `agent subagent`, which agents fire
-            // from hooks too): it would be a second round trip inside the deadline, and these
-            // never block an agent. They fail open as before; a service that does not agree
-            // refuses or ignores the report, and the next `seyalctl` command says why.
+            // from hooks too): the `core.info` channel check that every local connection makes is
+            // the only extra round trip, and these never block an agent. They fail open as
+            // before; a service that does not agree refuses or ignores the report, and the next
+            // `seyalctl` command says why.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
