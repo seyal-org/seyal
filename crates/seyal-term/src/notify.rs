@@ -288,7 +288,10 @@ mod tests {
                 let _ = tx.send((title.to_owned(), body.to_owned()));
             }),
         );
-        let call = |action, params| rt.call(action, params).unwrap();
+        let call = |action, params| {
+            rt.call(action, params)
+                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
+        };
         assert_eq!(call("alert.config", json!({}))["channel"], "in_app");
         let request = |title| {
             call("request.create", json!({"kind":"approve","title":title}));
@@ -333,17 +336,16 @@ mod tests {
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");
 
-        let socket = crate::test_support::unique_socket("notify-window");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        call(
-            "window.report",
-            json!({"id":"test-window","socket":socket,"focused":true,"session":session}),
-        );
+        let bridge = super::super::SnapshotSocket::start_private(Runtime::new()).unwrap();
+        let report_window = |focused| {
+            call(
+                "window.report",
+                json!({"id":"test-window","socket":bridge.path,"focused":focused,"session":session}),
+            );
+        };
+        report_window(true);
         request("Approval while focused");
-        call(
-            "window.report",
-            json!({"id":"test-window","socket":socket,"focused":false,"session":session}),
-        );
+        report_window(false);
         request("Approval with background window");
         // A subsequent explicit system alert proves that the notifier drained the earlier alerts.
         call(
