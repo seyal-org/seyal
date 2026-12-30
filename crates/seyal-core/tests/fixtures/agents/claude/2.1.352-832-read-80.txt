@@ -1,0 +1,28 @@
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ 832read outside
+
+⏺ Reading ~/outside/repeated-directory-name-for-wrapping/another-long-directory-
+  for-wrapping/price-calculation-fixture.py
+  ⎿  ~/outside/repeated-directory-name-for-wrapping/another-long-directory-for-w
+     rapping/price-calculation-fixture.py
+
+────────────────────────────────────────────────────────────────────────────────
+ Read file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Read(<home>/outside/re
+ peated-directory-name-for-wrapping/another-long-directory-for-wrapping/price-c
+ alculation-fixture.py)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, allow reading from
+      <home>/outside/re
+      peated-directory-name-for-wrapping/another-long-directory-for-wrapping
+      during this session
+   3. No
+
+ tab to amend · esc to cancel

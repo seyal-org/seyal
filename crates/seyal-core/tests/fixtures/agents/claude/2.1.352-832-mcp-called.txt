@@ -1,0 +1,28 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ 832mcp
+
+  Called record832
+
+⏺ Done: the tool finished and the stand-in model
+  is replying.
+
+✻ Brewed for 0s · done 12:04 AM
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

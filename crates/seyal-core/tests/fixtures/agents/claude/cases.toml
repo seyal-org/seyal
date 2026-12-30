@@ -1,0 +1,368 @@
+recorded_with = "claude 2.1.352 (Claude Code)"
+
+# Every file below was recorded from the installed program in an isolated HOME, with its model
+# endpoint pointed at a local stand-in (ANTHROPIC_BASE_URL and a dummy key in that HOME's
+# settings), so the replies are scripted and the stand-in's text appears in them.
+
+[[case]]
+state = "working"
+file = "2.1.352-working.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-approval-bash.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-approval-write.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-hook-PermissionRequest.json"
+event = "PermissionRequest"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-question.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-hook-PermissionRequest-question.json"
+event = "PermissionRequest"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-trust-folder.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-theme.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-api-key.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-security-notes.txt"
+origin = "stub-model"
+
+[[case]]
+state = "failed"
+file = "2.1.352-hook-StopFailure.json"
+event = "StopFailure"
+origin = "stub-model"
+
+[[case]]
+state = "done"
+file = "2.1.352-hook-Stop.json"
+event = "Stop"
+origin = "stub-model"
+
+[[case]]
+state = "background"
+file = "2.1.352-hook-Stop-background.json"
+event = "Stop"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-idle.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-idle-after-reply.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-background-screen.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "2.1.352-unknown-help.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.1.352-input-sign-in.txt"
+origin = "no-account"
+
+[[case]]
+state = "idle"
+file = "2.1.352-idle-quoted-prompt.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-idle-quoted-prompt-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "failed"
+file = "2.1.352-hook-StopFailure-overloaded.json"
+origin = "stub-model"
+event = "StopFailure"
+
+# These pane cases need hidden-cursor replay and a failure check that recognizes the editor's
+# separator and the effort row. Both last recordings have the composer on row 22.
+# [[case]]
+# state = "failed"
+# file = "2.1.352-failed.txt"
+# origin = "stub-model"
+# cursor = [0, 0]
+#
+# [[case]]
+# state = "failed"
+# file = "2.1.352-failed-overloaded.txt"
+# origin = "stub-model"
+# cursor = [0, 0]
+
+[[case]]
+state = "approval"
+file = "2.1.352-approval-persistent-highlight.txt"
+origin = "stub-model"
+
+[limits.failed]
+status = "partial"
+reason = "StopFailure hooks replay. The live check misses the red banner above the hidden-cursor composer and its separator."
+
+[limits.idle]
+status = "partial"
+reason = "The text recordings replay as idle. The runtime reports unknown for a live empty composer with a hidden cursor."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "2.1.352-resume.txt"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "tested"
+evidence = "2.1.352-answer-approved.txt"
+
+[actions.handover]
+status = "partial"
+reason = "A typed draft held delivery. An empty live composer read unknown and delivery timed out."
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "partial"
+reason = "The CLI wrote a real transcript and Stop payload, but the live agent had no bound provider session or transcript pointer."
+
+[actions.acp]
+status = "none"
+reason = "The installed CLI help lists no ACP command."
+
+[actions.hooks]
+status = "tested"
+evidence = "2.1.352-hook-Stop-live.json"
+
+[actions.mcp]
+status = "tested"
+evidence = "2.1.352-mcp.txt"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+# Issue 832 recordings.
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-bash-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-bash-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-read-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-read-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-fetch-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-fetch-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-edit-again.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-edit-persistent.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-edit-reject.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-create-persistent.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-create-reject.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-mcp-choice-2.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-mcp-choice-3.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-quote-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-answer-edit-settled.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-answer-edit-denied.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-answer-create-overwrite.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-mcp-called.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-hook-edit.json"
+event = "PermissionRequest"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-hook-create.json"
+event = "PermissionRequest"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-repeated-edit-same-pane.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.1.352-832-create-absent-before-deny.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-quote-complete-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-quote-complete-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-create-denied-absent.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.1.352-832-approval-settled.txt"
+origin = "stub-model"

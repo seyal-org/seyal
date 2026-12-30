@@ -1,0 +1,10 @@
+{
+  "type": "custom_tool_call_output",
+  "id": "ctco_01a2c838-a1de-7b70-be88-8754b1a32e1a",
+  "call_id": "call_recorded",
+  "output": "unsupported custom tool call: apply_patch",
+  "internal_chat_message_metadata_passthrough": {
+    "turn_id": "01a2c838-a16c-7792-9383-def835b83145",
+    "create_time": 1798655484.382753
+  }
+}

@@ -1,0 +1,28 @@
+ 14 -price_13 = 13  # original fixture line for a readable diff
+ 15 -price_14 = 14  # original fixture line for a readable diff
+ 16 -price_15 = 15  # original fixture line for a readable diff
+  1 +price_00 = 00  # updated fixture line for a readable diff
+  2 +price_01 = 01  # updated fixture line for a readable diff
+  3 +price_02 = 02  # updated fixture line for a readable diff
+  4 +price_03 = 03  # updated fixture line for a readable diff
+  5 +price_04 = 04  # updated fixture line for a readable diff
+  6 +price_05 = 05  # updated fixture line for a readable diff
+  7 +price_06 = 06  # updated fixture line for a readable diff
+  8 +price_07 = 07  # updated fixture line for a readable diff
+  9 +price_08 = 08  # updated fixture line for a readable diff
+ 10 +price_09 = 09  # updated fixture line for a readable diff
+ 11 +price_10 = 10  # updated fixture line for a readable diff
+ 12 +price_11 = 11  # updated fixture line for a readable diff
+ 13 +price_12 = 12  # updated fixture line for a readable diff
+ 14 +price_13 = 13  # updated fixture line for a readable diff
+ 15 +price_14 = 14  # updated fixture line for a readable diff
+ 16 +price_15 = 15  # updated fixture line for a readable diff
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to price-calculation-fixture.py?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+ ↑ 19 more lines
+ tab to amend · esc to cancel

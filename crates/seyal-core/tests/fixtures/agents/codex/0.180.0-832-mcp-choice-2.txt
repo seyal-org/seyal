@@ -1,0 +1,27 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› 832mcp
+
+
+    ▸ Calling record832.mark
+
+
+  Field 1/1 (1 required unanswered)
+  Allow the record832 MCP server to run tool
+  "mark"?
+    1. Allow                   Run the tool
+                               and continue
+  › 2. Allow for this session  Run the tool
+                               and remember
+                               this choice for
+                               this session
+    3. Always allow            Run the tool
+                               and remember
+                               this choice for
+                               future tool
+                               calls
+    4. Cancel                  Cancel this
+                               tool call
+  enter to submit | esc to cancel

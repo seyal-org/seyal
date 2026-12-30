@@ -10,25 +10,150 @@ order = 1
 [detect]
 process_names = ["claude"]
 identify = ["claude"]
+# Every screen rule below was read from a real screen (tests/fixtures/agents/claude). The shared
+# rules would also match ordinary output that quotes "(y/n)", "do you want to" or "thinking", and
+# some answer a prompt with a key that picks a persistent choice here.
+drop_rules = ["*"]
 
+# Questions and first-run choices: the person has to answer (input). The picker and dialog rules
+# below check the footer, so output that quotes their words above the composer never matches.
 [[detect.rules]]
 id = "trust-folder"
 state = "blocked"
-contains = ["quick safety check", "enter to confirm"]
-deny_keys = ["Escape"]
+wait = "input"
+tail = 14
+contains = ["quick safety check", "yes, i trust this folder"]
+last_line = ["enter to confirm · esc to cancel"]
 
-# A question or confirmation dialog (a settings error, a multiple-choice question): the person
-# has to answer it. It also paints the mark and rule lines, so it must come before the input box.
+[[detect.rules]]
+id = "first-run-theme"
+state = "blocked"
+wait = "input"
+tail = 24
+contains = ["choose the text style"]
+last_line = ["↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"]
+
+[[detect.rules]]
+id = "first-run-api-key"
+state = "blocked"
+wait = "input"
+tail = 14
+contains = ["detected a custom api key", "do you want to use this api key?"]
+last_line = ["enter to confirm · esc to cancel"]
+
+[[detect.rules]]
+id = "first-run-security-notes"
+state = "blocked"
+wait = "input"
+tail = 14
+contains = ["security notes:"]
+last_line = ["press enter to continue"]
+
+[[detect.rules]]
+id = "login-method"
+state = "blocked"
+wait = "input"
+tail = 10
+contains = ["select login method:", "claude account with subscription", "anthropic console account"]
+
+# A multiple-choice question or a picker (a model list, the question tool): its footer says how to
+# navigate. A permission prompt has no such footer, so it must come after this rule.
 [[detect.rules]]
 id = "question-dialog"
 state = "blocked"
-contains = ["esc to cancel"]
+wait = "input"
+tail = 1
+contains = ["↑/↓ to navigate", "enter to select · esc to cancel"]
+
+# The selected first choice is a one-time grant. File paths and diff lines can wrap,
+# so the permission rules use the option labels and footer.
+[[detect.rules]]
+id = "permission-file-once"
+state = "blocked"
+wait = "approval"
+tail = 13
+contains = ["❯ 1. yes", "yes, and switch to accept edits", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-command-once"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 1. yes", "yes, and always allow access", "4. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-read-once"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 1. yes", "yes, allow reading from", "during this session", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-fetch-once"
+state = "blocked"
+wait = "approval"
+tail = 13
+contains = ["allow claude to fetch this", "❯ 1. yes", "yes, and don't ask again for", "no, and tell claude what to do differently"]
+last_line = ["enter to confirm · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-mcp-once"
+state = "blocked"
+wait = "approval"
+tail = 16
+contains = ["(mcp)", "❯ 1. yes", "yes, and don't ask again for", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-choice-2"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 2.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+[[detect.rules]]
+id = "permission-choice-3"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 3.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+[[detect.rules]]
+id = "permission-choice-4"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 4.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+# The footer of the input box shows the interrupt hint while a reply is written or a tool runs.
+[[detect.rules]]
+id = "working-footer"
+state = "working"
+tail = 3
+contains = ["esc to interrupt"]
 
 # The input box: a mark line between two rules, with a footer that changes with its mode. Work and
-# blocks outrank this rule (recorded screen, tests/fixtures/screens).
+# blocks outrank this rule (recorded screen, tests/fixtures/agents/claude).
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"
+tail = 8
 contains = ["❯", "────────"]
 
 [input.painted_suggestion]
@@ -139,11 +264,6 @@ out = { state = "working" }
 
 [[integration.hooks.rules]]
 event = "Notification"
-when = { field = "notification_type", values = ["permission_prompt"] }
-out = { state = "blocked", wait = "approval" }
-
-[[integration.hooks.rules]]
-event = "Notification"
 when = { field = "notification_type", values = ["elicitation_dialog", "elicitation_url_dialog"] }
 out = { state = "blocked", wait = "input" }
 
@@ -156,6 +276,15 @@ out = { state = "working" }
 event = "Notification"
 when = { field = "notification_type", values = ["idle_prompt"] }
 out = { state = "idle" }
+
+# The question tool asks through the same event as a command or a file write, and its
+# `permission_prompt` notification says only "Claude needs your permission", so the tool name
+# decides. There is deliberately no rule for that notification: it would turn a question into an
+# approval after the event above set it (tests/fixtures/agents/claude, payload and screen).
+[[integration.hooks.rules]]
+event = "PermissionRequest"
+when = { field = "tool_name", values = ["AskUserQuestion"] }
+out = { state = "blocked", wait = "input", detail = "tool_name" }
 
 [[integration.hooks.rules]]
 event = "PermissionRequest"
