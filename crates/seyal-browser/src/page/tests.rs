@@ -151,6 +151,69 @@ fn a_busy_page_is_listed_where_it_was_last_seen_and_marked() {
 }
 
 #[test]
+fn an_unanswered_url_does_not_satisfy_either_wait_predicate() {
+    for (url, gone) in [
+        ("https://example.test/", false),
+        ("https://other.test/", true),
+    ] {
+        let asked = std::sync::atomic::AtomicU64::new(0);
+        let browser = scripted(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+            0 => place("https://example.test/"),
+            _ => Answer::Never,
+        });
+        assert_eq!(browser.info()["url"], "https://example.test/");
+        let started = Instant::now();
+        let error = browser
+            .wait(None, None, Some(url), gone, Duration::from_millis(50))
+            .unwrap_err();
+        assert_eq!(error.0, "timeout");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[test]
+fn a_crashed_page_cannot_match_a_url_wait() {
+    let asked = std::sync::atomic::AtomicU64::new(0);
+    let browser = scripted(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+        0 => place("https://example.test/"),
+        _ => Answer::Crash,
+    });
+    assert_eq!(browser.info()["url"], "https://example.test/");
+    let started = Instant::now();
+    let error = browser
+        .wait(
+            None,
+            None,
+            Some("example.test"),
+            false,
+            Duration::from_secs(30),
+        )
+        .unwrap_err();
+    assert_eq!(error.0, "browser_failed");
+    assert!(error.1.contains("crashed"), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn a_url_wait_reports_the_location_that_matched() {
+    let asked = std::sync::atomic::AtomicU64::new(0);
+    let browser = scripted(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+        0 => place("https://example.test/"),
+        _ => Answer::Never,
+    });
+    let out = browser
+        .wait(
+            None,
+            None,
+            Some("https://example.test/"),
+            false,
+            Duration::from_millis(500),
+        )
+        .unwrap();
+    assert_eq!(out["url"], "https://example.test/");
+}
+
+#[test]
 fn the_exit_is_reported_at_once_and_later_asks_are_paced() {
     let browser = scripted(|_| Answer::Never);
     browser.cdp.close("closed");
