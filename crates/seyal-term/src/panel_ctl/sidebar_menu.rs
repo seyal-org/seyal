@@ -494,6 +494,9 @@ impl App {
             let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
+            if self.review_click(&layout, point) {
+                return true;
+            }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
                 Some(RightHit::Tab(RightMode::Changes)) => {
                     self.clear_run_detail_for_context_change();
@@ -604,6 +607,9 @@ impl App {
 
     /// The wheel over a panel scrolls it. True when the pointer was over one.
     pub(in crate::app) fn panel_wheel(&mut self, lines: i32) -> bool {
+        if self.review_wheel(lines) {
+            return true;
+        }
         let point = self.logical_pointer();
         let geometry = self.geometry();
         let step = |first: usize, len: usize, visible: usize| {
@@ -732,6 +738,9 @@ impl App {
         }
         if self.overlay != Overlay::None {
             return false;
+        }
+        if focus == PanelFocus::Right && self.review_key(key) {
+            return true;
         }
         if focus == PanelFocus::Right
             && self.panels.run_evidence.is_some()

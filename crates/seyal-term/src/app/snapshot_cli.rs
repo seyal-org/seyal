@@ -671,6 +671,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 continue;
             }
+            // The line cursor and comment list of the Changes view.
+            if app.overlay == Overlay::None
+                && app.panels.focus == Some(PanelFocus::Right)
+                && matches!(key, "m" | "l" | "s")
+                && app.panel_key(&WinitKey::Character(key.to_owned().into()))
+            {
+                continue;
+            }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
@@ -752,6 +760,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     .call("pane.rotate_split", json!({"pane":app.focused}));
                 app.refresh_layout();
                 app.force_dirty = true;
+            } else if key.eq_ignore_ascii_case("Changes") {
+                app.toggle_panel("changes");
             } else if key.eq_ignore_ascii_case("Activity") {
                 app.toggle_panel("activity");
             } else if key == "CloseWindow" {

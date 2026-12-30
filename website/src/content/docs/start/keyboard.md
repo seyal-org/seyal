@@ -37,6 +37,10 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 On the development branch, click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. (**Not in release 2026.12.16**.)
 
+## Comment on a diff
+
+**Not in release 2026.12.16.** These keys work only while the Changes panel has the keyboard: open it with its shortcut and press an arrow key. Press **M** for a line cursor (with no changed files left, it opens the comment list), then **Up**/**Down** (with **Shift** for a range), **Return** to comment, **L** for the comment list, **S** to send, and **M** or **Esc** to leave. In the list, **Return** edits, **Space** resolves or reopens, **Delete** twice removes, and **Esc** or **L** goes back. See [comment on a diff](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent).
+
 ## Use the command palette
 
 Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)

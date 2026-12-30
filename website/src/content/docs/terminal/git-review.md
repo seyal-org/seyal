@@ -42,6 +42,31 @@ Use **Cmd+Shift+O** to browse files. Seyal allows browsing in the focused pane�
 
 If someone already had local edits when the task started, call `changes.begin` before the work and pass the returned baseline to `changes.get` as `begin`. This records the starting working tree so you can see changes made during the task.
 
+## Comment on a diff and send it to an agent
+
+**Not in release 2026.12.16.** You can comment on lines of the diff in **Changes**, collect the comments, and send them to a running agent. Comments belong to the focused pane's checkout.
+
+With the pointer, move over a diff line and click the **+** at its left edge. Click a line to select it and **Shift**+click another line in the same hunk to take a range, then click **+**. Click the `@@` line to select the whole hunk. A selection that includes added or unchanged lines refers to the new file; a selection of only removed lines refers to the old one. In the comment form, **Return** starts a new line; press **Tab** to reach **Comment**.
+
+With the keyboard, give the Changes panel the keyboard (open it with its shortcut, then press an arrow key) and press **M** for a line cursor. Press **Up** and **Down** to move, **Shift**+**Up** or **Down** to take a range, and **Return** to comment; on the `@@` line this comments on the hunk, and on a line that already has a comment it opens the list there. Press **M** or **Esc** to leave. A click in the panel does not turn on these keys, so letters you type after a click still go to the terminal.
+
+A dot marks a commented line. Once a checkout has comments, a strip at the foot of the panel counts them and offers **Comments** and **Send…**. In the line cursor, **L** opens the list and **S** sends. In the list, **Up** and **Down** choose a comment, **Return** edits it, **Space** resolves or reopens it, **Delete** pressed twice removes it, and **Esc** or **L** returns to the diff. With the pointer, click a comment to choose it, use its buttons, and click it again to show its line.
+
+**Send…** asks which running agent gets the comments; nothing is chosen for you. It sends the open comments that are not outdated and have not been sent since their last edit. An agent that has ended or waits for an approval cannot be chosen. The footer then says how many were sent, how many were left out, and whether some did not fit in one prompt (send again for the rest). If Core refuses, for example because you are typing in that agent's pane, the form stays open with the reason.
+
+As the code changes, each comment says where its lines are now:
+
+| State | Meaning |
+|---|---|
+| Current | The lines are where you commented. |
+| Moved | The same lines are now elsewhere in the file. |
+| Changed around it | The lines are unchanged, but the lines near them differ. |
+| Outdated | The lines themselves changed or are gone. It is not sent. |
+
+A comment can also be **Resolved** (**Resolved by an agent** when an agent did it) and shows the agent it was **Sent to**. Comments are kept across restarts.
+
+You cannot comment on a diff cut short beyond the lines shown, in the view of one agent's repositories, or on the recorded changes of a retained run. With agent features off (`agents.mode`), comments are off and the panel says so when you try. With the Review pack off, Changes is unavailable.
+
 ## Checkpoint work in progress
 
 Replace `/absolute/path/to/checkout` with the checkout you want to snapshot.

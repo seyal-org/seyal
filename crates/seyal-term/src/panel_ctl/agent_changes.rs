@@ -1230,6 +1230,7 @@ impl App {
             return;
         }
         let path = changes["path"].as_str().unwrap_or("").to_owned();
+        self.review_reading(&path, changes);
         self.panels.changes = Changes {
             repo: path.clone(),
             files: changes["files"]

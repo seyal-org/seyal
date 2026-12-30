@@ -16,6 +16,8 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+#[path = "right/review_draw.rs"]
+mod review_draw;
 #[path = "right/run_evidence.rs"]
 mod run_evidence;
 
@@ -34,7 +36,7 @@ const SEG_PAD: f32 = 2.0;
 const CARD_RADIUS: f32 = 14.0;
 const DIFF_RADIUS: f32 = 10.0;
 /// The diff box's path row.
-const DIFF_HEAD: f32 = 28.0;
+pub(super) const DIFF_HEAD: f32 = 28.0;
 const FILE_TILE: f32 = crate::app::icon_metrics::TILE_FILE;
 const ACT_TILE: f32 = crate::app::icon_metrics::TILE_COMPACT;
 /// Rows of one Activity group the panel keeps; the rest are not listed.
@@ -64,6 +66,8 @@ pub(in crate::app) struct RightLayout {
     pub list: Rect,
     /// Where the diff of the selected file goes (empty outside Changes).
     pub body: Rect,
+    /// The review footer strip; empty unless there are comments.
+    pub footer: Rect,
 }
 
 impl RightLayout {
@@ -115,6 +119,7 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
             title: empty(top),
             list: [x + PAD, top + PAD, inner, (bottom - top - PAD).max(0.0)],
             body: empty(bottom),
+            footer: empty(bottom),
         };
     }
     let title = [x + PAD, top + 4.0, inner, kit::GROUP_HEIGHT];
@@ -146,6 +151,7 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
         title,
         list: [x + PAD, area_top, inner, list_h],
         body,
+        footer: empty(bottom),
     }
 }
 
@@ -169,6 +175,7 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
         layout.list[1] += reserve;
         layout.list[3] = (layout.list[3] - reserve).max(0.0);
     }
+    super::review::reserve(&mut layout, rect, state);
     layout
 }
 
@@ -747,6 +754,7 @@ pub(in crate::app) fn draw_right(
         run_evidence::draw(scene, &layout, state, run, pointer, colors);
         return;
     }
+    review_draw::footer(scene, &layout, state, pointer, colors);
     match state.content_mode() {
         RightMode::Changes => draw_changes(scene, &layout, state, pointer, colors),
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),
@@ -943,6 +951,9 @@ fn draw_changes(
         colors,
     );
     if changes.files.is_empty() {
+        if review_draw::list(scene, layout, state, pointer, colors) {
+            return;
+        }
         let (title, detail) = if state.loading.is_some() {
             ("Reading changes", "Looking at the repository.")
         } else {
@@ -951,7 +962,9 @@ fn draw_changes(
         empty(scene, layout, title, detail, colors);
         return;
     }
-    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
+    // A comment mode has its own ring; the file list gives up its one.
+    let keyed =
+        state.focus == Some(PanelFocus::Right) && state.keyboard_focus && !state.review_moded();
     let visible = layout.list_rows();
     let shown = changes.files.len().saturating_sub(state.first).min(visible);
     let mut ring = None;
@@ -995,10 +1008,18 @@ fn draw_changes(
         colors.surface,
         colors,
     );
-    draw_diff(scene, layout, state, colors);
+    if !review_draw::list(scene, layout, state, pointer, colors) {
+        draw_diff(scene, layout, state, pointer, colors);
+    }
 }
 
-fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, colors: ChromeColors) {
+fn draw_diff(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+) {
     let body = layout.body;
     if body[3] < DIFF_HEAD + DIFF_LINE {
         return;
@@ -1065,6 +1086,7 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
         );
         return;
     }
+    let marks = review_draw::Rows::new(state, &lines);
     for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
         let r = [
             body[0],
@@ -1080,6 +1102,10 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
                 border_width: Some(0.0),
                 ..UiShape::default()
             });
+        }
+        if let Some(marks) = &marks {
+            let at = state.diff_first + i;
+            marks.row(scene, state, at, *kind, r, pointer, colors);
         }
         text(
             scene,

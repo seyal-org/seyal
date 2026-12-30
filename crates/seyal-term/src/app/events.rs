@@ -292,6 +292,8 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
+                    } else if self.review_accessible_click(request.target_node.0) {
+                        // Review rows and actions, by their own id range.
                     } else if self.activate_accessible_activity(request.target_node) {
                         // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
@@ -384,6 +386,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(ticket, repo, value) => {
                 self.apply_changes_response(ticket, repo, value);
+                self.sync();
+            }
+            UserEvent::Review(reply) => {
+                self.review_finished(reply);
                 self.sync();
             }
             UserEvent::InputError(epoch, message) => {
