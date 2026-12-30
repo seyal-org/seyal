@@ -114,7 +114,14 @@ impl App {
             self.failed("Couldn't upload", "Only files can be uploaded, not folders");
             return true;
         }
-        let hosts = self.call("host.list", json!({}));
+        let Some(hosts) = self.read_answer("host.list", json!({})) else {
+            // Without it the upload could go to another folder than the host's.
+            self.failed(
+                "Couldn't upload",
+                "The service is busy. Drop the file again in a moment",
+            );
+            return true;
+        };
         let dir = hosts
             .as_array()
             .into_iter()

@@ -101,7 +101,7 @@ impl App {
         }
         key_chord(key, self.modifiers).is_some_and(|chord| {
             !matches!(
-                key_sequence_step(&self.user_bindings, &chord),
+                key_sequence_step(&self.user_bindings, &chord, self.copy_mode),
                 KeySequenceStep::None
             )
         })
@@ -368,25 +368,46 @@ pub(super) enum KeySequenceStep {
     Prefix(String),
     None,
 }
-/// A binding fires only in an active context. The window has no key-mode state, so only the
-/// always-on `global` context is active; a binding in a mode context (`focus`/`tab`/`pane`, used
-/// by the Modal shortcut style) must NOT match, or its plain keys (h/j/k/l, Escape, ...) would be
-/// swallowed in every terminal although no mode was ever entered. A missing context means global.
-fn binding_active(binding: &Value) -> bool {
-    binding["context"].as_str().unwrap_or("global") == "global"
+/// Whether a binding can fire now, and how it ranks against another of the same chord (lower
+/// wins). The window has no key-mode state, so a key bound for a mode must not swallow typing: a
+/// chord with Ctrl, Alt or Cmd fires from any context, a plain key only from `global` (also the
+/// missing context) or, while copy mode is on, `copymode`.
+fn binding_rank(binding: &Value, copy_mode: bool) -> Option<u8> {
+    let chord = binding["chord"].as_str()?;
+    let first = chord.split(' ').next().unwrap_or("");
+    let modified = ["ctrl+", "alt+", "cmd+"].iter().any(|m| first.contains(m));
+    match binding["context"].as_str().unwrap_or("global") {
+        "copymode" if copy_mode => Some(0),
+        "global" => Some(1),
+        "terminal" if modified => Some(2),
+        "pane" if modified => Some(3),
+        "window" if modified => Some(4),
+        _ if modified => Some(5),
+        _ => None,
+    }
 }
-pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
-    if let Some(binding) = bindings.iter().find(|binding| {
-        binding["default"] == false && binding["chord"] == candidate && binding_active(binding)
-    }) {
+pub(super) fn key_sequence_step(
+    bindings: &[Value],
+    candidate: &str,
+    copy_mode: bool,
+) -> KeySequenceStep {
+    let active = || {
+        bindings
+            .iter()
+            .filter(|binding| binding["default"] == false)
+            .filter_map(|binding| Some((binding_rank(binding, copy_mode)?, binding)))
+    };
+    if let Some((_, binding)) = active()
+        .filter(|(_, binding)| binding["chord"] == candidate)
+        .min_by_key(|(rank, _)| *rank)
+    {
         return KeySequenceStep::Exact(binding.clone());
     }
-    if bindings.iter().any(|binding| {
-        binding["default"] == false
-            && binding_active(binding)
-            && binding["chord"]
-                .as_str()
-                .is_some_and(|chord| chord.starts_with(&format!("{candidate} ")))
+    let prefix = format!("{candidate} ");
+    if active().any(|(_, binding)| {
+        binding["chord"]
+            .as_str()
+            .is_some_and(|chord| chord.starts_with(&prefix))
     }) {
         return KeySequenceStep::Prefix(candidate.to_owned());
     }
@@ -460,25 +481,25 @@ impl App {
         // Keep the current bindings if the read does not answer -- a slow action holding the
         // window connection returns busy, and coercing that to an empty list would both show an
         // empty keymap and wipe the active custom bindings until the next reload (#420).
-        if let Some(bindings) = self
-            .read_ok("keys.list", json!({}))
-            .and_then(|v| v["bindings"].as_array().cloned())
-        {
+        if let Some(bindings) = self.read_bindings() {
             self.key_bindings = bindings;
             let actions = self.call("actions.list", json!({"presentation": true}));
             super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
             self.user_bindings = self.key_bindings.clone();
             self.warm_param_cache();
         }
-        let conflicts = self.call("keys.conflicts", json!({}));
-        self.key_conflicts = conflicts["conflicts"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        self.key_problems = conflicts["problems"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        if let Some(conflicts) = self.read_answer("keys.conflicts", json!({})) {
+            self.key_conflicts = conflicts["conflicts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            self.key_problems = conflicts["problems"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        } else {
+            self.reread_failed(super::reread::what::BINDINGS);
+        }
         self.selected = 0;
         self.set_overlay(Overlay::Keymap);
     }
@@ -679,7 +700,7 @@ impl App {
                 let candidate = pending
                     .as_ref()
                     .map_or_else(|| chord.clone(), |prefix| format!("{prefix} {chord}"));
-                match key_sequence_step(&self.user_bindings, &candidate) {
+                match key_sequence_step(&self.user_bindings, &candidate, self.copy_mode) {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();

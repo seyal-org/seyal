@@ -468,6 +468,8 @@ enum UserEvent {
     ServiceStopped,
     RuntimeEvents(Value),
     SessionOutput,
+    /// A held key binding's action answered (`app/bound.rs`).
+    BoundReady,
     Screenshot(ScreenshotRequest),
     #[cfg(feature = "embedded")]
     ServerNotice(String),
@@ -604,6 +606,8 @@ struct App {
     /// keeps the theme, font, keybindings, hosts and approval inbox instead of wiping them.
     #[cfg(test)]
     fail_reads: bool,
+    #[cfg(test)]
+    read_fault: Option<(&'static str, &'static str)>,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,
@@ -658,7 +662,9 @@ struct App {
     window_focused: bool,
     /// The tab last reported to Core's alert policy (`alert.focus`): `Some(None)` is "looking at
     /// nothing", `None` is "never reported".
-    alert_focus: Option<Option<String>>,
+    alert_focus: Option<((u64, u64), Option<String>)>,
+    #[cfg(test)]
+    focus_reports: u32,
     window_occluded: bool,
     viewport_size: (u32, u32),
     initial_window_size: (u32, u32),
@@ -738,7 +744,7 @@ struct App {
     agent_task_started: std::collections::VecDeque<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
-    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<param_cache::Param>>>,
     /// What a paste into the palette reads in tests: no test touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
@@ -789,6 +795,12 @@ struct App {
     /// (`keys.conflicts` `problems`).
     key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
+    /// The held key binding, its replies and how many there were (`app/bound.rs`).
+    bound_held: Option<bound::Held>,
+    bound_replies: bound::Replies,
+    bound_serial: u64,
+    /// What did not answer and is read again (`app/reread.rs`).
+    reread: reread::Reread,
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,
     hint_results: Vec<Value>,
@@ -898,10 +910,20 @@ mod agent_events;
 mod app_commands;
 #[path = "app/requests.rs"]
 mod app_requests;
+#[path = "app/bound.rs"]
+mod bound;
+#[cfg(test)]
+#[path = "app/bound_tests.rs"]
+mod bound_tests;
 #[path = "app/initialization.rs"]
 mod initialization;
 #[path = "app/layout_state.rs"]
 mod layout_state;
+#[path = "app/reread.rs"]
+mod reread;
+#[cfg(test)]
+#[path = "app/reread_tests.rs"]
+mod reread_tests;
 #[path = "app/workspace_state.rs"]
 mod workspace_state;
 

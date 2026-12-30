@@ -1,54 +1,74 @@
 use super::appearance::NativeAppearance;
+use super::hints::HINT_KEYS;
+use super::panel_ctl::PANEL_KEYS;
+use super::reread::what;
 use super::*;
 
+/// The settings `settings` reads itself, besides the panels' and the hints'.
+const SETTING_KEYS: &[&str] = &[
+    "ui.status_item",
+    "ui.process_icons",
+    "ui.toasts",
+    "ui.font",
+    "term.animations",
+    "term.reduced_motion",
+    "term.cursor_blink",
+    "term.cursor_style",
+    "term.focus_follows_pointer",
+    "term.font_style",
+    "term.font_ligatures",
+    "term.line_height",
+];
+
+/// One complete reading of what `settings` applies.
+struct SettingsRead {
+    ui: Value,
+    values: HashMap<&'static str, Value>,
+    font: Value,
+    dark: Value,
+    light: Value,
+}
+
 impl App {
+    /// Applies the settings the window shows, all of them or none: if any read does not answer,
+    /// what is applied stays and everything is read again shortly.
     pub(super) fn settings(&mut self) {
-        // A busy or failed read must not be taken as "everything is at its default": doing so
-        // resets the theme, font and appearance mid-session while a slow action holds the window
-        // connection (#420). Read the ui section with error awareness; if it does not answer, keep
-        // what is applied and read again on the next settings refresh. Once it answers the lock is
-        // free, so the per-key reads below read the real values too.
-        let Some(ui) = self.read_ok("settings.list", json!({"section":"ui"})) else {
+        let Some(read) = self.read_settings() else {
+            self.reread_failed(what::SETTINGS);
+            // A window that has no cell size yet is still laid out, with the defaults.
+            if self.cell == (1.0, 1.0)
+                && let Some(window) = self.window.clone()
+            {
+                self.resize(window.inner_size(), window.scale_factor() as f32);
+            }
             return;
         };
+        self.reread_answered(what::SETTINGS | what::PANELS);
+        let value = |key: &str| read.values.get(key).unwrap_or(&Value::Null);
         #[cfg(target_os = "macos")]
         {
-            self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
-                .as_bool()
-                .unwrap_or(true);
+            self.status_item = value("ui.status_item").as_bool().unwrap_or(true);
         }
-        self.appearance = Appearance::from_settings(&ui);
-        process_manifest::install(
-            self.call("settings.get", json!({"key":"ui.process_icons"}))["value"]
-                .as_str()
-                .unwrap_or(""),
-        );
+        self.appearance = Appearance::from_settings(&read.ui);
+        process_manifest::install(value("ui.process_icons").as_str().unwrap_or(""));
         // New markers or launchers can change every answer.
         self.tile_context = Default::default();
         self.retile_panels();
-        self.read_panel_settings();
-        self.read_hint_settings();
-        let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
-            .as_bool()
-            .unwrap_or(true);
-        let reduced_motion =
-            self.call("settings.get", json!({"key":"term.reduced_motion"}))["value"]
-                .as_bool()
-                .unwrap_or(false);
+        self.apply_panel_settings(&read.values);
+        self.apply_hint_settings(&read.values);
+        let animations = value("term.animations").as_bool().unwrap_or(true);
+        let reduced_motion = value("term.reduced_motion").as_bool().unwrap_or(false);
         // One answer for the font: your setting, else your terminal config (Ghostty), else defaults.
-        let font = self.call("font.resolve", json!({}));
+        let font = &read.font;
         let font_size = font["size"].as_f64().unwrap_or(14.0).clamp(6.0, 72.0) as f32;
-        let cursor_blink = self.call("settings.get", json!({"key":"term.cursor_blink"}))["value"]
-            .as_bool()
-            .unwrap_or(true);
-        let cursor_style = self.call("settings.get", json!({"key":"term.cursor_style"}))["value"]
+        let cursor_blink = value("term.cursor_blink").as_bool().unwrap_or(true);
+        let cursor_style = value("term.cursor_style")
             .as_str()
             .unwrap_or("block")
             .to_owned();
         self.animations = animations;
         self.reduced_motion = reduced_motion;
-        self.focus_follows_pointer = self
-            .call("settings.get", json!({"key":"term.focus_follows_pointer"}))["value"]
+        self.focus_follows_pointer = value("term.focus_follows_pointer")
             .as_bool()
             .unwrap_or(false);
         let join = |v: &Value| {
@@ -70,21 +90,14 @@ impl App {
             }
         };
         let font_fallback = join(&font["fallbacks"]);
-        let font_italic =
-            self.call("settings.get", json!({"key":"term.font_style"}))["value"] == "italic";
-        let font_ligatures =
-            self.call("settings.get", json!({"key":"term.font_ligatures"}))["value"]
-                .as_bool()
-                .unwrap_or(false);
-        let line_height = self.call("settings.get", json!({"key":"term.line_height"}))["value"]
+        let font_italic = *value("term.font_style") == "italic";
+        let font_ligatures = value("term.font_ligatures").as_bool().unwrap_or(false);
+        let line_height = value("term.line_height")
             .as_f64()
             .unwrap_or(100.0)
             .clamp(80.0, 200.0) as f32
             / 100.0;
-        let ui_font = self.call("settings.get", json!({"key":"ui.font"}))["value"]
-            .as_str()
-            .unwrap_or("system")
-            .to_owned();
+        let ui_font = value("ui.font").as_str().unwrap_or("system").to_owned();
         let font_changed = self.ui_font != ui_font
             || self.font_size != font_size
             || self.font_family != font_family
@@ -104,7 +117,6 @@ impl App {
         // Core applies a Light or Dark pin to the app theme; terminal colour overrides keep
         // following the operating system. The native window follows the pin.
         self.sync_native_appearance();
-        let appearance = if self.os_dark { "dark" } else { "light" };
         // The cursor shape and blink reach every terminal with the theme (a program's own
         // DECSCUSR still wins while it is active).
         let cursor_style = match cursor_style.as_str() {
@@ -118,7 +130,11 @@ impl App {
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
-        let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
+        let resolved = if self.os_dark {
+            &read.dark
+        } else {
+            &read.light
+        };
         self.theme_notice = resolved["error"]
             .as_str()
             .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
@@ -137,9 +153,7 @@ impl App {
                 }
             }
         }
-        self.toast_mode = super::notices::Mode::parse(
-            self.call("settings.get", json!({"key":"ui.toasts"}))["value"].as_str(),
-        );
+        self.toast_mode = super::notices::Mode::parse(value("ui.toasts").as_str());
         self.force_dirty = true;
         if (font_changed || self.cell == (1.0, 1.0))
             && let Some(window) = self.window.clone()
@@ -147,6 +161,21 @@ impl App {
             self.resize(window.inner_size(), window.scale_factor() as f32);
         }
     }
+    /// Every read `settings` applies, or `None` unless all of them answered.
+    fn read_settings(&self) -> Option<SettingsRead> {
+        let ui = self.read_answer("settings.list", json!({"section":"ui"}))?;
+        let keys: Vec<_> = [SETTING_KEYS, PANEL_KEYS, HINT_KEYS].concat();
+        let theme =
+            |appearance| self.read_answer("theme.resolve", json!({"appearance": appearance}));
+        Some(SettingsRead {
+            ui,
+            values: self.read_values(&keys)?,
+            font: self.read_answer("font.resolve", json!({}))?,
+            dark: theme("dark")?,
+            light: theme("light")?,
+        })
+    }
+
     pub(super) fn chrome_colors(&self) -> ChromeColors {
         self.appearance.colors(self.os_dark, self.os_high_contrast)
     }
@@ -269,7 +298,11 @@ impl App {
     /// Shows the first config problem on the status line (the rest are in `config check`), and
     /// clears it once the file is fixed. Reading the same problem again changes nothing.
     pub(super) fn config_note(&mut self) {
-        let issues = self.call("config.issues", json!({}));
+        let Some(issues) = self.read_answer("config.issues", json!({})) else {
+            self.reread_failed(what::CONFIG);
+            return;
+        };
+        self.reread_answered(what::CONFIG);
         let Some(list) = issues["issues"].as_array().filter(|l| !l.is_empty()) else {
             self.config_notice = None;
             self.force_dirty = true;

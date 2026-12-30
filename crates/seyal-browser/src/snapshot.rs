@@ -103,7 +103,10 @@ pub struct Rendered {
     pub text: String,
     pub lines: usize,
     pub refs: usize,
+    /// Something was left out: past the line limit, or nested too deeply.
     pub truncated: bool,
+    /// Branches nested past the depth cap were skipped.
+    pub too_deep: bool,
 }
 
 fn s<'a>(v: &'a Value, path: &[&str]) -> &'a str {
@@ -133,7 +136,9 @@ struct Walk<'a, F> {
     ref_for: F,
     out: Vec<String>,
     refs: usize,
-    truncated: bool,
+    /// The line limit is reached: nothing more is printed.
+    full: bool,
+    too_deep: bool,
     /// Node ids on the current root-to-node path: bounds recursion depth and breaks `childIds`
     /// cycles, so a hostile or malformed tree cannot overflow the stack (it can nest tens of
     /// thousands deep).
@@ -150,11 +155,11 @@ impl<'a, F: FnMut(i64) -> Option<String>> Walk<'a, F> {
             return;
         };
         if self.path.len() >= MAX_DEPTH {
-            self.truncated = true;
+            self.too_deep = true;
             return;
         }
         for id in ids {
-            if self.truncated {
+            if self.full {
                 return;
             }
             let Some(i) = id.as_str() else { continue };
@@ -172,7 +177,7 @@ impl<'a, F: FnMut(i64) -> Option<String>> Walk<'a, F> {
 
     fn emit(&mut self, line: String) {
         if self.out.len() >= self.opts.max_lines {
-            self.truncated = true;
+            self.full = true;
         } else {
             self.out.push(line);
         }
@@ -268,7 +273,8 @@ pub fn render(
         ref_for,
         out: vec![],
         refs: 0,
-        truncated: false,
+        full: false,
+        too_deep: false,
         path: HashSet::new(),
     };
     if let Some(root) = root {
@@ -278,7 +284,8 @@ pub fn render(
         lines: w.out.len(),
         text: w.out.join("\n"),
         refs: w.refs,
-        truncated: w.truncated,
+        truncated: w.full || w.too_deep,
+        too_deep: w.too_deep,
     }
 }
 
@@ -409,5 +416,40 @@ mod tests {
             r.text.contains("button"),
             "the cycle rendered its one real node and stopped"
         );
+    }
+
+    #[test]
+    fn one_branch_past_the_depth_cap_does_not_end_the_walk() {
+        let depth = MAX_DEPTH + 50;
+        let mut nodes = vec![
+            n("root", None, "RootWebArea", "Page", &["1", "after"], 0),
+            n("after", Some("root"), "button", "after", &[], 7),
+        ];
+        for i in 1..depth {
+            let child = (i + 1).to_string();
+            let kids: &[&str] = if i + 1 < depth {
+                &[child.as_str()]
+            } else {
+                &[]
+            };
+            nodes.push(n(
+                &i.to_string(),
+                Some("root"),
+                "generic",
+                "",
+                kids,
+                i as i64,
+            ));
+        }
+        let r = render(
+            &nodes,
+            &Opts {
+                interactive_only: false,
+                max_lines: 100,
+            },
+            |b| Some(format!("e{b}")),
+        );
+        assert!(r.text.contains("\"after\""), "{}", r.text);
+        assert!(r.truncated);
     }
 }

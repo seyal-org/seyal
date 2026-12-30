@@ -108,6 +108,8 @@ pub(super) enum DeferredInput {
     Text(String),
     OpenTerminal(Value, Option<Value>),
     Focus(FocusTarget),
+    /// A key binding pressed while another was still running.
+    Bound(String, Value),
 }
 
 pub(super) enum FocusTarget {
@@ -125,6 +127,10 @@ pub(super) struct InputTransition {
 impl InputTransition {
     pub(super) fn holds_input(&self) -> bool {
         self.pending
+    }
+
+    pub(super) fn has_events(&self) -> bool {
+        !self.events.is_empty()
     }
 
     pub(super) fn push(&mut self, input: DeferredInput) {
@@ -370,7 +376,7 @@ impl App {
             // did not become the active one, and is dropped.
             let mut after_focus = false;
             self.input_transition.events.retain(|input| {
-                let focus = matches!(input, DeferredInput::Focus(_));
+                let focus = matches!(input, DeferredInput::Focus(_) | DeferredInput::Bound(..));
                 after_focus |= focus;
                 focus || matches!(input, DeferredInput::OpenTerminal(..)) || after_focus
             });
@@ -390,6 +396,9 @@ impl App {
                     self.open_terminal(tab, workspace);
                 }
                 Some(DeferredInput::Focus(target)) => self.change_focus(target),
+                Some(DeferredInput::Bound(action, params)) => {
+                    self.run_user_binding(&action, &params);
+                }
                 None => break,
             }
         }

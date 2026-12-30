@@ -1294,10 +1294,7 @@ impl App {
         });
         // A busy or failed re-read is not "no bindings": keep the current set rather than clear
         // every custom shortcut while a slow action holds the connection (#420).
-        if let Some(bindings) = self
-            .read_ok("keys.list", json!({}))
-            .and_then(|v| v["bindings"].as_array().cloned())
-        {
+        if let Some(bindings) = self.read_bindings() {
             self.key_bindings = bindings;
             self.user_bindings = self.key_bindings.clone();
             self.warm_param_cache();

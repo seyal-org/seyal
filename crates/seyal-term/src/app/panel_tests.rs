@@ -378,6 +378,7 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.pending_total = 0;
     let names: Vec<String> = app
         .bell_items()
+        .unwrap()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
@@ -432,6 +433,7 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     );
     let names: Vec<String> = app
         .bell_items()
+        .unwrap()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
@@ -1028,6 +1030,17 @@ fn only_a_verified_local_pane_folder_may_widen_the_file_roots() {
         .cwd_trusted_as_root(),
         "a shell-claimed folder must not widen the roots"
     );
+    // A location Core has not classified is not a verified local one.
+    for unclassified in [
+        json!({"pane":"p","cwd":"/work",
+            "identity":{"connection":"unknown","cwd_source":"process"}}),
+        json!({"pane":"p","cwd":"/work","identity":{"cwd_source":"process"}}),
+    ] {
+        assert!(
+            !make(unclassified).cwd_trusted_as_root(),
+            "only a pane Core calls local may widen the roots"
+        );
+    }
     // A remote.session pane, a pane Core judged remote, and a pane Core could not place: none.
     for remote in [
         json!({"pane":"p","cwd":"/work","host":"box",

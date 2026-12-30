@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -35,6 +35,9 @@ pub const MAX_DEPTH: usize = 127;
 /// Called on the reader thread for each event: `(method, session id, params)`. It must not wait
 /// for a response (the reader is what delivers it); `Cdp::send` is fine.
 pub type EventHandler = Box<dyn Fn(&str, Option<&str>, &Value) + Send>;
+
+/// How often a waiting call asks whether it is still worth waiting.
+const ABORT_CHECK: Duration = Duration::from_millis(50);
 
 /// Why a protocol call failed.
 #[derive(Debug, Clone)]
@@ -182,6 +185,18 @@ impl Cdp {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, CdpError> {
+        self.call_unless(session, method, params, timeout, None)
+    }
+
+    /// [`Cdp::call`] that also gives up as soon as `abort` says why waiting is pointless.
+    pub(crate) fn call_unless(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        abort: Option<&dyn Fn() -> Option<CdpError>>,
+    ) -> Result<Value, CdpError> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::sync_channel(1);
         self.pending.locked().insert(id, tx);
@@ -189,14 +204,26 @@ impl Cdp {
             self.pending.locked().remove(&id);
             return Err(e);
         }
-        match rx.recv_timeout(timeout) {
-            Ok(reply) => reply,
-            Err(_) => {
-                self.pending.locked().remove(&id);
-                Err(CdpError::Timeout {
-                    method: method.to_string(),
-                    ms: timeout.as_millis(),
-                })
+        let end = Instant::now() + timeout;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            // With nothing to watch, one wait is enough.
+            let slice = abort.map_or(left, |_| left.min(ABORT_CHECK));
+            match rx.recv_timeout(slice) {
+                Ok(reply) => return reply,
+                Err(mpsc::RecvTimeoutError::Timeout) if slice < left => {
+                    if let Some(why) = abort.and_then(|abort| abort()) {
+                        self.pending.locked().remove(&id);
+                        return Err(why);
+                    }
+                }
+                Err(_) => {
+                    self.pending.locked().remove(&id);
+                    return Err(CdpError::Timeout {
+                        method: method.to_string(),
+                        ms: timeout.as_millis(),
+                    });
+                }
             }
         }
     }

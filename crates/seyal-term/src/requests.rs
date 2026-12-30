@@ -1,3 +1,4 @@
+use crate::app::reread::what;
 use std::time::{Duration, Instant};
 
 pub(super) fn approval_key_enabled(focused: bool, shown_at: Option<Instant>, now: Instant) -> bool {
@@ -172,19 +173,30 @@ impl super::App {
         // A busy or failed read is not "the inbox is empty": emptying it on one would drop a
         // pending approval from view while a slow action holds the connection (#420). Probe the
         // first page with error awareness and keep the current inbox if it does not answer.
-        let Some(first) = self.read_ok("request.list", pending_query(0)) else {
+        let Some(first) = self.read_answer("request.list", pending_query(0)) else {
+            self.reread_failed(what::REQUESTS);
             return;
         };
+        let lost = std::cell::Cell::new(false);
         let (items, total) = read_pending(
             |o| {
                 if o == 0 {
                     first.clone()
                 } else {
-                    self.call("request.list", pending_query(o))
+                    self.read_answer("request.list", pending_query(o))
+                        .unwrap_or_else(|| {
+                            lost.set(true);
+                            serde_json::Value::Null
+                        })
                 }
             },
             &dismissed,
         );
+        if lost.get() {
+            self.reread_failed(what::REQUESTS);
+            return;
+        }
+        self.reread_answered(what::REQUESTS);
         self.pending_total = total.max(items.len());
         self.pending_requests = items;
         self.pending_read_at = std::time::Instant::now();

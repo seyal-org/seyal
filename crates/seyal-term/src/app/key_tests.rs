@@ -556,15 +556,15 @@ fn a_mode_context_binding_is_not_matched_without_an_active_mode() {
         json!({"default":false,"chord":"ctrl+alt+k","action":"workspace.create","params":{"name":"x"},"context":"global"}),
     ];
     assert!(matches!(
-        key_sequence_step(&bindings, "h"),
+        key_sequence_step(&bindings, "h", false),
         KeySequenceStep::None
     ));
     assert!(matches!(
-        key_sequence_step(&bindings, "ctrl+b"),
+        key_sequence_step(&bindings, "ctrl+b", false),
         KeySequenceStep::Prefix(_)
     ));
     assert!(matches!(
-        key_sequence_step(&bindings, "ctrl+alt+k"),
+        key_sequence_step(&bindings, "ctrl+alt+k", false),
         KeySequenceStep::Exact(_)
     ));
 }

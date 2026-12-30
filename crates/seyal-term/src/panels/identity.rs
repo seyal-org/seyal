@@ -77,16 +77,15 @@ impl Attention {
 
 impl super::PaneRow {
     /// Whether this pane's reported folder may widen the shared file-browsing allowlist
-    /// (`files.roots`). It may only when the pane runs on this machine — not a `remote.session`
-    /// pane (`host`), not one whose location Core could not place (`endpoint_unknown`), not one
-    /// Core judged `remote` — and when the process table vouches for the directory
-    /// (`cwd_verified == Some(true)`), never a folder claimed only by the shell (an OSC 7 path a
-    /// remote host can forge). Anything less must go through the person-confirmed "allow this
-    /// folder" flow instead of silently extending what every file action may read.
+    /// (`files.roots`). It may only when Core affirmatively places the pane on this machine
+    /// (`connection` is `local`; `unknown` is not enough), it is not a `remote.session` pane
+    /// (`host`) or one with an unknown endpoint, and the process table vouches for the directory
+    /// (`cwd_verified == Some(true)`), never a folder claimed only by the shell. Anything less
+    /// goes through the person-confirmed "allow this folder" step.
     pub(crate) fn cwd_trusted_as_root(&self) -> bool {
         self.host.is_none()
             && !self.endpoint_unknown
-            && self.identity.connection != Connection::Remote
+            && self.identity.connection == Connection::Local
             && self.identity.cwd_verified == Some(true)
     }
 

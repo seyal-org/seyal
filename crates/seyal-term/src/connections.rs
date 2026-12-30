@@ -21,6 +21,7 @@ use super::chrome::{self, Icon, LOCAL_HOST};
 use super::gpu::{UiColor, UiRect, UiScene};
 use super::kit::{self, Leading, RowSpec, RowState};
 use super::process_tile::TileKind;
+use super::reread::what;
 use super::tokens;
 use super::{App, Overlay};
 
@@ -238,9 +239,11 @@ impl App {
     pub(super) fn refresh_hosts(&mut self) {
         // A busy or failed read is not "no saved hosts": keep the current list rather than empty
         // the Connections view while a slow action holds the window connection (#420).
-        let Some(list) = self.read_ok("host.list", json!({})) else {
+        let Some(list) = self.read_answer("host.list", json!({})) else {
+            self.reread_failed(what::HOSTS);
             return;
         };
+        self.reread_answered(what::HOSTS);
         self.conn.hosts = parse_hosts(&list);
         self.count_agent_grants();
         self.force_dirty = true;

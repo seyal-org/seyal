@@ -50,11 +50,16 @@ struct Images {
 
 type Connect = Box<dyn Fn() -> Result<Client, ClientError> + Send + Sync>;
 
+/// Lock order: `wanted`, then `epoch`, `mirrors`, `images` or `added`. A reply is applied while
+/// `wanted` is held, so nothing lands for a session that `follow` has just dropped.
 struct Shared {
     mirrors: Mutex<HashMap<String, Mirror>>,
     epoch: Mutex<Option<u64>>,
     wanted: Mutex<Vec<String>>,
     images: Mutex<Images>,
+    /// Sessions just added that wait for their first fetch (never more than are wanted).
+    added: Mutex<Vec<String>>,
+    arrived: Condvar,
     changed: Condvar,
     stop: AtomicBool,
     connected: AtomicBool,
@@ -83,6 +88,8 @@ impl ScreenFollower {
             mirrors: Mutex::default(),
             epoch: Mutex::new(None),
             wanted: Mutex::default(),
+            added: Mutex::default(),
+            arrived: Condvar::new(),
             images: Mutex::new(Images {
                 cache: SizedLru::new(IMAGE_CACHE_BYTES),
                 inflight: HashSet::new(),
@@ -105,25 +112,34 @@ impl ScreenFollower {
         {
             eprintln!("seyal: cannot start the screen follower: {e}");
         }
+        // Without this one a new session only waits for the poll in flight.
+        let worker = Arc::clone(&shared);
+        if let Err(e) = std::thread::Builder::new()
+            .name("screen-prefetch".into())
+            .spawn(move || prefetch(&worker))
+        {
+            eprintln!("seyal: cannot start the screen prefetch: {e}");
+        }
         ScreenFollower { shared }
     }
 
     /// The sessions to keep current; others are forgotten. Sessions new to the set are fetched
-    /// at once, so a new pane does not wait for the poll in flight.
+    /// at once, so a new pane does not wait for the poll in flight. Never touches the network:
+    /// this runs on the window thread.
     pub fn follow(&self, sessions: Vec<String>) {
-        let added: Vec<String> = {
-            let mut wanted = self.shared.wanted.locked();
-            if *wanted == sessions {
-                return;
+        let mut wanted = self.shared.wanted.locked();
+        if *wanted == sessions {
+            return;
+        }
+        {
+            let mut added = self.shared.added.locked();
+            added.retain(|s| sessions.contains(s));
+            for session in &sessions {
+                if !wanted.contains(session) && !added.contains(session) {
+                    added.push(session.clone());
+                }
             }
-            let added = sessions
-                .iter()
-                .filter(|s| !wanted.contains(s))
-                .cloned()
-                .collect();
-            *wanted = sessions.clone();
-            added
-        };
+        }
         self.shared
             .mirrors
             .locked()
@@ -133,20 +149,9 @@ impl ScreenFollower {
             .locked()
             .cache
             .retain(|(s, _)| sessions.contains(s));
+        *wanted = sessions;
         self.shared.changed.notify_all();
-        // A new session is fetched at once so it need not wait for the poll already in flight, but
-        // on a thread of its own: connecting can block, and `follow` runs on the window thread,
-        // which must never stall on the network.
-        if !added.is_empty() {
-            let shared = Arc::clone(&self.shared);
-            let _ = std::thread::Builder::new()
-                .name("screen-prefetch".into())
-                .spawn(move || {
-                    if let Ok(mut client) = (shared.connect)() {
-                        let _ = poll(&shared, &mut client, &added, 0);
-                    }
-                });
-        }
+        self.shared.arrived.notify_all();
     }
 
     pub fn held(&self, session: &str) -> Option<Held> {
@@ -226,12 +231,15 @@ impl Drop for ScreenFollower {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.changed.notify_all();
+        self.shared.arrived.notify_all();
     }
 }
 
 fn run(shared: &Shared) {
     let mut client: Option<Client> = None;
     let mut backoff = Duration::from_millis(100);
+    // Sessions the last poll reported as not there.
+    let mut gone: Vec<String> = Vec::new();
     while !shared.stop.load(Ordering::Relaxed) {
         let wanted = {
             let mut w = shared.wanted.locked();
@@ -256,18 +264,82 @@ fn run(shared: &Shared) {
             backoff = (backoff * 2).min(Duration::from_secs(2));
             continue;
         };
-        match poll(shared, c, &wanted, 1000) {
-            Ok(pending) => {
+        // A session that is not there answers at once. It sits out one poll, so the service can
+        // hold that one open for the others and their output is never delayed.
+        let asked: Vec<String> = wanted
+            .iter()
+            .filter(|s| !gone.contains(s))
+            .cloned()
+            .collect();
+        if asked.is_empty() {
+            gone.clear();
+            pause(shared, &wanted, Duration::from_millis(100));
+            continue;
+        }
+        match poll(shared, c, &asked, POLL_WAIT_MS) {
+            Ok(polled) => {
                 set_connected(shared, true);
                 backoff = Duration::from_millis(100);
-                // Frames over budget wait for the next call, which goes out at once.
-                let _ = pending;
+                gone = polled.gone;
+                match polled.idle {
+                    // A refusal (for example a restricted connection): do not spin on it.
+                    Some(Idle::Refused) => pause(shared, &wanted, Duration::from_millis(500)),
+                    // Nothing to show and the wait was not served: a service that is stopping.
+                    Some(Idle::Early) => pause(shared, &wanted, Duration::from_millis(100)),
+                    None => {}
+                }
             }
             Err(_) => {
                 client = None;
                 set_connected(shared, false);
                 std::thread::sleep(backoff);
                 backoff = (backoff * 2).min(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+/// Waits up to `limit`, ending at once when the followed set is no longer `seen`.
+fn pause(shared: &Shared, seen: &[String], limit: Duration) {
+    let _wanted = shared
+        .changed
+        .wait_timeout_while(shared.wanted.locked(), limit, |w| {
+            *w == seen && !shared.stop.load(Ordering::Relaxed)
+        });
+}
+
+/// Fetches the first frame of sessions just added, one request for all that are waiting, on a
+/// connection of its own. A failure is left to the main poll.
+fn prefetch(shared: &Shared) {
+    let mut client: Option<Client> = None;
+    while !shared.stop.load(Ordering::Relaxed) {
+        let sessions = {
+            let mut added = shared.added.locked();
+            while added.is_empty() && !shared.stop.load(Ordering::Relaxed) {
+                added = shared
+                    .arrived
+                    .wait_timeout(added, Duration::from_secs(1))
+                    .unwrap_or_else(crate::sync::recover)
+                    .0;
+            }
+            std::mem::take(&mut *added)
+        };
+        if sessions.is_empty() {
+            continue;
+        }
+        // A kept connection may have died while idle: one more try on a fresh one.
+        for _ in 0..2 {
+            let reused = client.is_some();
+            if client.is_none() {
+                client = (shared.connect)().ok();
+            }
+            let Some(c) = client.as_mut() else { break };
+            if poll(shared, c, &sessions, 0).is_ok() {
+                break;
+            }
+            client = None;
+            if !reused {
+                break;
             }
         }
     }
@@ -287,6 +359,10 @@ fn fetch_images(shared: &Shared, wanted: &mpsc::Receiver<(ImageKey, u64)>) {
         };
         if shared.stop.load(Ordering::Relaxed) {
             break;
+        }
+        if !shared.wanted.locked().contains(&key.0) {
+            shared.images.locked().inflight.remove(&key);
+            continue;
         }
         if client.is_none() {
             client = (shared.connect)().ok();
@@ -311,13 +387,19 @@ fn fetch_images(shared: &Shared, wanted: &mpsc::Receiver<(ImageKey, u64)>) {
         if link_failed || client.is_none() {
             client = None;
         }
+        // Held until the answer is stored or dropped, as for screen frames.
+        let wanted = shared.wanted.locked();
         let mut images = shared.images.locked();
         images.inflight.remove(&key);
+        if !wanted.contains(&key.0) {
+            continue;
+        }
         match image {
             Some(image) => {
                 let cost = image.rgba.len();
                 images.cache.insert(key, Arc::new(image), cost);
                 drop(images);
+                drop(wanted);
                 (shared.wake)();
             }
             None => {
@@ -343,82 +425,135 @@ fn observe_epoch(previous: &mut Option<u64>, next: u64) -> bool {
     previous.replace(next).is_some_and(|old| old != next)
 }
 
+const POLL_WAIT_MS: u64 = 1000;
+
+/// Why a poll that brought nothing should not be repeated at once.
+enum Idle {
+    Refused,
+    Early,
+}
+
+#[derive(Default)]
+struct Polled {
+    gone: Vec<String>,
+    idle: Option<Idle>,
+}
+
 /// One `screen.sync` call for `sessions`; applies what comes back. Err: the connection failed.
-fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64) -> Result<bool> {
-    let held: Vec<Value> = {
+fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64) -> Result<Polled> {
+    let epoch = *shared.epoch.locked();
+    let held: HashMap<&str, u64> = {
         let m = shared.mirrors.locked();
         sessions
             .iter()
-            .map(|s| json!({"session": s, "generation": m.get(s).map_or(0, |m| m.generation)}))
+            .map(|s| (s.as_str(), m.get(s).map_or(0, |m| m.generation)))
             .collect()
     };
-    let epoch = *shared.epoch.locked();
+    let asked: Vec<Value> = sessions
+        .iter()
+        .map(|s| json!({"session": s, "generation": held[s.as_str()]}))
+        .collect();
     let started = std::time::Instant::now();
     let answer = client.call_checked(
         "screen.sync",
-        json!({"version": VERSION, "epoch": epoch, "sessions": held, "wait_ms": wait_ms}),
+        json!({"version": VERSION, "epoch": epoch, "sessions": asked, "wait_ms": wait_ms}),
     )?;
     let Ok(answer) = answer else {
-        // A refusal (for example a restricted connection): do not spin on it.
-        std::thread::sleep(Duration::from_millis(500));
-        return Ok(false);
+        return Ok(Polled {
+            idle: Some(Idle::Refused),
+            ..Polled::default()
+        });
     };
-    let new_epoch = answer["epoch"].as_u64();
-    let mut changed = false;
-    {
-        let mut e = shared.epoch.locked();
-        let mut m = shared.mirrors.locked();
-        if let Some(next) = new_epoch
-            && *e != Some(next)
-        {
-            // A different service run: every held generation is meaningless.
-            m.clear();
-            if observe_epoch(&mut e, next) {
-                shared.restarts.fetch_add(1, Ordering::Relaxed);
-                changed = true;
-            }
-        }
-        for frame in answer["frames"].as_array().into_iter().flatten() {
-            let Some(id) = frame["session"].as_str() else {
-                continue;
-            };
-            if !sessions.iter().any(|s| s == id) {
-                continue;
-            }
-            let mirror = m.entry(id.to_owned()).or_default();
-            match mirror.apply(frame) {
-                Ok(()) => changed = true,
-                Err(ApplyError::Stale) => {}
-                Err(ApplyError::Malformed(_)) => *mirror = Mirror::default(),
-            }
-        }
-        for id in answer["gone"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            changed |= m.remove(id).is_some();
-        }
-    }
-    if changed {
+    let applied = apply(shared, epoch, &held, &answer);
+    if applied.changed {
         (shared.wake)();
-    } else if answer["frames"].as_array().is_none_or(Vec::is_empty)
-        && started.elapsed() < Duration::from_millis(wait_ms / 2 + 1)
-    {
-        // The service should hold an idle poll open for `wait_ms`. When it did, re-poll at once so
-        // no latency is added to the first output after idle (that path is `elapsed >= wait_ms/2`,
-        // not this branch). This branch is only the early-return case -- e.g. a `gone`-only result
-        // for a session the window still wants, which the service answers immediately and would
-        // otherwise spin on -- so damp it at ~10 polls/s; a gone session has no output to delay.
-        std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(answer["pending"].as_bool().unwrap_or(false))
+    let quiet = answer["frames"].as_array().is_none_or(Vec::is_empty) && applied.gone.is_empty();
+    Ok(Polled {
+        idle: (quiet && !applied.changed && started.elapsed() < Duration::from_millis(wait_ms / 2))
+            .then_some(Idle::Early),
+        gone: applied.gone,
+    })
+}
+
+#[derive(Default)]
+struct Applied {
+    changed: bool,
+    gone: Vec<String>,
+}
+
+/// Applies a reply to a request that was sent knowing `sent_epoch` and holding `held`. The other
+/// poller may have moved on while it was out, and `follow` may have dropped sessions.
+fn apply(
+    shared: &Shared,
+    sent_epoch: Option<u64>,
+    held: &HashMap<&str, u64>,
+    answer: &Value,
+) -> Applied {
+    let mut applied = Applied::default();
+    let wanted = shared.wanted.locked();
+    let mut epoch = shared.epoch.locked();
+    let mut mirrors = shared.mirrors.locked();
+    let ours = |id: &str| held.contains_key(id) && wanted.iter().any(|s| s == id);
+    if let Some(next) = answer["epoch"].as_u64()
+        && *epoch != Some(next)
+    {
+        // Another run than the one known. If the known one changed while this request was out,
+        // the reply may be from an earlier run: the next poll asks again.
+        if *epoch != sent_epoch {
+            return applied;
+        }
+        // A different service run: every held generation is meaningless.
+        mirrors.clear();
+        if observe_epoch(&mut epoch, next) {
+            shared.restarts.fetch_add(1, Ordering::Relaxed);
+            applied.changed = true;
+        }
+    }
+    for frame in answer["frames"].as_array().into_iter().flatten() {
+        let Some(id) = frame["session"].as_str().filter(|id| ours(id)) else {
+            continue;
+        };
+        let Some(mirror) = mirrors.get_mut(id) else {
+            let mut fresh = Mirror::default();
+            if fresh.apply(frame).is_ok() {
+                mirrors.insert(id.to_owned(), fresh);
+                applied.changed = true;
+            }
+            continue;
+        };
+        // A slower reply must not take back a newer screen the other poller applied.
+        if held.get(id) != Some(&mirror.generation)
+            && frame["generation"]
+                .as_u64()
+                .is_some_and(|g| g < mirror.generation)
+        {
+            continue;
+        }
+        match mirror.apply(frame) {
+            Ok(()) => applied.changed = true,
+            Err(ApplyError::Stale) => {}
+            Err(ApplyError::Malformed(_)) => *mirror = Mirror::default(),
+        }
+    }
+    for id in answer["gone"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| ours(id))
+    {
+        applied.changed |= mirrors.remove(id).is_some();
+        applied.gone.push(id.to_owned());
+    }
+    applied
 }
 
 #[cfg(test)]
 mod tests {
-    use super::observe_epoch;
+    use super::*;
+    use seyal_protocol::{Frame, Response, read_frame, screen_sync::Meta, write_frame};
+    use std::{os::unix::net::UnixListener, path::PathBuf, time::Instant};
 
     #[test]
     fn only_a_change_after_first_contact_counts_as_a_restart() {
@@ -428,5 +563,174 @@ mod tests {
         assert!(!observe_epoch(&mut epoch, 123));
         assert!(observe_epoch(&mut epoch, 456));
         assert!(!observe_epoch(&mut epoch, 456));
+    }
+
+    /// A scripted service answering each request with `handler(params)`.
+    fn service(handler: impl Fn(&Value) -> Value + Send + Sync + 'static) -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sf-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        let handler = Arc::new(handler);
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let (Ok(mut conn), handler) = (conn, handler.clone()) else {
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        let reply = Response::success(q.id, handler(&q.params));
+                        if write_frame(&mut conn, &reply).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        path
+    }
+
+    fn full_frame(session: &str) -> Value {
+        json!({"session": session, "generation": 3, "base": 0, "cols": 0, "nrows": 0,
+            "rows": [], "data": "", "meta": serde_json::to_value(Meta::of(&Screen::default())).unwrap()})
+    }
+
+    fn asks_for(params: &Value, session: &str) -> bool {
+        params["sessions"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|s| s["session"] == session))
+    }
+
+    fn wait_for(what: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !what() {
+            assert!(Instant::now() < end, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[derive(Default)]
+    struct Gate(Mutex<bool>, Condvar);
+
+    impl Gate {
+        fn open(&self) {
+            *self.0.locked() = true;
+            self.1.notify_all();
+        }
+        fn pass(&self) {
+            let _open = self
+                .1
+                .wait_timeout_while(self.0.locked(), Duration::from_secs(10), |o| !*o);
+        }
+    }
+
+    #[test]
+    fn rapid_changes_neither_block_nor_pile_up_connections() {
+        let release = Arc::new(Gate::default());
+        let inside = Arc::new(AtomicU64::new(0));
+        let follower = {
+            let (release, inside) = (release.clone(), inside.clone());
+            ScreenFollower::start(
+                move || {
+                    inside.fetch_add(1, Ordering::SeqCst);
+                    release.pass();
+                    Err(ClientError::Link("down".into()))
+                },
+                || {},
+            )
+        };
+        let started = Instant::now();
+        for i in 0..40 {
+            follower.follow(vec![format!("s{i}")]);
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(300));
+        let connecting = inside.load(Ordering::SeqCst);
+        release.open();
+        assert!(connecting <= 2, "{connecting} connects at once");
+    }
+
+    #[test]
+    fn a_late_reply_does_not_bring_back_a_session_no_longer_followed() {
+        let release = Arc::new(Gate::default());
+        let asked = Arc::new(AtomicU64::new(0));
+        let path = {
+            let (release, asked) = (release.clone(), asked.clone());
+            service(move |p| {
+                if asks_for(p, "a") {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    release.pass();
+                    return json!({"epoch": 1, "frames": [full_frame("a")], "gone": []});
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                json!({"epoch": 1, "frames": [full_frame("b")], "gone": []})
+            })
+        };
+        let follower = ScreenFollower::start(move || Client::connect(&path), || {});
+        follower.follow(vec!["a".into()]);
+        wait_for(|| asked.load(Ordering::SeqCst) >= 1);
+        follower.follow(vec!["b".into()]);
+        release.open();
+        wait_for(|| follower.held("b").is_some());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(follower.held("a").is_none());
+    }
+
+    #[test]
+    fn a_reply_from_an_earlier_service_run_arriving_late_is_ignored() {
+        let release = Arc::new(Gate::default());
+        let asked = Arc::new(AtomicU64::new(0));
+        let answered = Arc::new(AtomicU64::new(0));
+        let path = {
+            let (release, asked, answered) = (release.clone(), asked.clone(), answered.clone());
+            service(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    release.pass();
+                    answered.fetch_add(1, Ordering::SeqCst);
+                    json!({"epoch": 1, "frames": [], "gone": []})
+                }
+                _ => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    json!({"epoch": 2, "frames": [full_frame("a")], "gone": []})
+                }
+            })
+        };
+        let follower = ScreenFollower::start(move || Client::connect(&path), || {});
+        follower.follow(vec!["a".into()]);
+        wait_for(|| follower.held("a").is_some());
+        release.open();
+        wait_for(|| answered.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(follower.restarts(), 0);
+    }
+
+    #[test]
+    fn a_missing_session_neither_spins_nor_holds_back_the_others() {
+        let polls = Arc::new(AtomicU64::new(0));
+        let path = {
+            let polls = polls.clone();
+            service(move |p| {
+                polls.fetch_add(1, Ordering::SeqCst);
+                let gone: Vec<&str> = asks_for(p, "lost").then_some("lost").into_iter().collect();
+                if gone.is_empty() {
+                    std::thread::sleep(Duration::from_millis(
+                        u64::from(p["wait_ms"].as_u64() != Some(0)) * 400,
+                    ));
+                }
+                json!({"epoch": 1, "frames": [], "gone": gone})
+            })
+        };
+        let follower = ScreenFollower::start(move || Client::connect(&path), || {});
+        follower.follow(vec!["a".into(), "lost".into()]);
+        std::thread::sleep(Duration::from_millis(1200));
+        let count = polls.load(Ordering::SeqCst);
+        assert!((3..=12).contains(&count), "{count} polls");
     }
 }

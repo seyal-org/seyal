@@ -76,15 +76,21 @@ const REFUSED_FLAGS: &[&str] = &[
     "no-zygote",
 ];
 
-/// A switch's canonical name: lower-cased, with every leading dash stripped and any `=value` cut.
-/// Chromium treats `-foo` and `--foo` alike, so both normalise to the same name and neither can
-/// bypass the denylist or the sandbox report (BRW-09).
-fn canonical_flag(a: &str) -> String {
-    a.trim_start_matches('-')
-        .split('=')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
+/// A switch's canonical name: lower-cased, with surrounding white space and every leading dash
+/// stripped and any `=value` cut; `None` for a token the browser does not read as a switch. The
+/// browser trims white space first and treats `-foo` and `--foo` alike, so both normalise to the
+/// same name and neither can bypass the denylist or the sandbox report (BRW-09). A value in a
+/// token of its own (`--name value`) or a bare word never acts as a switch.
+fn canonical_flag(a: &str) -> Option<String> {
+    a.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
+        .strip_prefix('-')
+        .map(|rest| {
+            rest.trim_start_matches('-')
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        })
 }
 
 /// Whether a switch would make the browser open a network listener (chiefly a remote-debugging
@@ -98,7 +104,9 @@ fn opens_network_listener(name: &str) -> bool {
 /// What is wrong with `browser.extra_args`, if anything, before anything is started.
 pub fn extra_args_problem(args: &[String]) -> Option<String> {
     for a in args {
-        let name = canonical_flag(a);
+        let Some(name) = canonical_flag(a) else {
+            continue;
+        };
         if REFUSED_FLAGS.iter().any(|f| name.starts_with(f)) || opens_network_listener(&name) {
             return Some(format!(
                 "browser.extra_args may not contain {a}: it would undo the private profile, open a network listener, or defeat the pipe-only debugging"
@@ -114,8 +122,8 @@ pub(crate) fn sandboxed(requested: bool, extra_args: &[String]) -> bool {
     requested
         && !extra_args.iter().any(|a| {
             matches!(
-                canonical_flag(a).as_str(),
-                "no-sandbox" | "disable-setuid-sandbox" | "disable-gpu-sandbox"
+                canonical_flag(a).as_deref(),
+                Some("no-sandbox" | "disable-setuid-sandbox" | "disable-gpu-sandbox")
             )
         })
 }
@@ -401,5 +409,39 @@ time.sleep(30)
             extra.is_empty(),
             "the child inherited leftover pipe copies: {extra:?} (all {ids:?})"
         );
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    fn refused(a: &str) -> bool {
+        extra_args_problem(&[a.to_owned()]).is_some()
+    }
+
+    #[test]
+    fn only_switches_are_judged_in_every_form_the_browser_reads() {
+        for a in [
+            "--remote-debugging-port=1",
+            "-remote-debugging-port=1",
+            "--Remote-Debugging-Port=1",
+            " --remote-debugging-port=1",
+            "\t-remote-debugging-port=1 ",
+            "\n--user-data-dir=/x",
+            "\x0b--no-zygote",
+        ] {
+            assert!(refused(a), "{a:?}");
+        }
+        for a in [
+            "remote-debugging-notes",
+            "single-process-note",
+            "--lang=de",
+            "de",
+        ] {
+            assert!(!refused(a), "{a:?}");
+        }
+        assert!(!sandboxed(true, &[" --no-sandbox".to_owned()]));
+        assert!(sandboxed(true, &["no-sandbox".to_owned()]));
     }
 }

@@ -9,7 +9,7 @@ use std::{
     process::Child,
     sync::{
         Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -23,6 +23,9 @@ use crate::{
 };
 
 const CALL: Duration = Duration::from_secs(15);
+/// The least a readiness probe or the closing location read is given, however little time is left.
+const PROBE_FLOOR: Duration = Duration::from_millis(100);
+const LOCATION_FLOOR: Duration = Duration::from_millis(500);
 /// Longest `navigate`/`open` waits for the server to answer; the caller's timeout_ms is honored up
 /// to here, rather than being capped at the 15 s general call timeout (BRW).
 const NAV_MAX: Duration = Duration::from_secs(120);
@@ -66,6 +69,8 @@ struct Shared {
     /// Bumped on every main-frame navigation; refs from an older generation are gone.
     nav: AtomicU64,
     page_session: OnceLock<String>,
+    /// The url and title last read from the page, for when it does not answer.
+    place: Mutex<(String, String)>,
     cdp: OnceLock<Weak<Cdp>>,
     /// Published events leave through this queue to a thread of their own, so a page that floods
     /// them can neither slow the reader thread nor fill Core's event log (BRW-01).
@@ -127,6 +132,7 @@ impl Shared {
             requests: Mutex::default(),
             nav: AtomicU64::new(0),
             page_session: OnceLock::new(),
+            place: Mutex::default(),
             cdp: OnceLock::new(),
             publish,
             bucket: Mutex::new(Bucket::new(Instant::now())),
@@ -360,6 +366,8 @@ pub struct Browser {
     schemes: Vec<String>,
     /// One input operation at a time: interleaved clicks and keys would be meaningless.
     busy: Mutex<()>,
+    /// An `events` call has already answered that the browser is gone.
+    exit_reported: AtomicBool,
 }
 
 pub type Res<T> = Result<T, (&'static str, String)>;
@@ -438,6 +446,7 @@ impl Browser {
             refs: Mutex::default(),
             schemes: s.schemes,
             busy: Mutex::default(),
+            exit_reported: AtomicBool::new(false),
         };
         if let Err(e) = b.attach() {
             let tail = String::from_utf8_lossy(&b.stderr.locked())
@@ -516,11 +525,21 @@ impl Browser {
     }
 
     fn eval_within(&self, expr: &str, timeout: Duration) -> Result<Value, CdpError> {
-        let r = self.cdp.call(
+        self.eval_unless(expr, timeout, None)
+    }
+
+    fn eval_unless(
+        &self,
+        expr: &str,
+        timeout: Duration,
+        abort: Option<&dyn Fn() -> Option<CdpError>>,
+    ) -> Result<Value, CdpError> {
+        let r = self.cdp.call_unless(
             Some(&self.session),
             "Runtime.evaluate",
             json!({"expression": expr, "returnByValue": true, "awaitPromise": true}),
             timeout,
+            abort,
         )?;
         if let Some(d) = r.get("exceptionDetails") {
             let msg = d["exception"]["description"]
@@ -538,8 +557,9 @@ impl Browser {
 
     pub fn info(&self) -> Value {
         // A bounded wait: one hung page must not hold `browser.list` for the full call timeout.
-        let (url, title) = self.location_within(INFO_CALL);
+        let (url, title, responding) = self.read_place(INFO_CALL);
         json!({"browser": self.id, "url": url, "title": title, "headed": self.headed,
+            "responding": responding,
             "sandbox": self.sandbox, "executable": self.exe, "owner_pane": self.owner(), "untrusted": true,
             "alive": self.alive(), "seq": self.shared.feed.seq()})
     }
@@ -549,23 +569,42 @@ impl Browser {
     }
 
     fn location_within(&self, timeout: Duration) -> (String, String) {
-        let v = self
-            .eval_within("[location.href, document.title]", timeout)
-            .unwrap_or(Value::Null);
-        // Clipped: a `data:` URL can be megabytes, and every reply carries the location.
-        (
-            clip(v[0].as_str().unwrap_or("")),
-            clip(v[1].as_str().unwrap_or("")),
-        )
+        let (url, title, _) = self.read_place(timeout);
+        (url, title)
+    }
+
+    /// The url and title, and whether the page answered; if not, the ones last read.
+    fn read_place(&self, timeout: Duration) -> (String, String, bool) {
+        match self.eval_within("[location.href, document.title]", timeout) {
+            Ok(v) => {
+                // Clipped: a `data:` URL can be megabytes, and every reply carries the location.
+                let place = (
+                    clip(v[0].as_str().unwrap_or("")),
+                    clip(v[1].as_str().unwrap_or("")),
+                );
+                *self.shared.place.locked() = place.clone();
+                (place.0, place.1, true)
+            }
+            Err(_) => {
+                let (url, title) = self.shared.place.locked().clone();
+                (url, title, false)
+            }
+        }
     }
 
     /// Where the page is and what happened since `before` (feed seq) and `nav` (generation).
-    fn consequence(&self, before: u64, nav: u64) -> Value {
+    /// Settling and waiting for the page fit within `deadline` when there is one.
+    fn consequence(&self, before: u64, nav: u64, deadline: Option<Instant>) -> Value {
+        let within = |limit: Duration| {
+            deadline.map_or(limit, |end| {
+                limit.min(end.saturating_duration_since(Instant::now()))
+            })
+        };
         self.shared
             .feed
-            .settle(Duration::from_millis(150), Duration::from_secs(1));
-        let _ = self.wait_ready(Duration::from_secs(5));
-        let (url, title) = self.location();
+            .settle(Duration::from_millis(150), within(Duration::from_secs(1)));
+        let _ = self.wait_ready(Instant::now() + within(Duration::from_secs(5)), before);
+        let (url, title) = self.location_within(within(CALL).max(LOCATION_FLOOR));
         json!({"url": url, "title": title, "untrusted": true,
             "navigated": self.shared.nav.load(Ordering::SeqCst) != nav,
             "new": self.shared.feed.summary(before)})
@@ -578,17 +617,38 @@ impl Browser {
         )
     }
 
-    fn wait_ready(&self, timeout: Duration) -> Result<(), CdpError> {
-        let end = Instant::now() + timeout;
+    /// Why waiting on the page is pointless: the browser is gone, or the page crashed or closed
+    /// after `before`.
+    fn hopeless(&self, before: u64) -> Option<CdpError> {
+        if self.cdp.is_closed() {
+            return Some(CdpError::Closed("the browser exited".into()));
+        }
+        let (crashes, _, _) =
+            self.shared
+                .feed
+                .since(before, Duration::ZERO, &["crashed".into()], || true);
+        let reason = crashes.first()?["reason"].as_str().unwrap_or("crashed");
+        Some(CdpError::Protocol(format!("the page is gone: {reason}")))
+    }
+
+    /// Waits until the document has loaded, at the latest until `end`.
+    fn wait_ready(&self, end: Instant, before: u64) -> Result<(), CdpError> {
+        let abort = || self.hopeless(before);
         loop {
-            if self
-                .eval("document.readyState")
-                .ok()
-                .as_ref()
-                .and_then(Value::as_str)
-                == Some("complete")
-            {
+            if let Some(why) = abort() {
+                return Err(why);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            let state = self.eval_unless(
+                "document.readyState",
+                left.clamp(PROBE_FLOOR, CALL),
+                Some(&abort),
+            );
+            if state.ok().as_ref().and_then(Value::as_str) == Some("complete") {
                 return Ok(());
+            }
+            if let Some(why) = abort() {
+                return Err(why);
             }
             if Instant::now() >= end {
                 return Err(CdpError::NotLoaded);
@@ -619,23 +679,38 @@ impl Browser {
         self.check_scheme(url)?;
         let _busy = self.busy.locked();
         let (before, nav) = self.marks();
-        // Honor the caller's timeout (up to NAV_MAX) for the server to answer, not the 15 s
-        // general call timeout, which would otherwise cut a legitimate slow navigation short.
+        // The contract (docs/design/agent-browser.md): the server's answer may take `timeout`,
+        // and never less than the general call time; the load then has `timeout` from that answer.
+        // Both end by the first of those two bounds.
         let budget = nav_budget(timeout);
+        let started = Instant::now();
+        let answer_within = budget.max(CALL);
         let r = self
             .cdp
-            .call(
+            .call_unless(
                 Some(&self.session),
                 "Page.navigate",
                 json!({"url": url}),
-                budget,
+                answer_within,
+                Some(&|| self.hopeless(before)),
             )
-            .map_err(proto)?;
+            .map_err(|e| self.give_up(e))?;
         if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(("navigation_failed", format!("{url}: {e}")));
         }
-        self.wait_ready(budget).map_err(proto)?;
-        Ok(self.consequence(before, nav))
+        let end = (Instant::now() + budget).min(started + answer_within);
+        self.wait_ready(end, before).map_err(|e| self.give_up(e))?;
+        Ok(self.consequence(before, nav, Some(end)))
+    }
+
+    /// The error of a navigation that is given up. A load reported as timed out is also stopped,
+    /// so the page does not go on changing behind the answer.
+    fn give_up(&self, why: CdpError) -> (&'static str, String) {
+        if matches!(why, CdpError::Timeout { .. } | CdpError::NotLoaded) {
+            self.cdp
+                .send(Some(&self.session), "Page.stopLoading", json!({}));
+        }
+        proto(why)
     }
 
     pub fn back(&self, forward: bool) -> Res<Value> {
@@ -647,7 +722,7 @@ impl Browser {
             "history.back()"
         })
         .map_err(proto)?;
-        Ok(self.consequence(before, nav))
+        Ok(self.consequence(before, nav, None))
     }
 
     fn refs(&self) -> std::sync::MutexGuard<'_, Refs> {
@@ -678,7 +753,8 @@ impl Browser {
         let (url, title) = self.location();
         Ok(
             json!({"url": url, "title": title, "snapshot": rendered.text, "lines": rendered.lines,
-            "refs": rendered.refs, "truncated": rendered.truncated, "untrusted": true,
+            "refs": rendered.refs, "truncated": rendered.truncated,
+            "too_deep": rendered.too_deep, "untrusted": true,
             "seq": self.shared.feed.seq(),
             "hint": if out_of_refs {
                 "act with browser.click/fill {ref}; refs stay valid until the page navigates. This page has had as many refs as it gets, so newer elements have none: load it again with browser.navigate for fresh ones"
@@ -750,7 +826,7 @@ impl Browser {
             }
             self.page("Input.dispatchMouseEvent", p).map_err(proto)?;
         }
-        Ok(self.consequence(before, nav))
+        Ok(self.consequence(before, nav, None))
     }
 
     pub fn fill(&self, r: &str, text: &str, submit: bool) -> Res<Value> {
@@ -785,7 +861,7 @@ impl Browser {
                 json!([]),
             )
             .unwrap_or(Value::Null);
-        let mut c = self.consequence(before, nav);
+        let mut c = self.consequence(before, nav, None);
         c["value"] = value;
         Ok(c)
     }
@@ -801,7 +877,7 @@ impl Browser {
         let _busy = self.busy.locked();
         let (before, nav) = self.marks();
         self.key(spec)?;
-        Ok(self.consequence(before, nav))
+        Ok(self.consequence(before, nav, None))
     }
 
     pub fn evaluate(&self, expression: &str) -> Res<Value> {
@@ -814,7 +890,7 @@ impl Browser {
         } else {
             v
         };
-        let mut c = self.consequence(before, nav);
+        let mut c = self.consequence(before, nav, None);
         c["value"] = value;
         c["untrusted"] = json!(true);
         Ok(c)
@@ -890,6 +966,15 @@ impl Browser {
 
     /// Shows a picker on the page and returns the element the person clicks (as a ref).
     pub fn pick(&self, prompt: Option<&str>, timeout: Duration) -> Res<Value> {
+        let out = self.pick_in_page(prompt, timeout);
+        // Whatever failed, a browser that is gone is why.
+        match out {
+            Err((_, message)) if !self.alive() => Err(("browser_closed", message)),
+            out => out,
+        }
+    }
+
+    fn pick_in_page(&self, prompt: Option<&str>, timeout: Duration) -> Res<Value> {
         let tree = self.page("Page.getFrameTree", json!({})).map_err(proto)?;
         let frame = tree["frameTree"]["frame"]["id"]
             .as_str()
@@ -954,7 +1039,15 @@ impl Browser {
     }
 
     pub fn events(&self, after: u64, wait: Duration, kinds: &[String]) -> Value {
+        // The first call after the exit answers at once; later ones take their wait, so a
+        // client that paces itself on `wait` does not spin.
+        if !self.alive() && self.exit_reported.load(Ordering::SeqCst) {
+            std::thread::sleep(wait);
+        }
         let (items, seq, missed) = self.shared.feed.since(after, wait, kinds, || self.alive());
+        if !self.alive() {
+            self.exit_reported.store(true, Ordering::SeqCst);
+        }
         json!({"events": items, "seq": seq, "missed": missed, "alive": self.alive()})
     }
 
@@ -1044,169 +1137,4 @@ const FOCUS_FOR_FILL: &str = r#"function(text) {
 }"#;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A fake browser on the other end of the pipes: answers each call with an empty result and
-    /// hands the requests to the test.
-    fn fake_browser() -> (Arc<Cdp>, std::sync::mpsc::Receiver<Value>) {
-        use std::{fs::File, io::Read, os::fd::OwnedFd};
-        let (to_fake, we_write) = std::io::pipe().unwrap();
-        let (we_read, fake_writes) = std::io::pipe().unwrap();
-        let cdp = Cdp::start(
-            File::from(OwnedFd::from(we_read)),
-            File::from(OwnedFd::from(we_write)),
-            Box::new(|_, _, _| {}),
-        )
-        .unwrap();
-        let (seen_tx, seen) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            use std::io::Write;
-            let (mut from_us, mut to_us) = (to_fake, fake_writes);
-            let mut buf = Vec::new();
-            let mut b = [0u8; 1];
-            while from_us.read(&mut b).is_ok_and(|n| n == 1) {
-                if b[0] != 0 {
-                    buf.push(b[0]);
-                    continue;
-                }
-                let m: Value = serde_json::from_slice(&buf).unwrap();
-                buf.clear();
-                let reply = json!({"id": m["id"], "result": {}});
-                let _ = to_us.write_all(&[serde_json::to_vec(&reply).unwrap(), vec![0]].concat());
-                let _ = seen_tx.send(m);
-            }
-        });
-        (cdp, seen)
-    }
-
-    #[test]
-    fn a_page_is_told_to_refuse_every_download() {
-        // BRW-04
-        let (cdp, seen) = fake_browser();
-        deny_downloads(&cdp);
-        let m = seen.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(m["method"], "Browser.setDownloadBehavior");
-        assert_eq!(m["params"]["behavior"], "deny");
-    }
-
-    /// `browser.snapshot` may be taken again at will because it never takes a ref back.
-    #[test]
-    fn a_full_set_of_refs_keeps_every_ref_it_gave() {
-        let mut refs = Refs::default();
-        let given: Vec<_> = (0..3).map(|n| refs.name(n, 3).unwrap()).collect();
-        assert_eq!(refs.name(9, 3), None, "a new element gets none");
-        for (n, r) in given.iter().enumerate() {
-            assert_eq!(refs.name(n as i64, 3).as_ref(), Some(r));
-            assert_eq!(refs.by_ref.get(r), Some(&(n as i64)));
-        }
-        // Only a new document forgets them, and it never reuses a name.
-        refs.enter(1);
-        assert!(refs.by_ref.is_empty());
-        assert!(!given.contains(&refs.name(9, 3).unwrap()));
-    }
-
-    #[test]
-    fn the_bucket_lets_a_burst_through_then_holds_back_and_reports() {
-        // BRW-01
-        let t0 = Instant::now();
-        let mut b = Bucket::new(t0);
-        let out = (0..1000).filter(|_| b.take(t0).is_some()).count();
-        assert_eq!(out, BURST as usize);
-        // Two seconds later, tokens are back and the held-back count is handed over once.
-        let later = t0 + Duration::from_secs(2);
-        assert_eq!(b.take(later), Some(1000 - BURST as u64));
-        assert_eq!(b.take(later), Some(0));
-    }
-
-    #[test]
-    fn a_flooding_page_cannot_flood_the_event_log() {
-        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
-        let sink = seen.clone();
-        let shared = Shared::new(
-            "b1",
-            None,
-            Arc::new(move |kind: &str, _| sink.locked().push(kind.to_string())),
-        )
-        .unwrap();
-        for _ in 0..5000 {
-            shared.record("console_error", json!({"text": "x", "untrusted": true}));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        let n = seen.locked().len();
-        assert!(n <= BURST as usize + 5, "{n} events published");
-        // The browser's own feed still holds the newest ones.
-        assert_eq!(shared.feed.seq(), 5000);
-    }
-
-    #[test]
-    fn page_controlled_urls_carry_the_untrusted_label() {
-        // BRW-05
-        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
-        let _ = shared.page_session.set("s".into());
-        shared.on_event(
-            "Page.frameNavigated",
-            Some("s"),
-            &json!({"frame": {"url": "https://evil.example/"}}),
-        );
-        shared.on_event(
-            "Network.responseReceived",
-            Some("s"),
-            &json!({"response": {"status": 500, "url": "https://evil.example/x"}}),
-        );
-        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &[], || true);
-        assert_eq!(items.len(), 2);
-        assert!(items.iter().all(|i| i["untrusted"] == true), "{items:?}");
-    }
-
-    #[test]
-    fn a_renderer_crash_is_recorded_from_the_event_chromium_sends() {
-        // BRW: Chromium emits `Inspector.targetCrashed`, not `Target.targetCrashed`.
-        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
-        let _ = shared.page_session.set("s".into());
-        shared.on_event("Inspector.targetCrashed", Some("s"), &json!({}));
-        let (items, _, _) = shared
-            .feed
-            .since(0, Duration::ZERO, &["crashed".into()], || true);
-        assert_eq!(items.len(), 1, "a crash must be recorded");
-        assert_eq!(items[0]["reason"], "renderer crashed");
-        // The old (non-existent) event name records nothing.
-        shared.on_event("Target.targetCrashed", Some("s"), &json!({}));
-        let (again, _, _) = shared
-            .feed
-            .since(0, Duration::ZERO, &["crashed".into()], || true);
-        assert_eq!(again.len(), 1, "the wrong event name must not fire");
-    }
-
-    #[test]
-    fn a_pick_is_labelled_untrusted_even_when_it_is_not_an_object() {
-        // BRW-03/05
-        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
-        let _ = shared.page_session.set("s".into());
-        shared.on_event(
-            "Runtime.bindingCalled",
-            Some("s"),
-            &json!({"name": PICK_BINDING, "payload": "\"plain\""}),
-        );
-        let (items, _, _) = shared
-            .feed
-            .since(0, Duration::ZERO, &["pick".into()], || true);
-        assert_eq!(items[0]["untrusted"], true);
-    }
-
-    #[test]
-    fn navigate_honors_a_timeout_above_the_general_call_timeout() {
-        // BRW finding 2: a caller asking for 30 s must not be cut to the 15 s general timeout,
-        // and a very large request is bounded to NAV_MAX.
-        assert_eq!(nav_budget(Duration::from_secs(30)), Duration::from_secs(30));
-        assert!(nav_budget(Duration::from_secs(30)) > CALL);
-        assert_eq!(nav_budget(Duration::from_secs(600)), NAV_MAX);
-    }
-
-    #[test]
-    fn the_picker_ignores_events_the_page_made_up() {
-        // BRW-03: the script checks isTrusted on the events that choose or cancel.
-        let js = include_str!("pick.js");
-        assert!(js.matches("isTrusted").count() >= 3);
-    }
-}
+mod tests;

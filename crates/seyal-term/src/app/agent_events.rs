@@ -12,8 +12,8 @@ fn needs_window_attention(alert: &Value, focused: bool, mode: notices::Mode) -> 
 impl App {
     pub(super) fn refresh_agent_status(&mut self) {
         let Some(proxy) = self.proxy.clone() else {
-            let handovers = self.call("agent.handovers", json!({}));
-            let agents = self.call("agent.list", json!({}));
+            let read = |method| self.read_answer(method, json!({})).unwrap_or_default();
+            let (handovers, agents) = (read("agent.handovers"), read("agent.list"));
             self.apply_agents(handovers, agents);
             return;
         };
@@ -24,12 +24,11 @@ impl App {
         self.agents_pending = true;
         let rt = self.rt.clone();
         std::thread::spawn(move || {
-            let handovers = rt
-                .call_background("agent.handovers", json!({}))
-                .unwrap_or_default();
-            let agents = rt
-                .call_background("agent.list", json!({}))
-                .unwrap_or_default();
+            let read = |method| {
+                super::reread::answer_of(method, rt.call_background(method, json!({})))
+                    .unwrap_or_default()
+            };
+            let (handovers, agents) = (read("agent.handovers"), read("agent.list"));
             let _ = proxy.send_event(UserEvent::AgentsReady(handovers, agents));
         });
     }
@@ -39,15 +38,25 @@ impl App {
     /// when it may have changed; one call only when it did.
     pub(super) fn report_attention_focus(&mut self) {
         let looking = (self.window_focused && !self.tab.is_empty()).then(|| self.tab.clone());
-        if self.alert_focus.as_ref() == Some(&looking) {
+        // Core forgets a window's focus with its connection, so a reopened one is told again.
+        if self.alert_focus.as_ref() == Some(&(self.rt.link_generation(), looking.clone())) {
             return;
         }
-        self.alert_focus = Some(looking.clone());
         let mut params = json!({"client": format!("term-{}", std::process::id())});
-        if let Some(tab) = looking {
+        if let Some(tab) = &looking {
             params["tab"] = json!(tab);
         }
-        let _ = self.rt.call("alert.focus", params);
+        #[cfg(test)]
+        {
+            self.focus_reports += 1;
+        }
+        // Not once per frame: an unanswered report is made again by the retry timer.
+        if self.read_answer("alert.focus", params).is_some() {
+            self.reread_answered(super::reread::what::FOCUS);
+        } else {
+            self.reread_failed(super::reread::what::FOCUS);
+        }
+        self.alert_focus = Some((self.rt.link_generation(), looking));
     }
 
     /// One alert from Core (`alert.new`): the one path agent news takes to a person. Core has
@@ -162,7 +171,13 @@ impl App {
         self.notices.settle_attention(&waiting);
     }
 
+    /// `Null` stands for a read that did not answer: what is shown stays and is read again.
     pub(super) fn apply_agents(&mut self, handovers: Value, agents: Value) {
+        if handovers.is_null() || agents.is_null() {
+            self.reread_failed(super::reread::what::AGENTS);
+            return;
+        }
+        self.reread_answered(super::reread::what::AGENTS);
         self.settle_waiting_toasts(&agents);
         self.agent_status.clear();
         self.panels.live.clear();

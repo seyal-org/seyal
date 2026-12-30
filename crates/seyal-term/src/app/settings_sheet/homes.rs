@@ -202,10 +202,7 @@ impl App {
     fn refresh_key_data(&mut self) {
         // Keep the current bindings on a non-answering (busy) read rather than clear every custom
         // shortcut while a slow action holds the connection (#420).
-        if let Some(bindings) = self
-            .read_ok("keys.list", json!({}))
-            .and_then(|v| v["bindings"].as_array().cloned())
-        {
+        if let Some(bindings) = self.read_bindings() {
             self.key_bindings = bindings;
             self.user_bindings = self.key_bindings.clone();
             self.warm_param_cache();
@@ -322,10 +319,13 @@ impl App {
     pub(super) fn apply_keys_undo(&mut self, undo: KeysUndo) {
         // Keys changed since (a config reload, another window, a script): replaying would
         // overwrite that newer change, so nothing is replayed.
-        let now = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let Some(listed) = self.read_answer("keys.list", json!({})) else {
+            return self.homes_notice(
+                "The shortcuts could not be read, so nothing was undone.",
+                Some(undo),
+            );
+        };
+        let now = listed["bindings"].as_array().cloned().unwrap_or_default();
         if fingerprint(&now) != undo.after {
             self.refresh_key_data();
             return self.homes_notice(

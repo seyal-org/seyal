@@ -484,6 +484,10 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
                 if let Some(health) = health {
+                    // Also tells the service again where this window looks: a connection
+                    // dropped while the window was idle is only noticed by using it.
+                    self.alert_focus = None;
+                    self.report_attention_focus();
                     self.observe_service_interruption(health["service_interruption"].as_str());
                 }
             }
@@ -520,57 +524,15 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
-                if self.worktree_form_complete(&name, &value) {
-                    self.force_dirty = true;
-                    return;
-                }
-                if self.connection_read_answered(&name, &value) {
-                    return self.sync();
-                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;
                 }
-                if name == "pane.close" {
-                    self.finish_pane_close(value.get("error").is_none());
-                }
-                if name == "worktree.remove" {
-                    self.worktree_removed(&value);
-                }
-                if matches!(name.as_str(), "tab.broadcast" | "pane.multifocus") {
-                    self.ask_protected_broadcast(&name, &value);
-                }
-                if name == "pane.reopen" && value.get("error").is_none() {
-                    self.undo_toast = None;
-                }
-                if name == "remote.session" && value.get("error").is_none() {
-                    self.ssh_session_opened(&value);
-                }
-                if name.starts_with("host.") {
-                    self.hosts_answered(&name, &value);
-                }
-                if name == "token.revoke" {
-                    self.agents_answered();
-                }
-                if name.starts_with("forward.") {
-                    self.forwards_answered();
-                }
-                if name == "sshkey.list" {
-                    self.keys_listed(&value);
-                }
-                self.settings_action_done(&name, &value);
-                // A failed task is shown in its reopened form, not as a second notice.
-                if !self.task_answered(&name, &value) {
-                    self.note_action_result(&name, &value);
-                }
-                if name.starts_with("pane.")
-                    || name.starts_with("tab.")
-                    || name.starts_with("workspace.")
-                    || name == "diff.view"
-                {
-                    self.request_layout();
-                }
-                self.force_dirty = true;
+                self.action_answered(name, value);
+            }
+            UserEvent::BoundReady => {
+                self.poll_bound();
+                self.sync();
             }
         }
     }
@@ -695,7 +657,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Occluded(occluded) => {
-                self.window_occluded = occluded;
+                self.occlusion_changed(occluded);
                 trace::mark(if occluded {
                     "window_occluded"
                 } else {
@@ -819,6 +781,8 @@ impl ApplicationHandler<UserEvent> for App {
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
         self.settings_poll();
+        let reread_due = self.reread_tick(Instant::now());
+        let held_until = self.bound_tick(Instant::now());
         let active = self.active_transition();
         let settings_frame = self.settings_frame_due();
         if settings_frame {
@@ -933,6 +897,8 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = reread_due.map_or(next, |due| next.min(due.max(now)));
+            let next = held_until.map_or(next, |due| next.min(due.max(now)));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)
@@ -965,6 +931,69 @@ impl ApplicationHandler<UserEvent> for App {
                 .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
         }
+    }
+}
+
+impl App {
+    /// A window seen again asks for the desktop's appearance at once: it may have changed
+    /// while nothing was probing.
+    pub(super) fn occlusion_changed(&mut self, occluded: bool) {
+        self.window_occluded = occluded;
+        if !occluded {
+            self.last_os_probe = None;
+            self.poll_os_appearance();
+        }
+    }
+
+    /// What the window does with the reply of an action it asked for.
+    pub(super) fn action_answered(&mut self, name: String, value: Value) {
+        if self.worktree_form_complete(&name, &value) {
+            self.force_dirty = true;
+            return;
+        }
+        if self.connection_read_answered(&name, &value) {
+            return self.sync();
+        }
+        if name == "pane.close" {
+            self.finish_pane_close(value.get("error").is_none());
+        }
+        if name == "worktree.remove" {
+            self.worktree_removed(&value);
+        }
+        if matches!(name.as_str(), "tab.broadcast" | "pane.multifocus") {
+            self.ask_protected_broadcast(&name, &value);
+        }
+        if name == "pane.reopen" && value.get("error").is_none() {
+            self.undo_toast = None;
+        }
+        if name == "remote.session" && value.get("error").is_none() {
+            self.ssh_session_opened(&value);
+        }
+        if name.starts_with("host.") {
+            self.hosts_answered(&name, &value);
+        }
+        if name == "token.revoke" {
+            self.agents_answered();
+        }
+        if name.starts_with("forward.") {
+            self.forwards_answered();
+        }
+        if name == "sshkey.list" {
+            self.keys_listed(&value);
+        }
+        self.settings_action_done(&name, &value);
+        // A failed task is shown in its reopened form, not as a second notice.
+        if !self.task_answered(&name, &value) {
+            self.note_action_result(&name, &value);
+        }
+        if name.starts_with("pane.")
+            || name.starts_with("tab.")
+            || name.starts_with("workspace.")
+            || name == "diff.view"
+        {
+            self.request_layout();
+        }
+        self.force_dirty = true;
     }
 }
 

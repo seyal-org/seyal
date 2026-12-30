@@ -9,9 +9,9 @@ impl App {
     pub(super) fn with_backend(proxy: Option<EventLoopProxy<UserEvent>>, rt: Backend) -> Self {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
-        let key_bindings = rt
-            .call("keys.list", json!({}))
-            .ok()
+        let keys = reread::answer_of("keys.list", rt.call("keys.list", json!({})));
+        let keys_unanswered = keys.is_none();
+        let key_bindings = keys
             .and_then(|v| v["bindings"].as_array().cloned())
             .unwrap_or_default();
         let input_dispatch = proxy
@@ -20,7 +20,7 @@ impl App {
         let resize_dispatch = proxy
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-sizing"));
-        Self {
+        let mut app = Self {
             tile_context: Default::default(),
             proxy,
             input_dispatch,
@@ -108,6 +108,8 @@ impl App {
             fail_running_read: false,
             #[cfg(test)]
             fail_reads: false,
+            #[cfg(test)]
+            read_fault: None,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),
@@ -145,6 +147,8 @@ impl App {
             cursor_visible: true,
             window_focused: true,
             alert_focus: None,
+            #[cfg(test)]
+            focus_reports: 0,
             window_occluded: false,
             viewport_size: (1280, 800),
             initial_window_size: (900, 600),
@@ -228,6 +232,10 @@ impl App {
             key_conflicts: vec![],
             key_problems: vec![],
             user_bindings: key_bindings,
+            reread: Default::default(),
+            bound_held: None,
+            bound_replies: Default::default(),
+            bound_serial: 0,
             pending_key_sequence: None,
             search_results: vec![],
             hint_results: vec![],
@@ -281,6 +289,10 @@ impl App {
             inbox_first: 0,
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
+        };
+        if keys_unanswered {
+            app.reread_failed(reread::what::BINDINGS);
         }
+        app
     }
 }

@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -44,6 +44,8 @@ pub(crate) struct Remote {
     narrowed: AtomicBool,
     changing_authority: AtomicBool,
     follower: ScreenFollower,
+    /// Window connections opened since the first: the service keeps some state per connection.
+    reopened: AtomicU64,
 }
 
 /// The majors this window speaks. The service picks the highest it shares; with none in common
@@ -99,6 +101,7 @@ impl Remote {
             conn: Mutex::new(Client::connect(&socket).ok()),
             narrowed: AtomicBool::new(false),
             changing_authority: AtomicBool::new(false),
+            reopened: AtomicU64::new(0),
             follower: ScreenFollower::start(
                 move || {
                     connect_window(&path).or_else(|_| {
@@ -140,7 +143,8 @@ impl Remote {
         if self.changing_authority.load(Ordering::Acquire) {
             return Err(authority_pending());
         }
-        self.call_on(conn, method, params, !self.narrowed.load(Ordering::Acquire))
+        let reconnect = !self.narrowed.load(Ordering::Acquire);
+        self.call_on(conn, method, params, reconnect, Some(&self.reopened))
     }
 
     fn call_in_worker(&self, method: &str, params: Value) -> CallResult {
@@ -153,6 +157,7 @@ impl Remote {
         method: &str,
         params: Value,
         reconnect: bool,
+        opened: Option<&AtomicU64>,
     ) -> CallResult {
         // One retry on a fresh connection: the service may have restarted since the last call.
         for attempt in 0..2 {
@@ -163,7 +168,12 @@ impl Remote {
                     ));
                 }
                 match connect_window(&self.socket) {
-                    Ok(c) => *conn = Some(c),
+                    Ok(c) => {
+                        *conn = Some(c);
+                        if let Some(opened) = opened {
+                            opened.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                     Err(e) => return Err(connect_refusal(e)),
                 }
             }
@@ -222,6 +232,7 @@ impl ConnectionChange {
             method,
             params,
             !self.0.narrowed.load(Ordering::Acquire),
+            Some(&self.0.reopened),
         );
         // The service may have changed permissions even if it did not deliver a reply.
         self.0.narrowed.store(true, Ordering::Release);
@@ -313,7 +324,7 @@ impl Backend {
                 Err(authority_pending())
             }
             Backend::Remote(remote) if !remote.narrowed.load(Ordering::Acquire) => {
-                remote.call_on(conn, method, params, true)
+                remote.call_on(conn, method, params, true, None)
             }
             Backend::Remote(remote) => {
                 *conn = None;
@@ -441,6 +452,27 @@ impl Backend {
 
     pub(crate) fn is_remote(&self) -> bool {
         matches!(self, Backend::Remote(_))
+    }
+
+    /// Changes when the window's connection was reopened or the service restarted, so whatever
+    /// the service held for this window has to be told again (both stay 0 for its own runtime).
+    pub(crate) fn link_generation(&self) -> (u64, u64) {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(_) => (0, 0),
+            Backend::Remote(r) => (r.reopened.load(Ordering::Relaxed), r.follower.restarts()),
+        }
+    }
+
+    /// Breaks the window's connection, as a service that drops it would.
+    #[cfg(test)]
+    pub(crate) fn break_window_link(&self) {
+        if let Backend::Remote(r) = self
+            && let Some(client) = r.conn.locked().as_ref()
+            && let Ok(socket) = client.cancellation_socket()
+        {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     /// Counts service runs seen (always 0 for a window's own runtime).

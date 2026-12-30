@@ -90,15 +90,15 @@ fn custom_key_sequences_have_prefix_exact_and_cancelable_states() {
     let bindings =
         vec![json!({"default":false,"chord":"ctrl+k ctrl+c","action":"pane.balance","params":{}})];
     assert!(matches!(
-        key_sequence_step(&bindings, "ctrl+k"),
+        key_sequence_step(&bindings, "ctrl+k", false),
         KeySequenceStep::Prefix(_)
     ));
     assert!(matches!(
-        key_sequence_step(&bindings, "ctrl+k ctrl+c"),
+        key_sequence_step(&bindings, "ctrl+k ctrl+c", false),
         KeySequenceStep::Exact(_)
     ));
     assert!(matches!(
-        key_sequence_step(&bindings, "ctrl+k ctrl+x"),
+        key_sequence_step(&bindings, "ctrl+k ctrl+x", false),
         KeySequenceStep::None
     ));
 }

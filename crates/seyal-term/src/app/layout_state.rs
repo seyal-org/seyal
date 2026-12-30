@@ -5,27 +5,6 @@ impl App {
     pub(super) fn call(&self, n: &str, p: Value) -> Value {
         reply_value(n, self.rt.call(n, p))
     }
-    /// A read that returns the reply only when the service actually answered. A busy or failed
-    /// read (a slow action holding the window's single connection, #420) returns `None` so the
-    /// caller keeps what it already has, instead of a default/empty value that would wipe the
-    /// theme, font, keybindings, hosts or the approval inbox mid-session.
-    pub(super) fn read_ok(&self, n: &str, p: Value) -> Option<Value> {
-        #[cfg(test)]
-        if self.fail_reads {
-            return None;
-        }
-        self.rt.call(n, p).ok()
-    }
-    /// Re-reads the person's keybindings, keeping the current set if the read does not answer.
-    pub(super) fn reload_user_bindings(&mut self) {
-        if let Some(bindings) = self
-            .read_ok("keys.list", json!({}))
-            .and_then(|v| v["bindings"].as_array().cloned())
-        {
-            self.user_bindings = bindings;
-            self.warm_param_cache();
-        }
-    }
     pub(super) fn setup_layout(&mut self) {
         self.warm_param_cache();
         let result = self.take_bootstrap();
@@ -235,6 +214,7 @@ impl App {
             }
             self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
             if e["kind"] == backend::GAP_KIND {
+                self.alert_focus = None;
                 // Events were missed (the window stalled, or the service dropped them): reload
                 // everything events would have told it.
                 self.settings();
