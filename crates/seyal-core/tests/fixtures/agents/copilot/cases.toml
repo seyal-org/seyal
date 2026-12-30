@@ -84,6 +84,180 @@ file = "1.0.129-error-occurred.json"
 origin = "stub-model"
 event = "ErrorOccurred"
 
+# Issue #832 evidence
+# The read tool opened a synthetic file outside both the work directory and the isolated home without an approval.
+# Offline Copilot exposed no general URL-fetch tool.
+
+[[case]]
+state = "approval"
+file = "832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-persistent-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-persistent-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-persistent-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-persistent-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-persistent-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-persistent-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-compound-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-compound-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-compound-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-compound-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-persistent-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-edit-answered-proof.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-quote-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-outside-external-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-outside-external-48.txt"
+origin = "stub-model"
+
 [limits.background]
 status = "partial"
 reason = "The CLI reported a running asynchronous shell on screen, but agentStop has no task list and screen rules cannot report background work."
@@ -98,7 +272,7 @@ evidence = "acp/acp-initialize.jsonl"
 
 [actions.answer]
 status = "tested"
-evidence = "1.0.129-approval-80.txt"
+evidence = "832-approval-proof.txt"
 
 [actions.handover]
 status = "tested"

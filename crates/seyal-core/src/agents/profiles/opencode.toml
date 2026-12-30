@@ -14,8 +14,10 @@ drop_rules = ["*"]
 id = "permission"
 state = "blocked"
 wait = "approval"
-tail = 9
-contains = ["△ permission required", "allow once", "always allow", "reject", "⇆ select"]
+# The options use the same text for every selection. A highlighted color alone
+# cannot authorize answer keys, and a long diff separates the title from the choices.
+tail = 16
+contains = ["△ permission required", "allow once", "always allow", "reject", "ctrl+f fullscreen", "⇆ select"]
 
 [[detect.rules]]
 id = "question"

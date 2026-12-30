@@ -58,6 +58,98 @@ file = "2.5.1-succeeded.json"
 origin = "stub-model"
 event = "session.execution.succeeded"
 
+# Issue #832 evidence
+
+[[case]]
+state = "approval"
+file = "832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-command-long-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-outside-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-outside-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-proof.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-48.txt"
+origin = "stub-model"
+
 [limits.background]
 status = "partial"
 reason = "The CLI reported a detached shell under data.info in experimental.job.updated. The hook engine expects a top-level array of tasks on an idle report."
@@ -72,7 +164,8 @@ evidence = "acp/acp-initialize.jsonl"
 
 [actions.answer]
 status = "partial"
-reason = "Enter allowed once and two Right keys then Enter rejected. The highlight is color-only, so the screen rule cannot safely bind those keys."
+evidence = "832-approval-proof.txt"
+reason = "File, command and other permission dialogs signal selection only with color. The text rule recognizes the dialog but cannot safely bind an answer."
 
 [actions.handover]
 status = "tested"
