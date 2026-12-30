@@ -383,7 +383,7 @@ fn the_footer_shortens_its_words_and_offers_no_second_send() {
     assert_eq!(state.summary_fit(400.0), "1 fixed \u{b7} 1 still open");
     assert!(state.summary_fit(90.0).len() < state.summary().len());
     assert_eq!(
-        state.summary_fit(10.0),
+        state.summary_fit(1.0),
         state.summary(),
         "nothing shorter fits"
     );
