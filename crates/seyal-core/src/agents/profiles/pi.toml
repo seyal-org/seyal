@@ -96,13 +96,20 @@ text = '''
 import { spawn } from "node:child_process";
 
 export default function (pi) {
+  let stopReason;
+  pi.on("agent_start", () => { stopReason = undefined; });
+  pi.on("agent_end", (event) => {
+    stopReason = event.messages.findLast((message) => message.role === "assistant")?.stopReason;
+  });
   pi.on("agent_settled", (event, ctx) => {
+    const settledReason = event.aborted ? undefined : stopReason;
+    stopReason = undefined;
     const cli = process.env.SEYAL_CLI;
     if (!cli) return;
 
     try {
       const payload = JSON.stringify({
-        ...event,
+        stop_reason: settledReason,
         session_id: ctx.sessionManager.getSessionId(),
         transcript_path: ctx.sessionManager.getSessionFile(),
       });
@@ -130,6 +137,12 @@ report = "hook"
 
 [[integration.hooks.rules]]
 event = "agent_settled"
+when = { field = "stop_reason", values = ["error"] }
+out = { state = "failed", fields = ["stop_reason"] }
+
+[[integration.hooks.rules]]
+event = "agent_settled"
+when = { field = "stop_reason", values = ["stop"] }
 out = { state = "idle" }
 
 [transcript]

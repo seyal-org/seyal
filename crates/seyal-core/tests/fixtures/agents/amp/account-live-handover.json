@@ -1,0 +1,14 @@
+{
+  "status": "result_ready",
+  "delivery": "delivered",
+  "delivered": {
+    "delivered": true,
+    "ready_evidence": "rule:composer-idle",
+    "reason": null
+  },
+  "result": {
+    "source": "claimed",
+    "text": "handed",
+    "untrusted": true
+  }
+}

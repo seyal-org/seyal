@@ -1025,6 +1025,9 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
+        if !self.outcome_is_current(x, occupant.as_ref()) {
+            return Ok(json!({"applied": false, "reason": "stale transcript outcome"}));
+        }
         let correlated = submission.is_some();
         if let Some(submission) = &submission
             && !x.matches_submission(submission)

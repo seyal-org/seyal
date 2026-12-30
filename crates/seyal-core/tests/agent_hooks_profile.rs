@@ -435,7 +435,7 @@ fn a_kind_without_a_profile_has_no_installer() {
         "agent.manifest_load",
         json!({"json": json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}}).to_string()}),
     );
-    for k in ["amp", "nope", "zeta"] {
+    for k in [seyal_core::agents::manifest::GENERIC, "nope", "zeta"] {
         assert_eq!(
             code(&r, "hooks.install", json!({"agent": k, "confirm": true})),
             "invalid_params",
@@ -586,7 +586,7 @@ fn a_reported_hook_event_maps_by_the_kinds_profile() {
     assert!(a["wait"].is_null(), "{a}");
 
     // A kind with no profile maps nothing and says so.
-    for k in ["amp", "nope"] {
+    for k in [seyal_core::agents::manifest::GENERIC, "nope"] {
         let e = r
             .call(
                 "pane.report",

@@ -22,6 +22,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+pub(crate) mod outcome;
+
 use super::manifest::TranscriptProfile;
 use crate::{
     platform::clip,

@@ -7,7 +7,9 @@ Keep implementation and review moving in separate panes. For example, let one ag
 
 A PTY agent profile can set `input.paste_submit_delay_ms` from 0 to 250. This gives the agent time to process a paste before Seyal sends Enter. The Gemini profile uses 75 ms. If a delivered prompt remains in the agent’s input and no work starts, Seyal marks the handover as needing attention. (**Not in release 2026.12.16**)
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. A background wait inferred from the terminal footer has no task count. (**Not in release 2026.12.16**)
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. (**Not in release 0.0.1-beta.6**)
+
+**Not in release 0.0.1-beta.6.** A verified idle composer can still show a background wait while the provider lists running work in its status row. Screen-inferred background waits have no task count. A narrow pane can shorten the footer or show a running-task row in its place. Codex remains idle at its empty composer when its keyboard hint changes with the pane width.
 
 ## Follow multiple agents
 

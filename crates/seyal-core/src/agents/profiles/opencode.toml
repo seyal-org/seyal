@@ -35,6 +35,12 @@ tail = 4
 contains = ["esc interrupt", "ctrl+p commands", "╹▀▀▀"]
 
 [[detect.rules]]
+id = "working-esc-interrupt-clipped"
+state = "working"
+tail = 4
+contains = ["esc...rupt", "ctrl+p commands", "╹▀▀▀"]
+
+[[detect.rules]]
 id = "composer-background"
 state = "idle"
 wait = "background"

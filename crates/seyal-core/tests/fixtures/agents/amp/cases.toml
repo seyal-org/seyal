@@ -1,6 +1,24 @@
 recorded_with = "amp 0.0.1798646444-g22e454"
 
 [[case]]
+state = "idle"
+file = "amp-welcome-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "input"
+file = "amp-low-credit-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "input"
+file = "amp-bad-failed.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
 state = "input"
 file = "sign-in-80.txt"
 origin = "no-account"
@@ -118,7 +136,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.result]
 status = "tested"
-evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+evidence = "account-live-handover.json"
 
 [actions.reply]
 status = "tested"
@@ -142,7 +160,7 @@ evidence = "amp-deny-after1.txt"
 
 [actions.handover]
 status = "tested"
-evidence = "boxed-composer-replay.txt"
+evidence = "account-live-handover.json"
 
 [actions.mcp]
 status = "tested"

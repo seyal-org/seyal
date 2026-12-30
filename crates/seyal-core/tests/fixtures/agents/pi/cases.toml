@@ -26,7 +26,7 @@ file = "unknown-help.txt"
 origin = "no-account"
 
 [[case]]
-state = "done"
+state = "unknown"
 file = "agent-settled.json"
 origin = "stub-model"
 event = "agent_settled"
@@ -162,10 +162,6 @@ origin = "stub-model"
 styled = true
 answer = { approve = [], deny = [] }
 
-[limits.done]
-status = "partial"
-reason = "The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result."
-
 [limits.background]
 status = "none"
 reason = "A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs."
@@ -227,3 +223,15 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 [actions.access]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[[case]]
+state = "done"
+file = "agent-settled-stop.json"
+origin = "stub-model"
+event = "agent_settled"
+
+[[case]]
+state = "failed"
+file = "agent-settled-error.json"
+origin = "stub-model"
+event = "agent_settled"

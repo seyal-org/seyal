@@ -80,6 +80,8 @@ struct Case {
     origin: String,
     /// The hook event of a JSON payload; absent for a screen.
     event: Option<String>,
+    /// Masked provider JSONL when settlement joins the hook to the transcript.
+    transcript: Option<String>,
     /// 1-based row and column: draw the screen in a pane with the cursor there and read it live.
     cursor: Option<[u16; 2]>,
     #[serde(rename = "answer")]
@@ -167,6 +169,96 @@ fn read_hook(manifest: &Loaded, kind: &str, event: &str, text: &str) -> String {
             if name == "idle" { "done".into() } else { name }
         }
     }
+}
+
+fn read_transcript_hook(
+    runtime: &Arc<Runtime>,
+    manifest: &Loaded,
+    name: &str,
+    kind: &str,
+    case: &Case,
+    contents: &str,
+    invalidate: bool,
+) -> String {
+    use seyal_core::access::{Caller, with_caller};
+
+    let event = case.event.as_deref().unwrap();
+    let fixture = dir(kind).join(case.transcript.as_ref().unwrap());
+    let profile = manifest.kind(kind).unwrap();
+    let root = profile.transcript.as_ref().unwrap().roots[0]
+        .strip_prefix("~/")
+        .unwrap();
+    let base = PathBuf::from(std::env::var_os("HOME").unwrap()).join(root);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = base.join(format!("{name}.jsonl"));
+    let mut fields: Value = serde_json::from_str(contents).unwrap();
+    let path_field = profile
+        .hooks
+        .as_ref()
+        .unwrap()
+        .transcript_field
+        .as_ref()
+        .unwrap();
+    fields[path_field] = json!(path);
+    let call = |method, args| runtime.call(method, args).unwrap();
+    let agent = call(
+        "agent.start",
+        json!({"name":name,"kind":kind,"placement":"tab",
+        "argv":["/bin/sh","-c","exec sleep 30"]}),
+    );
+    let caller = Caller {
+        scopes: vec!["read".into(), "input".into()],
+        sessions: Some(vec![agent["session"].as_str().unwrap().into()]),
+        panes: Some(vec![agent["pane"].as_str().unwrap().into()]),
+        ..Caller::full()
+    };
+    let working = || {
+        with_caller(Some(caller.clone()), || {
+            assert_eq!(
+                call(
+                    "pane.report",
+                    json!({"pane":agent["pane"],"state":"working"})
+                )["applied"],
+                true
+            );
+        });
+        call("agent.get", json!({"agent":name}))["report"]["id"].clone()
+    };
+    let initial = invalidate.then(working);
+    let response = with_caller(Some(caller.clone()), || {
+        call(
+            "pane.report",
+            json!({
+                "pane":agent["pane"], "hook":{"kind":kind,"event":event,"fields":fields}
+            }),
+        )
+    });
+    assert_eq!(response["reason"], "transcript outcome pending");
+    if let Some(initial) = initial {
+        assert_eq!(
+            working(),
+            initial,
+            "the second working report reuses its ID"
+        );
+    } else {
+        assert!(call("agent.get", json!({"agent":name}))["report"].is_null());
+    }
+    // The provider can only write its final outcome after the synchronous hook returns.
+    std::fs::write(&path, std::fs::read(fixture).unwrap()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let observed = loop {
+        let view = call("agent.get", json!({"agent":name}));
+        match view["report"]["state"].as_str() {
+            Some("idle") => break "done",
+            Some("failed") => break "failed",
+            Some("working") if Instant::now() >= deadline => break "working",
+            _ if Instant::now() >= deadline => break "unknown",
+            _ => std::thread::sleep(Duration::from_millis(25)),
+        }
+    };
+    call("agent.close", json!({"agent":name,"confirm":true}));
+    std::fs::remove_file(path).unwrap();
+    observed.into()
 }
 
 fn read_pane(r: &Arc<Runtime>, name: &str, kind: &str, path: &Path, c: &Case) -> String {
@@ -271,12 +363,44 @@ fn a_failed_pane_case_replays_after_a_submission() {
         file: "failure.txt".into(),
         origin: "synthetic".into(),
         event: None,
+        transcript: None,
         cursor: Some([3, 3]),
         _answer: None,
         styled: false,
     };
     assert_eq!(read_pane(&r, "failure", "codex", &path, &case), "failed");
     common::remove_own(&scratch).unwrap();
+}
+
+#[test]
+fn an_outcome_from_an_older_turn_cannot_replace_a_newer_report() {
+    let manifest = Store::default().active;
+    let runtime = Runtime::new();
+    let (kind, _) = manifest
+        .manifest
+        .kinds
+        .iter()
+        .find(|(_, k)| k.transcript.as_ref().is_some_and(|p| p.outcome.is_some()))
+        .unwrap();
+    let case = load(kind)
+        .unwrap()
+        .cases
+        .into_iter()
+        .find(|case| case.state == "done" && case.transcript.is_some())
+        .unwrap();
+    let body = std::fs::read_to_string(dir(kind).join(&case.file)).unwrap();
+    assert_eq!(
+        read_transcript_hook(
+            &runtime,
+            &manifest,
+            "outcome-race",
+            kind,
+            &case,
+            &body,
+            true
+        ),
+        "working"
+    );
 }
 
 #[test]
@@ -301,7 +425,21 @@ fn every_recorded_case_reads_as_the_state_it_shows() {
             let text = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let got = match (&c.event, c.cursor, c.styled) {
-                (Some(event), None, false) => read_hook(&manifest, &kind, event, &text),
+                (Some(event), None, false) => {
+                    if c.transcript.is_some() {
+                        read_transcript_hook(
+                            &r,
+                            &manifest,
+                            &format!("{kind}-{i}"),
+                            &kind,
+                            c,
+                            &text,
+                            false,
+                        )
+                    } else {
+                        read_hook(&manifest, &kind, event, &text)
+                    }
+                }
                 (None, Some(_), false) => read_pane(&r, &format!("{kind}-{i}"), &kind, &path, c),
                 (None, None, false) if c.file.ends_with(".cells.json") => {
                     let cells: recorded_cells::RecordedCells = serde_json::from_str(&text)
@@ -314,6 +452,7 @@ fn every_recorded_case_reads_as_the_state_it_shows() {
                     match (got.state, got.rule.and_then(|r| r.wait)) {
                         ("blocked", Some(HookWait::Approval)) => "approval".into(),
                         ("blocked", Some(HookWait::Input)) => "input".into(),
+                        ("idle", Some(HookWait::Background)) => "background".into(),
                         (state, _) => state.into(),
                     }
                 }

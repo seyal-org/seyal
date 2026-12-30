@@ -49,6 +49,7 @@ state = "approval"               # working approval input failed done background
 file = "1.2.3-approval.txt"      # screen text, or a hook payload when `event` is set
 origin = "account"               # account | stub-model | no-account
 # event = "Stop"                 # the hook event that delivered this JSON payload
+# transcript = "outcomes/turn.jsonl" # masked transcript for an outcome-backed hook
 # cursor = [18, 4]               # 1-based row, column: replay plain text in a live pane
 # styled = true                  # alternatively replay recorded session.screen cells and cursor
 

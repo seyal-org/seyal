@@ -37,7 +37,8 @@ pub const GENERIC: &str = "generic";
 mod input;
 mod integration_validation;
 use integration_validation::{
-    validate_hooks, validate_legacy_hooks, validate_pane_env, validate_transcript,
+    supports_transcript_outcome, validate_hooks, validate_legacy_hooks, validate_pane_env,
+    validate_transcript,
 };
 mod painted_suggestion;
 mod styled_selection;
@@ -80,10 +81,27 @@ pub struct Rule {
     /// Declare `input` for a question that is safe to answer with text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<HookWait>,
+    /// Where a background count belongs relative to the verified composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_row: Option<BackgroundRow>,
     /// Optional user-facing reason for a blocked screen. Errors use the observed banner text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundRow {
+    /// A signed physical row offset from the composer. Zero is the last nonblank row.
+    pub offset: i8,
+    pub before: String,
+    pub after: String,
+    /// Other full suffixes observed on the same status row, such as plural or clipped text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_after: Vec<String>,
+    /// Match a status label between a literal row prefix and suffix instead of a positive count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
+}
+
 impl Rule {
     /// Digest of everything that decides what the rule matches and types; a user rule or grant is
     /// bound to it, so a redefined rule of the same id stops being covered.
@@ -369,6 +387,24 @@ pub struct TranscriptReplyProfile {
     pub turn_path: Vec<String>,
 }
 
+/// A transcript outcome linked to its provider settlement hook.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptOutcomeProfile {
+    pub event: String,
+    pub anchor_field: String,
+    pub record: TranscriptSelect,
+    /// A newer turn-start record makes the preceding outcome obsolete.
+    pub started: TranscriptSelect,
+    pub anchor_id: Vec<String>,
+    pub anchor_parent: Vec<String>,
+    pub answer_id: Vec<String>,
+    pub turn_id: Vec<String>,
+    pub reason: Vec<String>,
+    pub completed: String,
+    pub failed: Vec<String>,
+    pub completed_when: TranscriptSelect,
+}
+
 /// How `thread.transcript` reads a provider file or invokes a provider export on demand.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptProfile {
@@ -384,6 +420,8 @@ pub struct TranscriptProfile {
     /// Identity in the document or first JSONL record. Files without it use their basename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_path: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TranscriptOutcomeProfile>,
     pub select: TranscriptSelect,
     pub text: TranscriptText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -726,6 +764,22 @@ impl Manifest {
                         return Err(format!("{k}/{}: detail is for blocked rules", rule.id));
                     }
                 }
+                if let Some(row) = &rule.background_row {
+                    s(&row.before, "background row prefix")?;
+                    if rule.wait != Some(HookWait::Background)
+                        || row.offset.unsigned_abs() > 8
+                        || row.alternate_after.len() > 7
+                        || (row.text && row.before.trim().is_empty())
+                        || std::iter::once(&row.after)
+                            .chain(&row.alternate_after)
+                            .any(|suffix| {
+                                suffix.trim().is_empty()
+                                    || s(suffix, "background row suffix").is_err()
+                            })
+                    {
+                        return Err(format!("{k}/{}: bad background row", rule.id));
+                    }
+                }
                 if let Some(rows) = &rule.selected_rows {
                     let mut labels = std::collections::HashSet::new();
                     if !(2..=8).contains(&rows.options.len())
@@ -849,7 +903,7 @@ impl Manifest {
             if let Some(e) = m
                 .transcript
                 .as_ref()
-                .and_then(|t| validate_transcript(k, &m.command, t))
+                .and_then(|t| validate_transcript(k, &m.command, m.hooks.as_ref(), t))
             {
                 return Err(e);
             }
@@ -1225,6 +1279,19 @@ impl Store {
                 kind.transcript = active.transcript.clone().filter(|profile| {
                     profile.command.is_empty() || profile.command.first() == kind.command.first()
                 });
+                if let Some(transcript) = &mut kind.transcript
+                    && let Some(outcome) = &transcript.outcome
+                    && !supports_transcript_outcome(kind.hooks.as_ref(), outcome)
+                {
+                    transcript.outcome = None;
+                    if kind
+                        .hooks
+                        .as_ref()
+                        .is_none_or(|hooks| hooks.session_field.is_none())
+                    {
+                        transcript.session_path = None;
+                    }
+                }
             }
             if !named(screen_reply) {
                 kind.screen_reply = active.screen_reply.clone();
@@ -1446,92 +1513,6 @@ fn wrapped_rows(low: &[String], n: usize, needle: &str) -> Option<Vec<usize>> {
 }
 
 impl Loaded {
-    /// Detects state for `kind` from `text` with `rules_for(kind)`: blocked outranks working
-    /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
-    /// it can be explained.
-    pub fn detect(&self, kind: &str, text: &str) -> Detection {
-        self.detect_states(kind, text, &["blocked", "working", "idle"])
-    }
-
-    fn detect_states(&self, kind: &str, text: &str, states: &[&'static str]) -> Detection {
-        // Newest line first, lower-cased once; each distinct tail is joined once.
-        let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
-        let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
-        // The same tails in screen order with each row's spaces collapsed, joined at the row ends
-        // with nothing and with a space: a narrow pane wraps a marker over rows.
-        let mut joined: Vec<(usize, String, String, String)> = Vec::new();
-        for &want in states {
-            for (scope, rule) in self
-                .manifest
-                .rules_for(kind)
-                .filter(|(_, r)| r.state == want)
-            {
-                let n = rule.tail.min(low.len());
-                let at = match joined.iter().position(|(t, _, _, _)| *t == n) {
-                    Some(i) => i,
-                    None => {
-                        let text = low[..n].join("\n");
-                        let rows: Vec<String> =
-                            low[..n].iter().rev().map(|l| collapse(l)).collect();
-                        joined.push((n, text, rows.join(""), rows.join(" ")));
-                        joined.len() - 1
-                    }
-                };
-                let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
-                let last = last_at.map(|i| low[i].trim());
-                if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
-                    continue;
-                }
-                // The rows the rule matched on; a marker wrapped over rows is on none alone, so
-                // its rows are the ones it spans (the fingerprint then ignores what scrolls by).
-                let mut show: Vec<usize> = (0..n)
-                    .filter(|&i| {
-                        rule.contains
-                            .iter()
-                            .any(|c| low[i].contains(&c.to_lowercase()))
-                            || (!rule.last_line.is_empty() && Some(i) == last_at)
-                    })
-                    .collect();
-                for c in &rule.contains {
-                    let c = c.to_lowercase();
-                    if !low[..n].iter().any(|l| l.contains(&c))
-                        && let Some(rows) = wrapped_rows(&low, n, &collapse(&c))
-                    {
-                        show.extend(rows);
-                    }
-                }
-                show.sort_unstable_by(|a, b| b.cmp(a));
-                show.dedup();
-                let ev: Vec<String> = show
-                    .into_iter()
-                    .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
-                    .collect();
-                let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
-                let mut rule = rule.clone();
-                if rule.selected.is_some() {
-                    rule.approve_keys.clear();
-                    rule.deny_keys.clear();
-                }
-                return Detection {
-                    state: want,
-                    rule: Some(rule),
-                    scope,
-                    evidence: ev,
-                    fingerprint: fp,
-                    composer: None,
-                };
-            }
-        }
-        Detection {
-            state: "unknown",
-            rule: None,
-            scope: "none",
-            evidence: vec![],
-            fingerprint: String::new(),
-            composer: None,
-        }
-    }
-
     /// Whether any kind (or the shared rules) has a blocked rule with this id (and digest).
     pub fn knows_rule(&self, id: &str, digest: Option<&str>) -> bool {
         let mut kinds: Vec<&str> = self.manifest.kinds.keys().map(String::as_str).collect();
