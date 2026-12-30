@@ -219,3 +219,52 @@ fn expanded_receipt_uses_shared_nonselectable_context_geometry() {
         assert!(joined.contains(expected), "missing {expected}: {text:?}");
     }
 }
+
+#[test]
+fn run_detail_views_have_a_clickable_back_row_above_the_title() {
+    for view in [
+        RunView::Now,
+        RunView::Tasks,
+        RunView::Timeline,
+        RunView::Reply,
+        RunView::Changes,
+    ] {
+        let mut state = PanelsState::new();
+        state.run_evidence = Some(RunEvidence {
+            view,
+            run_id: "run-back".into(),
+            agent: "worker".into(),
+            ..Default::default()
+        });
+        let rect = [0.0, 0.0, 320.0, 560.0];
+        let layout = panel_layout(rect, &state);
+        assert!(layout.back[3] > 0.0, "{view:?}: back row has height");
+        assert!(layout.back[1] + layout.back[3] <= layout.title[1] + 0.01);
+        assert!(layout.title[1] + layout.title[3] <= layout.list[1] + 0.01);
+        assert_eq!(
+            right_hit(&layout, [layout.back[0] + 4.0, layout.back[1] + 4.0], true),
+            Some(RightHit::Back)
+        );
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors());
+        assert!(
+            texts(&scene).contains(&"\u{2039} Back to Activity"),
+            "{view:?}: {:?}",
+            texts(&scene)
+        );
+    }
+    // The plain Activity list has no back row.
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    let layout = panel_layout([0.0, 0.0, 320.0, 560.0], &state);
+    assert_eq!(layout.back[3], 0.0);
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [0.0, 0.0, 320.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(),
+    );
+    assert!(!texts(&scene).iter().any(|t| t.contains("Back to Activity")));
+}

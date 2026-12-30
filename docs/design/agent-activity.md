@@ -23,10 +23,10 @@ terminal work and managed jobs.
   the program counts too. A pane with an agent lists the agent instead; (c) processes of a session's tree: live descendants of the session's shell that lead their own
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
-- **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
+- **Noise control is data:** `activity.ignore` (comma list of program names; the default lists common standalone language servers and a set value replaces it) hides
   matching background processes and foreground
   programs in **Activity**. The [quit](quit-and-background.md) and
-  [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built in.
+  [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built into the logic: the default is the setting's data.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process

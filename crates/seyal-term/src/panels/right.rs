@@ -29,6 +29,8 @@ pub(crate) const ACT_ROW: f32 = 48.0;
 const HEAD: f32 = 44.0;
 const PAD: f32 = 8.0;
 const CLOSE: f32 = 26.0;
+/// The "Back to Activity" row above a run's detail views.
+const BACK_HEIGHT: f32 = 24.0;
 const SEG_HEIGHT: f32 = 28.0;
 const SEG_PAD: f32 = 2.0;
 const CARD_RADIUS: f32 = 14.0;
@@ -37,8 +39,6 @@ const DIFF_RADIUS: f32 = 10.0;
 const DIFF_HEAD: f32 = 28.0;
 const FILE_TILE: f32 = crate::app::icon_metrics::TILE_FILE;
 const ACT_TILE: f32 = crate::app::icon_metrics::TILE_COMPACT;
-/// Rows of one Activity group the panel keeps; the rest are not listed.
-const MAX_ACT_ROWS: usize = 100;
 /// The segment labels, in order.
 const SEGMENTS: [(&str, RightMode); 3] = [
     ("Changes", RightMode::Changes),
@@ -64,6 +64,8 @@ pub(in crate::app) struct RightLayout {
     pub list: Rect,
     /// Where the diff of the selected file goes (empty outside Changes).
     pub body: Rect,
+    /// The "Back to Activity" row of a run's detail views (empty elsewhere).
+    pub back: Rect,
 }
 
 impl RightLayout {
@@ -115,6 +117,7 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
             title: empty(top),
             list: [x + PAD, top + PAD, inner, (bottom - top - PAD).max(0.0)],
             body: empty(bottom),
+            back: empty(top),
         };
     }
     let title = [x + PAD, top + 4.0, inner, kit::GROUP_HEIGHT];
@@ -146,6 +149,7 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
         title,
         list: [x + PAD, area_top, inner, list_h],
         body,
+        back: empty(top),
     }
 }
 
@@ -153,21 +157,43 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
 /// Activity surface even when the user's underlying panel mode is Changes.
 pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayout {
     let mut layout = right_layout(rect, state.content_mode(), state.list_len());
-    if let Some(run) = state
-        .run_evidence
-        .as_ref()
-        .filter(|_| layout.mode == RightMode::Activity)
-    {
-        let context_height = run_evidence::context_height(run, (layout.list[2] - 16.0).max(0.0));
-        let reserve = kit::GROUP_HEIGHT - PAD + context_height;
-        layout.title = [
-            layout.list[0],
-            layout.list[1] - PAD,
-            layout.list[2],
-            kit::GROUP_HEIGHT,
-        ];
-        layout.list[1] += reserve;
-        layout.list[3] = (layout.list[3] - reserve).max(0.0);
+    let Some(run) = state.run_evidence.as_ref() else {
+        return layout;
+    };
+    match layout.mode {
+        RightMode::Activity => {
+            let context_height =
+                run_evidence::context_height(run, (layout.list[2] - 16.0).max(0.0));
+            let reserve = BACK_HEIGHT + kit::GROUP_HEIGHT - PAD + context_height;
+            let top = layout.list[1] - PAD;
+            layout.back = [layout.list[0], top, layout.list[2], BACK_HEIGHT];
+            layout.title = [
+                layout.list[0],
+                top + BACK_HEIGHT,
+                layout.list[2],
+                kit::GROUP_HEIGHT,
+            ];
+            layout.list[1] += reserve;
+            layout.list[3] = (layout.list[3] - reserve).max(0.0);
+        }
+        // The run's Git changes use the two-column geometry: push it down by the back row.
+        RightMode::Changes => {
+            layout.back = [
+                layout.title[0],
+                layout.title[1],
+                layout.title[2],
+                BACK_HEIGHT,
+            ];
+            layout.title[1] += BACK_HEIGHT;
+            layout.list[1] += BACK_HEIGHT;
+            layout.body[1] += BACK_HEIGHT;
+            if layout.body[3] > 0.0 {
+                layout.body[3] = (layout.body[3] - BACK_HEIGHT).max(0.0);
+            } else {
+                layout.list[3] = (layout.list[3] - BACK_HEIGHT).max(0.0);
+            }
+        }
+        RightMode::Files => {}
     }
     layout
 }
@@ -176,6 +202,8 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
 pub(in crate::app) enum RightHit {
     Tab(RightMode),
     Close,
+    /// The "Back to Activity" row of a run's detail views.
+    Back,
     /// Row `n` of the visible list (not yet offset by scrolling): Changes and Files.
     Row(usize),
     /// Somewhere in the Activity list (rows differ in height; see [`act_hit`]).
@@ -193,6 +221,9 @@ pub(in crate::app) fn right_hit(
     }
     if contains(layout.close, point) {
         return Some(RightHit::Close);
+    }
+    if contains(layout.back, point) {
+        return Some(RightHit::Back);
     }
     if contains(layout.list, point) {
         if run_detail {
@@ -238,128 +269,8 @@ pub(in crate::app) struct ActRow {
     pub place: Option<Place>,
 }
 
-/// The largest unit of `seconds`, rounded down.
-pub(in crate::app) fn activity_age(seconds: u64) -> String {
-    match seconds {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
-    }
-}
-
-/// The agents of `agent.list`, in the order the old Activity column grouped them: blocked,
-/// working, done, then failed. Agents in any other state are not listed (as before).
-pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
-    let items = agents.as_array().map_or(&[][..], Vec::as_slice);
-    let mut rows = Vec::new();
-    for state in ["blocked", "working", "done", "failed"] {
-        for item in items
-            .iter()
-            .filter(|item| item["state"] == state)
-            .take(MAX_ACT_ROWS)
-        {
-            let name = opt(&item["agent"], 48).unwrap_or_else(|| "Agent".into());
-            let wait = Wait::parse(&item["wait"]);
-            let claimed = matches!(item["source"].as_str(), Some("claimed" | "reported"));
-            let message = item["message"]
-                .as_str()
-                .or_else(|| {
-                    (claimed && item["report"]["stale"] != true)
-                        .then(|| item["reported_message"].as_str())
-                        .flatten()
-                })
-                .map(|text| plain(text, 160))
-                .filter(|text| !text.trim().is_empty());
-            let fallback = match (state, &wait) {
-                ("blocked", Some(wait)) => wait.headline(),
-                ("blocked", None) => "Waiting for input".to_owned(),
-                ("working", _) => "Working".to_owned(),
-                ("failed", _) => "Failed".to_owned(),
-                _ => "Finished".to_owned(),
-            };
-            let detail = message.clone().unwrap_or_else(|| fallback.clone());
-            let sub = if state == "done" {
-                match &message {
-                    Some(text) => format!("Done · {text}"),
-                    None => "Done".to_owned(),
-                }
-            } else {
-                detail
-            };
-            let sub = super::mail_summary(&item["mail"])
-                .map(|mail| format!("{sub} · {}", mail.detail))
-                .unwrap_or(sub);
-            let host = item["host"]
-                .as_str()
-                .or_else(|| item["host_id"].as_str())
-                .map(|host| plain(host, 64))
-                .filter(|host| !host.is_empty() && host != super::super::chrome::LOCAL_HOST);
-            let age = item["state_secs"]
-                .as_u64()
-                .or_else(|| item["age_secs"].as_u64())
-                .map(activity_age);
-            let chip = match state {
-                "blocked" => Some((
-                    match wait.as_ref().map(|w| w.kind) {
-                        Some(WaitKind::Approval) => "Approval",
-                        _ => "Needs input",
-                    }
-                    .to_owned(),
-                    ChipTone::Need,
-                )),
-                "working" => Some(("Working".to_owned(), ChipTone::Work)),
-                "failed" => Some(("Failed".to_owned(), ChipTone::Bad)),
-                _ => None,
-            };
-            rows.push(ActRow {
-                key: Some(format!("agent:{name}")),
-                run_id: None,
-                tile: opt(&item["kind"], 48).or_else(|| Some(name.clone())),
-                chip,
-                // A row with a chip still shows how long the state has lasted in its subtitle.
-                age: if state == "done" { age } else { None },
-                sub: match host {
-                    Some(host) => format!("{host} · {sub}"),
-                    _ => sub,
-                },
-                place: place(item),
-                name,
-            });
-        }
-    }
-    for item in items.iter().filter(|item| {
-        !matches!(
-            item["state"].as_str(),
-            Some("blocked" | "working" | "done" | "failed")
-        )
-    }) {
-        let Some(mail) = super::mail_summary(&item["mail"]) else {
-            continue;
-        };
-        let name = opt(&item["agent"], 48).unwrap_or_else(|| "Agent".into());
-        rows.push(ActRow {
-            key: Some(format!("agent:{name}")),
-            run_id: None,
-            name,
-            tile: opt(&item["kind"], 48),
-            chip: Some((
-                "Mail".to_owned(),
-                if mail.unwoken > 0 {
-                    ChipTone::Need
-                } else {
-                    ChipTone::Work
-                },
-            )),
-            age: None,
-            sub: mail.detail,
-            place: place(item),
-        });
-    }
-    rows
-}
-
-/// The processes and jobs in Activity, using the same agent names as the sidebar.
+/// The processes and jobs in Activity, using the same agent names as the sidebar. The owner
+/// agent (or, without one, the pane) leads the subtitle so a row says whose it is first.
 fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
     let labels: std::collections::HashMap<_, _> = state
         .activity
@@ -380,6 +291,12 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
         };
         // A job that has just started has no age to show yet.
         let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
+        // Who runs it comes first, then where (workspace, tab and pane), then for how long.
+        let trail = job
+            .place
+            .as_ref()
+            .map(|place| state.place_trail(place))
+            .filter(|trail| !trail.is_empty());
         ActRow {
             key: job.id.as_ref().map(|id| format!("background:{id}")),
             run_id: None,
@@ -389,11 +306,14 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
             name: label,
             chip: Some(("Running".into(), ChipTone::Run)),
             age: None,
-            sub: [owner, age]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" \u{b7} "),
+            sub: Some(
+                [owner, trail, age]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>(),
+            )
+            .filter(|parts| !parts.is_empty())
+            .map_or_else(|| "Just started".to_owned(), |parts| parts.join(" \u{b7} ")),
             place: job.place.clone(),
         }
     })
@@ -402,24 +322,21 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ActItem {
     Caption(&'static str),
-    /// Row `n` of the selectable rows (agents first, then background).
+    /// Row `n` of the selectable rows (background work first, then past runs).
     Row(usize),
 }
 
 /// The Activity list top to bottom: a caption, then its rows, for each group that has rows.
-pub(in crate::app) fn act_items(agents: usize, background: usize, runs: usize) -> Vec<ActItem> {
+/// Agents are not listed here: the sidebar shows them.
+pub(in crate::app) fn act_items(background: usize, runs: usize) -> Vec<ActItem> {
     let mut items = Vec::new();
-    if agents > 0 {
-        items.push(ActItem::Caption("Agents"));
-        items.extend((0..agents).map(ActItem::Row));
-    }
     if background > 0 {
         items.push(ActItem::Caption("Processes & jobs"));
-        items.extend((agents..agents + background).map(ActItem::Row));
+        items.extend((0..background).map(ActItem::Row));
     }
     if runs > 0 {
-        items.push(ActItem::Caption("Recent runs · E exports"));
-        items.extend((agents + background..agents + background + runs).map(ActItem::Row));
+        items.push(ActItem::Caption("Past agent runs · E exports"));
+        items.extend((background..background + runs).map(ActItem::Row));
     }
     items
 }
@@ -499,25 +416,9 @@ pub(in crate::app) fn act_hit(
 }
 
 impl PanelsState {
-    /// The Activity rows as the panel lists them: agents, then background work.
+    /// The Activity rows as the panel lists them: background work, then past agent runs.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
-        let mut rows = self.act_agents.clone();
-        // A background job says where it runs (workspace, tab and pane), then who started it and
-        // for how long.
-        rows.extend(act_background(self).map(|mut row| {
-            let trail = row
-                .place
-                .as_ref()
-                .map(|place| self.place_trail(place))
-                .unwrap_or_default();
-            row.sub = match (trail.is_empty(), row.sub.is_empty()) {
-                (false, false) => format!("{trail} \u{b7} {}", row.sub),
-                (false, true) => trail,
-                (true, false) => row.sub,
-                (true, true) => "Just started".to_owned(),
-            };
-            row
-        }));
+        let mut rows: Vec<ActRow> = act_background(self).collect();
         rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
             ActRow {
                 key: None,
@@ -526,24 +427,25 @@ impl PanelsState {
                     "{}{} · {}",
                     "  ".repeat(run.depth),
                     run.agent,
-                    run.disposition
+                    super::activity::disposition_label(&run.disposition)
                 ),
                 tile: Some("agent".into()),
-                chip: Some((
-                    if run.needs_attention {
-                        "Needs attention"
-                    } else {
-                        run.state.label()
-                    }
-                    .to_owned(),
-                    if run.needs_attention {
-                        ChipTone::Need
-                    } else if run.state == super::activity::RunState::Failed {
+                chip: if run.needs_attention {
+                    Some(("Needs attention".to_owned(), ChipTone::Need))
+                } else if run.state == super::activity::RunState::Unknown
+                    // A finished run already says so after its name.
+                    || (run.state == super::activity::RunState::Completed
+                        && run.disposition != "live")
+                {
+                    None
+                } else {
+                    let tone = if run.state == super::activity::RunState::Failed {
                         ChipTone::Bad
                     } else {
                         ChipTone::Work
-                    },
-                )),
+                    };
+                    Some((run.state.label().to_owned(), tone))
+                },
                 age: None,
                 sub: [
                     (!run.activity.is_empty()).then(|| run.activity.clone()),
@@ -564,9 +466,6 @@ impl PanelsState {
                             format!("parent not loaded {shown}")
                         }
                     }),
-                    run.root_run_id
-                        .as_ref()
-                        .map(|id| format!("root {}", id.chars().take(12).collect::<String>())),
                     Some(run.source.clone()),
                     run.pinned.then(|| "Pinned".into()),
                     (index == 0)
@@ -619,7 +518,6 @@ impl PanelsState {
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
         act_items(
-            self.act_agents.len(),
             self.activity.background.len(),
             self.activity.runs.len()
                 + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
@@ -741,6 +639,9 @@ pub(in crate::app) fn draw_right(
         border_width: Some(0.0),
         ..UiShape::default()
     });
+    if state.run_evidence.is_some() {
+        draw_back(scene, &layout, pointer, colors);
+    }
     if let Some(run) = state.run_evidence.as_ref()
         && (run.view != RunView::Changes || !run.git_loaded)
     {
@@ -752,6 +653,46 @@ pub(in crate::app) fn draw_right(
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),
         RightMode::Activity => draw_activity(scene, &layout, state, pointer, colors),
     }
+}
+
+/// The row that leaves a run's detail views for the Activity list (Esc does the same).
+fn draw_back(scene: &mut UiScene, layout: &RightLayout, pointer: Point, colors: ChromeColors) {
+    let at = layout.back;
+    if at[2] <= 0.0 || at[3] <= 0.0 {
+        return;
+    }
+    if contains(at, pointer) {
+        scene.shape(UiShape {
+            rect: at,
+            fill: tokens::hover(colors.dark),
+            border_width: Some(0.0),
+            radii: [8.0; 4],
+            ..UiShape::default()
+        });
+    }
+    text(
+        scene,
+        [at[0] + 8.0, at[1] + 4.0, (at[2] - 16.0).max(0.0), 16.0],
+        "\u{2039} Back to Activity",
+        11.5,
+        t2(colors),
+        TextStyle {
+            medium: true,
+            ..TextStyle::default()
+        },
+    );
+    let hint_w = kit::text_width("Esc", 10.5) + 4.0;
+    text(
+        scene,
+        [at[0] + at[2] - 8.0 - hint_w, at[1] + 5.0, hint_w, 14.0],
+        "Esc",
+        10.5,
+        t3(colors),
+        TextStyle {
+            right: true,
+            ..TextStyle::default()
+        },
+    );
 }
 
 /// An empty state across the list area.
@@ -1372,7 +1313,7 @@ fn draw_activity(
         let (title, detail) = state.activity.runs_notice.as_deref().map_or(
             (
                 "No agent activity",
-                "Agents and background work show up here.",
+                "Background work and past agent runs show up here.",
             ),
             |notice| ("Run history unavailable", notice),
         );
@@ -1416,19 +1357,7 @@ fn draw_activity(
                 let Some(row) = rows.get(*n) else { continue };
                 // No row is selected until the keyboard is used here (as in Files and Changes).
                 let selected = keyed && *n == state.act_sel;
-                // Agent rows use their pane tile. Process rows use their program tile.
-                let mut shown = row.clone();
-                if *n < state.act_agents.len()
-                    && let Some(place) = &row.place
-                {
-                    if let Some(tile) = state.pane_tile(&place.pane) {
-                        shown.tile = Some(tile.to_owned());
-                    }
-                    if let Some(workspace) = state.workspace_name(&place.workspace) {
-                        shown.name = format!("{} \u{b7} {workspace}", row.name);
-                    }
-                }
-                draw_act_row(scene, at, &shown, selected || contains(at, pointer), colors);
+                draw_act_row(scene, at, row, selected || contains(at, pointer), colors);
                 if selected {
                     ring = Some(at);
                 }

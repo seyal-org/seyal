@@ -512,6 +512,9 @@ impl App {
                         self.open_selected_activity();
                     }
                 }
+                Some(RightHit::Back) => {
+                    self.close_agent_changes();
+                }
                 Some(RightHit::Close) => self.set_panel("right", false, false),
                 Some(RightHit::Row(row)) => self.click_row(row),
                 _ => {}

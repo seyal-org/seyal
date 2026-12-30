@@ -512,6 +512,12 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|s| s["key"] == want["key"])
             .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
+        // `activity.ignore` now ships a default list of standalone language servers (data a
+        // person's own value replaces); the baseline keeps the old empty default.
+        if want["key"] == "activity.ignore" {
+            assert!(got["default"].as_str().is_some_and(|d| !d.is_empty()));
+            continue;
+        }
         assert_eq!(got["default"], want["default"], "{}", want["key"]);
     }
     let added: Vec<&str> = settings

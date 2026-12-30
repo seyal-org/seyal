@@ -1431,3 +1431,40 @@ fn run_tasks_show_newest_numeric_ids_and_metadata() {
         "running"
     );
 }
+
+#[test]
+fn escape_and_the_back_row_return_from_run_detail_to_the_activity_list() {
+    for by_click in [false, true] {
+        let mut app = sidebar_app();
+        app.set_panel("activity", true, true);
+        app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
+            run_id: "run-back".into(),
+            view: crate::app::panels::RunView::Tasks,
+            ..Default::default()
+        });
+        app.panels.focus = Some(PanelFocus::Right);
+        if by_click {
+            let rect = app.geometry().right_panel.unwrap();
+            let layout = crate::app::panels::panel_layout(rect, &app.panels);
+            app.pointer = (
+                f64::from(layout.back[0] + 6.0),
+                f64::from(layout.back[1] + 6.0),
+            );
+            assert!(app.panel_click_at_pointer());
+        } else {
+            assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
+        }
+        assert!(app.panels.run_evidence.is_none(), "by_click={by_click}");
+        assert_eq!(app.panels.mode, crate::app::panels::RightMode::Activity);
+        assert_eq!(
+            app.panels.focus,
+            Some(PanelFocus::Right),
+            "the first Esc leaves the detail, not the panel"
+        );
+        // A second Esc, now on the list, hands the keyboard back as before.
+        if !by_click {
+            assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
+            assert_eq!(app.panels.focus, None);
+        }
+    }
+}

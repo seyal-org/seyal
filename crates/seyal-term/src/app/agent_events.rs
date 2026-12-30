@@ -173,7 +173,6 @@ impl App {
         self.panels.live.clear();
         self.panels.live_wait.clear();
         self.handovers = handovers;
-        self.panels.act_agents = panels::act_agents(&agents);
         self.agents = agents;
         let current_agents = self.agents.clone();
         self.refresh_open_bell_mail(&current_agents);

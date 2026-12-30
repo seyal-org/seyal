@@ -1009,9 +1009,7 @@ impl App {
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
         p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
-        p.act_sel = p
-            .act_sel
-            .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
+        p.act_sel = p.act_sel.min(p.act_rows().len().saturating_sub(1));
         // A refresh bounds the wheel offset. Only keyboard navigation follows the selection.
         p.act_first = p.act_first.min(p.act_items().len().saturating_sub(1));
         let f = &mut p.files;

@@ -748,101 +748,55 @@ fn each_empty_state_names_what_is_missing() {
 }
 
 #[test]
-fn activity_lists_the_agents_of_the_old_column_grouped_by_state() {
-    let agents = json!([
-        {"agent":"a-blocked","state":"blocked","source":"observed","state_secs":125,"pane":"p1"},
-        {"agent":"a-work","state":"working","source":"claimed","reported_message":"compiling","age_secs":7200},
-        {"agent":"a-done","state":"done","source":"other","message":"all green","host":"box1","age_secs":200000},
-        {"agent":"a-idle","state":"idle"}
-    ]);
-    let rows = act_agents(&agents);
-    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["a-blocked", "a-work", "a-done"],
-        "blocked, working, done; idle is not listed"
-    );
-    assert_eq!(rows[0].sub, "Waiting for input");
-    assert_eq!(rows[1].sub, "compiling");
-    assert_eq!(rows[2].sub, "box1 · Done · all green");
-    assert_eq!(rows[2].age.as_deref(), Some("2d"));
-    assert_eq!(rows[0].place.as_ref().map(|p| p.pane.as_str()), Some("p1"));
-    // A claim marked stale does not supply its message.
-    let stale = json!([{"agent":"s","state":"working","source":"claimed",
-        "reported_message":"old news","report":{"stale":true}}]);
-    assert_eq!(act_agents(&stale)[0].sub, "Working");
-    for (secs, want) in [
-        (0, "now"),
-        (59, "now"),
-        (60, "1m"),
-        (3599, "59m"),
-        (3600, "1h"),
-        (86399, "23h"),
-        (86400, "1d"),
-    ] {
-        assert_eq!(super::right::activity_age(secs), want);
-    }
-}
-
-#[test]
-fn activity_projects_mail_for_the_exact_agent_without_loading_message_bodies() {
-    let rows = act_agents(&json!([
-        {"agent":"worker","state":"working","mail":{
-            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
-        }},
-        {"agent":"idle-recipient","state":"idle","mail":{
-            "unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"
-        }}
-    ]));
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].name, "worker");
-    assert!(rows[0].sub.contains("2 unread"));
-    assert!(rows[0].sub.contains("Hook only"));
-    assert_eq!(rows[1].name, "idle-recipient");
-    assert_eq!(
-        rows[1].chip.as_ref().map(|(label, _)| label.as_str()),
-        Some("Mail")
-    );
-    assert!(rows[1].sub.contains("Wake disabled"));
-}
-
-#[test]
-fn activity_draws_agent_and_background_rows_under_captions() {
+fn activity_lists_background_work_but_not_agents() {
     let rect = [700.0, 52.0, 308.0, 560.0];
     let mut state = PanelsState::new();
     state.mode = RightMode::Activity;
-    state.act_agents = act_agents(&json!([
-        {"agent":"release","state":"blocked","wait":{"kind":"approval"}},
-        {"agent":"docs","state":"done","message":"review ready","age_secs":180}
-    ]));
-    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
-        {"label":"cargo test","agent":"dev","secs":540}]}}));
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"name":"release","state":"blocked","wait":{"kind":"approval"}}],
+        "background":[{"label":"cargo test","agent":"dev","secs":540}]}}));
     for dark in [false, true] {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
         let texts = texts_of(&scene);
-        for want in [
-            "Agents",
-            "Processes & jobs",
-            "release",
-            "Approval",
-            "docs",
-            "3m",
-            "Done · review ready",
-            "cargo test",
-            "Running",
-            "dev · 9m ago",
-        ] {
+        for want in ["Processes & jobs", "cargo test", "Running", "dev · 9m ago"] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
+        for absent in ["Agents", "release", "Approval"] {
+            assert!(
+                !has(&texts, absent),
+                "{absent} must not be listed: {texts:?}"
+            );
+        }
     }
-    assert_eq!(state.list_len(), 3);
+    assert_eq!(state.list_len(), 1);
+    assert_eq!(
+        state.act_items(),
+        [
+            right::ActItem::Caption("Processes & jobs"),
+            right::ActItem::Row(0)
+        ]
+    );
+}
+
+#[test]
+fn a_process_row_names_its_owner_before_where_it_runs() {
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
+        {"label":"npm run dev","agent":"dev","secs":120,"pane":"p1","workspace":"w1","tab":"t1"}]}}));
+    let sub = &state.act_rows()[0].sub;
+    assert!(sub.starts_with("dev"), "owner leads the subtitle: {sub}");
+    assert!(sub.ends_with("2m ago"), "age closes it: {sub}");
 }
 
 #[test]
 fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
     let items = act_items_for(20, 5);
-    assert!(matches!(items[0], right::ActItem::Caption("Agents")));
+    assert!(matches!(
+        items[0],
+        right::ActItem::Caption("Processes & jobs")
+    ));
     let height = 200.0;
     let window = right::act_window(&items, 0, height);
     assert!(window.len() < items.len());
@@ -867,8 +821,47 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
     );
 }
 
-fn act_items_for(agents: usize, background: usize) -> Vec<right::ActItem> {
-    right::act_items(agents, background, 0)
+fn act_items_for(background: usize, runs: usize) -> Vec<right::ActItem> {
+    right::act_items(background, runs)
+}
+
+#[test]
+fn past_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.activity.runs = super::activity::parse_runs(&serde_json::json!({"items":[
+        {"run_id":"run-live","agent":"alpha","state":"working","disposition":"live","started_ms":4},
+        {"run_id":"run-done","agent":"beta","state":"done","disposition":"closed","started_ms":3,
+         "root_run_id":"root-secret-1234"},
+        {"run_id":"run-open","agent":"gamma","state":"failed","disposition":"orphaned","started_ms":2},
+        {"run_id":"run-odd","agent":"delta","state":"mystery","disposition":"live","started_ms":1}
+    ]}));
+    let rows = state.act_rows();
+    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "alpha \u{b7} Live",
+            "beta \u{b7} Finished",
+            "gamma \u{b7} Ended with open tasks",
+            "delta \u{b7} Live"
+        ]
+    );
+    let chips: Vec<_> = rows
+        .iter()
+        .map(|r| r.chip.as_ref().map(|(label, _)| label.as_str()))
+        .collect();
+    assert_eq!(chips, [Some("Running"), None, Some("Failed"), None]);
+    for row in &rows {
+        assert!(!row.sub.contains("root"), "raw root id shown: {}", row.sub);
+        for raw in ["closed", "orphaned", "unknown"] {
+            assert!(!row.name.contains(raw) && !row.sub.contains(raw));
+        }
+    }
+    assert_eq!(
+        state.act_items()[0],
+        right::ActItem::Caption("Past agent runs \u{b7} E exports")
+    );
 }
 
 #[test]
