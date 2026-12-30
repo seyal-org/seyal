@@ -27,9 +27,9 @@ const MAX_CURSORS: usize = 1000;
 /// Most UTC days kept in the durable budget totals (budgets only ever read the current day, so a
 /// generous cap is plenty; the oldest day is dropped first).
 const MAX_BUDGET_DAYS: usize = 400;
-/// Most distinct run and team ids kept in the durable budget totals; the least recently updated is
-/// dropped first.
-const MAX_BUDGET_KEYS: usize = 2000;
+/// Keep at least as many keys as the record window could contain, so a budget with records still
+/// in the window cannot be evicted. The least recently updated key is dropped first.
+const MAX_BUDGET_KEYS: usize = MAX_RECORDS;
 /// Longest text field.
 pub(super) const MAX_FIELD: usize = 128;
 
@@ -256,6 +256,26 @@ impl Data {
         }
         self.totals_seeded = true;
         self.totals_counted = Some(ever);
+
+        // Older durable tallies could evict a run or team before its records left the window.
+        // Restore that floor without adding records already counted by a surviving tally.
+        let mut retained = BudgetTotals::default();
+        for (i, r) in self.records.iter().enumerate() {
+            retained.add(r, self.dropped.saturating_add(i as u64 + 1));
+        }
+        for (durable, window) in [
+            (&mut self.budget_totals.run, retained.run),
+            (&mut self.budget_totals.team, retained.team),
+        ] {
+            for (key, floor) in window {
+                let tally = durable.entry(key).or_default();
+                tally.used = tally.used.max(floor.used);
+                tally.blind = tally.blind.max(floor.blind);
+                tally.seq = tally.seq.max(floor.seq);
+                tally.last_ms = tally.last_ms.max(floor.last_ms);
+            }
+            BudgetTotals::evict_least_recent(durable);
+        }
     }
 }
 
@@ -539,6 +559,36 @@ mod budget_total_tests {
         );
     }
 
+    #[test]
+    fn reload_restores_budget_floors_from_retained_records() {
+        let dir = crate::test_support::unique_dir("usage-budget-floor");
+        let day = 1_700_000_000_000;
+        {
+            let mut ledger = Ledger::load(Some(dir.clone()));
+            for _ in 0..2 {
+                let mut record = rec(10, day);
+                record.rec.team = Some("team".into());
+                ledger.add(record);
+            }
+        }
+
+        // An older snapshot dropped one key and later recreated the other from new records.
+        let file = dir.join(FILE);
+        let mut persisted = store_schema::open_as::<Value>(&file, STORE_SCHEMA, &|_, p| Some(p))
+            .0
+            .unwrap();
+        persisted["budget_totals"]["run"]
+            .as_object_mut()
+            .unwrap()
+            .clear();
+        persisted["budget_totals"]["team"]["team"]["used"] = 10.into();
+        store_schema::write_value(&file, STORE_SCHEMA, &persisted).unwrap();
+
+        let ledger = Ledger::load(Some(dir));
+        assert_eq!(ledger.budget_used("run", "r1", day), (20, 0));
+        assert_eq!(ledger.budget_used("team", "team", day), (20, 0));
+    }
+
     /// A new run whose first record carries an old time still counts when the table is full.
     #[test]
     fn a_late_record_for_a_new_run_is_not_evicted_at_once() {
@@ -550,9 +600,12 @@ mod budget_total_tests {
             n.rec.team = Some(name);
             n
         };
-        for i in 0..MAX_BUDGET_KEYS {
+        for i in 0..MAX_RECORDS {
             l.add(run(format!("k{i}"), day));
         }
+        // A key that still has a record in the window must still count towards both budgets.
+        assert_eq!(l.budget_used("run", "k0", day), (10, 0));
+        assert_eq!(l.budget_used("team", "k0", day), (10, 0));
         l.add(run("late".into(), day - 86_400_000));
         l.add(run("late2".into(), day - 86_400_000));
         for level in ["run", "team"] {

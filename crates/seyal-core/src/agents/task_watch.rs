@@ -624,6 +624,26 @@ mod claim_tests {
     }
 
     #[test]
+    fn an_orphaned_borrowed_task_is_finished_before_its_watcher_exits() {
+        let rt = Runtime::new();
+        seed(&rt, false);
+        rt.x_team(|team| {
+            let task = team.tasks.get_mut("t1").unwrap();
+            task.kind = "handover";
+            task.child = "gone".into();
+            task.ext.as_mut().unwrap().access_read = true;
+        });
+
+        assert!(rt.tick_borrowed("t1"));
+        rt.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert_eq!(task.status, "orphaned");
+            assert!(task.ext.as_ref().unwrap().finished);
+            assert!(!super::super::task_table::writer_held("t1", task));
+        });
+    }
+
+    #[test]
     fn explicit_result_wins_in_extraction_to_claim_gap() {
         let rt = Runtime::new();
         let (ext, view) = seed(&rt, true);
