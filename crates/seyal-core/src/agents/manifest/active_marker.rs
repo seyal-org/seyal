@@ -5,6 +5,11 @@ impl ActiveMarker {
     pub(crate) fn fresh() -> Self {
         Self(std::sync::Arc::new(()))
     }
+
+    /// Identity for a receipt checked while its originating marker is retained.
+    pub(crate) fn identity(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.0) as usize
+    }
 }
 
 impl PartialEq for ActiveMarker {

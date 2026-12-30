@@ -29,7 +29,10 @@ use crate::{
     pty::{self, Child, Pty},
 };
 
+pub(crate) use composer_watch::ScreenMatch;
 use handoff::ReaderControl;
+
+mod composer_watch;
 use interest::Interest;
 pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
@@ -199,6 +202,7 @@ struct Shared {
     kube_fresh: bool,
     /// Bumps whenever `screen` changes.
     generation: u64,
+    composer_watch: Option<composer_watch::ComposerWatch>,
     /// The child has exited and its output is drained: `eof && exit.is_some()`. End of output
     /// alone proves nothing (a child can close its terminal and keep running).
     exited: bool,
@@ -243,7 +247,32 @@ enum DeferredWorkScreen {
     },
 }
 
+fn exact_screen(generation: u64, expected: u64) -> ScreenMatch {
+    if generation == expected {
+        ScreenMatch::Current
+    } else {
+        ScreenMatch::Stale
+    }
+}
+
 impl Shared {
+    fn check_screen(
+        &mut self,
+        check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
+    ) -> bool {
+        let epoch = self.composer_watch.map(|watch| watch.changed);
+        match check(self.generation, epoch, &self.screen) {
+            ScreenMatch::Current => true,
+            ScreenMatch::Stale => false,
+            ScreenMatch::ComposerChanged => {
+                if let Some(watch) = &mut self.composer_watch {
+                    watch.changed = self.generation;
+                }
+                false
+            }
+        }
+    }
+
     fn reports_pending(&self) -> bool {
         !self.status.is_empty()
             || self.applying_status != 0
@@ -525,6 +554,7 @@ impl Session {
         let shared = Arc::new((
             Mutex::new(Shared {
                 generation: handoff_generation.unwrap_or(0),
+                composer_watch: None,
                 ..Shared::default()
             }),
             Condvar::new(),
@@ -1007,7 +1037,7 @@ impl Session {
     ) -> Result<(), crate::proto::ErrorBody> {
         self.try_submit(
             Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
-            expected_screen,
+            |generation, _, _| exact_screen(generation, expected_screen),
             protect_draft,
         )
         .map(|_| ())
@@ -1016,24 +1046,35 @@ impl Session {
     pub(crate) fn try_submit_prompt_with_epoch(
         &self,
         text: String,
-        expected_screen: u64,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
         protect_draft: bool,
         delay: std::time::Duration,
     ) -> Result<u64, crate::proto::ErrorBody> {
         self.try_submit(
             Msg::PasteAndSubmit(text, delay),
-            expected_screen,
+            screen_check,
             protect_draft,
         )
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.
+    #[cfg(test)]
     pub(crate) fn try_submit_raw(
         &self,
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), expected_screen, true)
+        self.try_submit_raw_checked(bytes, |generation, _, _| {
+            exact_screen(generation, expected_screen)
+        })
+    }
+
+    pub(crate) fn try_submit_raw_checked(
+        &self,
+        bytes: Vec<u8>,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::Raw(bytes), screen_check, true)
             .map(|_| ())
     }
 
@@ -1043,8 +1084,12 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false)
-            .map(|_| ())
+        self.try_submit(
+            Msg::Key(key),
+            |generation, _, _| exact_screen(generation, expected_screen),
+            false,
+        )
+        .map(|_| ())
     }
 
     /// Queue an answer only while the observed screen still permits it and human input is quiet.
@@ -1054,14 +1099,18 @@ impl Session {
         foreground: i32,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::ApprovalKeys(keys.to_vec(), foreground), expected_screen, true)
-            .map(|_| ())
+        self.try_submit(
+            Msg::ApprovalKeys(keys.to_vec(), foreground),
+            |generation, _, _| exact_screen(generation, expected_screen),
+            true,
+        )
+        .map(|_| ())
     }
 
     fn try_submit(
         &self,
         msg: Msg,
-        expected_screen: u64,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
         protect_draft: bool,
     ) -> Result<u64, crate::proto::ErrorBody> {
         let human = self.human.locked();
@@ -1084,9 +1133,9 @@ impl Session {
         // cannot get in front of a submission authorized by an older snapshot.
         let mut shared = self.shared.0.locked();
         if shared.exited
-            || expected_screen != shared.generation
             || !shared.screen_ready_for_input()
             || shared.screen.scroll.offset != 0
+            || !shared.check_screen(screen_check)
         {
             return Err(crate::runtime::err(
                 "not_ready",
@@ -1347,11 +1396,19 @@ impl Session {
     }
 
     pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
+        self.matches_screen_where(exited, |current, _, _| exact_screen(current, generation))
+    }
+
+    pub(crate) fn matches_screen_where(
+        &self,
+        exited: bool,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
+    ) -> bool {
         self.watch();
-        let shared = self.shared.0.locked();
-        shared.generation == generation
-            && shared.exited == exited
+        let mut shared = self.shared.0.locked();
+        shared.exited == exited
             && shared.screen_ready_for_input()
+            && shared.check_screen(screen_check)
     }
 
     /// Authorize a bounded control-channel append against a live terminal publication.

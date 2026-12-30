@@ -195,9 +195,9 @@ impl Runtime {
             "[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id"
         );
         let text = Some(SubmissionText::Internal(&wake_text));
-        let sent = self.submit_agent_input(to, sid, evidence, text, false, || {
+        let sent = self.submit_agent_input(to, sid, evidence, text, false, |kind| {
             let s = self.get(sid)?;
-            self.x_per(to, sid, |per| {
+            self.x_per_with_manifest(to, sid, |per, profile| {
                 let held = per.holder.is_some();
                 let team = per.team();
                 if team.wake != "idle"
@@ -207,9 +207,9 @@ impl Runtime {
                 {
                     return Err(err("not_ready", "mail wake is no longer eligible"));
                 }
-                s.try_submit_raw(
+                s.try_submit_raw_checked(
                     format!("{wake_text}\r").into_bytes(),
-                    evidence.screen_generation,
+                    evidence.screen_check(profile, kind),
                 )?;
                 team.wake_budget -= 1;
                 team.last_wake = Some(std::time::Instant::now());

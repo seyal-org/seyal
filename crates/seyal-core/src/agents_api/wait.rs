@@ -302,6 +302,7 @@ struct ScreenDetectionEntry {
     rule: Option<String>,
     wait: Option<crate::agent::WaitKind>,
     detail: Option<String>,
+    composer: Option<super::state_evidence::ComposerSample>,
 }
 
 impl ScreenDetectionEntry {
@@ -337,6 +338,7 @@ impl Runtime {
         Option<String>,
         Option<crate::agent::WaitKind>,
         Option<String>,
+        Option<super::state_evidence::ComposerSample>,
     ) {
         let (manifest_marker, cached) = self.x_inner(|inner| {
             let cached = inner
@@ -349,7 +351,13 @@ impl Runtime {
         if let Some(cached) = cached.filter(|entry| {
             entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
         }) {
-            return (cached.state, cached.rule, cached.wait, cached.detail);
+            return (
+                cached.state,
+                cached.rule,
+                cached.wait,
+                cached.detail,
+                cached.composer,
+            );
         }
         let (manifest_marker, result) = self.x_inner(|inner| {
             let detection = inner.manifest.active.detect_live(kind, screen);
@@ -366,7 +374,21 @@ impl Runtime {
             };
             (
                 inner.manifest.active_marker.clone(),
-                (state, detection.rule.map(|rule| rule.id), wait, detail),
+                (
+                    state,
+                    detection.rule.map(|rule| rule.id),
+                    wait,
+                    detail,
+                    inner
+                        .manifest
+                        .active
+                        .manifest
+                        .settles_on_composer(kind)
+                        .then(|| super::state_evidence::ComposerSample {
+                            manifest: inner.manifest.active_marker.clone(),
+                            block: detection.composer,
+                        }),
+                ),
             )
         });
         let entry = ScreenDetectionEntry {
@@ -380,6 +402,7 @@ impl Runtime {
             rule: result.1.clone(),
             wait: result.2,
             detail: result.3.clone(),
+            composer: result.4.clone(),
         };
         let agents = self.agents.locked();
         if agents.get(name).is_some_and(|agent| {
@@ -654,7 +677,14 @@ impl Runtime {
                                                 + self.settle_window().saturating_sub(quiet),
                                         );
                                     }
+                                    if let Some(composer_deadline) = view.composer_deadline {
+                                        deadline = deadline.min(composer_deadline);
+                                    }
                                     sampled.insert(name.clone(), (sig, st, src, deadline));
+                                }
+                                if let Some(deadline) = view.composer_deadline {
+                                    fallback = fallback
+                                        .min(deadline.saturating_duration_since(Instant::now()));
                                 }
                                 (st, src)
                             }
@@ -745,6 +775,7 @@ mod detection_cache_tests {
             rule: Some("prompt".into()),
             wait: None,
             detail: None,
+            composer: None,
         }
     }
 

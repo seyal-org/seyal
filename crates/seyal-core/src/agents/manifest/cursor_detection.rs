@@ -1,7 +1,15 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use super::{
     Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line, redact, rule_hits, sha_hex, wrapped_rows,
 };
 use seyal_protocol::screen::{Rgb, Screen, WIDE};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ComposerBlock {
+    pub(crate) upper: usize,
+    pub(crate) fingerprint: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detection {
@@ -10,6 +18,7 @@ pub struct Detection {
     pub scope: &'static str,
     pub evidence: Vec<String>,
     pub fingerprint: String,
+    pub(crate) composer: Option<ComposerBlock>,
 }
 
 impl Detection {
@@ -109,6 +118,7 @@ impl Loaded {
                     scope,
                     evidence: ev,
                     fingerprint: fp,
+                    composer: None,
                 };
             }
         }
@@ -118,6 +128,7 @@ impl Loaded {
             scope: "none",
             evidence: vec![],
             fingerprint: String::new(),
+            composer: None,
         }
     }
 
@@ -135,6 +146,7 @@ impl Loaded {
             scope: "none",
             evidence: vec![],
             fingerprint: String::new(),
+            composer: None,
         };
         let Some(last_content) = screen.rows.iter().rposition(row_has_content) else {
             return unknown();
@@ -190,19 +202,26 @@ impl Loaded {
             }
         };
         if let Some(editor) = super::input::rendered_composer(screen, &profile) {
-            let detected = idle_at(detected, Some(editor.upper_separator + 1));
+            let mut detected = idle_at(detected, Some(editor.upper_separator + 1));
             if detected.state != "idle" || editor.draft.0 != Draft::Absent {
                 return unknown();
             }
-            return self
-                .detect_failure(
-                    kind,
-                    screen,
-                    editor.upper_separator + usize::from(profile.failure.is_some()),
-                    profile.failure.as_ref(),
-                    40,
-                )
-                .unwrap_or(detected);
+            if let Some(failure) = self.detect_failure(
+                kind,
+                screen,
+                editor.upper_separator + usize::from(profile.failure.is_some()),
+                profile.failure.as_ref(),
+                40,
+            ) {
+                return failure;
+            }
+            if self.manifest.settles_on_composer(kind) {
+                detected.composer = Some(ComposerBlock {
+                    upper: editor.upper_separator,
+                    fingerprint: composer_fingerprint(screen, editor.upper_separator),
+                });
+            }
+            return detected;
         }
         if profile
             .rendered_cursor
@@ -353,6 +372,23 @@ impl Loaded {
             ..failure
         })
     }
+}
+
+/// Hash the complete verified block, including status labels, styles and geometry.
+fn composer_fingerprint(screen: &Screen, upper: usize) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (screen.cols, screen.rows.len(), upper).hash(&mut hash);
+    for (i, row) in screen.rows.iter().enumerate().skip(upper) {
+        (row.len(), screen.wrapped.get(i).copied().unwrap_or(false)).hash(&mut hash);
+        for cell in row {
+            cell.text.hash(&mut hash);
+            for seyal_protocol::screen::Rgb(r, g, b) in [cell.fg, cell.bg] {
+                (r, g, b).hash(&mut hash);
+            }
+            cell.flags.hash(&mut hash);
+        }
+    }
+    hash.finish()
 }
 
 /// Read a contiguous error-coloured banner above an empty editor. Only declared chrome and

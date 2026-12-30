@@ -185,6 +185,406 @@ while IFS= read -r line; do printf 'received: %s\n' "$line"; done"#;
         common::remove_own(&dir).unwrap();
     }
 }
+/// Repaint one row at 20 Hz while the bottom of the screen behaves like an editor.
+const ANIMATED_BOX: &str = r#"
+import os
+import select
+import sys
+import time
+import tty
+from pathlib import Path
+
+tty.setraw(0)
+directory = Path(sys.argv[1])
+scene = (directory / 'scene').read_bytes()
+if (directory / 'background').exists():
+    scene += b'\x1b[19;1H1 background tasks'
+os.write(1, scene)
+draft = bytearray()
+displayed_draft = b''
+frame = 0
+next_frame = time.monotonic()
+working = False
+while True:
+    delay = max(0, next_frame - time.monotonic())
+    if select.select([0], [], [], delay)[0]:
+        incoming = os.read(0, 4096)
+        if not incoming:
+            break
+        for byte in incoming:
+            if byte in (10, 13):
+                with (directory / 'received').open('ab') as log:
+                    log.write(bytes(draft) + b'\n')
+                draft.clear()
+            elif byte == 21:
+                draft.clear()
+            elif 32 <= byte < 127:
+                draft.append(byte)
+        # Show the person's draft. An automated prompt goes to the receipt log without
+        # changing the box, so animation alone must not acknowledge that submission.
+        visible = bytes(draft[:60]) if draft.startswith(b'person') else b''
+        if visible != displayed_draft:
+            os.write(1, scene)
+            if visible:
+                os.write(1, b'\x1b[21;3H' + visible)
+            displayed_draft = visible
+    if time.monotonic() >= next_frame:
+        frame += 1
+        os.write(1, f'\x1b[1;1H\x1b[2Kstream frame {frame}'.encode())
+        next_working = (directory / 'working').exists()
+        if (directory / 'invalid-background').exists():
+            os.write(1, b'\x1b[19;1H\x1b[2Kbackground tasks')
+        if next_working != working:
+            if next_working:
+                os.write(1, '\x1b[24;1H╰ ≈ Running Tools'.encode())
+            else:
+                os.write(1, scene)
+            working = next_working
+        next_frame = time.monotonic() + 0.05
+"#;
+
+fn animated_worker(r: &Arc<Runtime>, dir: &Path) -> String {
+    let cells: recorded_cells::RecordedCells = serde_json::from_str(include_str!(
+        "fixtures/agents/amp/animated-welcome-idle-80.cells.json"
+    ))
+    .unwrap();
+    std::fs::write(dir.join("scene"), cells.ansi()).unwrap();
+    let worker = ok(
+        r,
+        "agent.start",
+        json!({"name":"worker","kind":"amp","placement":"tab",
+               "argv":["/usr/bin/python3","-I","-u","-c",ANIMATED_BOX,dir]}),
+    );
+    until("animated PTY frames", || {
+        screen(r, "worker").contains("stream frame").then_some(())
+    });
+    worker["session"].as_str().unwrap().into()
+}
+
+#[test]
+fn animated_box_settles_waits_and_delivers_one_handover_after_the_draft_clears() {
+    if !Path::new("/usr/bin/python3").is_file() {
+        common::skipped("the animated PTY stand-in needs /usr/bin/python3");
+        return;
+    }
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"agent.settle_ms","value":300}),
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"agent.draft_wait_secs","value":1}),
+    );
+    ok(&r, "agent.start", generic("boss"));
+    let dir = common::unique_dir("animated-handover");
+    let sid = animated_worker(&r, &dir);
+    let pty = r.session(&sid).unwrap();
+    let generation = pty.generation();
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["worker"],"until":["idle"],"timeout_ms":3000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    assert!(
+        pty.generation() > generation,
+        "screen repainted while waiting"
+    );
+
+    assert_eq!(
+        common::report_ok(&r, json!({"agent":"worker","state":"idle"}))["applied"],
+        true
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent":"worker"}))["lifecycle_state"],
+        "unknown",
+        "an accepted report starts a fresh settle interval"
+    );
+    let settled_again = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["worker"],"until":["idle"],"timeout_ms":3000}),
+    );
+    assert_eq!(settled_again["satisfied"], true, "{settled_again}");
+
+    // Publish work and return to the identical empty box without a lifecycle reader
+    // seeing the working frame. The old settle interval must still be revoked.
+    let working_flag = dir.join("working");
+    let shows_work =
+        || seyal_core::runtime::screen_text(&pty.snapshot().screen).contains("Running Tools");
+    std::fs::write(&working_flag, []).unwrap();
+    until("the PTY published work", || shows_work().then_some(()));
+    std::fs::remove_file(&working_flag).unwrap();
+    until("the PTY restored the empty box", || {
+        (!shows_work()).then_some(())
+    });
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent":"worker"}))["lifecycle_state"],
+        "unknown",
+        "the working publication must revoke the settled interval"
+    );
+
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":sid,"text":"person draft"}),
+    );
+    until("the PTY displayed the typed draft", || {
+        let view = ok(&r, "agent.get", json!({"agent":"worker"}));
+        (view["person_draft"] == true && view["lifecycle_state"] == "unknown").then_some(())
+    });
+    let handover = ok(
+        &r,
+        "agent.handover",
+        json!({"from":"boss","to":"worker","access":"read","task":"animated handover marker"}),
+    );
+    let task = &handover["task"];
+    until("the handover is held by the draft", || {
+        let row = ok(&r, "agent.handovers", json!({"task":task}));
+        (row["delivery"] == "waiting_for_person").then_some(())
+    });
+    assert!(!dir.join("received").exists());
+
+    ok(
+        &r,
+        "session.send_key",
+        json!({"session":sid,"key":"u","ctrl":true}),
+    );
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["worker"],"until":["idle"],"timeout_ms":4000}),
+    );
+    let current = ok(&r, "agent.get", json!({"agent":"worker"}));
+    let row = ok(&r, "agent.handovers", json!({"task":task}));
+    assert!(
+        wait["satisfied"] == true || dir.join("received").exists(),
+        "clear did not settle: {current}; {row}; {wait}"
+    );
+    delivered(&r, task);
+    until("the PTY received the handover", || {
+        let received = std::fs::read_to_string(dir.join("received")).ok()?;
+        received.contains("animated handover marker").then_some(())
+    });
+    let unchanged = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["worker"],"until":["idle"],"timeout_ms":700}),
+    );
+    assert_eq!(
+        unchanged["satisfied"], false,
+        "animation cannot acknowledge the submitted prompt"
+    );
+    std::fs::write(dir.join("working"), []).unwrap();
+    until("working footer takes precedence over the box", || {
+        let view = ok(&r, "agent.get", json!({"agent":"worker"}));
+        (view["state"] == "working" && view["lifecycle_state"] == "working").then_some(())
+    });
+    let received = std::fs::read_to_string(dir.join("received")).unwrap();
+    assert_eq!(received.matches("animated handover marker").count(), 1);
+    assert!(!received.contains("person draft"));
+    ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
+    ok(&r, "agent.close", json!({"agent":"boss","confirm":true}));
+    common::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn animated_box_without_opt_in_stays_unknown_while_output_streams() {
+    if !Path::new("/usr/bin/python3").is_file() {
+        common::skipped("the animated PTY stand-in needs /usr/bin/python3");
+        return;
+    }
+    let r = Runtime::new();
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("fixtures/agents/builtin-manifest.json")).unwrap();
+    let mut input = manifest["kinds"]["amp"]["input"].take();
+    input["rendered_cursor"]["settle_on_composer"] = json!(false);
+    let override_manifest = json!({"version":manifest["version"],"kinds":{"amp":{"input":input}}});
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":override_manifest.to_string()}),
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"agent.settle_ms","value":300}),
+    );
+    let dir = common::unique_dir("streaming-composer");
+    let sid = animated_worker(&r, &dir);
+    let pty = r.session(&sid).unwrap();
+    let generation = pty.generation();
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["worker"],"until":["idle"],"timeout_ms":900}),
+    );
+    assert_eq!(wait["satisfied"], false, "{wait}");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent":"worker"}))["lifecycle_state"],
+        "unknown"
+    );
+    assert!(
+        pty.generation() >= generation + 8,
+        "output did not keep streaming"
+    );
+    ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
+    common::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn background_row_and_composer_both_gate_idle_during_animation() {
+    if !Path::new("/usr/bin/python3").is_file() {
+        common::skipped("the animated PTY stand-in needs /usr/bin/python3");
+        return;
+    }
+    for opt_in in [true, false] {
+        let r = Runtime::new();
+        let builtin: Value =
+            serde_json::from_str(include_str!("fixtures/agents/builtin-manifest.json")).unwrap();
+        let mut input = builtin["kinds"]["amp"]["input"].clone();
+        input["rendered_cursor"]["settle_on_composer"] = json!(opt_in);
+        let config = json!({"version":1,"kinds":{"amp":{"input":input,"rules":[{
+            "id":"composer-idle", "state":"idle","wait":"background","tail":6,
+            "contains":["background tasks","╭──────","╰──────"],
+            "background_row":{"offset":-2,"before":"","after":" background tasks"},
+        }]}}});
+        ok(
+            &r,
+            "agent.manifest_load",
+            json!({"json":config.to_string()}),
+        );
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"agent.settle_ms","value":300}),
+        );
+        let dir = common::unique_dir("box-background");
+        std::fs::write(dir.join("background"), []).unwrap();
+        let sid = animated_worker(&r, &dir);
+        let wait_idle = |timeout_ms| {
+            ok(
+                &r,
+                "agent.wait",
+                json!({
+                    "agents":["worker"],"until":["idle"],"timeout_ms":timeout_ms,
+                }),
+            )
+        };
+        let wait = wait_idle(if opt_in { 3000 } else { 800 });
+        assert_eq!(wait["satisfied"], opt_in, "{wait}");
+        if opt_in {
+            let view = ok(&r, "agent.get", json!({"agent":"worker"}));
+            assert_eq!(view["wait"]["kind"], "background", "{view}");
+            ok(
+                &r,
+                "session.type_text",
+                json!({"session":sid,"text":"person draft"}),
+            );
+            until("the draft under the valid background row", || {
+                screen(&r, "worker").contains("person draft").then_some(())
+            });
+            assert_eq!(wait_idle(800)["satisfied"], false);
+            ok(
+                &r,
+                "session.send_key",
+                json!({"session":sid,"key":"u","ctrl":true}),
+            );
+            assert_eq!(wait_idle(3000)["satisfied"], true);
+            std::fs::write(dir.join("invalid-background"), []).unwrap();
+            until("the malformed background row", || {
+                let text = screen(&r, "worker");
+                (!text.contains("1 background tasks") && text.contains("background tasks"))
+                    .then_some(())
+            });
+            assert_eq!(wait_idle(800)["satisfied"], false);
+        }
+        ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
+        common::remove_own(&dir).unwrap();
+    }
+}
+
+#[test]
+fn amp_billing_and_error_dialogs_hold_handover_and_refuse_prompt_and_answers() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents/amp");
+    for (file, rule) in [
+        ("amp-low-credit-80.cells.json", "amp-low-credit"),
+        ("amp-bad-failed.cells.json", "amp-error-dialog"),
+    ] {
+        let r = Runtime::new();
+        ok(&r, "agent.start", generic("boss"));
+        let dir = common::unique_dir("amp-dialog");
+        let capture = std::fs::read_to_string(fixtures.join(file)).unwrap();
+        let cells: recorded_cells::RecordedCells = serde_json::from_str(&capture).unwrap();
+        std::fs::write(dir.join("dialog"), cells.ansi()).unwrap();
+        let script = r#"stty -echo
+cat "$1/dialog"
+while IFS= read -r line; do printf '%s\n' "$line" >> "$1/received"; done"#;
+        ok(
+            &r,
+            "agent.start",
+            json!({"name":"worker","kind":"amp","placement":"tab",
+            "argv":["/bin/sh","-c",script,"dialog",dir]}),
+        );
+        let view = until("recorded Amp dialog", || {
+            let v = ok(&r, "agent.get", json!({"agent":"worker"}));
+            (v["detection"]["rule"] == rule).then_some(v)
+        });
+        assert_eq!(view["lifecycle_state"], "blocked", "{view}");
+        assert_eq!(view["wait"]["kind"], "input", "{view}");
+        let prompt = ok(&r, "agent.blocked", json!({"agent":"worker"}));
+        assert_eq!(prompt["can_approve"], false, "{prompt}");
+        assert_eq!(prompt["can_deny"], false, "{prompt}");
+        for choice in ["approve", "deny"] {
+            let answer = r
+                .call(
+                    "agent.answer",
+                    json!({
+                        "agent":"worker","choice":choice,"fingerprint":prompt["fingerprint"],
+                    }),
+                )
+                .unwrap_err();
+            assert_eq!(answer.code, "no_keys");
+        }
+        assert_eq!(
+            r.call(
+                "agent.prompt",
+                json!({
+                    "agent":"worker","text":"must not be typed",
+                })
+            )
+            .unwrap_err()
+            .code,
+            "blocked"
+        );
+        let task = ok(
+            &r,
+            "agent.handover",
+            json!({
+                "from":"boss","to":"worker","access":"read","task":"must remain queued",
+                "delivery_timeout_secs":2,
+            }),
+        )["task"]
+            .clone();
+        let held = until(
+            "the handover deadline while the dialog is still open",
+            || {
+                let row = ok(&r, "agent.handovers", json!({"task":task}));
+                assert_ne!(row["delivered"]["delivered"], true, "{row}");
+                (row["status"] == "undelivered").then_some(row)
+            },
+        );
+        assert_eq!(held["delivery"], "timed_out", "{held}");
+        assert!(!dir.join("received").exists());
+        ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
+        ok(&r, "agent.close", json!({"agent":"boss","confirm":true}));
+        common::remove_own(&dir).unwrap();
+    }
+}
+
 fn await_first(r: &Arc<Runtime>, task: &Value) -> Value {
     until("an await result", || {
         let w = ok(

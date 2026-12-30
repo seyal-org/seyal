@@ -126,7 +126,8 @@
      "footer_rows_max": 0,
      "separators": [
       "─"
-     ]
+     ],
+     "settle_on_composer": true
     }
    },
    "mcp_add": [
@@ -169,6 +170,38 @@
      ],
      "state": "blocked",
      "tail": 2,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ Low Credit Balance",
+      "Amp stopped this request",
+      "Add Paid Credits",
+      "Try Again",
+      "Dismiss",
+      "╰──────"
+     ],
+     "deny_keys": [],
+     "id": "amp-low-credit",
+     "state": "blocked",
+     "tail": 11,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ Error",
+      "Try Again",
+      "Dismiss",
+      "╰──────"
+     ],
+     "deny_keys": [],
+     "id": "amp-error-dialog",
+     "state": "blocked",
+     "tail": 8,
      "wait": "input"
     },
     {

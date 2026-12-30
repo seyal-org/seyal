@@ -267,6 +267,7 @@ const TOP: &[(&str, N)] = &[
                     ("blank", Leaf),
                     ("footer_gap", Leaf),
                     ("inverted_hint", Leaf),
+                    ("settle_on_composer", Leaf),
                     (
                         "boxed",
                         T(&[

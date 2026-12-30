@@ -19,6 +19,20 @@ contains = ["No API key found. Starting login flow..."]
 last_line = ["Would you like to log in to Amp? [(y)es, (n)o]:"]
 
 [[detect.rules]]
+id = "amp-low-credit"
+state = "blocked"
+wait = "input"
+tail = 11
+contains = ["│ Low Credit Balance", "Amp stopped this request", "Add Paid Credits", "Try Again", "Dismiss", "╰──────"]
+
+[[detect.rules]]
+id = "amp-error-dialog"
+state = "blocked"
+wait = "input"
+tail = 8
+contains = ["│ Error", "Try Again", "Dismiss", "╰──────"]
+
+[[detect.rules]]
 id = "allow-once-selected"
 state = "blocked"
 wait = "approval"
@@ -60,6 +74,8 @@ tail = 5
 contains = ["╭──────", "│", "╰──────"]
 
 [input.rendered_cursor]
+# The welcome logo repaints above this box. Active work changes its status or reports through hooks.
+settle_on_composer = true
 column = 2
 footer_rows = 0
 footer_rows_max = 0

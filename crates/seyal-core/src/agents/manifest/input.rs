@@ -54,6 +54,9 @@ pub struct PaintedSuggestion {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenderedCursor {
     pub column: u8,
+    /// This profile signals active work even when the rest of the viewport is moving.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settle_on_composer: bool,
     #[serde(default)]
     pub footer: String,
     pub footer_rows: u8,

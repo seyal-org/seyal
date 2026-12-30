@@ -383,8 +383,8 @@ impl Runtime {
             return;
         };
         let text = Some(SubmissionText::Internal(&typed));
-        let sent = self.submit_agent_input(n, sid, evidence, text, false, || {
-            self.x_per(n, sid, |p| {
+        let sent = self.submit_agent_input(n, sid, evidence, text, false, |kind| {
+            self.x_per_with_manifest(n, sid, |p, profile| {
                 let held = p.holder.is_some();
                 let q = p
                     .team()
@@ -394,9 +394,9 @@ impl Runtime {
                     .filter(|q| q.id == next && !held)
                     .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                 let sent = self.while_granted(q.grant.as_deref(), || {
-                    s.try_submit_raw(
+                    s.try_submit_raw_checked(
                         format!("{}\r", q.text).into_bytes(),
-                        evidence.screen_generation,
+                        evidence.screen_check(profile, kind),
                     )
                 });
                 let Some(sent) = sent else {
