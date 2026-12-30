@@ -452,6 +452,10 @@ pub(crate) fn apply(path: &Path, plan: &Plan) -> Result<Value, ErrorBody> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.locked();
     let Plan { root, file, .. } = plan;
+    // So that a file that changed since the check leaves no checkpoint.
+    if working(root, file)?.1 != plan.expected {
+        return Err(stale());
+    }
     let safety = checkpoint_create(root, "pre-undo").map_err(|e| err("git_failed", e))?;
     // The way back is only as good as what the checkpoint holds.
     let held = blob(
@@ -500,6 +504,28 @@ mod tests {
         let hunks = [hunk("@@ -0,0 +1 @@"), hunk("@@ -2 +2,0 @@")];
         assert_eq!(splice(old, new, &hunks, 0).unwrap(), b"x\n");
         assert_eq!(splice(old, new, &hunks, 1).unwrap(), b"n\nx\ny\n");
+    }
+
+    #[test]
+    fn a_file_changed_after_the_check_is_stale_and_leaves_no_checkpoint() {
+        let d = std::fs::canonicalize(crate::test_support::unique_dir("hunk-stale")).unwrap();
+        let ok = |args: &[&str]| run(&d, args).unwrap();
+        ok(&["init", "-q", "--template=", "-b", "main"]);
+        std::fs::write(d.join("f"), "a\n").unwrap();
+        ok(&["add", "f"]);
+        ok(&["commit", "-qm", "init"]);
+        std::fs::write(d.join("f"), "b\n").unwrap();
+        let tree = snapshot_tree(&d).unwrap();
+        let base = ok(&["rev-parse", "HEAD"]);
+        let source = Source::Hunk {
+            base: &base,
+            hunk: "@@ -1 +1 @@",
+        };
+        let planned = plan(&d, "f", &tree, &source).unwrap();
+        std::fs::write(d.join("f"), "c\n").unwrap();
+        assert_eq!(apply(&d, &planned).unwrap_err().code, "stale");
+        assert_eq!(ok(&["for-each-ref"]).matches("/cp/").count(), 0);
+        assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "c\n");
     }
 
     #[test]
