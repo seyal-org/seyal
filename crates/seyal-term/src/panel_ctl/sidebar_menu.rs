@@ -744,7 +744,7 @@ impl App {
             self.panels.focus = None;
             return false;
         }
-        if self.overlay != Overlay::None {
+        if !self.panel_unobstructed() {
             return false;
         }
         if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {

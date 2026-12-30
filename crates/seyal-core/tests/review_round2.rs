@@ -445,6 +445,19 @@ fn unsent_only_never_types_a_comment_twice_and_a_plain_send_still_does() {
         ok(&r, "review.send", guarded.clone())["sent_ids"],
         json!([id])
     );
+    // So does one a person opened again after it was marked done.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    for resolved in [true, false] {
+        ok(
+            &r,
+            "review.resolve",
+            json!({"path": d, "id": id, "resolved": resolved}),
+        );
+    }
+    assert_eq!(
+        ok(&r, "review.send", guarded.clone())["sent_ids"],
+        json!([id])
+    );
     assert_eq!(
         code(
             &r,

@@ -1025,7 +1025,8 @@ impl App {
             self.list_is_mine();
             return;
         }
-        if self.overlay == Overlay::None
+        // A request card that has not taken the keys does not send the panel's to the pane.
+        if self.panel_unobstructed()
             && self.panels.focus.is_some()
             && !self.modifiers.super_key()
             && !self.modifiers.control_key()

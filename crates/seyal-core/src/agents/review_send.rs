@@ -204,11 +204,14 @@ impl Drop for UnderWay<'_> {
     }
 }
 
-/// Whether the text of `r` as it is now was typed to an agent: sent, and not edited since.
+/// Whether `r` as it is now was typed to an agent: sent, and not edited or reopened since.
 fn sent_as_is(r: &Record) -> bool {
-    r.sent
-        .as_ref()
-        .is_some_and(|sent| r.edited_ms.is_none_or(|edited| edited <= sent.at_ms))
+    r.sent.as_ref().is_some_and(|sent| {
+        [r.edited_ms, r.reopened_ms]
+            .into_iter()
+            .flatten()
+            .all(|at| at <= sent.at_ms)
+    })
 }
 
 fn taken() -> ErrorBody {

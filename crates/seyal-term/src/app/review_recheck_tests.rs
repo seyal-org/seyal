@@ -179,6 +179,35 @@ fn a_line_is_pressed_and_the_sheet_used_beside_an_unfocused_card() {
 }
 
 #[test]
+fn the_panel_keeps_its_keys_beside_an_unfocused_card() {
+    let mut app = app_with();
+    tall(&mut app);
+    listing(&mut app, REPO, one_comment());
+    card(&mut app, false);
+    let rect = app.geometry().right_panel.expect("panel");
+    let layout = panel_layout(rect, &app.panels);
+    let count = (0..rect[3] as i32)
+        .flat_map(|y| (0..rect[2] as i32).step_by(3).map(move |x| (x, y)))
+        .map(|(x, y)| [rect[0] + x as f32, rect[1] + y as f32])
+        .find(|&p| {
+            !app.card_contains(p)
+                && matches!(
+                    review_hit(&layout, &app.panels, p),
+                    Some(ReviewHit::Comments)
+                )
+        })
+        .expect("the comment count");
+    click_rect(&mut app, [count[0] + 1.0, count[1] + 2.0, 1.0, 1.0]);
+    assert!(app.panels.review.listed(), "the list opened");
+    settle();
+    let before = screen(&app);
+    named(&mut app, NamedKey::Enter);
+    settle();
+    assert_eq!(screen(&app), before, "Return went to the pane");
+    assert!(!app.panels.review.listed(), "Return opened the comment");
+}
+
+#[test]
 fn a_press_beside_a_focused_card_takes_the_keys_from_it() {
     let mut app = app_with();
     tall(&mut app);
