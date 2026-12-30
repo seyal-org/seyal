@@ -68,6 +68,7 @@ impl Runtime {
             "review.send" => self.x_review_send(p),
             "review.edit" => self.x_review_edit(p),
             "review.resolve" => self.x_review_resolve(p),
+            "review.fixed" => self.x_review_fixed(p),
             "review.delete" => self.x_review_delete(p),
             "ship.preview" => self.x_ship_preview(p),
             "ship.commit" => self.x_ship_commit(p),

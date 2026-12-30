@@ -43,7 +43,8 @@ const PAGE_BYTES: usize = 400 * 1024;
 pub(crate) struct Resolved {
     #[serde(default)]
     pub at_ms: u64,
-    /// `person` or `grant`, from who called; never a claimed name.
+    /// `person` or `grant`, from who called (`review.resolve`), or `agent` for the agent in its
+    /// pane (`review.fixed`); never a claimed name.
     #[serde(default)]
     pub by: String,
 }
@@ -641,6 +642,80 @@ impl Runtime {
             true
         })?;
         Ok(json!({"id": id, "resolved": resolved}))
+    }
+
+    /// `review.fixed`: the agent in a pane marks comments that were sent to its own run. Only the
+    /// pane's own credential (or its process ancestry) speaks for that session: a person, an
+    /// issued token, an approved call and another machine's grant are refused.
+    pub(super) fn x_review_fixed(self: &Arc<Self>, p: &Value) -> CallResult {
+        let session = req_str(p, "session")?;
+        if self.caller_pane_token_session().as_deref() != Some(session) {
+            return Err(err(
+                "denied",
+                "review.fixed is for the agent in its own pane; a person uses review.resolve",
+            ));
+        }
+        let mut ids: Vec<u64> = p["ids"]
+            .as_array()
+            .filter(|a| (1..=MAX_COMMENTS).contains(&a.len()))
+            .and_then(|a| a.iter().map(Value::as_u64).collect())
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    format!("ids must be 1 to {MAX_COMMENTS} comment ids"),
+                )
+            })?;
+        ids.sort_unstable();
+        ids.dedup();
+        let run = self
+            .agents
+            .locked()
+            .values()
+            .find(|a| a.session == session)
+            .map(|a| a.run.id.clone());
+        let file = self.review_file();
+        let (mut resolved, mut mine, mut changed) = (vec![], false, false);
+        {
+            let mut d = file.edit()?;
+            for r in d
+                .review_comments
+                .iter_mut()
+                .filter_map(Stored::known_mut)
+                .filter(|r| ids.contains(&r.id))
+            {
+                let Some(sent) = r.sent.as_ref().filter(|s| Some(&s.run_id) == run.as_ref()) else {
+                    continue;
+                };
+                mine = true;
+                // A person's mark stays theirs.
+                if r.resolved.is_some() {
+                    resolved.push(r.id);
+                } else if r.edited_ms.is_none_or(|edited| edited <= sent.at_ms) {
+                    r.resolved = Some(Resolved {
+                        at_ms: now_ms(),
+                        by: "agent".into(),
+                    });
+                    resolved.push(r.id);
+                    changed = true;
+                }
+            }
+        }
+        if !mine {
+            // Unknown ids and other runs' ids look the same.
+            return Err(err(
+                "not_found",
+                "none of these comments was sent to this agent",
+            ));
+        }
+        if changed {
+            file.commit()?;
+        }
+        resolved.sort_unstable();
+        let refused: Vec<u64> = ids
+            .into_iter()
+            .filter(|id| !resolved.contains(id))
+            .collect();
+        Ok(json!({"resolved": resolved, "refused": refused}))
     }
 
     pub(super) fn x_review_delete(self: &Arc<Self>, p: &Value) -> CallResult {

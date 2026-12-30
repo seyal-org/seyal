@@ -84,6 +84,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     Some(match method {
         "session.close"
         | "session.rename"
+        | "review.fixed"
         | "session.send_text"
         | "session.type_text"
         | "session.paste"
