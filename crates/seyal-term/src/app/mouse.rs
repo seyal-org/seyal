@@ -1027,7 +1027,7 @@ impl WheelRemainder {
 impl App {
     /// A wheel delta as logical points of content movement toward the end of the content. A
     /// trackpad's pixels are physical; a notched wheel's line is `line` points.
-    fn wheel_points(&self, delta: MouseScrollDelta, line: f32) -> f32 {
+    pub(super) fn wheel_points(&self, delta: MouseScrollDelta, line: f32) -> f32 {
         let points = match delta {
             MouseScrollDelta::LineDelta(_, y) => -y * line,
             MouseScrollDelta::PixelDelta(p) => (-p.y / f64::from(self.scale)) as f32,
@@ -1111,7 +1111,7 @@ impl App {
     }
 
     fn wheel_scroll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        if self.form_wheel(delta) {
+        if self.form_wheel(delta) || self.composer_wheel(delta) {
             self.wheel_remainder = WheelRemainder::default();
             return;
         }

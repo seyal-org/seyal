@@ -752,3 +752,41 @@ fn a_screen_reader_is_in_the_box_and_the_sheets_message_with_their_caret() {
         assert_eq!(node.text_selection().expect("a caret").focus.character_index, 6);
     }
 }
+
+#[test]
+fn the_wheel_scrolls_a_long_comment_and_the_view_stays_until_the_caret_moves() {
+    use winit::event::MouseScrollDelta::LineDelta;
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text(&"line\n".repeat(20));
+        let first = |app: &App| {
+            let parts = app.composer_parts().expect("on screen");
+            boxed(app).layout(parts.text[2], "").1
+        };
+        let bottom = first(&app);
+        assert!(bottom > 3, "it overflows: {bottom}");
+        let parts = app.composer_parts().expect("on screen");
+        app.cursor_moved(winit::dpi::PhysicalPosition::new(
+            f64::from((parts.text[0] + 10.0) * app.scale),
+            f64::from((parts.text[1] + 10.0) * app.scale),
+        ));
+        let diff = |app: &App| (app.panels.diff_first, app.panels.review.view.first);
+        let still = diff(&app);
+        let caret = boxed(&app).editor.caret();
+        app.wheel(LineDelta(0.0, 3.0));
+        assert_eq!(first(&app), bottom - 3, "view={view}");
+        assert_eq!(first(&app), bottom - 3, "drawing again keeps it");
+        assert_eq!((boxed(&app).editor.caret(), diff(&app)), (caret, still));
+        // The caret moves: it is shown again.
+        send(&mut app, named(NamedKey::ArrowLeft), ModifiersState::empty(), None, false);
+        // Only as far as its line, the last but one, needs.
+        assert_eq!(first(&app), bottom - 1, "view={view}");
+        // Past an end the box takes nothing, so the diff may scroll.
+        app.wheel(LineDelta(0.0, -1.0));
+        assert_eq!(first(&app), bottom);
+        assert!(!app.composer_wheel(LineDelta(0.0, -1.0)));
+        app.wheel(LineDelta(0.0, 1000.0));
+        assert_eq!(first(&app), 0);
+        assert!(!app.composer_wheel(LineDelta(0.0, 1.0)));
+    }
+}

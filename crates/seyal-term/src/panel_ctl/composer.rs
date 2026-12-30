@@ -6,7 +6,7 @@ use super::*;
 use crate::app::form_pointer::click_unit;
 use crate::app::keyboard::KeyInput;
 use crate::app::keys;
-use crate::app::panels::review_composer::{Composer, Control, Place};
+use crate::app::panels::review_composer::{Composer, Control, LINE, Place};
 use crate::app::panels::{CardHit, panel_layout, review_card, review_model};
 use crate::app::review_flow::Reply;
 use crate::app::scene::{Point, Rect, contains};
@@ -15,6 +15,7 @@ use crate::app::text_edit::{
 };
 use std::ops::Range;
 use std::time::Instant;
+use winit::event::MouseScrollDelta;
 use winit::keyboard::ModifiersState;
 
 /// Drafts kept for checkouts that are not on screen.
@@ -34,6 +35,8 @@ pub(in crate::app) struct ComposerPointer {
     /// A held press in the sheet's message.
     pub(super) sheet_drag: bool,
     last_click: Option<(Instant, Point, u8)>,
+    /// The part of a line the wheel has moved over the box and not yet scrolled.
+    wheel: f32,
 }
 
 /// What a key does while the box has the keys.
@@ -656,6 +659,40 @@ impl App {
     pub(in crate::app) fn composer_release(&mut self) {
         self.composer_pointer.drag = None;
         self.composer_pointer.sheet_drag = false;
+    }
+
+    /// The wheel over a box whose text overflows scrolls that text by lines, the caret left
+    /// where it is. False elsewhere, and past an end, where the diff may scroll.
+    pub(in crate::app) fn composer_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        // The Send sheet is over the box.
+        if self.sheet_shown() {
+            return false;
+        }
+        let pointer = self.logical_pointer();
+        let Some(parts) = self.composer_parts().filter(|p| contains(p.area, pointer)) else {
+            return false;
+        };
+        let travel = self.wheel_points(delta, LINE);
+        let Some(composer) = self.panels.review.composer.as_ref() else {
+            return false;
+        };
+        let (layout, first) = composer.layout(parts.text[2], &self.panels.review.preedit);
+        let most = layout.line_count().saturating_sub(layout.page_rows);
+        if most == 0 || (travel < 0.0 && first == 0) || (travel > 0.0 && first == most) {
+            self.composer_pointer.wheel = 0.0;
+            return false;
+        }
+        self.composer_pointer.wheel += travel;
+        let steps = (self.composer_pointer.wheel / LINE).trunc();
+        if steps != 0.0 {
+            self.composer_pointer.wheel -= steps * LINE;
+            let to = (first as isize + steps as isize).clamp(0, most as isize);
+            composer.window.set(to as usize);
+            composer.browsing.set(Some(composer.place_of_caret()));
+            self.force_dirty = true;
+            self.sync();
+        }
+        true
     }
 
     /// Whether `pointer` is over the box's text, for the pointer's shape.

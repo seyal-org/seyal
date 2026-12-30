@@ -90,6 +90,9 @@ pub(in crate::app) struct Composer {
     pub error: Option<String>,
     /// The first line of the text that shows.
     pub window: Cell<usize>,
+    /// The wheel left the caret out of view: its byte and the text's length then. The lines
+    /// that show stay until either changes.
+    pub browsing: Cell<Option<(usize, usize)>>,
 }
 
 impl Composer {
@@ -103,6 +106,7 @@ impl Composer {
             busy: false,
             error: None,
             window: Cell::new(0),
+            browsing: Cell::new(None),
         }
     }
 
@@ -143,16 +147,30 @@ impl Composer {
         (text, caret)
     }
 
-    /// The wrapped lines for a box `parts` wide, scrolled so the caret shows.
+    /// The wrapped lines for a box `parts` wide, scrolled so the caret shows, unless the wheel
+    /// scrolled it away since the caret last moved.
     pub(in crate::app) fn layout(&self, width: f32, preedit: &str) -> (EditLayout, usize) {
         let (text, caret) = self.shown(preedit);
         let mut layout = EditLayout::new(&text, Some(width), LINE, FACE);
         let rows = layout.line_count().clamp(LEAST_LINES, MOST_LINES);
         layout.page_rows = rows;
         let line = layout.line_of(caret, self.editor.upstream());
-        let first = layout.first_visible(self.window.get(), line, rows);
+        let still = preedit.is_empty() && self.browsing.get() == Some(self.place_of_caret());
+        let first = if still {
+            self.window
+                .get()
+                .min(layout.line_count().saturating_sub(rows))
+        } else {
+            self.browsing.set(None);
+            layout.first_visible(self.window.get(), line, rows)
+        };
         self.window.set(first);
         (layout, first)
+    }
+
+    /// What [`Composer::browsing`] keeps of the caret.
+    pub(in crate::app) fn place_of_caret(&self) -> (usize, usize) {
+        (self.editor.caret(), self.editor.text().len())
     }
 
     /// The height of its row in a diff `width` wide, inset by `inset`.
