@@ -1,16 +1,16 @@
 //! What follows from a text editor having the keys: the comment box, the Send sheet's message or
 //! a form's text field. It only reads which of them it is.
 
-use super::panels::review_composer::Control;
-use super::panels::review_sheet::{Focus, SheetHit};
 use super::accessibility::safe_text;
+use super::panels::review_composer::Control;
 use super::panels::review_composer::PLACEHOLDER;
+use super::panels::review_sheet::{Focus, SheetHit};
 use super::panels::{CardHit, ReviewHit};
 use super::popover::form_ui;
 use super::scene::Rect;
-use accesskit::{Action, Node, NodeId, Role, TreeUpdate};
 use super::text_edit::Platform;
 use super::*;
+use accesskit::{Action, Node, NodeId, Role, TreeUpdate};
 
 /// Node ids of the text runs of the comment box and of the sheet's message, clear of the
 /// review rows' ranges. A comment or message has fewer lines than the step between them.
@@ -79,7 +79,11 @@ impl App {
             let (layout, first, scroll) = form_ui::view(field, area, true, &self.preedit);
             let caret = field.caret() + self.preedit.len();
             let by = [scroll, first as f32 * area.line_height];
-            return Some(place(area.rect, layout.caret_rect(caret, field.upstream()), by));
+            return Some(place(
+                area.rect,
+                layout.caret_rect(caret, field.upstream()),
+                by,
+            ));
         }
         let preedit = self.panels.review.preedit.as_str();
         let (text, (layout, first), caret, upstream) = match &self.panels.review.sheet {
@@ -106,7 +110,12 @@ impl App {
     /// inputs, with the caret and selection, and puts the reader on the one with the keys.
     pub(super) fn describe_editors(&self, tree: &mut TreeUpdate) {
         let keys = self.editor_multiline().is_some() && self.composer_focused();
-        let sheet = self.panels.review.sheet.as_ref().filter(|_| self.sheet_shown());
+        let sheet = self
+            .panels
+            .review
+            .sheet
+            .as_ref()
+            .filter(|_| self.sheet_shown());
         let mut runs = Vec::new();
         for (id, node) in &mut tree.nodes {
             let (label, placeholder, editor, focused, first) = match panels::review_node(id.0) {
@@ -116,7 +125,8 @@ impl App {
                         continue;
                     };
                     let error = c.error.as_ref();
-                    let label = error.map_or_else(|| c.title(), |e| format!("{}. Error. {e}", c.title()));
+                    let label =
+                        error.map_or_else(|| c.title(), |e| format!("{}. Error. {e}", c.title()));
                     let focused = keys && sheet.is_none();
                     (label, PLACEHOLDER, &c.editor, focused, A11Y_BOX_RUNS)
                 }

@@ -1069,8 +1069,9 @@ impl App {
             }
             let cursor = self.screen.as_ref().and_then(|screen| screen.cursor);
             let cursor = cursor.map(|cursor| {
-                let offset = self.cell_offsets[usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                    .unwrap_or_default();
+                let offset = self.cell_offsets
+                    [usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                .unwrap_or_default();
                 [
                     f64::from(f32::from(cursor.x) * self.cell.0 + offset[0]),
                     f64::from(f32::from(cursor.y) * self.cell.1 + offset[1]),

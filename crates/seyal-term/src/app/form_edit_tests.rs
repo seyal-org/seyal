@@ -434,7 +434,10 @@ fn the_input_methods_candidates_sit_at_the_focused_fields_caret() {
         let hit = area(&app, at).hit.map(|v| f64::from(v * app.scale));
         let got = app.ime_area(Some(cursor)).expect("somewhere");
         assert!(
-            got[0] > hit[0] && got[0] < hit[0] + hit[2] && got[1] >= hit[1] && got[1] < hit[1] + hit[3],
+            got[0] > hit[0]
+                && got[0] < hit[0] + hit[2]
+                && got[1] >= hit[1]
+                && got[1] < hit[1] + hit[3],
             "field {at}: {got:?} {hit:?}"
         );
         app.preedit = "にほん".into();

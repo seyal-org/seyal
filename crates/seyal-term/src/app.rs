@@ -55,12 +55,12 @@ mod dispatch;
 mod dragpos;
 #[path = "dropfiles.rs"]
 mod dropfiles;
+#[path = "app/editor_keys.rs"]
+mod editor_keys;
 #[path = "app/events.rs"]
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
-#[path = "app/editor_keys.rs"]
-mod editor_keys;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]

@@ -10,9 +10,7 @@ use crate::app::panels::review_composer::{Composer, Control, LINE, Place};
 use crate::app::panels::{CardHit, panel_layout, review_card, review_model};
 use crate::app::review_flow::Reply;
 use crate::app::scene::{Point, Rect, contains};
-use crate::app::text_edit::{
-    EditCommand, EditLayout, Platform, Unit, alt_shortcut, edit_command,
-};
+use crate::app::text_edit::{EditCommand, EditLayout, Platform, Unit, alt_shortcut, edit_command};
 use std::ops::Range;
 use std::time::Instant;
 use winit::event::MouseScrollDelta;
@@ -115,9 +113,8 @@ pub(in crate::app) fn composer_takes(
         return Take::Pass;
     }
     // AltGr arrives as Control with Alt and types a character.
-    let shortcut = mods.super_key()
-        || (mods.control_key() && !mods.alt_key())
-        || alt_shortcut(mods, platform);
+    let shortcut =
+        mods.super_key() || (mods.control_key() && !mods.alt_key()) || alt_shortcut(mods, platform);
     match key {
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) if !in_text => Take::Activate,
         WinitKey::Named(NamedKey::Enter) => Take::Newline,

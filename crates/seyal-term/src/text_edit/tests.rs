@@ -522,12 +522,34 @@ fn any_run_of_edits_keeps_the_caret_and_anchor_between_characters() {
     use EditCommand as C;
     use Motion as M;
     const PIECES: [&str; 14] = [
-        "a", " ", ".", "\n", "\r\n", "\u{301}", "\u{200d}", "\u{1f469}", "\u{1f4bb}",
-        "\u{1f1ee}", "\u{1f1f3}", "\u{754c}", "\u{fe0f}", "\u{915}\u{94d}",
+        "a",
+        " ",
+        ".",
+        "\n",
+        "\r\n",
+        "\u{301}",
+        "\u{200d}",
+        "\u{1f469}",
+        "\u{1f4bb}",
+        "\u{1f1ee}",
+        "\u{1f1f3}",
+        "\u{754c}",
+        "\u{fe0f}",
+        "\u{915}\u{94d}",
     ];
     const MOTIONS: [Motion; 12] = [
-        M::CharLeft, M::CharRight, M::WordLeft, M::WordRight, M::LineUp, M::LineDown,
-        M::LineStart, M::LineEnd, M::DocStart, M::DocEnd, M::PageUp, M::PageDown,
+        M::CharLeft,
+        M::CharRight,
+        M::WordLeft,
+        M::WordRight,
+        M::LineUp,
+        M::LineDown,
+        M::LineStart,
+        M::LineEnd,
+        M::DocStart,
+        M::DocEnd,
+        M::PageUp,
+        M::PageDown,
     ];
     // Xorshift with a fixed seed: the same run every time, on every platform.
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -538,7 +560,9 @@ fn any_run_of_edits_keeps_the_caret_and_anchor_between_characters() {
         usize::try_from(state % n as u64).unwrap_or(0)
     };
     for round in 0..400 {
-        let text: String = (0..below(12)).map(|_| PIECES[below(PIECES.len())]).collect();
+        let text: String = (0..below(12))
+            .map(|_| PIECES[below(PIECES.len())])
+            .collect();
         let mut e = edit(&text);
         for step in 0..60 {
             let motion = MOTIONS[below(MOTIONS.len())];

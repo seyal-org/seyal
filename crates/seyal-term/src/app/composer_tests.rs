@@ -629,7 +629,13 @@ fn a_held_key_edits_the_sheets_message_and_sends_nothing() {
     send(&mut app, letter("a"), none, Some("a"), true);
     send(&mut app, named(NamedKey::Enter), none, None, true);
     send(&mut app, named(NamedKey::Space), none, Some(" "), true);
-    let message = |app: &App| app.panels.review.sheet.as_ref().map(|s| s.message.text().to_owned());
+    let message = |app: &App| {
+        app.panels
+            .review
+            .sheet
+            .as_ref()
+            .map(|s| s.message.text().to_owned())
+    };
     assert_eq!(message(&app).as_deref(), Some("a\n "));
     // Tab to Cancel: held Return does not press it.
     send(&mut app, named(NamedKey::Tab), none, None, false);
@@ -676,7 +682,10 @@ fn the_input_methods_candidates_sit_at_the_boxs_caret_and_after_its_unfinished_t
         app.composer_text("ab");
         let text = app.composer_parts().expect("on screen").text;
         let area = app.ime_area(Some(CURSOR)).expect("somewhere");
-        assert!(inside(area, text, app.scale), "view={view} {area:?} {text:?}");
+        assert!(
+            inside(area, text, app.scale),
+            "view={view} {area:?} {text:?}"
+        );
         app.panels.review.preedit = "にほん".into();
         let composing = app.ime_area(Some(CURSOR)).expect("somewhere");
         assert!(composing[0] > area[0], "{composing:?} {area:?}");
@@ -700,7 +709,10 @@ fn the_input_methods_candidates_sit_at_the_sheets_caret() {
         app.ime_commit("hello".into());
         let text = app.sheet_parts().expect("up").text;
         let area = app.ime_area(Some(CURSOR)).expect("somewhere");
-        assert!(inside(area, text, app.scale), "view={view} {area:?} {text:?}");
+        assert!(
+            inside(area, text, app.scale),
+            "view={view} {area:?} {text:?}"
+        );
         assert!(area[0] > f64::from(text[0]), "after the text");
     }
 }
@@ -731,7 +743,11 @@ fn a_screen_reader_is_in_the_box_and_the_sheets_message_with_their_caret() {
             false,
         );
         let (node, runs) = focused_node(&app);
-        assert_eq!(node.role(), accesskit::Role::MultilineTextInput, "view={view}");
+        assert_eq!(
+            node.role(),
+            accesskit::Role::MultilineTextInput,
+            "view={view}"
+        );
         assert_eq!(node.value(), Some("first\nsecond"));
         assert_eq!(node.label(), Some("Comment on line 2"));
         assert_eq!(runs, "first\nsecond");
@@ -739,17 +755,36 @@ fn a_screen_reader_is_in_the_box_and_the_sheets_message_with_their_caret() {
         assert_eq!(selection.anchor.character_index, 6);
         assert_eq!(selection.focus.character_index, 5);
         // On a button the keys, and the reader, have left the text.
-        send(&mut app, named(NamedKey::Tab), ModifiersState::empty(), None, false);
-        assert_ne!(focused_node(&app).0.role(), accesskit::Role::MultilineTextInput);
+        send(
+            &mut app,
+            named(NamedKey::Tab),
+            ModifiersState::empty(),
+            None,
+            false,
+        );
+        assert_ne!(
+            focused_node(&app).0.role(),
+            accesskit::Role::MultilineTextInput
+        );
         app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
             {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
         app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
         app.ime_commit("please".into());
         let (node, runs) = focused_node(&app);
-        assert_eq!(node.role(), accesskit::Role::MultilineTextInput, "view={view}");
+        assert_eq!(
+            node.role(),
+            accesskit::Role::MultilineTextInput,
+            "view={view}"
+        );
         assert_eq!(node.label(), Some("Message (optional)"));
         assert_eq!(runs, "please");
-        assert_eq!(node.text_selection().expect("a caret").focus.character_index, 6);
+        assert_eq!(
+            node.text_selection()
+                .expect("a caret")
+                .focus
+                .character_index,
+            6
+        );
     }
 }
 
@@ -778,7 +813,13 @@ fn the_wheel_scrolls_a_long_comment_and_the_view_stays_until_the_caret_moves() {
         assert_eq!(first(&app), bottom - 3, "drawing again keeps it");
         assert_eq!((boxed(&app).editor.caret(), diff(&app)), (caret, still));
         // The caret moves: it is shown again.
-        send(&mut app, named(NamedKey::ArrowLeft), ModifiersState::empty(), None, false);
+        send(
+            &mut app,
+            named(NamedKey::ArrowLeft),
+            ModifiersState::empty(),
+            None,
+            false,
+        );
         // Only as far as its line, the last but one, needs.
         assert_eq!(first(&app), bottom - 1, "view={view}");
         // Past an end the box takes nothing, so the diff may scroll.

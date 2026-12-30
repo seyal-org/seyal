@@ -555,7 +555,11 @@ impl TextEdit {
         (snap(&self.text, to), goal, upstream)
     }
 
-    fn raw_target(&self, motion: Motion, layout: Option<&EditLayout>) -> (usize, Option<u32>, bool) {
+    fn raw_target(
+        &self,
+        motion: Motion,
+        layout: Option<&EditLayout>,
+    ) -> (usize, Option<u32>, bool) {
         let at = self.caret;
         let text = self.text.as_str();
         let plain = |to: usize| (to, None, false);
