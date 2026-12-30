@@ -282,13 +282,17 @@ fn track_one(r: &Record, body: Option<&str>) -> Tracked {
 /// Tracks records against the working tree, reading each file once.
 pub(super) fn track(root: &Path, records: Vec<Record>) -> Vec<(Record, Tracked)> {
     let mut files: HashMap<String, Option<String>> = HashMap::new();
+    let there = root.is_dir();
     records
         .into_iter()
         .map(|r| {
             let body = files
                 .entry(r.file.clone())
                 .or_insert_with(|| working(root, &r.file));
-            let t = track_one(&r, body.as_deref());
+            let mut t = track_one(&r, body.as_deref());
+            if !there {
+                (t.state, t.anchor) = (State::Outdated, "the checkout is gone");
+            }
             (r, t)
         })
         .collect()

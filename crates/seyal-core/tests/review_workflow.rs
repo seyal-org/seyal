@@ -786,6 +786,10 @@ fn comments_can_be_listed_and_deleted_after_the_checkout_is_gone() {
     let keep = comment(&r, &d, &tree, "src.rs", 2, "one")["id"].clone();
     let drop_it = comment(&r, &d, &tree, "src.rs", 8, "two")["id"].clone();
     common::remove_own(&d).unwrap();
+    assert_eq!(
+        code(&r, "review.send", json!({"path": d, "agent": "nobody"})),
+        "nothing_to_send"
+    );
     let all = listed(&r, &d);
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|c| c["state"] == "outdated"), "{all:?}");
