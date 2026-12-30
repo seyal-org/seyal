@@ -38,6 +38,19 @@ fn recorded_screens_read_as_what_they_show() {
 }
 
 #[test]
+fn a_question_needs_input_only_while_its_footer_is_active() {
+    let manifest = Store::default().active;
+    let question = screen("claude-question.txt");
+    let detected = manifest.detect("claude", &question);
+    assert_eq!(
+        detected.rule.unwrap().wait,
+        Some(seyal_core::agents::manifest::HookWait::Input)
+    );
+    let idle = format!("{question}\n{}", screen("claude-idle.txt"));
+    assert_eq!(manifest.detect("claude", &idle).state, "idle");
+}
+
+#[test]
 fn a_screen_no_rule_reads_stays_unknown_and_other_kinds_do_not_borrow_rules() {
     let manifest = Store::default().active;
     // Not claimed as an idle composer: no kind rule applies to a kind with none.

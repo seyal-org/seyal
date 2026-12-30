@@ -17,12 +17,13 @@ state = "blocked"
 contains = ["quick safety check", "enter to confirm"]
 deny_keys = ["Escape"]
 
-# A question or confirmation dialog (a settings error, a multiple-choice question): the person
-# has to answer it. It also paints the mark and rule lines, so it must come before the input box.
+# The multiple-choice footer belongs to the active question when it is the final nonempty line.
+# Its dialog paints the same mark and rule lines as the composer, so match it first.
 [[detect.rules]]
 id = "question-dialog"
 state = "blocked"
-contains = ["esc to cancel"]
+wait = "input"
+last_line = ["↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"]
 
 # The input box: a mark line between two rules, with a footer that changes with its mode. Work and
 # blocks outrank this rule (recorded screen, tests/fixtures/screens).

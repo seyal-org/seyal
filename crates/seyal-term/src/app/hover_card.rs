@@ -329,7 +329,7 @@ pub(super) fn draw(
                 Some(format!("{process} \u{b7} {state}"))
             }
             (Some(process), None) if appearance.show_process => Some(process.clone()),
-            (_, Some(state)) => Some(state),
+            (_, Some(state)) => Some(state.to_owned()),
             _ => None,
         };
         let right_w = right

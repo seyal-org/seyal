@@ -248,6 +248,7 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         printf '[Missing file](./absent.txt)\n'
         printf '[Unsafe target](mailto:person@example.test)\n'
         printf 'src/lib.rs:42 src/lib.rs:42:7 src/lib.rs#L42 src/missing.rs:42\n'
+        printf '[Source](src/lib.rs:42) [Sample](sample.txt:42:7)\n'
         printf 'chat fixture rendered\n'
         sleep 20
     "#;
@@ -308,6 +309,9 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         assert_eq!(at(x, 9)["url"], source_url);
     }
     assert!(at(46, 9)["url"].is_null());
+    assert_eq!(at(2, 10)["kind"], "markdown");
+    assert_eq!(at(2, 10)["url"], source_url);
+    assert_eq!(at(26, 10)["url"], file_url);
 }
 
 #[test]

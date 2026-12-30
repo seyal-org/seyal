@@ -19,8 +19,35 @@ pub(super) fn hint_kind(token: &str) -> Option<&'static str> {
     }
 }
 
+fn line_number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Drops a numeric editor location on the final component of a local path.
+pub(crate) fn strip_location(text: &str) -> &str {
+    let name_start = text.rfind('/').map_or(0, |i| i + 1);
+    let name = &text[name_start..];
+    if let Some((base, lines)) = name.rsplit_once("#L")
+        && !base.is_empty()
+        && match lines.split_once("-L") {
+            Some((first, last)) => line_number(first) && line_number(last),
+            None => line_number(lines),
+        }
+    {
+        return &text[..name_start + base.len()];
+    }
+    let mut bare = name;
+    for _ in 0..2 {
+        match bare.rsplit_once(':') {
+            Some((base, n)) if !base.is_empty() && line_number(n) => bare = base,
+            _ => break,
+        }
+    }
+    &text[..name_start + bare.len()]
+}
+
 /// A bare relative file reference as agents print it: `src/lib.rs`, `crates/a/b.rs:42:7`,
-/// `README.md#L3`. It needs a `/` and a dotted last name (a location suffix is ignored), so
+/// It needs a `/` and a dotted last name (a location suffix is ignored), so
 /// ordinary words and `and/or` are not offered. The caller keeps it only if the file exists.
 fn bare_relative(token: &str) -> bool {
     if token.contains("://") || token.starts_with(['-', '@', '#']) || !token.contains('/') {
@@ -185,8 +212,12 @@ fn screen_hints_in(screen: &crate::engine::api::Screen, links: bool) -> Vec<Valu
                 continue;
             }
             let (kind, source) = if markdown.is_some() {
+                let bare = strip_location(&token);
+                let editor_path = bare != token
+                    && !bare.contains(':')
+                    && bare.rsplit('/').next().is_some_and(|name| name.trim_start_matches('.').contains('.'));
                 let kind = hint_kind(&token).filter(|kind| *kind != "hash").unwrap_or(
-                    if token.contains(':') || token.starts_with('#') {
+                    if !editor_path && (token.contains(':') || token.starts_with('#')) {
                         "url"
                     } else {
                         "path"

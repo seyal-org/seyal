@@ -169,23 +169,6 @@ fn link_answer(url: &str, kind: &str, spans: &[Value]) -> Value {
     }
 }
 
-/// Drops a trailing editor location (`:12`, `:12:3`, `#L12`, `#L12-L20`) that agents append to a
-/// path. Only used when the whole text is not itself an existing file.
-fn strip_location(text: &str) -> &str {
-    let text = match text.rsplit_once('#') {
-        Some((head, frag)) if frag.starts_with('L') || frag.starts_with(|c: char| c.is_ascii_digit()) => head,
-        _ => text,
-    };
-    let mut out = text;
-    for _ in 0..2 {
-        match out.rsplit_once(':') {
-            Some((head, n)) if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => out = head,
-            _ => break,
-        }
-    }
-    out
-}
-
 /// Resolve a literal local path using the pane process directory for relative references.
 fn local_path(
     text: &str,
@@ -210,10 +193,14 @@ fn local_path(
     match std::fs::metadata(&path) {
         Ok(_) => Ok(path),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let whole = path.to_string_lossy();
-            let bare = strip_location(&whole);
-            if bare != whole && std::fs::metadata(bare).is_ok() {
-                return Ok(std::path::PathBuf::from(bare));
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                let bare = crate::runtime::strip_location(name);
+                if bare != name {
+                    let candidate = path.with_file_name(bare);
+                    if std::fs::metadata(&candidate).is_ok() {
+                        return Ok(candidate);
+                    }
+                }
             }
             Err("the file does not exist")
         }
@@ -506,7 +493,12 @@ mod tests {
             let got = local_path(&format!("{base}{suffix}"), true, || None).unwrap();
             assert_eq!(got, file, "{suffix}");
         }
-        assert!(local_path(&format!("{base}x:12"), true, || None).is_err());
+        for suffix in ["x:12", "#License", "#L", "#L12/details", "#L12-tail"] {
+            assert!(local_path(&format!("{base}{suffix}"), true, || None).is_err());
+        }
+        let literal = dir.join("a.rs#L12");
+        std::fs::write(&literal, "literal").unwrap();
+        assert_eq!(local_path(literal.to_str().unwrap(), true, || None), Ok(literal));
     }
 
     #[test]

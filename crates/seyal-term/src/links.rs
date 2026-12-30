@@ -2,8 +2,8 @@
 //! label itself `https://docs...` and point at `file:///.../run.command`. So there is one
 //! validated opener:
 //! - `http`/`https` links open in the default browser (scheme allowlist, no control characters).
-//! - `file` links open in the default app, and not at all when the target is executable, a
-//!   bundle or a script type (the same check that guards revealing a file).
+//! - `file` links open supported documents in the default app and reveal other ordinary files
+//!   and folders. Executables, scripts, bundles and special filesystem objects are refused.
 //! - Every helper process runs under a deadline.
 //!
 //! Core has its own opener (`remote/modes.rs`, used for forwarded ports); the GUI is a client that
@@ -128,6 +128,8 @@ pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
     }
     const RISKY: &[&str] = &[
         "app",
+        "bundle",
+        "framework",
         "command",
         "tool",
         "workflow",
@@ -195,7 +197,11 @@ pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
         Path::new(c.as_os_str())
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+            .is_some_and(|e| {
+                ["app", "bundle", "framework"]
+                    .iter()
+                    .any(|ext| e.eq_ignore_ascii_case(ext))
+            })
     });
     let exec =
         std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
@@ -221,11 +227,43 @@ fn web_plan(url: &str, macos: bool, windows: bool) -> Result<(&'static str, Vec<
     })
 }
 
-/// What to run to open a file in its default application. Only called for a path that
-/// `refuse_reveal` accepted: no program, script or bundle.
-fn open_file_plan(path: &Path, macos: bool) -> (&'static str, Vec<String>) {
-    let program = if macos { "open" } else { "xdg-open" };
-    (program, vec![path.display().to_string()])
+/// File types that this gesture may hand to a default document viewer or editor.
+fn document_type(path: &Path) -> bool {
+    const DOCUMENTS: &[&str] = &[
+        "txt", "md", "rst", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "json", "toml",
+        "yaml", "yml", "csv", "log", "rs", "c", "h", "cpp", "hpp", "go", "java", "swift",
+    ];
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            DOCUMENTS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
+fn open_file_plan(
+    path: &Path,
+    macos: bool,
+) -> Result<(&'static str, Vec<String>, &'static str), &'static str> {
+    if let Some(why) = refuse_reveal(path) {
+        return Err(why);
+    }
+    let real = path.canonicalize().map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "the file does not exist",
+        _ => "the file is unavailable",
+    })?;
+    let meta = real.metadata().map_err(|_| "the file is unavailable")?;
+    if meta.is_file() && document_type(path) && document_type(&real) {
+        let program = if macos { "open" } else { "xdg-open" };
+        return Ok((program, vec![real.display().to_string()], "Opened"));
+    }
+    if meta.is_file() || meta.is_dir() {
+        return reveal_plan(&real, macos)
+            .map(|(tool, args)| (tool, args, "Revealed"))
+            .ok_or("no file manager on this platform");
+    }
+    Err("refused: the target is not a regular file or folder")
 }
 
 /// What to run to show a file in the file manager (never to open it).
@@ -331,8 +369,7 @@ pub(super) fn reveal_directory(path: &Path) -> Outcome {
     }
 }
 
-/// What a click on a link does, as text for the person: web links open, file links are revealed
-/// when safe, everything else is refused.
+/// Activate a web link or a local file link and report the outcome for the person.
 pub(super) fn activate(url: &str) -> Outcome {
     match classify(url) {
         Link::Web => match open_web(url) {
@@ -344,19 +381,19 @@ pub(super) fn activate(url: &str) -> Outcome {
                 Ok(p) => p,
                 Err(e) => return Outcome::failed(format!("Link not opened: {e}")),
             };
-            if let Some(why) = refuse_reveal(&path) {
-                return Outcome::failed(format!(
-                    "{why}: {}",
-                    shorten(&path.display().to_string(), 80)
-                ));
-            }
-            if !path.exists() {
-                return Outcome::failed("Link not opened: the file does not exist");
-            }
-            let (program, args) = open_file_plan(&path, cfg!(target_os = "macos"));
+            let (program, args, verb) = match open_file_plan(&path, cfg!(target_os = "macos")) {
+                Ok(plan) => plan,
+                Err(reason) if reason.starts_with("refused") => {
+                    return Outcome::failed(format!(
+                        "{reason}: {}",
+                        shorten(&path.display().to_string(), 80)
+                    ));
+                }
+                Err(reason) => return Outcome::failed(format!("Link not opened: {reason}")),
+            };
             match run_limited(program, &args) {
                 Ok(()) => Outcome::done(format!(
-                    "Opened {}",
+                    "{verb} {}",
                     shorten(&path.display().to_string(), 80)
                 )),
                 Err(e) => Outcome::failed(format!("Link not opened: {e}")),
@@ -565,6 +602,28 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(refuse_reveal(&f).is_some());
+    }
+
+    #[test]
+    fn only_supported_regular_documents_use_the_default_app() {
+        let dir = std::env::temp_dir().join("link-open-policy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rust = dir.join("lib.rs");
+        let unknown = dir.join("example.data");
+        for file in [&rust, &unknown] {
+            std::fs::write(file, "fixture").unwrap();
+        }
+        assert_eq!(open_file_plan(&rust, true).unwrap().2, "Opened");
+        assert_eq!(open_file_plan(&unknown, true).unwrap().2, "Revealed");
+        let alias = dir.join("notes.txt");
+        std::os::unix::fs::symlink(&unknown, &alias).unwrap();
+        assert_eq!(open_file_plan(&alias, true).unwrap().2, "Revealed");
+        let bundle = dir.join("fixture.bundle");
+        std::fs::create_dir(&bundle).unwrap();
+        assert!(open_file_plan(&bundle, true).is_err());
+        let socket = dir.join("fixture.txt");
+        let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(open_file_plan(&socket, true).is_err());
     }
 
     #[test]
