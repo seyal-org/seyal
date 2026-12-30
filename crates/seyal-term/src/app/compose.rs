@@ -416,17 +416,20 @@ impl App {
         // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
+        let mut unthemed = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
             };
-            if !self.themed_sessions.contains(&view.session)
-                && self.set_session_theme(
+            if !self.themed_sessions.contains(&view.session) {
+                if self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then(|| self.current_theme.clone()),
-                )
-            {
-                self.themed_sessions.insert(view.session.clone());
+                ) {
+                    self.themed_sessions.insert(view.session.clone());
+                } else {
+                    unthemed.push(view.session.clone());
+                }
             }
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
@@ -661,7 +664,10 @@ impl App {
                 ));
             }
         }
-        self.draw_focus_ring(&mut underlay, focused_card, colors);
+        for session in unthemed {
+            self.session_theme_failed(&session);
+        }
+        let focus_ring = self.draw_focus_ring(&mut underlay, focused_card, colors);
         // The input method's text shows where it will go: not at the cursor while a comment
         // has the keys.
         let at_cursor = self.overlay == Overlay::None && !self.composer_focused();
@@ -890,6 +896,20 @@ impl App {
             let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
+        }
+        if let Some(ring) = focus_ring {
+            let surfaces = [
+                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
+                Some(geometry.status_line()),
+                left,
+                right,
+            ];
+            compose_motion::draw_focus_halo_over(
+                &mut chrome,
+                ring,
+                colors,
+                surfaces.into_iter().flatten(),
+            );
         }
         if let Some(rect) = self.empty_workspace_rect() {
             kit::empty_state(

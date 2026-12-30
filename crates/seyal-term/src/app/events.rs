@@ -399,7 +399,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.input_lost("input_interrupted", &message);
             }
             UserEvent::ThemeFailed(session) => {
-                self.themed_sessions.remove(&session);
+                self.session_theme_failed(&session);
             }
             UserEvent::ResizeReady(pane, session, size, cell, applied) => {
                 self.resizes_pending.remove(&session);
@@ -750,6 +750,7 @@ impl ApplicationHandler<UserEvent> for App {
             });
         }
         self.poll_os_appearance();
+        self.theme_sync_tick(Instant::now());
         if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
             && let Some(announcement) = self.pending_announcement.take()
         {
@@ -944,6 +945,10 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .os_appearance_poll_due()
                 .map_or(next, |due| next.min(due.max(now)));
+            let next = self
+                .theme_sync
+                .due()
+                .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
         }
     }
@@ -1014,6 +1019,7 @@ impl App {
                 .gpu
                 .as_ref()
                 .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
+            theme: Some(self.theme_report()),
         };
         if let Some(link) = &mut self.link
             && link.last != state

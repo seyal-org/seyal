@@ -421,7 +421,8 @@ fn diagnostics_combine_core_the_window_gpu_and_recorded_panics_locally() {
     c.call(
         "window.report",
         json!({"id": "w1", "socket": window_socket, "focused": true,
-               "gpu": {"name": "Test Adapter", "backend": "Vulkan", "hardware": true, "serial": "x"}}),
+               "gpu": {"name": "Test Adapter", "backend": "Vulkan", "hardware": true, "serial": "x"},
+               "theme": {"background": "#fafbfc", "source": "file", "unresolved": true, "path": "/x"}}),
     )
     .unwrap();
     let d = c.call("app.diagnostics", json!({})).unwrap();
@@ -429,6 +430,10 @@ fn diagnostics_combine_core_the_window_gpu_and_recorded_panics_locally() {
     assert_eq!(gpu["name"], "Test Adapter");
     assert_eq!(gpu["hardware"], true);
     assert!(gpu.get("serial").is_none(), "{gpu}");
+    assert_eq!(
+        d["client"]["windows"][0]["theme"],
+        json!({"background": "#fafbfc", "source": "file", "unresolved": true})
+    );
     assert_eq!(
         c.call("window.list", json!({})).unwrap()[0]["gpu"]["backend"],
         "Vulkan"

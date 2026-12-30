@@ -220,23 +220,29 @@ impl Runtime {
                     }
                     None => self.inherited_cwd(&a.pane),
                 };
-                let sid =
-                    self.new_session_for(&a.argv, None, None, cwd.as_deref(), &[], PaneRef::New)?;
-                let r = {
-                    let mut model = self.model.locked();
-                    crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
-                        .and_then(|()| {
-                            model.auto_split_with(&a.pane, &sid, a.cols.zip(a.rows), a.scheme)
-                        })
-                };
-                match r {
-                    Ok(id) => json!({"pane":id,"session":sid}),
-                    Err(e) => {
-                        self.end_session(&sid);
-                        return Err(le(e));
-                    }
-                }
+                let mut pane = None;
+                let sid = self.new_session_in_pane(
+                    &a.argv,
+                    None,
+                    None,
+                    cwd.as_deref(),
+                    &[],
+                    PaneRef::New,
+                    None,
+                    |model, sid| {
+                        if let Some(o) = crate::pane_spawn::origin() {
+                            o.check_anchor(model, &self.pane_tree, &a.pane)
+                                .map_err(le)?;
+                        }
+                        pane = Some(
+                            model
+                                .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
+                                .map_err(le)?,
+                        );
+                        Ok(())
+                    },
+                )?;
+                json!({"pane": pane, "session": sid})
             }
             "pane.broadcast_text" => {
                 #[derive(Deserialize)]
@@ -356,53 +362,50 @@ impl Runtime {
                 {
                     return answer(json!({"pane":a.pane,"session":old_session,"skipped":true}));
                 }
-                let session = self.new_session_for(
+                // A new shell where a program ended: say so, so a window can tell it from the
+                // original process (#147). Never claims the old program is running.
+                let origin = if a.expected_missing_session.is_some() && a.argv.is_empty() {
+                    "restored"
+                } else {
+                    "restarted"
+                };
+                let mut replaced = None;
+                let session = self.new_session_in_pane(
                     &a.argv,
                     a.cols,
                     a.rows,
                     None,
                     &[],
                     PaneRef::Existing(&a.pane),
+                    Some(origin),
+                    |model, session| {
+                        let pane = model
+                            .panes
+                            .iter_mut()
+                            .find(|pane| pane.id == a.pane)
+                            .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                        pane.selected = false;
+                        replaced = Some(std::mem::replace(&mut pane.session, session.into()));
+                        Ok(())
+                    },
                 );
                 let session = match session {
                     Ok(session) => session,
                     Err(error) => {
                         // Reported by `restore.summary` while the pane has no process at all. Only
                         // a plain shell for a pane without one: a refused program, or a pane whose
-                        // process is still there, lost nothing.
-                        if a.argv.is_empty() && !self.sessions.locked().contains_key(&old_session) {
+                        // process is still there, or a pane that is gone, lost nothing.
+                        let shown = self.model.locked().panes.iter().any(|p| p.id == a.pane);
+                        if shown
+                            && a.argv.is_empty()
+                            && !self.sessions.locked().contains_key(&old_session)
+                        {
                             self.st.restore_failed.locked().insert(old_session);
                         }
                         return Err(error);
                     }
                 };
-                // A new shell where a program ended: say so, so a window can tell it from the
-                // original process (#147). Never claims the old program is running.
-                if let Some(m) = self.st.meta.locked().get_mut(&session) {
-                    m.origin = Some(
-                        if a.expected_missing_session.is_some() && a.argv.is_empty() {
-                            "restored"
-                        } else {
-                            "restarted"
-                        },
-                    );
-                }
-                let replaced = {
-                    let mut model = self.model.locked();
-                    model
-                        .panes
-                        .iter_mut()
-                        .find(|pane| pane.id == a.pane)
-                        .map(|pane| {
-                            pane.selected = false;
-                            std::mem::replace(&mut pane.session, session.clone())
-                        })
-                };
-                let Some(old_session) = replaced else {
-                    self.end_session(&session);
-                    return Err(err("not_found", format!("no pane {}", a.pane)));
-                };
-                if old_session != session {
+                if let Some(old_session) = replaced {
                     self.end_session(&old_session);
                 }
                 json!({"pane":a.pane,"session":session})
@@ -425,23 +428,29 @@ impl Runtime {
                     None => self.inherited_cwd(&a.pane),
                 };
                 let env = checked_env(a.env.clone())?;
-                let sid =
-                    self.new_session_for(&a.argv, None, None, cwd.as_deref(), &env, PaneRef::New)?;
-                let r = {
-                    let mut model = self.model.locked();
-                    crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
-                        .and_then(|()| {
-                            model.split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), &sid)
-                        })
-                };
-                match r {
-                    Ok(pane) => json!({"pane": pane, "session": sid}),
-                    Err(e) => {
-                        self.end_session(&sid);
-                        return Err(le(e));
-                    }
-                }
+                let mut pane = None;
+                let sid = self.new_session_in_pane(
+                    &a.argv,
+                    None,
+                    None,
+                    cwd.as_deref(),
+                    &env,
+                    PaneRef::New,
+                    None,
+                    |model, sid| {
+                        if let Some(o) = crate::pane_spawn::origin() {
+                            o.check_anchor(model, &self.pane_tree, &a.pane)
+                                .map_err(le)?;
+                        }
+                        pane = Some(
+                            model
+                                .split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), sid)
+                                .map_err(le)?,
+                        );
+                        Ok(())
+                    },
+                )?;
+                json!({"pane": pane, "session": sid})
             }
             "pane.close" => {
                 let a: ClosePane = params(p)?;

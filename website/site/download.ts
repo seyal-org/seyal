@@ -7,18 +7,29 @@ import { latestIn, type DownloadState, type Release } from './releases-schema.ts
 // from website/src/content/docs/start/install.md.
 
 export const RELEASES_URL = `${REPO_URL}/releases`;
-export const ISSUE_26_URL = `${REPO_URL}/issues/26`;
+export const PROVENANCE_GUIDE = `${REPO_URL}/blob/main/docs/homebrew.md#verify-public-release-evidence`;
 export const README_BUILD_SOURCE = 'README.md';
 
 export type InstallOption = {
   readonly channel: 'beta' | 'stable';
   readonly tag: string;
   readonly releaseUrl: string;
+  /** The app ZIP itself; the name is the one the release workflow uploads (published-releases.ts requires it). */
+  readonly zipUrl: string;
+  readonly checksumUrl: string;
+  /** App bundle inside the ZIP (docs/homebrew.md, Release artifacts). */
+  readonly app: 'Seyal.app' | 'Seyal Beta.app';
   readonly verify: string;
   readonly cask: string;
 };
 
 const VERIFY = 'cd ~/Downloads\nshasum -a 256 -c SHA256SUMS';
+
+const assetUrl = (tag: string, name: string): string => `${RELEASES_URL}/download/${tag}/${name}`;
+const assets = (tag: string) => ({
+  zipUrl: assetUrl(tag, `Seyal-${tag.slice(1)}-darwin-arm64.app.zip`),
+  checksumUrl: assetUrl(tag, 'SHA256SUMS'),
+});
 
 export const releaseUrlFor = (tag: string): string => `${RELEASES_URL}/tag/${tag}`;
 
@@ -34,8 +45,10 @@ export function installOptions(state: DownloadState, releases: readonly Release[
   if (stable) {
     out.push({
       channel: 'stable',
+      app: 'Seyal.app',
       tag: stable.tag,
       releaseUrl: releaseUrlFor(stable.tag),
+      ...assets(stable.tag),
       verify: VERIFY,
       cask: 'brew install --cask seyal-org/tap/seyal',
     });
@@ -43,8 +56,10 @@ export function installOptions(state: DownloadState, releases: readonly Release[
   if (beta) {
     out.push({
       channel: 'beta',
+      app: 'Seyal Beta.app',
       tag: beta.tag,
       releaseUrl: releaseUrlFor(beta.tag),
+      ...assets(beta.tag),
       verify: VERIFY,
       cask: 'brew install --cask seyal-org/tap/seyal@beta',
     });

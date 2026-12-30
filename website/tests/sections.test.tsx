@@ -40,7 +40,7 @@ describe('Home sections (server-rendered content)', () => {
       'Hand a task to another agent.',
       'It asks. You decide, once.',
       'Close the window. Work keeps going.',
-      'Seyal is in preview.',
+      'Seyal is in public beta.',
     ]);
     for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']) {
       const s = container.querySelector(`#${id}`)!;

@@ -1,7 +1,7 @@
 # Agent runs: record, event log, monitoring, changes, worktrees, audit, retention
 (AGT-055..059, AGT-068, AGT-071, AGT-072, ADR-0007; overview: agent-platform.md)
 
-**Development build.** The [action registry](../../crates/seyal-core/src/runtime/specs/runs.rs) exposes `run.list`, `run.get`, `run.reply`, `run.timeline`, `run.scan`, `run.changes`, `run.export`, `run.pin`, `run.prune`, `run.resume` and `run.takeover`. The [operator guide](../../website/src/content/docs/agents/coordination.md#inspect-a-run-after-its-pane-closes) covers retention, evidence and cleanup. Other names and record sketches below describe proposals. Release 2026.12.16 predates these actions.
+The [action registry](../../crates/seyal-core/src/runtime/specs/runs.rs) exposes `run.list`, `run.get`, `run.reply`, `run.timeline`, `run.scan`, `run.changes`, `run.export`, `run.pin`, `run.prune`, `run.resume` and `run.takeover`. The [operator guide](../../website/src/content/docs/agents/coordination.md#inspect-a-run-after-its-pane-closes) covers retention, evidence and cleanup. Other names and record sketches below describe proposals. Release 2026.12.16 predates these actions.
 
 **Goal.** For any agent, during and after the work: which worktree and branch it used, what it
 changed and committed, what its subagents and child agents did, and a timeline, kept for a bounded

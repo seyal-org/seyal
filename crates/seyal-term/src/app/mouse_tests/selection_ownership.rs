@@ -47,3 +47,26 @@ fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
     app.copy_selection(&mut clipboard);
     assert_eq!(clipboard.text.as_deref(), Some("untouched"));
 }
+
+/// #720: Shift is how text is selected while a program has the mouse, so a person holds it also
+/// when the program has just let the mouse go. The drag selects then too.
+#[test]
+fn a_shift_drag_selects_when_there_is_nothing_to_extend() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(
+        &mut app,
+        "stty -echo; printf '\\033[2J\\033[Hselection-fixture\\r\\n'; cat",
+    );
+    wait_for(&mut app, "the fixture", |a| {
+        !a.rt.screen(&session).is_some_and(|(s, _)| s.mouse) && has_line(a, "selection-fixture")
+    });
+    app.modifiers = ModifiersState::SHIFT;
+    mv!(app, cell_point(&app, &pane, 0, 0));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, 8, 0));
+    release(&mut app);
+    app.modifiers = ModifiersState::empty();
+    expect_selection(&mut app, &session, "selection");
+}

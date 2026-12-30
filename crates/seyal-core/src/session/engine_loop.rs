@@ -1,5 +1,6 @@
 //! The engine thread's loop: one owner of the terminal engine per session.
 
+use super::colors::Cause;
 use super::*;
 use crate::engine::api::{MouseAction, MouseButton};
 
@@ -7,7 +8,7 @@ fn recover_local_shell_modes(
     engine: &mut VtEngine,
     login_shell: &std::sync::atomic::AtomicBool,
     shell_pid: Option<u32>,
-    pty: &Mutex<Pty>,
+    pty: &crate::lockrank::Ranked<Pty>,
 ) -> bool {
     if login_shell.load(std::sync::atomic::Ordering::Acquire)
         && engine.shell_modes_may_need_recovery()
@@ -31,7 +32,7 @@ pub(super) fn run(
     (stop, interest, pty, input_control): (
         &std::sync::atomic::AtomicBool,
         &Interest,
-        &Mutex<Pty>,
+        &crate::lockrank::Ranked<Pty>,
         &crate::pty_input::InputControl,
     ),
     (cols, rows, login_shell, shell_pid): (
@@ -205,6 +206,11 @@ pub(super) fn run(
                     cursor_blink,
                 } => {
                     let _ = engine.set_theme(palette.as_ref());
+                    shared
+                        .0
+                        .locked()
+                        .colors
+                        .note(Cause::Client, engine.colors());
                     if let Some(style) = cursor_style {
                         let _ = engine.set_default_cursor(style, cursor_blink.unwrap_or(true));
                     } else if let Some(blink) = cursor_blink {
@@ -214,6 +220,7 @@ pub(super) fn run(
                 }
                 Msg::StartTheme(t) => {
                     let _ = engine.set_theme(Some(&t));
+                    shared.0.locked().colors.note(Cause::Start, engine.colors());
                 }
                 Msg::Cursor(style, blink) => {
                     let _ = engine.set_default_cursor(style, blink);
@@ -286,6 +293,9 @@ pub(super) fn run(
                     })();
                     let _ = reply.send(captured);
                 }
+                Msg::CarriedState(reply) => {
+                    let _ = reply.send(engine.carried_state());
+                }
                 Msg::HistoryReplay(reply) => {
                     let _ = reply.send(engine.history_replay().map_err(|_| EngineTimeout));
                 }
@@ -348,6 +358,7 @@ pub(super) fn run(
             let bell = engine.take_bell();
             let clip = engine.take_clipboard();
             let bracketed = engine.bracketed_paste();
+            let colors = engine.colors();
             let view = (screen.cols, screen.rows.len(), screen.scroll.offset);
             // Take the baseline after the viewport change and any output in the
             // same publication. Only subsequent output can corroborate readiness.
@@ -361,6 +372,7 @@ pub(super) fn run(
             published_view = view;
             let mut s = shared.0.locked();
             s.screen = Arc::new(screen);
+            s.colors.note(Cause::Program, colors);
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();

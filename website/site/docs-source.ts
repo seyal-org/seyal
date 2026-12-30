@@ -5,4 +5,4 @@
 import { join } from 'node:path';
 
 export const DOCS_ROOT = join(/* turbopackIgnore: true */ process.cwd(), 'src', 'content', 'docs');
-export const DOCS_RELEASE = '2026.12.16';
+export const DOCS_RELEASE = '0.0.1-beta.6';

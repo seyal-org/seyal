@@ -129,6 +129,7 @@ impl App {
             current_theme: Theme::seyal_dark(),
             shell_palette: false,
             themed_sessions: HashSet::new(),
+            theme_sync: Default::default(),
             font_size: 14.0,
             font_family: "monospace".into(),
             ui_font: "system".into(),

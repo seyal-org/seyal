@@ -3,7 +3,7 @@ title: Usage and budgets
 description: See the tokens and cost your agents report, and set a token budget.
 ---
 
-Seyal keeps a local ledger of the usage figures agents report. It stays on your machine: nothing is sent anywhere. (**Not in release 2026.12.16**)
+Seyal keeps a local ledger of the usage figures agents report. It stays on your machine: nothing is sent anywhere.
 
 Every figure is labelled `reported` (the agent said so), `estimated` (the reporter says it is a guess) or `unknown`. Seyal never fills a gap: usage an agent does not report shows as unknown and is never added into a total that looks complete.
 

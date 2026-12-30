@@ -325,6 +325,22 @@ struct A {
 }
 
 impl Runtime {
+    /// The colours a new terminal would start with now, to hold each pane of `terminals` against.
+    /// A theme that cannot be read gives only its error code: the message can name a file.
+    pub(crate) fn theme_diagnostics(&self) -> serde_json::Value {
+        let mut out = serde_json::json!({"system_dark": crate::system_theme::system_is_dark()});
+        match self.effective_choice(None) {
+            Ok((theme, source)) => {
+                out["source"] = serde_json::json!(source);
+                let hex = |Rgb(r, g, b): Rgb| format!("#{r:02x}{g:02x}{b:02x}");
+                out["background"] = serde_json::json!(theme.as_ref().map(|t| hex(t.background)));
+                out["foreground"] = serde_json::json!(theme.as_ref().map(|t| hex(t.foreground)));
+            }
+            Err(error) => out["error"] = serde_json::json!(error.code),
+        }
+        out
+    }
+
     fn themes_dir(&self) -> Option<PathBuf> {
         self.st.dir.as_ref().map(|d| d.join("themes"))
     }
@@ -565,6 +581,14 @@ impl Runtime {
             .effective_choice(dark)?
             .0
             .unwrap_or_else(Theme::seyal_dark))
+    }
+
+    /// The colours a terminal has before a client sends its own (`None`: `term.theme` is `shell`,
+    /// or the chosen theme cannot be read).
+    pub(crate) fn start_theme(&self) -> Option<Theme> {
+        self.effective_choice(None)
+            .ok()
+            .and_then(|(theme, _)| theme)
     }
 
     /// The colours in force and where they come from: the preview, (in auto mode) the saved theme

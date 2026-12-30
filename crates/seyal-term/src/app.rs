@@ -666,6 +666,7 @@ struct App {
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,
     themed_sessions: HashSet<String>,
+    theme_sync: theme_sync::ThemeSync,
     font_size: f32,
     font_family: String,
     /// The `ui.font` setting: the interface face list, or `system`.
@@ -958,6 +959,11 @@ mod app_requests;
 mod initialization;
 #[path = "app/layout_state.rs"]
 mod layout_state;
+#[path = "app/theme_sync.rs"]
+mod theme_sync;
+#[cfg(test)]
+#[path = "app/theme_sync_tests.rs"]
+mod theme_sync_tests;
 #[path = "app/workspace_state.rs"]
 mod workspace_state;
 

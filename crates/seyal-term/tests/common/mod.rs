@@ -271,3 +271,15 @@ static INIT: extern "C" fn() = {
     }
     ctor
 };
+
+/// The default checkout location, including the channel directory for local builds.
+pub fn channel_worktree(repo: &Path, name: &str) -> PathBuf {
+    let worktrees = repo.join("worktrees");
+    if seyal_client::channel::RELEASE {
+        worktrees.join(name)
+    } else {
+        worktrees
+            .join(format!(".{}", seyal_client::channel::DIR))
+            .join(name)
+    }
+}

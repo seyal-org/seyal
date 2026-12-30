@@ -1,15 +1,15 @@
 import { doc } from './sources.ts';
 
 // The twelve security and privacy points, from website/CONTENT.md and docs/security.md. Every point
-// names the files it comes from. Nothing here claims a certification, audit or sandbox. Text marked
-// a point with a `claim` describes the development build and is not in the withdrawn 2026.12.16 release.
+// names the files it comes from. Nothing here claims a certification, audit or sandbox. A point with
+// a `claim` shows that claim's status chip.
 
 export type SecurityPoint = {
   readonly id: string;
   readonly title: string;
   readonly body: string;
   readonly sources: readonly string[];
-  /** Id of the development-build claim in site/claims.ts: part of the text only holds for the development build. */
+  /** Id of a claim in site/claims.ts, when the point needs a status chip. */
   readonly claim?: string;
 };
 
@@ -35,23 +35,20 @@ export const SECURITY_POINTS: readonly SecurityPoint[] = [
   {
     id: 'mcp',
     title: 'MCP.',
-    body: 'The shared profile has no approval authority, no secrets, no clipboard and no remote-host targets. It was off by default in the withdrawn 2026.12.16 build. On the development build it is on for fresh installs, and existing installs keep their choice.',
+    body: 'The shared profile has no approval authority, no secrets, no clipboard and no remote-host targets. It is on for fresh installs, and existing installs keep their choice.',
     sources: [doc('reference/mcp.md'), 'docs/mcp-permissions.md'],
-    claim: 'security-mcp',
   },
   {
     id: 'approvals',
     title: 'Approvals.',
-    body: 'Bound to the caller, the exact action and parameters, a nonce, an expiry and a single use. On the development build the approval card withholds Allow until you have scrolled through the whole request.',
+    body: 'Bound to the caller, the exact action and parameters, a nonce, an expiry and a single use. The approval card withholds Allow until you have scrolled through the whole request.',
     sources: ['docs/security.md', doc('terminal/notifications.md')],
-    claim: 'security-approvals',
   },
   {
     id: 'programs-in-panes',
     title: 'Programs inside a pane.',
-    body: 'Without a token, a program running inside a pane gets read and input access to its own pane only. Inside a managed job it gets read only (development build).',
+    body: 'Without a token, a program running inside a pane gets read and input access to its own pane only. Inside a managed job it gets read only.',
     sources: [doc('configure/security.md')],
-    claim: 'security-programs-in-panes',
   },
   {
     id: 'untrusted-output',

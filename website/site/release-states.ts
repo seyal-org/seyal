@@ -5,10 +5,10 @@ import { RELEASE_STATES, TAG_PATTERN, type ReleaseState } from './releases-schem
 // Git cannot establish publication. Deployment builds supplement this table with GitHub Releases data.
 // Regular CI requires known historical date tags here and every listed tag in Git.
 //
-// Checked 2026-12-26 against the GitHub release pages: v0.0.1-beta.1 through v0.0.1-beta.3 are
+// Checked 2026-12-30 against the GitHub release pages: v0.0.1-beta.1 through v0.0.1-beta.6 are
 // published prereleases. The older v2026.12.21 and v2026.12.22 releases remain drafts.
 // v2026.12.16 was withdrawn; its tag, with v2026.12.15, is no longer on GitHub, so neither
-// appears here. Issue #26 still tracks signing, notarization and provenance limits.
+// appears here.
 // Offline builds use the checked states below. Release deployments also read GitHub's
 // published-release snapshot so a newly published tag can be shown without a docs commit.
 // The schema refuses a public state without evidence, and public notes without a public state.
@@ -62,5 +62,28 @@ export const RELEASE_TABLE: StateTable = parseStateTable({
   'v0.0.1-beta.3': {
     state: 'beta',
     evidence: { url: `${REPO_RELEASES}v0.0.1-beta.3`, checked: '2026-12-26' },
+  },
+  'v0.0.1-beta.4': {
+    state: 'beta',
+    evidence: { url: `${REPO_RELEASES}v0.0.1-beta.4`, checked: '2026-12-30' },
+  },
+  'v0.0.1-beta.5': {
+    state: 'beta',
+    evidence: { url: `${REPO_RELEASES}v0.0.1-beta.5`, checked: '2026-12-30' },
+  },
+  'v0.0.1-beta.6': {
+    state: 'beta',
+    evidence: { url: `${REPO_RELEASES}v0.0.1-beta.6`, checked: '2026-12-30' },
+    // Shortened from the published notes (merged pull requests), user-visible changes only.
+    notes: [
+      'Quick Connect and the Connections view replace the connections popover.',
+      'Local agent orchestration: isolated workers, task dependencies, guarded approvals, verification and run history.',
+      'Copilot and Gemini terminals are recognised as ready to receive work.',
+      'Failed agents have their own group in the inbox.',
+      'Urgent macOS notifications arrive while the window is closed.',
+      'Markdown file and web links in agent output can be followed.',
+      'seyal --help and seyal --version answer without opening a window.',
+      'Beta installs as Seyal Beta with its own service, settings and layout.',
+    ],
   },
 });

@@ -104,6 +104,15 @@ impl Model {
         }
         t.root = root;
         self.template_last.insert(tab.into(), name.into());
+        // Closed tabs never come back under their id: keep no entry for them.
+        let open: std::collections::HashSet<&str> = self
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .map(|t| t.id.as_str())
+            .collect();
+        self.template_last
+            .retain(|tab, _| open.contains(tab.as_str()));
         Ok(())
     }
 
@@ -147,5 +156,27 @@ impl Model {
             .get(name)
             .map(|root| serde_json::json!({"name":name,"root":root}))
             .ok_or_else(|| LayoutError::NotFound(format!("no template {name}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #390: the template last loaded is remembered per tab, only while the tab exists.
+    #[test]
+    fn closed_tabs_leave_no_last_template() {
+        let mut m = Model::default();
+        let ws = m.create_workspace("w").unwrap();
+        let (keep, _) = m.create_tab(&ws, "keep", "s1").unwrap();
+        m.template_save("t", &keep).unwrap();
+        m.template_load("t", &keep).unwrap();
+        for _ in 0..50 {
+            let (tab, _) = m.create_tab(&ws, "gone", "s2").unwrap();
+            m.template_load("t", &tab).unwrap();
+            m.close_tab(&tab).unwrap();
+        }
+        assert!(m.template_last.len() <= 2, "{:?}", m.template_last);
+        assert_eq!(m.template_last.get(&keep).map(String::as_str), Some("t"));
     }
 }

@@ -33,7 +33,7 @@ test.describe('closing sections without JavaScript', () => {
     await page.goto('/');
     for (const name of [
       'Close the window. Work keeps going.',
-      'Seyal is in preview.',
+      'Seyal is in public beta.',
     ]) {
       await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
     }
