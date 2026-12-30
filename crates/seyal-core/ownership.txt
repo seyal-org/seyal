@@ -6,6 +6,7 @@
 
 # platform: OS and process plumbing, no runtime knowledge
 childenv.rs platform
+managed_service.rs platform
 private.rs platform
 paging.rs platform
 statelock.rs platform
@@ -185,29 +186,26 @@ debt activity.rs session
 debt agent.rs session
 debt agent/tests.rs session
 debt agents/lifecycle.rs pane_spawn
+debt agents/task.rs pane_spawn
+debt agents/task_limits.rs pane_spawn
 debt agents/meta.rs engine
 debt agents/meta.rs terminal
 debt agents/ops.rs engine
-debt agents/task.rs pane_spawn
-debt agents/task_limits.rs pane_spawn
+debt plugins/compat.rs orch_skill
 debt agents_api.rs engine
 debt agents_api.rs pane_env
 debt agents_api/state_evidence.rs engine
 debt agents_api/state_evidence.rs session
-debt childenv.rs service
-debt grant_work/handoff.rs agents
 debt persistence/lifecycle.rs pane_env
-debt persistence/live.rs service
 debt persistence/persist.rs layout
-debt plugins/compat.rs orch_skill
 debt pool.rs access
-debt session/tests.rs persistence
 debt vcs_api.rs agents
 debt work/flow.rs agents
 debt work/flow.rs pool
 debt work/flow.rs roots
 debt work/tools.rs access
 debt work/tools.rs runtime/lifecycle.rs
+debt session/tests.rs persistence
 
 # Catch-all directories are frozen: no file may be added to them. None exist any more; the line
 # stays so the rule (and its mutation test) keeps working if one is ever listed.

@@ -22,17 +22,18 @@ const SETTING_KEYS: &[&str] = &[
 
 /// One complete reading of what `settings` applies.
 struct SettingsRead {
-    ui: Value,
     values: HashMap<&'static str, Value>,
     font: Value,
-    theme: Value,
 }
 
 impl App {
     /// Applies the settings the window shows, all of them or none: if any read does not answer,
     /// what is applied stays and everything is read again shortly.
     pub(super) fn settings(&mut self) {
-        let read_dark = self.os_dark;
+        // Without the `ui` section nothing changes until `theme_sync` asks again.
+        let Some(ui) = self.read_ui_settings() else {
+            return;
+        };
         let Some(read) = self.read_settings() else {
             self.reread_failed(what::SETTINGS);
             // A window that has no cell size yet is still laid out, with the defaults.
@@ -44,12 +45,15 @@ impl App {
             return;
         };
         self.reread_answered(what::SETTINGS | what::PANELS);
+        if !self.theme_sync.settings_read {
+            self.reread_failed(what::SETTINGS);
+        }
         let value = |key: &str| read.values.get(key).unwrap_or(&Value::Null);
         #[cfg(target_os = "macos")]
         {
             self.status_item = value("ui.status_item").as_bool().unwrap_or(true);
         }
-        self.appearance = Appearance::from_settings(&read.ui);
+        self.appearance = Appearance::from_settings(&ui);
         process_manifest::install(value("ui.process_icons").as_str().unwrap_or(""));
         // New markers or launchers can change every answer.
         self.tile_context = Default::default();
@@ -130,31 +134,7 @@ impl App {
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
-        // The native window can say it follows the other appearance now.
-        let resolved = if self.os_dark == read_dark {
-            read.theme
-        } else {
-            let appearance = if self.os_dark { "dark" } else { "light" };
-            self.call("theme.resolve", json!({"appearance": appearance}))
-        };
-        self.theme_notice = resolved["error"]
-            .as_str()
-            .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
-        let shell_palette = resolved["source"] == "shell";
-        let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
-            .unwrap_or_else(|_| Theme::seyal_dark());
-        if self.current_theme != theme || self.shell_palette != shell_palette || cursor_changed {
-            self.current_theme = theme;
-            self.shell_palette = shell_palette;
-            self.themed_sessions.clear();
-            let sessions: HashSet<_> = self.views.iter().map(|view| view.session.clone()).collect();
-            for id in sessions {
-                if self.set_session_theme(&id, (!shell_palette).then(|| self.current_theme.clone()))
-                {
-                    self.themed_sessions.insert(id);
-                }
-            }
-        }
+        self.resolve_terminal_theme(cursor_changed);
         self.toast_mode = super::notices::Mode::parse(value("ui.toasts").as_str());
         self.force_dirty = true;
         if (font_changed || self.cell == (1.0, 1.0))
@@ -165,14 +145,10 @@ impl App {
     }
     /// Every read `settings` applies, or `None` unless all of them answered.
     fn read_settings(&self) -> Option<SettingsRead> {
-        let ui = self.read_answer("settings.list", json!({"section":"ui"}))?;
         let keys: Vec<_> = [SETTING_KEYS, PANEL_KEYS, HINT_KEYS].concat();
-        let appearance = if self.os_dark { "dark" } else { "light" };
         Some(SettingsRead {
-            ui,
             values: self.read_values(&keys)?,
             font: self.read_answer("font.resolve", json!({}))?,
-            theme: self.read_answer("theme.resolve", json!({"appearance": appearance}))?,
         })
     }
 

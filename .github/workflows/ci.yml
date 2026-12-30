@@ -103,8 +103,6 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: make docs-check
-      # The blog is off by default (BLOG_ENABLED); its code and post keep their tests here.
-      - run: make site-blog-check
 
   site-e2e:
     needs: plan

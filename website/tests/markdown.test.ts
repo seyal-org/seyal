@@ -48,9 +48,9 @@ describe('links and images', () => {
     expect(rewriteHref('/nope/page/', { ...o, strictLinks: false })).toBe('/seyal/nope/page/');
   });
   it('rewrites links in rendered content and sizes images from their file', async () => {
-    const out = await html('[s](/terminal/session-state/) ![a](/images/release-2026-12-16/workspace-and-changes.png)', { basePath: '/seyal', publicDir: publicDir() });
+    const out = await html('[s](/terminal/session-state/) ![a](/images/release-0-0-1-beta-6/workspace-and-changes.png)', { basePath: '/seyal', publicDir: publicDir() });
     expect(out).toContain('href="/seyal/docs/terminal/session-state/"');
-    expect(out).toMatch(/src="\/seyal\/images\/release-2026-12-16\/workspace-and-changes\.png"/);
+    expect(out).toMatch(/src="\/seyal\/images\/release-0-0-1-beta-6\/workspace-and-changes\.png"/);
     expect(out).toMatch(/width="\d+" height="\d+"/);
     expect(out).toContain('loading="lazy"');
   });

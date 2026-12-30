@@ -41,86 +41,49 @@ export type Surface = 'home' | 'features' | 'download' | 'security' | 'release-s
 
 /**
  * Claims the site uses. Add one before writing the sentence it supports; the build fails when a rule in
- * claims-check.ts is broken. Cmd+J is in the released app for blocked agents; the development branch also
- * visits panes with pending requests ("Not in release 2026.12.16" in the docs), so the chip says Development build.
+ * claims-check.ts is broken.
  */
 export const CLAIMS = claimsSchema.parse([
-  {
-    id: 'jump-to-blocked',
-    text: 'Cmd+J jumps to the next agent that is blocked, and on the development branch to panes with pending requests.',
-    status: 'development',
-    source: 'terminal/notifications.md#check-the-bell',
-  },
-  // Security page: points whose text only holds for the development build.
-  ...(
-    [
-      ['mcp', 'reference/mcp.md', 'MCP defaults on the development build'],
-      ['approvals', 'terminal/notifications.md', 'The approval card withholds Allow until the request is scrolled through'],
-      ['programs-in-panes', 'configure/security.md', 'Programs inside a pane or a managed job get scoped access'],
-    ] as const
-  ).map(([id, source, text]) => ({ id: `security-${id}`, text, status: 'development' as const, source })),
   // Changelog: open work. Planned claims may appear only on Release status and Changelog.
   {
-    id: 'planned-release-assurance',
-    text: 'Developer signing, notarization and build provenance remain open for the public beta.',
-    status: 'planned',
-    source: 'help/release-status.md#not-in-this-release',
-  },
-  {
-    id: 'planned-agent-platform',
-    text: 'An agent platform with orchestration and monitored runs is designed, not built.',
+    id: 'planned-team-packs',
+    text: 'Shareable agent teams and workflows are designed, not built.',
     status: 'planned',
     source: 'help/release-status.md#planned',
   },
-  // Features page. Development build: the cited docs mark part of the page "Not in release <tag>". Experimental: a row of the
-  // Experimental table in release-status.md, which holds the limits. Features whose docs carry neither (background jobs,
-  // headless runtime, platform support) have no claim and show no chip.
-  ...(
-    [
-      ['persistence', 'terminal/session-state.md'],
-      ['worktrees-review', 'terminal/git-review.md'],
-      ['actions-cli-mcp', 'reference/cli.md'],
-      ['keyboard-layout', 'start/keyboard.md'],
-      ['configuration-themes-plugins', 'configure/configuration.md'],
-      ['safety', 'reference/mcp.md'],
-    ] as const
-  ).map(([id, source]) => ({
-    id: `feature-${id}`,
-    text: `The ${id} feature has parts that are only on the development branch.`,
-    status: 'development' as const,
-    source,
-  })),
+  // Features page. Experimental: a row of the Experimental table in release-status.md, which holds the limits. A feature without
+  // such a row has no claim and shows no chip. A `development` claim is for behaviour whose docs section says "Not in release <tag>".
   {
     id: 'feature-attention',
     text: 'Agent status comes from recognition or reports your agent sends.',
     status: 'experimental',
     source: 'help/release-status.md#experimental',
-    tested: 'Tests use stand-in agents.',
-    notTested: 'Live sessions with Claude Code and Codex have not been run.',
+    tested: 'Scripted live runs with Claude Code, Codex and OpenCode on one Mac, on builds from December 28.',
+    notTested: 'Other agents, including IBM Bob Shell, have not been run live.',
   },
   {
     id: 'feature-handover',
     text: 'Handover between agents rests on the coding-agent integrations.',
     status: 'experimental',
     source: 'help/release-status.md#experimental',
-    tested: 'Tests use stand-in agents.',
-    notTested: 'Live sessions with Claude Code and Codex have not been run.',
+    tested: 'Scripted live runs with Claude Code, Codex and OpenCode on one Mac, on builds from December 28.',
+    notTested: 'Other agents, including IBM Bob Shell, have not been run live.',
   },
   {
     id: 'feature-plugins',
     text: 'Plugins and the marketplace.',
     status: 'experimental',
     source: 'help/release-status.md#experimental',
-    tested: 'Unit tests only; nothing was run on the released app.',
-    notTested: 'Not exercised on the released app for this review.',
+    tested: 'Automated tests only.',
+    notTested: 'Not exercised by hand on this release.',
   },
   {
     id: 'feature-remote-hosts',
-    text: 'Saved SSH hosts.',
+    text: 'SSH hosts and the Connections view.',
     status: 'experimental',
     source: 'help/release-status.md#experimental',
-    tested: 'Run against a loopback SSH server: saving a host, the refusal of an unknown host key, host.check, host.connect, host.status and host.disconnect.',
-    notTested: 'Real remote machines, port forwards, file copy and remote.exec.',
+    tested: 'Tested with a local SSH server or a stand-in ssh: saved hosts, forwards, keys, file copy and recovery.',
+    notTested: 'Real remote machines.',
   },
   {
     id: 'feature-agent-browser',

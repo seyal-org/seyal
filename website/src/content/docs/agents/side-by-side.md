@@ -3,7 +3,7 @@ title: "Run two agents side by side"
 description: "Start two agents, wait for one to need you, answer it, hand work to the other, and take over safely."
 ---
 
-This walkthrough follows two agents in one window: start them, wait until one needs you, answer, check the result, hand work over, and take control when you must. It uses **fixture agents**, short shell scripts that behave like an agent. No provider account, key or network is involved, so you can run every step. Real agents report the same way, but their detection and states have **not** been verified end to end in release 2026.12.16; see [release status](/help/release-status/).
+This walkthrough follows two agents in one window: start them, wait until one needs you, answer, check the result, hand work over, and take control when you must. It uses **fixture agents**, short shell scripts that behave like an agent. No provider account, key or network is involved, so you can run every step. Real agents report the same way, but their detection and states have **not** been qualified end to end for this release; see [release status](/help/release-status/).
 
 **Time:** about ten minutes. **Needs:** Seyal running (open it once, or `seyal --service`).
 
@@ -69,7 +69,7 @@ seyal --ctl agent.handover '{"from":"implement","to":"review","task":"Review the
 seyal --ctl agent.handovers
 ```
 
-Expected result: `"delivery": "queued"`, and the list shows task `t1`. Delivery waits until the receiver is ready and nobody is typing in its pane. A handover excludes credentials, conversation history and terminal history. Queued is not delivered: check the receiver's state before sending again. Closing the sender while a handover is queued orphans the task (`agent.close` reports it under `orphaned_tasks`). The handover text tells the receiver to report with `$SEYAL_CLI agent result`, which is not set in this release, so a receiver cannot return its result that way; the result action is `agent.result`.
+Expected result: `"delivery": "queued"`, and the list shows task `t1`. Delivery waits until the receiver is ready and nobody is typing in its pane. A handover excludes credentials, conversation history and terminal history. Queued is not delivered: check the receiver's state before sending again. Closing the sender while a handover is queued orphans the task (`agent.close` reports it under `orphaned_tasks`). The handover text tells the receiver to report with `$SEYAL_CLI agent result`. The fixture does not report a result, so the task stays unanswered. The result action is `agent.result`.
 
 ## 5. Take over and give back
 
@@ -92,9 +92,9 @@ seyal --ctl agent.close '{"agent":"review"}'
 
 ## If something does not match
 
-- **A new window opened:** a mistyped flag. `seyal` has no `--help`; use `seyal --ctl help`.
+- **`seyal` exits with status 2:** an argument is mistyped. Use `seyal --help` for launch modes and `seyal --ctl help` for actions.
 - **`agent.wait` times out on `done`:** read the pane. A visible prompt keeps it blocked (above).
-- **`$SEYAL_CLI` is empty:** release 2026.12.16 does not set it for agents. Use the report file shown above, or `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'`.
+- **`$SEYAL_CLI` is empty:** Seyal could not find `seyalctl`. Use the report file shown above, or `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'`.
 
 ## What this does not cover
 

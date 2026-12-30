@@ -507,12 +507,3 @@ pub fn channel_worktree(repo: &Path, name: &str) -> PathBuf {
             .join(name)
     }
 }
-
-/// Where a worktree Seyal creates in `repo` goes by default in this build's channel.
-pub fn worktree_dir(repo: &Path, name: &str) -> PathBuf {
-    let mut parent = repo.join("worktrees");
-    if !seyal_client::channel::RELEASE {
-        parent.push(format!(".{}", seyal_client::channel::DIR));
-    }
-    parent.join(name)
-}

@@ -13,12 +13,12 @@ export function Follow({ releaseState = DOWNLOAD_STATE }: { releaseState?: Downl
   const stable = releaseState === 'stable';
   return (
     <section id="follow" className={`${section.section} ${styles.follow}`} aria-labelledby="follow-title">
-      <h2 id="follow-title">{stable ? 'Seyal is available.' : 'Seyal is in preview.'}</h2>
+      <h2 id="follow-title">{stable ? 'Seyal is available.' : publicRelease ? 'Seyal is in public beta.' : 'Seyal is in preview.'}</h2>
       <p className={styles.lede}>
         {publicRelease
           ? stable
             ? 'The stable release is available for Apple Silicon Macs. Read the installation steps before trying it.'
-            : 'The public beta is available for Apple Silicon Macs. Read its signing limits and installation steps before trying it.'
+            : 'The public beta is available for Apple Silicon Macs. Read the installation steps before trying it.'
           : 'There is no public release yet. Watch the releases page on GitHub to hear when the first one ships, or read the docs to see what Seyal does today.'}
       </p>
       <p className={styles.actions}>

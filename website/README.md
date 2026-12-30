@@ -6,17 +6,8 @@ Astro/Starlight site (the cutover commit). The documentation sources stay in `sr
 the app reads them at build time. Single lockfile `package-lock.json`. Telemetry is off (`NEXT_TELEMETRY_DISABLED=1` in
 every script and CI step). Launch steps and host setup are in [LAUNCH.md](LAUNCH.md).
 
-Checks from the repository root: `make docs-check` (the whole static gate, required CI job `docs`), `make site-blog-check`
-(the same with the blog on), `make site-e2e` (browsers) and `make site-quality` (Lighthouse, WebKit and Firefox smoke, visual
+Checks from the repository root: `make docs-check` (the whole static gate, required CI job `docs`), `make site-e2e` (browsers) and `make site-quality` (Lighthouse, WebKit and Firefox smoke, visual
 regression). Deployment: `.github/workflows/pages.yml` (see Hosting below).
-
-## Feature switches
-
-`site/flags.ts`. `BLOG_ENABLED` (default off): the blog is out of the launch. Off, the build has no `/blog/` routes and no feeds (the
-route files are `page.blog.tsx` and `route.blog.ts`; `next.config.ts` adds those page extensions only when the switch is on), the
-post is not rendered, and Blog is missing from the title bar, footer, palette, sitemap, `llms.txt`, JSON-LD, feed alternates and
-every check. The blog code, `src/content/blog` and the tests stay. `BLOG_ENABLED=1` turns it all on (run `npm run render` after
-changing it, and use the same value for the build and for `npm run e2e`); `make site-blog-check` runs the site that way.
 
 ## Hosting
 
@@ -208,7 +199,7 @@ One list of everything that differs from `PRODUCTION-PLAN.md` or was decided dur
 - The required `docs` job checks out the full history (`fetch-depth: 0`, for git-derived dates) and has a 25 minute timeout because it runs the whole static gate; the heavy checks belong in `site-e2e` and `site-quality`.
 - Motion library (2026-12-23): `motion` and `MotionConfig` were removed (nothing used them; -219 B gz); preferences are plain `data-theme` and `data-motion` attributes.
 - Visual baselines (2026-12-23): linux/amd64 pinned container, see Visual regression.
-- Blog (owner decision): off for launch behind `BLOG_ENABLED` (Feature switches).
+- Blog (owner decision, 2026-12-30): a permanent part of the site.
 - Home (2026-12-23): the v7 section "One checkout per change" is **not** built. The docs support worktrees and review (`terminal/test-in-a-worktree`, `terminal/git-review`) and the Features page covers them with their status chips, but a Home section needs its own claim, demo and wording review against those docs, and an unreviewed claim on the front page is worse than the omission. Add it as a typed claim plus demo in a separate change.
 - Hosting: the GitHub Pages workflow serves the interim docs address (`/seyal`) through redirect stubs. The production export for `seyal.sh` is uploaded separately to Cloudflare Pages project `seyal-prod` with `HOST_TARGET=cloudflare` and an empty base path. See Hosting.
 - Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and Tamil source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
@@ -407,7 +398,7 @@ Baselines (`e2e/visual/__screenshots__`) are only valid in the pinned container
 `mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199` (tag = the `@playwright/test` version, digest pins
 the bytes): `npm run e2e:visual:docker` compares, `npm run e2e:visual:docker -- --update-snapshots` refreshes. The spec refuses to run outside Linux. Never refresh a
 baseline to make a failure pass: read every changed image in the report and commit only intended changes. Raise the Playwright version and the image together.
-**Visual baselines (generated 2026-12-23).** Platform: the container runs `--platform linux/amd64`, the same architecture as the `ubuntu-latest` runners that run the `site-quality` job, so one set of baselines serves the Mac and CI (on Apple silicon it is emulated and slow: about 8 minutes for the 26 shots with `--workers=2`; the screenshot timeout is 60 s for that reason). A native arm64 image was not used: Chromium's rasterisation can differ between architectures and the baselines would then fail in CI. The hero's WebGL layer, the footer's build line and (nothing else) are masked; motion is stored as off. Without the blog the set is 22 images (12 MB); the blog post's two shots exist only with `BLOG_ENABLED=1` and have no baseline yet. Stability was shown by comparing twice against the committed images (0 differences both times). Every baseline was generated from the page as shipped; a sample was opened and checked to show the right page (magenta boxes are the masked regions).
+**Visual baselines (generated 2026-12-23).** Platform: the container runs `--platform linux/amd64`, the same architecture as the `ubuntu-latest` runners that run the `site-quality` job, so one set of baselines serves the Mac and CI (on Apple silicon it is emulated and slow: about 8 minutes for the 26 shots with `--workers=2`; the screenshot timeout is 60 s for that reason). A native arm64 image was not used: Chromium's rasterisation can differ between architectures and the baselines would then fail in CI. The hero's WebGL layer, the footer's build line and (nothing else) are masked; motion is stored as off. Without the blog the set is 22 images (12 MB); the first blog post is covered in both themes and widths. Stability was shown by comparing twice against the committed images (0 differences both times). Every baseline was generated from the page as shipped; a sample was opened and checked to show the right page (magenta boxes are the masked regions).
 
 **Accessibility beyond axe.** `a11y-deep.spec.ts` found and this slice fixed: stand-alone "Source:" links on /features/ were 22 px high (now 24 px, 44 px on
 coarse pointers); at 320 px with text at 200 % every page scrolled horizontally (title-bar links did not wrap; single-column grids without `minmax(0, 1fr)`

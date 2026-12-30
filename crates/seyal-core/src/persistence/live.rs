@@ -34,7 +34,7 @@ use crate::{
 
 #[path = "live_socket.rs"]
 mod socket_rollback;
-use crate::service::managed;
+use crate::managed_service as managed;
 use socket_rollback::SocketRollback;
 
 const SCHEMA: &str = "seyal.handoff.live/5";
@@ -348,9 +348,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             Some(current) => ("replay", current.text),
             None => ("replay", replay(&snap.screen)),
         };
-        if snap.bracketed_paste {
-            text.push_str("\x1b[?2004h");
-        }
+        // The program will not ask for these again: how it wants keys, pastes and the mouse
+        // sent, and the colours it chose.
+        text.push_str(
+            &s.carried_state()
+                .map_err(|_| bad("could not read the terminal modes of a live session"))?,
+        );
         session[field] = json!(text);
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
@@ -372,8 +375,10 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let agent_adoption = crate::agents::live_adoption::snapshot_for_sessions(rt, &offered_ids)
         .map_err(|e| bad(e.message))?;
     let grant_work =
-        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &agent_adoption)
-            .map_err(|e| bad(e.message))?;
+        crate::grant_work::handoff::HandoffWork::snapshot(rt, &offered_ids, &|name, session| {
+            agent_adoption.contains(name, session)
+        })
+        .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
 
@@ -805,7 +810,9 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
     if let Some(grant_work) = msg.get("grant_work") {
         serde_json::from_value::<crate::grant_work::handoff::HandoffWork>(grant_work.clone())
             .map_err(|_| fail(&mut conn, "grant ownership receipt is invalid".into()))?
-            .restore(rt, &adopted, &agent_adoption)
+            .restore(rt, &adopted, &|name, session| {
+                agent_adoption.contains(name, session)
+            })
             .map_err(|e| fail(&mut conn, e.message))?;
     }
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
@@ -910,7 +917,10 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
+        // The same colours a new terminal starts with: without them an adopted pane is drawn on
+        // the engine's own black until a client happens to send its theme.
         let start = crate::session::Start {
+            theme: self.start_theme(),
             cursor: Some(self.cursor_default()),
             ..Default::default()
         };
@@ -1176,6 +1186,61 @@ mod endpoint_tests {
             shown("\x1b[0 qBACK", "BACK"),
             (json!("underline"), json!(false))
         );
+        drop(ours);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    /// #667: a pane taken over by a new service is drawn in the configured theme, as a new pane
+    /// is, and a colour its own program sets still wins.
+    #[test]
+    fn an_adopted_session_starts_with_the_configured_theme() {
+        use std::os::unix::process::CommandExt;
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key": "term.theme", "value": "porcelain"}),
+        )
+        .unwrap();
+        let light = crate::engine::api::Theme::seyal_light();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (theirs, mut ours) = UnixStream::pair().unwrap();
+        rt.adopt_session(
+            "s1",
+            theirs.into(),
+            i32::try_from(child.id()).unwrap(),
+            80,
+            24,
+            b"$ ",
+            0,
+            false,
+            SessMeta::default(),
+        )
+        .unwrap();
+        let session = rt.session("s1").unwrap();
+        session.activate_after_handoff();
+        let mut shown = |bytes: &str, marker: &str| {
+            ours.write_all(bytes.as_bytes()).unwrap();
+            let waited = rt
+                .call(
+                    "session.wait",
+                    json!({"session": "s1", "contains": marker, "timeout_ms": 30000}),
+                )
+                .unwrap();
+            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+            session.snapshot().screen.background
+        };
+        assert_eq!(shown("FIRST", "FIRST"), light.background);
+        assert_eq!(
+            shown("\x1b]11;#102030\x07OWN", "OWN"),
+            crate::engine::api::Rgb(0x10, 0x20, 0x30)
+        );
+        assert_eq!(shown("\x1b]111\x07BACK", "BACK"), light.background);
         drop(ours);
         let _ = child.kill();
         let _ = child.wait();

@@ -289,6 +289,74 @@ fn metadata_tracks_real_detach_close_and_undo_lifecycle_actions() {
     let _ = rt.shutdown(Duration::from_secs(1));
 }
 
+/// #390: what the service keeps about a terminal goes when the terminal does, whichever action
+/// closed it. More cycles than the recording table holds, so a kept entry also shows as `busy`.
+#[test]
+fn closing_panes_retains_nothing_per_session() {
+    const CYCLES: usize = 20;
+    let dir = crate::test_support::unique_dir("close-retains-nothing");
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    rt.call(
+        "settings.set",
+        json!({"key": "mux.undo_close_secs", "value": 0}),
+    )
+    .unwrap();
+    for close in ["pane.close", "pane.terminate", "session.close"] {
+        for n in 0..CYCLES {
+            let made = rt
+                .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+                .unwrap();
+            let session = made["session"].as_str().unwrap();
+            let path = dir.join(format!("{close}-{n}.log"));
+            for action in ["copymode.enter", "tape.record_start", "capture.start"] {
+                let mut params = json!({"session": session});
+                if action == "capture.start" {
+                    params["path"] = json!(path);
+                }
+                rt.call(action, params)
+                    .unwrap_or_else(|e| panic!("{close} cycle {n}: {action}: {e:?}"));
+            }
+            let pane = json!({"pane": made["pane"], "confirm": true});
+            if close == "session.close" {
+                rt.call(close, json!({"session": session})).unwrap();
+                rt.call("pane.terminate", pane).unwrap();
+            } else {
+                rt.call(close, pane).unwrap();
+            }
+        }
+        assert_eq!(rt.sessions.locked().len(), 0, "{close}: sessions");
+        assert_eq!(rt.st.meta.locked().len(), 0, "{close}: metadata");
+        assert_eq!(rt.sx.modes.locked().len(), 0, "{close}: copy cursors");
+        assert_eq!(
+            rt.session_records().captures.locked().len(),
+            0,
+            "{close}: captures"
+        );
+        assert!(rt.model.locked().session_names.is_empty(), "{close}: names");
+        assert!(rt.undo_closed.locked().is_empty(), "{close}: undo entries");
+    }
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_closed_pane_keeps_its_copy_cursor_only_while_it_can_be_reopened() {
+    let rt = Runtime::new();
+    let made = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    rt.call("copymode.enter", json!({"session": made["session"]}))
+        .unwrap();
+    rt.call("pane.close", json!({"pane": made["pane"], "confirm": true}))
+        .unwrap();
+    assert_eq!(rt.sx.modes.locked().len(), 1);
+    for closed in rt.undo_closed.locked().iter_mut() {
+        closed.expires = Instant::now();
+    }
+    rt.expire_closed();
+    assert!(rt.sx.modes.locked().is_empty());
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
 #[test]
 fn closing_a_workspace_with_kept_closed_sessions_prunes_the_last_metadata_reference() {
     let rt = Runtime::new();
@@ -670,5 +738,137 @@ fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(saw_busy, "send_text never surfaced the full input queue");
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+/// Closes the session a start publishes at the first moment anything else could: right after the
+/// publication lets go of its locks, before the action that started it goes on. Returns the id
+/// and whether a pane showed it by then.
+fn close_as_soon_as_published(
+    rt: &Arc<Runtime>,
+    start: impl FnOnce() -> Result<serde_json::Value, ErrorBody>,
+) -> (String, bool) {
+    let before: std::collections::HashSet<String> = rt.sessions.locked().keys().cloned().collect();
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let seen = Arc::clone(&seen);
+        move |rt: &Runtime, point, _| {
+            if point != crate::runtime::SessionStartCheckpoint::Published {
+                return;
+            }
+            let id = rt
+                .sessions
+                .locked()
+                .keys()
+                .find(|id| !before.contains(*id))
+                .cloned()
+                .expect("the published session is in the table");
+            let shown = rt.model.locked().panes.iter().any(|p| p.session == id);
+            rt.end_session(&id);
+            *seen.lock().unwrap() = Some((id, shown));
+        }
+    }));
+    start().unwrap();
+    *rt.session_start_checkpoint.lock().unwrap() = None;
+    let seen = seen.lock().unwrap().take();
+    seen.expect("a session was published")
+}
+
+/// #442: `session.created` and the pane come with the publication, so a close by someone else
+/// is always after both.
+#[test]
+fn a_close_right_after_publication_follows_the_created_event_and_the_pane() {
+    let rt = Runtime::new();
+    let argv = json!(["/bin/sh", "-c", "exec sleep 30"]);
+    let first = rt.call("pane.new", json!({"argv": argv})).unwrap();
+    let pane = first["pane"].clone();
+    let workspace = rt
+        .model
+        .locked()
+        .workspace_of_pane(pane.as_str().unwrap())
+        .unwrap();
+    for (action, params, in_pane) in [
+        ("session.create", json!({"argv": argv}), false),
+        (
+            "tab.create",
+            json!({"workspace": workspace, "argv": argv}),
+            true,
+        ),
+        (
+            "pane.split",
+            json!({"pane": pane, "dir": "right", "argv": argv}),
+            true,
+        ),
+        ("pane.split_auto", json!({"pane": pane, "argv": argv}), true),
+        ("pane.restore", json!({"pane": pane, "argv": argv}), true),
+        (
+            "workspace.activate_slot",
+            json!({"slot": 7, "create": true}),
+            true,
+        ),
+    ] {
+        let cursor = rt.last_seq();
+        let (id, shown) = close_as_soon_as_published(&rt, || rt.call(action, params));
+        assert_eq!(shown, in_pane, "{action}: the pane is published with {id}");
+        let kinds = rt
+            .events_after(cursor, Duration::ZERO)
+            .into_iter()
+            .filter(|e| e.data["session"] == id.as_str())
+            .map(|e| e.kind)
+            .filter(|kind| kind == "session.created" || kind == "session.closed")
+            .collect::<Vec<_>>();
+        assert_eq!(kinds, ["session.created", "session.closed"], "{action}");
+        assert!(!rt.sessions.locked().contains_key(&id), "{action}");
+        // What the pane still shows about it (as after any close) goes with the pane.
+        assert_eq!(rt.st.meta.locked().contains_key(&id), in_pane, "{action}");
+    }
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn a_start_whose_pane_is_refused_publishes_no_session_and_ends_its_program() {
+    let rt = Runtime::new();
+    rt.call(
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "exec sleep 30"]}),
+    )
+    .unwrap();
+    let sessions = rt.sessions.locked().len();
+    let layout = rt.model.locked().clone();
+    let meta = rt.st.meta.locked().len();
+    let tokens = rt.tokens().items.len();
+    let started = Arc::new(std::sync::Mutex::new(None));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let started = Arc::clone(&started);
+        move |_: &Runtime, point, pid| {
+            if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                *started.lock().unwrap() = pid;
+            }
+        }
+    }));
+    let cursor = rt.last_seq();
+    // `split_auto` looks its pane up only once the program runs.
+    let error = rt
+        .call(
+            "pane.split_auto",
+            json!({"pane": "missing-pane", "argv": ["/bin/sh", "-c", "exec sleep 30"]}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "not_found");
+    assert_eq!(rt.sessions.locked().len(), sessions);
+    assert_eq!(rt.model.locked().panes, layout.panes);
+    assert_eq!(rt.st.meta.locked().len(), meta);
+    assert_eq!(rt.tokens().items.len(), tokens);
+    assert!(
+        rt.events_after(cursor, Duration::ZERO)
+            .iter()
+            .all(|e| !e.kind.starts_with("session."))
+    );
+    let pid = started.lock().unwrap().expect("the program started");
+    let until = Instant::now() + Duration::from_secs(30);
+    while crate::platform::sys::exists(pid) {
+        assert!(Instant::now() < until, "the refused program was not reaped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let _ = rt.shutdown(Duration::from_secs(1));
 }

@@ -1,4 +1,4 @@
-// Open work, from docs/status.md ("Planned (designed, not built)"). The Changelog is one of the two
+// Open work, from the design notes and docs/status.md. The Changelog is one of the two
 // places where a planned item may appear (the other is Release status).
 
 export type Milestone = {
@@ -13,18 +13,10 @@ export type Milestone = {
 
 export const MILESTONES: readonly Milestone[] = [
   {
-    id: 'release-assurance',
-    claim: 'planned-release-assurance',
-    title: 'Release assurance',
-    body: 'Developer signing, notarization and build provenance remain open for the public beta.',
-    source: 'website/src/content/docs/help/release-status.md',
-    link: { label: 'Issue #26', href: 'https://github.com/seyal-org/seyal/issues/26' },
-  },
-  {
-    id: 'agent-platform',
-    claim: 'planned-agent-platform',
-    title: 'Agent platform',
-    body: 'Designed, not built: agent kinds as data profiles, event-sourced runs with monitoring, audit export and orchestration.',
-    source: 'docs/status.md',
+    id: 'team-packs',
+    claim: 'planned-team-packs',
+    title: 'Shareable agent teams',
+    body: 'Designed, not built: a portable file that describes a team of agents, its workflow, permissions and budgets, which you can share.',
+    source: 'docs/design/agent-teams.md',
   },
 ];

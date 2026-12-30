@@ -1,4 +1,3 @@
-import { BLOG_ENABLED } from '../site/flags';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { gotoReady, storePrefs, watchViolations } from './helpers';
@@ -26,7 +25,7 @@ test.describe('docs without JavaScript', () => {
 
   test('asides render as notes on the docs home', async ({ page }) => {
     await page.goto('/docs/');
-    await expect(page.locator('aside.callout[role="note"]').first()).toContainText('Public beta');
+    await expect(page.locator('aside.callout[role="note"]').first()).toContainText('Apple Silicon Macs only');
     await expect(page.locator('main')).not.toContainText('The current release is');
   });
 });
@@ -186,24 +185,21 @@ test.describe('legacy URLs and twins', () => {
 });
 
 test.describe('blog', () => {
-  test.skip(!BLOG_ENABLED, 'BLOG_ENABLED is off: the blog is not built (site/flags.ts)');
-  test('index features the post, the post cites its sources and the feed is valid Atom', async ({ page, request }) => {
+  test('index features the post, the post opens and the feed is valid Atom', async ({ page, request }) => {
     await gotoReady(page, '/blog/');
     await expect(page.locator('h1')).toHaveText('Blog');
-    await page.getByRole('link', { name: 'Why the window is only a client' }).click();
+    await page.getByRole('link', { name: 'Close the window, keep your work running' }).click();
     await expect(page).toHaveURL(new RegExp(`${POST}$`));
-    await expect(page.locator('h1')).toHaveText('Why the window is only a client');
-    await expect(page.locator('main').getByText(/^Checked against commit 9bdcb38be$/)).toBeVisible();
-    const sources = page.getByRole('region', { name: 'Sources' }).getByRole('link');
-    await expect(sources).toHaveCount(4);
-    await expect(sources.first()).toHaveAttribute('href', /github\.com\/seyal-org\/seyal\/blob\/main\/docs\/service\.md$/);
+    await expect(page.locator('h1')).toHaveText('Close the window, keep your work running');
+    // Sources and the checked commit are for maintainers, not readers.
+    await expect(page.locator('main')).not.toContainText(/Checked against commit|Sources/);
     const feed = await request.get('/blog/feed.xml');
     expect(feed.status()).toBe(200);
     expect(feed.headers()['content-type']).toContain('application/atom+xml');
     const xml = await feed.text();
     const ok = await page.evaluate((text) => {
       const doc = new DOMParser().parseFromString(text, 'application/xml');
-      return !doc.querySelector('parsererror') && doc.documentElement.localName === 'feed' && doc.getElementsByTagName('entry').length === 1;
+      return !doc.querySelector('parsererror') && doc.documentElement.localName === 'feed' && doc.getElementsByTagName('entry').length === 4;
     }, xml);
     expect(ok).toBe(true);
     await expect(page.locator('link[rel="alternate"][type="application/atom+xml"]')).toHaveAttribute('href', /\/blog\/feed\.xml$/);
@@ -211,7 +207,7 @@ test.describe('blog', () => {
 });
 
 test.describe('csp and accessibility', () => {
-  for (const route of ['/docs/', DOCS, '/docs/terminal/layout/', ...(BLOG_ENABLED ? ['/blog/', POST] : [])]) {
+  for (const route of ['/docs/', DOCS, '/docs/terminal/layout/', '/blog/', POST]) {
     test(`no CSP violations or errors on ${route}`, async ({ page }) => {
       const watch = await watchViolations(page);
       await gotoReady(page, route);

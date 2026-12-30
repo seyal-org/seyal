@@ -54,6 +54,15 @@ impl VtEngine {
         Ok(())
     }
 
+    /// Whether a drag can go on from where the last selection began: not once its line has left
+    /// the scrollback or the program has switched screens.
+    fn anchor_usable(&self) -> Result<bool> {
+        let Some((anchor, _, screen)) = &self.anchor else {
+            return Ok(false);
+        };
+        Ok(self.terminal.active_screen()? == *screen && anchor.snapshot(&self.terminal)?.is_some())
+    }
+
     /// Drops alternate-screen and mouse modes left behind when the local login shell has
     /// resumed. The caller verifies shell ownership through the PTY foreground process group.
     pub(crate) fn recover_shell_modes(&mut self) -> bool {
@@ -290,16 +299,23 @@ impl Engine for VtEngine {
                 }
                 (here, &self.anchor)
             }
-            Select::Extend { x, y } => (point(x, y)?, &self.anchor),
+            Select::Extend { x, y } => {
+                let here = point(x, y)?;
+                if !self.anchor_usable()? {
+                    // Shift-drag is how text is selected while a program has the mouse, so it
+                    // is also tried when there is nothing to extend: it starts here.
+                    let screen = self.terminal.active_screen()?;
+                    let anchor = self.terminal.track_grid_ref(here)?;
+                    self.anchor = Some((anchor, SelectUnit::Cell, screen));
+                    self.terminal.set_selection(None)?;
+                    return Ok(());
+                }
+                (here, &self.anchor)
+            }
         };
-        let Some((anchor, unit, screen)) = anchor else {
+        let Some((anchor, unit, _)) = anchor else {
             return Ok(());
         };
-        // A program switched screens since: the anchor means nothing here.
-        if self.terminal.active_screen()? != *screen {
-            return Ok(());
-        }
-        // Gone once its line has left the scrollback.
         let Some(anchor) = anchor.snapshot(&self.terminal)? else {
             return Ok(());
         };

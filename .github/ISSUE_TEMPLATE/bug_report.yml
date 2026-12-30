@@ -1,0 +1,57 @@
+name: Something is not working
+description: Report a problem with Seyal
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. This issue is public: remove passwords, tokens, private paths and customer data first.
+        For a security problem, use the [private form](https://github.com/seyal-org/seyal/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      placeholder: |
+        1. Open Seyal
+        2. Press Cmd+D
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Seyal version
+      description: Run `seyal --version`, or `seyal-beta --version` for the beta.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: Mac and macOS version
+      placeholder: MacBook Pro M3, macOS 26.2
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options: [Homebrew, ZIP from the releases page, Built from source]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options: [Installing or updating, Windows tabs and panes, Typing and text, Agents, SSH or Kubernetes, Settings and themes, Something else]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshot or error text
+      description: Drag a picture in here, or paste the message. Check it for private data.

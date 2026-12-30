@@ -7,7 +7,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -29,6 +29,8 @@ use crate::agent::WAIT_GRACE as APPROVAL_GRACE;
 const MAX_ALERTS: usize = 100;
 const MAX_MUTED: usize = 64;
 const MAX_CLIENTS: usize = 32;
+/// Last-news entries kept before those of closed agents and past requests are dropped.
+const MAX_LAST: usize = 256;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -377,6 +379,17 @@ pub(crate) fn release_due(rt: &Runtime) {
     }
 }
 
+/// Drops the last kind of agents and requests that are gone once `last` holds `MAX_LAST` entries,
+/// so it is bounded by what is open. The other tables are read without holding the alert lock.
+fn forget_past_news(rt: &Runtime) {
+    if rt.alerts.locked().last.len() < MAX_LAST {
+        return;
+    }
+    let mut open: HashSet<String> = rt.agents.locked().keys().cloned().collect();
+    open.extend(rt.requests.locked().items.keys().cloned());
+    rt.alerts.locked().last.retain(|key, _| open.contains(key));
+}
+
 fn raise(rt: &Runtime, ev: &Event) {
     let (kind, agent, line, request) = match ev.kind.as_str() {
         "agent.state" => {
@@ -447,6 +460,7 @@ fn raise(rt: &Runtime, ev: &Event) {
     let subagents = setting("notify.subagents")
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default();
+    forget_past_news(rt);
     let mut st = rt.alerts.locked();
     // News about an agent repeats by agent; each approval request is its own news.
     let key = match (&request, &agent) {
@@ -767,5 +781,24 @@ mod tests {
             Source::Reported,
             long
         ));
+    }
+
+    /// #390: one entry per agent and request ever announced would grow for the service's life.
+    #[test]
+    fn last_news_of_agents_that_are_gone_is_bounded() {
+        let rt = Runtime::new();
+        blocked(&rt, "open");
+        let done = |name: &str| Event {
+            seq: 1,
+            kind: "agent.state".into(),
+            data: json!({"agent": name, "state": "done"}),
+        };
+        raise(&rt, &done("open"));
+        for n in 0..MAX_LAST * 3 {
+            raise(&rt, &done(&format!("gone-{n}")));
+        }
+        let st = rt.alerts.locked();
+        assert!(st.last.len() <= MAX_LAST, "{} kept", st.last.len());
+        assert_eq!(st.last.get("open").map(String::as_str), Some("done"));
     }
 }

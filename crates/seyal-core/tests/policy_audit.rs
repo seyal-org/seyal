@@ -743,13 +743,24 @@ const SITES: &[Site] = &[
     },
     Site {
         file: "runtime/sessions_tests.rs",
-        spawns: &["pane.new", "session.create"],
+        spawns: &[
+            "pane.new",
+            "session.create",
+            "tab.create",
+            "pane.split",
+            "pane.split_auto",
+            "pane.restore",
+            "workspace.activate_slot",
+        ],
         complete: Some(&[
+            "capture.start",
+            "copymode.enter",
             "pane.attach",
             "pane.close",
             "pane.detach",
             "pane.reopen",
             "pane.split",
+            "pane.terminate",
             "session.close",
             "session.list",
             "session.resume",
@@ -757,6 +768,7 @@ const SITES: &[Site] = &[
             "session.send_text",
             "session.wait",
             "settings.set",
+            "tape.record_start",
             "token.issue",
             "token.list",
             "workspace.close",
@@ -966,7 +978,7 @@ fn spawn_tokens(body: &str) -> bool {
     body.contains(".spawn()")
         || [
             "new_session(",
-            "new_session_for(",
+            "new_session_in_pane(",
             "new_session_for_with_meta(",
             "new_session_replacing(",
             "new_session_with(",

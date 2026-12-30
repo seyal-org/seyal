@@ -1,4 +1,3 @@
-import { BLOG_ENABLED } from '../../site/flags';
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady, storePrefs } from '../helpers';
 
@@ -21,7 +20,7 @@ const PAGES = [
   ['home', '/'],
   ['features', '/features/'],
   ['docs', '/docs/start/quick-start/'],
-  ...(BLOG_ENABLED ? ([['blog-post', '/blog/why-the-window-is-only-a-client/']] as const) : []),
+  ['blog-post', '/blog/why-the-window-is-only-a-client/'],
   ['download', '/download/'],
   ['privacy', '/privacy/'],
 ] as const;

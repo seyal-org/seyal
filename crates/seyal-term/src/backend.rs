@@ -391,6 +391,16 @@ impl Backend {
         }
     }
 
+    /// Keeps the window's connection in use, as an action running on a worker thread does.
+    #[cfg(test)]
+    pub(crate) fn hold_connection(&self) -> std::sync::MutexGuard<'_, Option<Client>> {
+        match self {
+            Backend::Remote(remote) => remote.conn.locked(),
+            #[cfg(feature = "embedded")]
+            Backend::Local(_) => panic!("a window with its own runtime has no connection"),
+        }
+    }
+
     /// The latest screen of a session and its generation.
     pub(crate) fn screen(&self, session: &str) -> Option<(Arc<Screen>, u64)> {
         match self {
