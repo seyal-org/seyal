@@ -9,9 +9,10 @@ use super::{
     appearance, chrome, links, panels,
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
-        RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, panel_layout, parent_of,
-        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
+        RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
+        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
+        panel_layout, parent_of, parse_activity, parse_changes, parse_entries, plan, right_hit,
+        right_layout, sidebar_hit,
     },
     scene::contains,
     workspaces,
@@ -72,6 +73,8 @@ mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
+#[path = "panel_ctl/review.rs"]
+mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]
@@ -898,6 +901,7 @@ impl App {
         if current != Some(repo.as_str()) {
             return;
         }
+        self.review_reading(&repo, &value);
         let before = self.panel_plan();
         let kept = self.panels.selected_file().map(|f| f.path.clone());
         let changes = parse_changes(&repo, &value);

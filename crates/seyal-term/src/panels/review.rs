@@ -1,0 +1,744 @@
+//! Code review comments on the Changes diff: what `review.list` answered, how diff rows map to
+//! file line numbers, what a selection stands for, and where the footer strip and the comment list
+//! sit. Pure; the drawing is in `panels/right/review_draw.rs`, the calls, keys and clicks in
+//! `panel_ctl/review.rs`, and the two forms in `app/review_flow.rs`.
+//!
+//! Diff text and comment text are untrusted: everything kept is made printable and bounded.
+
+use super::right::{DIFF_HEAD, DIFF_LINE, RightLayout};
+use super::*;
+use crate::app::kit;
+
+/// The footer strip's height.
+pub(in crate::app) const FOOTER: f32 = 30.0;
+/// The list's header (title and Back).
+pub(in crate::app) const LIST_HEAD: f32 = 26.0;
+/// One comment row of the list: location and state, first line of text, status and buttons.
+pub(in crate::app) const COMMENT_ROW: f32 = 66.0;
+/// Left of the diff text: the comment dot and the `+`.
+pub(in crate::app) const GUTTER: f32 = 10.0;
+/// Core keeps at most 256 comments; more than this is not listed.
+const MAX_COMMENTS: usize = 512;
+/// What the person can write in one comment.
+pub(in crate::app) const MAX_COMMENT_BYTES: usize = 2000;
+pub(in crate::app) const OFF_NOTE: &str = "Comments are off: agent features are disabled";
+
+/// Where a comment's lines are now, as Core tracks them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Anchor {
+    Current,
+    Moved,
+    ChangedAround,
+    Outdated,
+}
+
+impl Anchor {
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::Moved => "Moved",
+            Self::ChangedAround => "Changed around it",
+            Self::Outdated => "Outdated",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Comment {
+    pub id: u64,
+    pub file: String,
+    /// The new side of the diff; otherwise the old side (removed lines).
+    pub new_side: bool,
+    pub line: u64,
+    pub end_line: u64,
+    /// Kept with its newlines for editing; drawn by its first line.
+    pub text: String,
+    pub anchor: Anchor,
+    /// Resolved: true when an agent (a grant) did it.
+    pub resolved: Option<bool>,
+    pub sent: Option<(String, u64)>,
+    pub edited_ms: Option<u64>,
+}
+
+impl Comment {
+    /// Not yet sent, or edited since it was.
+    pub(in crate::app) fn unsent(&self) -> bool {
+        match &self.sent {
+            None => true,
+            Some((_, at)) => self.edited_ms.is_some_and(|edited| edited > *at),
+        }
+    }
+
+    /// Whether Send takes it: open, still anchored and unsent.
+    pub(in crate::app) fn sendable(&self) -> bool {
+        self.resolved.is_none() && self.anchor != Anchor::Outdated && self.unsent()
+    }
+
+    pub(in crate::app) fn location(&self) -> String {
+        let range = if self.end_line > self.line {
+            format!("{}-{}", self.line, self.end_line)
+        } else {
+            self.line.to_string()
+        };
+        let side = if self.new_side { "" } else { " (removed)" };
+        format!("{}:{range}{side}", self.file)
+    }
+
+    pub(in crate::app) fn first_line(&self) -> String {
+        plain(self.text.lines().next().unwrap_or(""), 200)
+    }
+
+    /// The row's third line: who resolved it, else where it went.
+    pub(in crate::app) fn meta(&self) -> String {
+        match (self.resolved, &self.sent) {
+            (Some(true), _) => "Resolved by an agent".into(),
+            (Some(false), _) => "Resolved".into(),
+            (None, Some((agent, _))) if self.unsent() => format!("Sent to {agent}, edited since"),
+            (None, Some((agent, _))) => format!("Sent to {agent}"),
+            (None, None) => "Not sent".into(),
+        }
+    }
+}
+
+/// The comments of a `review.list` answer. A row whose file name or id cannot be used as written
+/// is left out.
+pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
+    value["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_COMMENTS)
+        .filter_map(|c| {
+            let file = path(c["file"].as_str()?);
+            let line = c["line"].as_u64()?;
+            let anchor = match c["state"].as_str() {
+                Some("moved") => Anchor::Moved,
+                Some("changed_around") => Anchor::ChangedAround,
+                Some("outdated") => Anchor::Outdated,
+                _ if c["outdated"] == true => Anchor::Outdated,
+                _ => Anchor::Current,
+            };
+            let text: String = crate::app::form::clean_multiline(c["text"].as_str()?)
+                .chars()
+                .take(MAX_COMMENT_BYTES)
+                .collect();
+            (!file.is_empty()).then(|| Comment {
+                id: c["id"].as_u64().unwrap_or(0),
+                file,
+                new_side: c["side"] != "old",
+                line,
+                end_line: c["end_line"].as_u64().unwrap_or(line).max(line),
+                text,
+                anchor,
+                resolved: c["resolved"]
+                    .is_object()
+                    .then(|| c["resolved"]["by"] == "grant"),
+                sent: c["sent"].is_object().then(|| {
+                    (
+                        plain(c["sent"]["agent"].as_str().unwrap_or("an agent"), 48),
+                        c["sent"]["at_ms"].as_u64().unwrap_or(0),
+                    )
+                }),
+                edited_ms: c["edited_ms"].as_u64(),
+            })
+        })
+        .filter(|c| c.id != 0)
+        .collect()
+}
+
+// ------------------------------------------------------------ line numbers
+
+/// The file line numbers of one diff row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct LineNo {
+    /// Which hunk the row belongs to, from 0.
+    pub hunk: usize,
+    pub old: Option<u64>,
+    pub new: Option<u64>,
+}
+
+/// `@@ -a,b +c,d @@` as the first old and new line numbers.
+fn hunk_start(header: &str) -> (u64, u64) {
+    let mut old = 0;
+    let mut new = 0;
+    for word in header.split_whitespace().skip(1).take(2) {
+        let number = word[1..]
+            .split(',')
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        match word.chars().next() {
+            Some('-') => old = number,
+            Some('+') => new = number,
+            _ => {}
+        }
+    }
+    (old, new)
+}
+
+/// The numbers of the rows [`diff_lines`] returned. `\ No newline at end of file` has none.
+pub(in crate::app) fn line_numbers(lines: &[(DiffKind, String)]) -> Vec<LineNo> {
+    let (mut old, mut new, mut hunk) = (0u64, 0u64, 0usize);
+    let mut started = false;
+    lines
+        .iter()
+        .map(|(kind, text)| {
+            let mut no = LineNo {
+                hunk,
+                ..LineNo::default()
+            };
+            match kind {
+                DiffKind::Hunk => {
+                    hunk += usize::from(started);
+                    started = true;
+                    (old, new) = hunk_start(text);
+                    no.hunk = hunk;
+                }
+                DiffKind::Add => {
+                    no.new = Some(new);
+                    new = new.saturating_add(1);
+                }
+                DiffKind::Del => {
+                    no.old = Some(old);
+                    old = old.saturating_add(1);
+                }
+                DiffKind::Context if text.starts_with('\\') => {}
+                DiffKind::Context => {
+                    no.old = Some(old);
+                    no.new = Some(new);
+                    old = old.saturating_add(1);
+                    new = new.saturating_add(1);
+                }
+            }
+            no
+        })
+        .collect()
+}
+
+/// Whether a comment can sit on this row (or, for `@@`, on its hunk).
+pub(in crate::app) fn commentable(no: LineNo) -> bool {
+    no.old.is_some() || no.new.is_some()
+}
+
+/// The rows of hunk `hunk`, without its `@@` header.
+pub(in crate::app) fn hunk_rows(
+    lines: &[(DiffKind, String)],
+    nos: &[LineNo],
+    hunk: usize,
+) -> Option<(usize, usize)> {
+    let inside = |i: &usize| nos[*i].hunk == hunk && lines[*i].0 != DiffKind::Hunk;
+    let first = (0..nos.len()).find(inside)?;
+    let last = (0..nos.len()).rev().find(inside)?;
+    Some((first, last))
+}
+
+/// `to` kept inside the hunk `from` is in, moving back towards `from`.
+pub(in crate::app) fn within_hunk(nos: &[LineNo], from: usize, to: usize) -> usize {
+    let (Some(start), last) = (nos.get(from), nos.len().saturating_sub(1)) else {
+        return from;
+    };
+    let mut to = to.min(last);
+    while to != from && nos[to].hunk != start.hunk {
+        if to > from {
+            to -= 1;
+        } else {
+            to += 1;
+        }
+    }
+    to
+}
+
+/// What a comment on the rows `anchor..=at` is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Target {
+    pub new_side: bool,
+    pub line: u64,
+    pub end_line: u64,
+    /// The `@@` header, when the selection is the whole hunk.
+    pub hunk: Option<String>,
+    /// The first selected row, for the form's description.
+    pub quote: String,
+}
+
+/// The side and line range of a selection. Any context or added row makes it the new side; all
+/// removed rows the old side. A selection never crosses hunks.
+pub(in crate::app) fn target(
+    lines: &[(DiffKind, String)],
+    nos: &[LineNo],
+    anchor: usize,
+    at: usize,
+) -> Option<Target> {
+    if anchor >= lines.len() {
+        return None;
+    }
+    let at = within_hunk(nos, anchor, at);
+    // A selection that starts on the header is the whole hunk.
+    let (lo, hi) = if lines[anchor].0 == DiffKind::Hunk || lines[at].0 == DiffKind::Hunk {
+        hunk_rows(lines, nos, nos[anchor].hunk)?
+    } else {
+        (anchor.min(at), anchor.max(at))
+    };
+    let new_side = (lo..=hi).any(|i| nos[i].new.is_some());
+    let number = |i: usize| if new_side { nos[i].new } else { nos[i].old };
+    let line = (lo..=hi).filter_map(number).min()?;
+    let end_line = (lo..=hi).filter_map(number).max()?;
+    let whole = hunk_rows(lines, nos, nos[lo].hunk) == Some((lo, hi)) && hi > lo;
+    let hunk = whole
+        .then(|| {
+            (0..lo)
+                .rev()
+                .find(|i| lines[*i].0 == DiffKind::Hunk)
+                .map(|i| plain(&lines[i].1, 200))
+        })
+        .flatten();
+    Some(Target {
+        new_side,
+        line,
+        end_line,
+        hunk,
+        quote: plain(&lines[lo].1, 120),
+    })
+}
+
+/// Whether `comment` marks the row with these numbers in `file`. An outdated one marks nothing.
+pub(in crate::app) fn marks(comment: &Comment, file: &str, kind: DiffKind, no: LineNo) -> bool {
+    let number = match (comment.new_side, kind) {
+        (true, _) => no.new,
+        (false, DiffKind::Del) => no.old,
+        _ => None,
+    };
+    comment.anchor != Anchor::Outdated
+        && comment.file == file
+        && number.is_some_and(|n| n >= comment.line && n <= comment.end_line)
+}
+
+/// The row a comment's line is on, for jumping to it.
+pub(in crate::app) fn row_of(comment: &Comment, nos: &[LineNo]) -> Option<usize> {
+    nos.iter()
+        .position(|no| (if comment.new_side { no.new } else { no.old }) == Some(comment.line))
+}
+
+/// A diff row in words, for the screen reader and announcements.
+pub(in crate::app) fn row_words(
+    lines: &[(DiffKind, String)],
+    nos: &[LineNo],
+    at: usize,
+    comments: &[Comment],
+    file: &str,
+) -> String {
+    let (Some((kind, text)), Some(no)) = (lines.get(at), nos.get(at)) else {
+        return String::new();
+    };
+    let what = match (kind, no.new, no.old) {
+        (DiffKind::Hunk, ..) => return format!("Hunk {}", plain(text, 120)),
+        (DiffKind::Add, Some(n), _) => format!("Added line {n}"),
+        (DiffKind::Del, _, Some(n)) => format!("Removed line {n}"),
+        (_, Some(n), _) => format!("Line {n}"),
+        _ => "Note".into(),
+    };
+    let body = plain(text.get(1..).unwrap_or(""), 160);
+    let commented = comments
+        .iter()
+        .find(|c| marks(c, file, *kind, *no))
+        .map_or_else(String::new, |c| {
+            format!(", has comment: {}", c.first_line())
+        });
+    format!("{what}: {body}{commented}")
+}
+
+// ------------------------------------------------------------------ state
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::app) enum Mode {
+    /// No key mode: the panel behaves as without comments.
+    #[default]
+    Normal,
+    /// The line cursor (`M`): `at` is a diff row; `anchor` starts a range.
+    Cursor { at: usize, anchor: Option<usize> },
+    /// The comment list replaces the diff tray.
+    List {
+        sel: usize,
+        first: usize,
+        /// Delete was pressed once on this comment.
+        armed: Option<u64>,
+    },
+}
+
+/// The review side of the Changes view. Belongs to one checkout (`repo`).
+#[derive(Debug, Default)]
+pub(in crate::app) struct ReviewState {
+    pub repo: String,
+    /// The snapshot and base commit of the diff on screen; empty when Core gave none.
+    pub tree: String,
+    pub base: String,
+    pub comments: Vec<Comment>,
+    /// Agent features are off (`review.*` answers `disabled`).
+    pub off: bool,
+    /// The person tried to comment while off: the footer says why.
+    pub off_shown: bool,
+    /// The outcome of the last send or change, shown in the footer until the next key or click.
+    pub status: Option<String>,
+    pub mode: Mode,
+    /// A mouse selection: (anchor row, other end) in the selected file's diff.
+    pub select: Option<(usize, usize)>,
+    /// Identifies the list request, agent reading and form call whose answer is wanted.
+    pub ticket: u64,
+    pub list_ticket: u64,
+    pub agents_ticket: u64,
+    pub form_ticket: u64,
+    /// A list request is on its way; another reading asked meanwhile.
+    pub listing: bool,
+    pub list_again: bool,
+}
+
+impl ReviewState {
+    /// Starts over for another checkout; tickets keep counting so no old answer matches.
+    pub(in crate::app) fn reset(&mut self, repo: &str) {
+        let ticket = self.ticket;
+        *self = Self {
+            repo: repo.to_owned(),
+            ticket,
+            ..Self::default()
+        };
+    }
+
+    pub(in crate::app) fn next_ticket(&mut self) -> u64 {
+        self.ticket = self.ticket.wrapping_add(1);
+        self.ticket
+    }
+
+    pub(in crate::app) fn listed(&self) -> bool {
+        matches!(self.mode, Mode::List { .. })
+    }
+
+    /// The footer's words.
+    pub(in crate::app) fn summary(&self) -> String {
+        if let Some(status) = &self.status {
+            return status.clone();
+        }
+        if self.off {
+            return OFF_NOTE.into();
+        }
+        let resolved = self
+            .comments
+            .iter()
+            .filter(|c| c.resolved.is_some())
+            .count();
+        let outdated = self
+            .comments
+            .iter()
+            .filter(|c| c.resolved.is_none() && c.anchor == Anchor::Outdated)
+            .count();
+        let open = self.comments.len() - resolved - outdated;
+        let mut parts = vec![format!("{open} open")];
+        if outdated > 0 {
+            parts.push(format!("{outdated} outdated"));
+        }
+        if resolved > 0 {
+            parts.push(format!("{resolved} resolved"));
+        }
+        parts.join(" · ")
+    }
+}
+
+impl PanelsState {
+    /// Comments belong to the Changes view of the checkout they were read for.
+    pub(in crate::app) fn review_here(&self) -> bool {
+        self.agent_changes.is_none()
+            && self.content_mode() == RightMode::Changes
+            && !self.changes.repo.is_empty()
+            && self.changes.error.is_none()
+            && self.review.repo == self.changes.repo
+    }
+
+    pub(in crate::app) fn review_footer(&self) -> bool {
+        self.review_here() && (!self.review.comments.is_empty() || self.review.off_shown)
+    }
+
+    /// The line cursor or the comment list has the keys.
+    pub(in crate::app) fn review_moded(&self) -> bool {
+        self.review_here() && self.review.mode != Mode::Normal
+    }
+
+    /// The comment list replaces the diff.
+    pub(in crate::app) fn review_listing(&self) -> bool {
+        self.review_here() && self.review.listed()
+    }
+
+    /// The diff rows of the selected file, with their numbers.
+    pub(in crate::app) fn review_rows(&self) -> (Vec<(DiffKind, String)>, Vec<LineNo>) {
+        let lines = self
+            .selected_file()
+            .map_or_else(Vec::new, |f| diff_lines(&self.changes.diff, &f.path));
+        let nos = line_numbers(&lines);
+        (lines, nos)
+    }
+}
+
+// ----------------------------------------------------------------- layout
+
+/// Takes the footer strip from the bottom of the list and the diff.
+pub(in crate::app) fn reserve(layout: &mut RightLayout, card: Rect, state: &PanelsState) {
+    if !state.review_footer() {
+        return;
+    }
+    let bottom = card[1] + card[3] - 4.0;
+    let top = (bottom - FOOTER).max(layout.rule[1]);
+    layout.footer = [layout.list[0], top, layout.list[2], bottom - top];
+    for area in [&mut layout.list, &mut layout.body] {
+        area[3] = area[3].min((top - 4.0 - area[1]).max(0.0));
+    }
+}
+
+/// Where the comment list goes: the diff's place, or the file list's when nothing changed.
+pub(in crate::app) fn list_area(layout: &RightLayout, state: &PanelsState) -> Rect {
+    if state.changes.files.is_empty() {
+        layout.list
+    } else {
+        layout.body
+    }
+}
+
+pub(in crate::app) fn list_rows(area: Rect) -> usize {
+    ((area[3] - LIST_HEAD) / COMMENT_ROW).floor().max(0.0) as usize
+}
+
+pub(in crate::app) fn comment_row(area: Rect, n: usize) -> Rect {
+    [
+        area[0],
+        area[1] + LIST_HEAD + n as f32 * COMMENT_ROW,
+        area[2],
+        COMMENT_ROW,
+    ]
+}
+
+pub(in crate::app) fn back_button(area: Rect) -> Rect {
+    let w = kit::button_width("Back", None, true);
+    [area[0] + area[2] - w, area[1], w, 22.0]
+}
+
+/// The row buttons of the selected comment: Edit, Resolve or Reopen, Delete.
+pub(in crate::app) fn row_buttons(
+    row: Rect,
+    resolved: bool,
+    armed: bool,
+) -> [(Rect, &'static str); 3] {
+    let labels = [
+        "Edit",
+        if resolved { "Reopen" } else { "Resolve" },
+        if armed { "Delete?" } else { "Delete" },
+    ];
+    let mut right = row[0] + row[2] - 4.0;
+    let mut out = [([0.0; 4], ""); 3];
+    for i in (0..3).rev() {
+        let w = kit::button_width(labels[i], None, true) - 8.0;
+        right -= w;
+        out[i] = ([right, row[1] + 40.0, w, 22.0], labels[i]);
+        right -= 4.0;
+    }
+    out
+}
+
+/// The footer's buttons: Comments and Send… (the list has its own Back, so only Send… then).
+pub(in crate::app) fn footer_buttons(footer: Rect) -> [(Rect, &'static str); 2] {
+    let labels = ["Comments", "Send\u{2026}"];
+    let mut right = footer[0] + footer[2];
+    let mut out = [([0.0; 4], ""); 2];
+    for i in (0..2).rev() {
+        let w = kit::button_width(labels[i], None, true) - 6.0;
+        right -= w;
+        out[i] = ([right, footer[1] + 3.0, w, 24.0], labels[i]);
+        right -= 6.0;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ReviewHit {
+    /// The gutter of a diff row.
+    Gutter(usize),
+    /// A diff row.
+    Line(usize),
+    Comments,
+    Send,
+    Back,
+    /// A comment of the list, and its buttons.
+    Row(usize),
+    Edit(usize),
+    Resolve(usize),
+    Delete(usize),
+}
+
+pub(in crate::app) fn review_hit(
+    layout: &RightLayout,
+    state: &PanelsState,
+    point: Point,
+) -> Option<ReviewHit> {
+    if !state.review_here() {
+        return None;
+    }
+    if state.review_footer() && contains(layout.footer, point) {
+        if state.review.comments.is_empty() {
+            return None;
+        }
+        let [(comments, _), (send, _)] = footer_buttons(layout.footer);
+        return if !state.review.listed() && contains(comments, point) {
+            Some(ReviewHit::Comments)
+        } else {
+            contains(send, point).then_some(ReviewHit::Send)
+        };
+    }
+    if let Mode::List { sel, first, armed } = state.review.mode {
+        let area = list_area(layout, state);
+        if !contains(area, point) {
+            return None;
+        }
+        if contains(back_button(area), point) {
+            return Some(ReviewHit::Back);
+        }
+        let n = ((point[1] - area[1] - LIST_HEAD) / COMMENT_ROW).floor();
+        if n < 0.0 || n as usize >= list_rows(area) {
+            return None;
+        }
+        let index = first + n as usize;
+        let comment = state.review.comments.get(index)?;
+        if index == sel {
+            let row = comment_row(area, n as usize);
+            let buttons = row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
+            for (i, (rect, _)) in buttons.iter().enumerate() {
+                if contains(*rect, point) {
+                    return Some(match i {
+                        0 => ReviewHit::Edit(index),
+                        1 => ReviewHit::Resolve(index),
+                        _ => ReviewHit::Delete(index),
+                    });
+                }
+            }
+        }
+        return Some(ReviewHit::Row(index));
+    }
+    let body = layout.body;
+    if !contains(body, point) || body[3] < DIFF_HEAD + DIFF_LINE {
+        return None;
+    }
+    let n = ((point[1] - body[1] - DIFF_HEAD) / DIFF_LINE).floor();
+    if n < 0.0 || n as usize >= layout.diff_rows() {
+        return None;
+    }
+    let index = state.diff_first + n as usize;
+    if index >= state.review_rows().0.len() {
+        return None;
+    }
+    Some(if point[0] < body[0] + GUTTER + 2.0 {
+        ReviewHit::Gutter(index)
+    } else {
+        ReviewHit::Line(index)
+    })
+}
+
+// ---------------------------------------------------------- accessibility
+
+pub(in crate::app) const A11Y_REVIEW: u64 = 0x7A00_0000;
+const A11Y_LINES: u64 = A11Y_REVIEW + 0x10;
+const A11Y_COMMENTS: u64 = A11Y_REVIEW + 0x0010_0000;
+const A11Y_ACTIONS: u64 = A11Y_REVIEW + 0x0020_0000;
+
+/// What pressing a review node does.
+pub(in crate::app) fn accessible_hit(node: u64) -> Option<ReviewHit> {
+    let at = |base: u64| usize::try_from(node - base).ok();
+    match node {
+        n if n == A11Y_REVIEW + 1 => Some(ReviewHit::Comments),
+        n if n == A11Y_REVIEW + 2 => Some(ReviewHit::Send),
+        n if (A11Y_LINES..A11Y_COMMENTS).contains(&n) => at(A11Y_LINES).map(ReviewHit::Line),
+        n if (A11Y_COMMENTS..A11Y_ACTIONS).contains(&n) => at(A11Y_COMMENTS).map(ReviewHit::Row),
+        n if (A11Y_ACTIONS..A11Y_ACTIONS + 0x0010_0000).contains(&n) => {
+            let k = at(A11Y_ACTIONS)?;
+            Some(match k % 4 {
+                0 => ReviewHit::Edit(k / 4),
+                1 => ReviewHit::Resolve(k / 4),
+                _ => ReviewHit::Delete(k / 4),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The review rows a screen reader sees: the footer's buttons, then the lines (line cursor) or
+/// the comments with their actions (list).
+pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePanel> {
+    let review = &state.review;
+    let cursor = match review.mode {
+        Mode::Cursor { at, .. } => Some(at),
+        _ => None,
+    };
+    if !state.review_here() || !(state.review_footer() || cursor.is_some()) {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    if !review.comments.is_empty() {
+        let back = if review.listed() {
+            "Back to the diff"
+        } else {
+            "Show comments"
+        };
+        rows.push((A11Y_REVIEW + 1, back.to_owned(), false));
+        rows.push((
+            A11Y_REVIEW + 2,
+            "Send comments to an agent".to_owned(),
+            false,
+        ));
+    }
+    if let Some(at) = cursor {
+        let (lines, nos) = state.review_rows();
+        let file = state.selected_file().map_or("", |f| f.path.as_str());
+        let hunk = nos.get(at).map_or(0, |no| no.hunk);
+        rows.extend((0..lines.len()).filter(|i| nos[*i].hunk == hunk).map(|i| {
+            (
+                A11Y_LINES + i as u64,
+                row_words(&lines, &nos, i, &review.comments, file),
+                i == at,
+            )
+        }));
+    }
+    if let Mode::List { sel, armed, .. } = review.mode {
+        for (i, c) in review.comments.iter().enumerate() {
+            rows.push((
+                A11Y_COMMENTS + i as u64,
+                format!(
+                    "{}. {}. {}. Comment: {}",
+                    c.location(),
+                    c.anchor.label(),
+                    c.meta(),
+                    c.first_line()
+                ),
+                i == sel,
+            ));
+            let resolve = if c.resolved.is_some() {
+                "Reopen"
+            } else {
+                "Resolve"
+            };
+            let delete = if armed == Some(c.id) {
+                "Confirm delete"
+            } else {
+                "Delete"
+            };
+            for (k, word) in ["Edit", resolve, delete].iter().enumerate() {
+                rows.push((
+                    A11Y_ACTIONS + (i * 4 + k) as u64,
+                    format!("{word} comment on {}", c.location()),
+                    false,
+                ));
+            }
+        }
+    }
+    vec![AccessiblePanel {
+        id: A11Y_REVIEW,
+        label: format!("Review comments. {}", review.summary()),
+        rows,
+    }]
+}
+
+#[cfg(test)]
+#[path = "review_tests.rs"]
+mod tests;

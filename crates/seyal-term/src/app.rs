@@ -236,6 +236,7 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
+mod review_flow;
 #[path = "row_actions.rs"]
 mod row_actions;
 #[path = "app/row_actions_flow.rs"]
@@ -471,6 +472,8 @@ enum UserEvent {
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
     PanelChanges(u64, String, Value),
+    /// An answer to a review call made off the UI thread.
+    Review(review_flow::Reply),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),

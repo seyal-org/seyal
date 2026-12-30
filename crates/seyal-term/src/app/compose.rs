@@ -1162,6 +1162,9 @@ impl App {
             });
         let mut panel_nodes =
             panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
+        if geometry.right_panel.is_some() {
+            panel_nodes.extend(panels::accessible_review(&self.panels));
+        }
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
