@@ -368,13 +368,19 @@ pub struct TranscriptReplyProfile {
     pub turn_path: Vec<String>,
 }
 
-/// How `thread.transcript` reads one provider's transcript file. `roots` are the only directories
-/// a reported transcript path may lie under (`~` is the home directory). Nothing is read for a
-/// kind that has no profile.
+/// How `thread.transcript` reads a provider file or invokes a provider export on demand.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptProfile {
+    /// Allowed directories for a file source. `~` is the home directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<String>,
-    /// Identity field in the first JSONL record. Absent uses the existing filename rule.
+    /// Export argv ending with the bound provider session as one argument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// JSON document path to its messages. Absent selects JSONL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages_path: Option<Vec<String>>,
+    /// Identity in the document or first JSONL record. Files without it use their basename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_path: Option<Vec<String>>,
     pub select: TranscriptSelect,
@@ -790,7 +796,7 @@ impl Manifest {
             if let Some(e) = m
                 .transcript
                 .as_ref()
-                .and_then(|t| validate_transcript(k, t))
+                .and_then(|t| validate_transcript(k, &m.command, t))
             {
                 return Err(e);
             }
@@ -1148,7 +1154,9 @@ impl Store {
                 kind.legacy_hooks = active.legacy_hooks.clone();
             }
             if !named(transcript) {
-                kind.transcript = active.transcript.clone();
+                kind.transcript = active.transcript.clone().filter(|profile| {
+                    profile.command.is_empty() || profile.command.first() == kind.command.first()
+                });
             }
             if !named(screen_reply) {
                 kind.screen_reply = active.screen_reply.clone();

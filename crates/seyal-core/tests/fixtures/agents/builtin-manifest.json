@@ -22,6 +22,32 @@
    "efforts": [],
    "hide_presets": false,
    "identify": [],
+   "input": {
+    "borders": [],
+    "marks": [],
+    "placeholders": [],
+    "rendered_cursor": {
+     "boxed": {
+      "corners": [
+       "╭",
+       "╮",
+       "╰",
+       "╯"
+      ],
+      "markless": true,
+      "rail_labels": true,
+      "rows": 3,
+      "side": "│"
+     },
+     "column": 2,
+     "footer": "",
+     "footer_rows": 0,
+     "footer_rows_max": 0,
+     "separators": [
+      "─"
+     ]
+    }
+   },
    "mcp_add": [
     "mcp",
     "add",
@@ -141,8 +167,50 @@
      "id": "running-tools",
      "state": "working",
      "tail": 6
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "╭──────",
+      "│",
+      "╰──────"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 5
     }
-   ]
+   ],
+   "transcript": {
+    "command": [
+     "amp",
+     "threads",
+     "export",
+     "{session}"
+    ],
+    "messages_path": [
+     "messages"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "role"
+     ]
+    },
+    "session_path": [
+     "id"
+    ],
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "content"
+     ]
+    }
+   }
   },
   "antigravity": {
    "command": [
@@ -251,6 +319,12 @@
    ],
    "input": {
     "borders": [],
+    "failure": {
+     "chrome": [
+      "─"
+     ],
+     "notice_id_prefix": "Error ID:"
+    },
     "marks": [
      ">"
     ],
@@ -570,6 +644,17 @@
      "id": "composer",
      "state": "idle",
      "tail": 6
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "failed to construct executor:"
+     ],
+     "deny_keys": [],
+     "id": "executor-failure",
+     "state": "failed",
+     "tail": 8
     }
    ]
   },
@@ -897,8 +982,13 @@
     "borders": [],
     "failure": {
      "chrome": [
-      "◐ medium · /effort",
       "─"
+     ],
+     "optional_chrome": [
+      "○ low · /effort",
+      "◐ medium · /effort",
+      "● high · /effort",
+      "◈ max · /effort"
      ]
     },
     "marks": [
@@ -917,8 +1007,10 @@
     ],
     "rendered_cursor": {
      "column": 2,
-     "footer": "? for shortcuts",
-     "footer_rows": 1,
+     "footer": "",
+     "footer_indent": 2,
+     "footer_rows": 0,
+     "footer_rows_max": 4,
      "inverted_hint": true,
      "separators": [
       "─"
@@ -1334,6 +1426,34 @@
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
+      "api error:"
+     ],
+     "deny_keys": [],
+     "id": "api-error",
+     "state": "failed",
+     "tail": 8
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "do you want to proceed?",
+      "1. yes",
+      "yes, and always allow access to",
+      "from this project",
+      "3. no",
+      "tab to amend · esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "permission-path-access",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
       "❯",
       "────────"
      ],
@@ -1341,17 +1461,6 @@
      "id": "composer-idle",
      "state": "idle",
      "tail": 8
-    },
-    {
-     "approve_keys": [],
-     "confidence": "medium",
-     "contains": [
-      "api error:"
-     ],
-     "deny_keys": [],
-     "id": "api-error",
-     "state": "failed",
-     "tail": 4
     }
    ],
    "transcript": {
@@ -1957,6 +2066,7 @@
       }
      }
     ],
+    "session_field": "sessionId",
     "settings": [
      ".copilot",
      "hooks",
@@ -2391,6 +2501,10 @@
       "type"
      ]
     },
+    "session_path": [
+     "data",
+     "sessionId"
+    ],
     "text": {
      "field": "content",
      "item_types": [
@@ -2509,7 +2623,26 @@
     ],
     "placeholders": [
      "Enter to steer · Ctrl+Enter to queue"
-    ]
+    ],
+    "rendered_cursor": {
+     "boxed": {
+      "corners": [
+       "╭",
+       "╮",
+       "╰",
+       "╯"
+      ],
+      "rows": 1,
+      "side": "│"
+     },
+     "column": 4,
+     "footer": "? for help",
+     "footer_rows": 1,
+     "footer_rows_max": 2,
+     "separators": [
+      "─"
+     ]
+    }
    },
    "mcp_add": [
     "mcp",
@@ -2672,6 +2805,19 @@
      "id": "invoking-tools",
      "state": "working",
      "tail": 8
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "│ >",
+      "╰──────",
+      "? for help"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 5
     }
    ],
    "transcript": {
@@ -2856,15 +3002,17 @@
      ],
      "confidence": "high",
      "contains": [
-      "allow execution of [shell]?",
+      "│ apply this change?",
       "│ ● 1. allow once",
       "│   2. allow for this session",
-      "│   3. no, suggest changes (esc)"
+      "│   3. modify with external editor",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
      ],
      "deny_keys": [
       "Escape"
      ],
-     "id": "shell-allow-once",
+     "id": "file-change-allow-once",
      "state": "blocked",
      "tail": 7,
      "wait": "approval"
@@ -2873,15 +3021,234 @@
      "approve_keys": [],
      "confidence": "high",
      "contains": [
+      "│ apply this change?",
+      "│   1. allow once",
+      "│ ● 2. allow for this session",
+      "│   3. modify with external editor",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-change-session-selected",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ apply this change?",
+      "│   1. allow once",
+      "│   2. allow for this session",
+      "│ ● 3. modify with external editor",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-change-external-editor-selected",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ apply this change?",
+      "│   1. allow once",
+      "│   2. allow for this session",
+      "│   3. modify with external editor",
+      "│ ● 4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "file-change-reject-selected",
+     "state": "blocked",
+     "tail": 7,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
       "│ allow execution of [shell]?",
-      "allow once",
-      "allow for this session",
-      "no, suggest changes (esc)"
+      "│ ● 1. allow once",
+      "│   2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "shell-allow-once",
+     "state": "blocked",
+     "tail": 6,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of [shell]?",
+      "│   1. allow once",
+      "│ ● 2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
      ],
      "deny_keys": [],
      "id": "shell-confirmation",
      "state": "blocked",
-     "tail": 7,
+     "tail": 6,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of [shell]?",
+      "│   1. allow once",
+      "│   2. allow for this session",
+      "│ ● 3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "shell-reject-selected",
+     "state": "blocked",
+     "tail": 6,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│ urls to fetch:",
+      "│ do you want to proceed?",
+      "│ ● 1. allow once",
+      "│   2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "web-fetch-allow-once",
+     "state": "blocked",
+     "tail": 14,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ urls to fetch:",
+      "│ do you want to proceed?",
+      "│   1. allow once",
+      "│ ● 2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "web-fetch-session-selected",
+     "state": "blocked",
+     "tail": 14,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ urls to fetch:",
+      "│ do you want to proceed?",
+      "│   1. allow once",
+      "│   2. allow for this session",
+      "│ ● 3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "web-fetch-reject-selected",
+     "state": "blocked",
+     "tail": 14,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of mcp tool",
+      "expand mcp tool details",
+      "│ ● 1. allow once",
+      "│   2. allow tool for this session",
+      "│   3. allow all server tools for this session",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "mcp-tool-allow-once",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of mcp tool",
+      "expand mcp tool details",
+      "│   1. allow once",
+      "│ ● 2. allow tool for this session",
+      "│   3. allow all server tools for this session",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "mcp-tool-tool-session-selected",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of mcp tool",
+      "expand mcp tool details",
+      "│   1. allow once",
+      "│   2. allow tool for this session",
+      "│ ● 3. allow all server tools for this session",
+      "│   4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "mcp-tool-server-session-selected",
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of mcp tool",
+      "expand mcp tool details",
+      "│   1. allow once",
+      "│   2. allow tool for this session",
+      "│   3. allow all server tools for this session",
+      "│ ● 4. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "mcp-tool-reject-selected",
+     "state": "blocked",
+     "tail": 9,
      "wait": "approval"
     },
     {
@@ -3665,7 +4032,7 @@
       "plugins",
       "seyal.js"
      ],
-     "text": "import { Plugin } from \"@opencode/plugin\"\nimport { spawn } from \"node:child_process\"\n\nconst types = [\n  \"session.execution.started\",\n  \"session.execution.succeeded\",\n  \"session.execution.failed\",\n]\n\nexport default Plugin.define({\n  id: \"seyal\",\n  setup(ctx) {\n    const cli = process.env.SEYAL_CLI\n    // A managed server keeps the environment of the pane that started it.\n    // Accept only the private stdio server command used by OpenCode 2.5.1.\n    const args = process.argv.slice(2)\n    if (!cli || args.length !== 4 || args[0] !== \"serve\" ||\n        args[1] !== \"--stdio\" || args[2] !== \"--port\" || args[3] !== \"0\") return\n    const controller = new AbortController()\n    void (async () => {\n      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {\n        try {\n          const child = spawn(cli, [\"agent\", \"hook\", \"opencode\", event.type], {\n            stdio: [\"pipe\", \"ignore\", \"ignore\"],\n            timeout: 1000,\n          })\n          child.on(\"error\", () => {})\n          child.stdin.on(\"error\", () => {})\n          child.stdin.end(JSON.stringify(event))\n        } catch {}\n      }\n    })().catch(() => {})\n    return () => controller.abort()\n  },\n})\n"
+     "text": "import { Plugin } from \"@opencode/plugin\"\nimport { spawn } from \"node:child_process\"\n\nconst types = [\n  \"session.execution.started\",\n  \"session.execution.succeeded\",\n  \"session.execution.failed\",\n]\n\nexport default Plugin.define({\n  id: \"seyal\",\n  setup(ctx) {\n    const cli = process.env.SEYAL_CLI\n    // A managed server keeps the environment of the pane that started it.\n    // Accept only the private stdio server command used by OpenCode 2.5.1.\n    const args = process.argv.slice(2)\n    if (!cli || args.length !== 4 || args[0] !== \"serve\" ||\n        args[1] !== \"--stdio\" || args[2] !== \"--port\" || args[3] !== \"0\") return\n    const controller = new AbortController()\n    void (async () => {\n      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {\n        try {\n          const child = spawn(cli, [\"agent\", \"hook\", \"opencode\", event.type], {\n            stdio: [\"pipe\", \"ignore\", \"ignore\"],\n            timeout: 1000,\n          })\n          child.on(\"error\", () => {})\n          child.stdin.on(\"error\", () => {})\n          child.stdin.end(JSON.stringify({ ...event, session_id: event.data?.sessionID }))\n        } catch {}\n      }\n    })().catch(() => {})\n    return () => controller.abort()\n  },\n})\n"
     },
     "rules": [
      {
@@ -3690,6 +4057,7 @@
       }
      }
     ],
+    "session_field": "session_id",
     "settings": []
    },
    "identify": [],
@@ -3816,7 +4184,38 @@
      "state": "idle",
      "tail": 18
     }
-   ]
+   ],
+   "transcript": {
+    "command": [
+     "opencode",
+     "session",
+     "export",
+     "--standalone",
+     "{session}"
+    ],
+    "messages_path": [
+     "messages"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "type"
+     ]
+    },
+    "session_path": [
+     "info",
+     "id"
+    ],
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "content"
+     ]
+    }
+   }
   },
   "pi": {
    "command": [

@@ -116,12 +116,12 @@ file = "account-working-80.txt"
 origin = "account"
 
 [[case]]
-state = "unknown"
+state = "idle"
 file = "account-after-approve-80.txt"
 origin = "account"
 
 [[case]]
-state = "unknown"
+state = "idle"
 file = "account-after-deny-80.txt"
 origin = "account"
 
@@ -149,6 +149,30 @@ file = "account-hook-submit.json"
 origin = "account"
 event = "UserPromptSubmit"
 
+[[case]]
+state = "idle"
+file = "boxed-idle-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "boxed-idle-cleared-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "boxed-resume-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "unknown"
+file = "boxed-draft-80.cells.json"
+origin = "account"
+styled = true
+
 [limits.failed]
 status = "partial"
 reason = "A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer."
@@ -160,10 +184,6 @@ reason = "Stop reports the end of the turn for both the signed-in network failur
 [limits.background]
 status = "partial"
 reason = "The signed-in composer footer reports a running process. Stop contains no structured task array."
-
-[limits.idle]
-status = "partial"
-reason = "The empty composer paints an inverted blank inside a box and hides its VT cursor. The current rendered-cursor rule cannot anchor this geometry."
 
 [actions.start]
 status = "tested"
@@ -198,8 +218,8 @@ status = "tested"
 evidence = "approval-edit.cells.json"
 
 [actions.handover]
-status = "partial"
-reason = "The bounded Droid prompt marker exposes draft text. The empty box hides the VT cursor and cannot establish lifecycle idle."
+status = "tested"
+evidence = "boxed-composer-replay.txt"
 
 [actions.mcp]
 status = "tested"

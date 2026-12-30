@@ -316,8 +316,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
-status = "partial"
-reason = "The installed hooks reported a completed turn. The transcript reader did not attach the CLI's JSONL in that pane."
+status = "tested"
+evidence = "transcript-read.json"
 
 [actions.wait]
 status = "tested"

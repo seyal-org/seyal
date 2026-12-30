@@ -31,12 +31,12 @@ file = "account-approval-edit-48.txt"
 origin = "account"
 
 [[case]]
-state = "unknown"
+state = "idle"
 file = "account-after-tool-80.txt"
 origin = "account"
 
 [[case]]
-state = "unknown"
+state = "idle"
 file = "account-after-deny-80.txt"
 origin = "account"
 
@@ -56,6 +56,30 @@ state = "input"
 file = "amp-input-question.txt"
 origin = "account"
 
+[[case]]
+state = "idle"
+file = "boxed-idle-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "boxed-idle-cleared-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "boxed-resume-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "unknown"
+file = "boxed-draft-80.cells.json"
+origin = "account"
+styled = true
+
 [limits.failed]
 status = "partial"
 reason = "The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified."
@@ -67,10 +91,6 @@ reason = "A completed reply is visible in the account replay. There is no record
 [limits.background]
 status = "none"
 reason = "No Amp-side signal confirms that background work is active."
-
-[limits.idle]
-status = "partial"
-reason = "The empty three-row composer paints an inverted blank in its first row with no VT cursor or text prompt marker."
 
 [actions.start]
 status = "tested"
@@ -105,8 +125,8 @@ status = "tested"
 evidence = "amp-deny-after1.txt"
 
 [actions.handover]
-status = "partial"
-reason = "The three-row composer hides the VT cursor and has no unique input mark. Current rules cannot verify an empty composer or protect an unsent draft."
+status = "tested"
+evidence = "boxed-composer-replay.txt"
 
 [actions.mcp]
 status = "tested"
@@ -117,8 +137,8 @@ status = "tested"
 evidence = "account-resume-80.txt"
 
 [actions.transcript]
-status = "none"
-reason = "Amp does not store the account thread transcript locally."
+status = "blocked"
+reason = "The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner."
 
 [actions.hooks]
 status = "blocked"

@@ -248,13 +248,30 @@ const TOP: &[(&str, N)] = &[
                     ("column", Leaf),
                     ("footer", Leaf),
                     ("footer_rows", Leaf),
+                    ("footer_rows_max", Leaf),
+                    ("footer_indent", Leaf),
                     ("separators", Leaf),
                     ("blank", Leaf),
                     ("footer_gap", Leaf),
                     ("inverted_hint", Leaf),
+                    ("boxed", T(&[
+                        ("corners", Leaf),
+                        ("side", Leaf),
+                        ("rows", Leaf),
+                        ("markless", Leaf),
+                        ("rail_labels", Leaf),
+                    ])),
                 ]),
             ),
-            ("failure", T(&[("chrome", Leaf), ("notice", Leaf)])),
+            (
+                "failure",
+                T(&[
+                    ("chrome", Leaf),
+                    ("optional_chrome", Leaf),
+                    ("notice", Leaf),
+                    ("notice_id_prefix", Leaf),
+                ]),
+            ),
             (
                 "styled",
                 T(&[
@@ -297,6 +314,8 @@ const TOP: &[(&str, N)] = &[
         "transcript",
         T(&[
             ("roots", Leaf),
+            ("command", Leaf),
+            ("messages_path", Leaf),
             ("session_path", Leaf),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (

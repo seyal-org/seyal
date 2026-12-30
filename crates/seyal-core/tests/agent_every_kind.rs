@@ -181,6 +181,10 @@ fn journey(kind: &str) {
     let bundled = profile::bundled();
     let mut entry = serde_json::to_value(&bundled.kinds[kind]).unwrap();
     let marks = bundled.input_for(kind).marks;
+    // The raw shell stand-in has a visible line prompt instead of a painted box.
+    if let Some(input) = entry["input"].as_object_mut() {
+        input.remove("rendered_cursor");
+    }
     entry["rules"].as_array_mut().unwrap().push(json!({
         "id":"fixture-composer","state":"idle","last_line":marks
     }));

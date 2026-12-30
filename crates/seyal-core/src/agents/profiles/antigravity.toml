@@ -140,6 +140,16 @@ contains = ["? for shortcuts", "────────", ">"]
 marks = [">"]
 placeholders = ["Plan mode: research & plan only (shift+tab to cycle)", "Auto mode: edits & safe commands auto-approved"]
 
+[[detect.rules]]
+id = "executor-failure"
+state = "failed"
+tail = 8
+contains = ["failed to construct executor:"]
+
+[input.failure]
+chrome = ["─"]
+notice_id_prefix = "Error ID:"
+
 [launch]
 command = ["agy"]
 resume = ["agy", "--conversation", "{session}"]

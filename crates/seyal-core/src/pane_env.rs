@@ -133,8 +133,10 @@ pub(crate) type PaneReportOccupant<'a> = (
 pub(crate) struct PaneHookIdentity {
     pub kind: String,
     pub session: Option<String>,
+    pub malformed_session: bool,
     pub transcript: Option<crate::agent::TranscriptRef>,
-    pub header_bound: bool,
+    /// For a file profile that binds by header, whether the file was ready at hook time.
+    pub header_bound: Option<bool>,
 }
 
 impl Runtime {
@@ -701,12 +703,16 @@ impl Runtime {
             let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
-            let provider_session = profile
+            let session_field = profile
                 .session_field
                 .as_deref()
-                .and_then(|field| fields[field].as_str())
+                .and_then(|field| fields.get(field))
+                .filter(|value| !value.is_null());
+            let provider_session = session_field
+                .and_then(Value::as_str)
                 .filter(|id| crate::agents::launch::resume_id_ok(id))
                 .map(str::to_owned);
+            let malformed_session = session_field.is_some() && provider_session.is_none();
             let transcript = crate::hooks::transcript_field_value(&profile, &fields).map(|path| {
                 crate::agent::TranscriptRef {
                     kind: h.kind.clone(),
@@ -716,8 +722,9 @@ impl Runtime {
             hook_identity = Some(PaneHookIdentity {
                 kind: h.kind,
                 session: provider_session,
+                malformed_session,
                 transcript,
-                header_bound: false,
+                header_bound: None,
             });
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);
@@ -779,25 +786,25 @@ impl Runtime {
                     .kind(&identity.kind)
                     .and_then(|k| k.transcript.clone())
             });
-            if let Some(profile) = profile.filter(|p| p.session_path.is_some()) {
+            if let Some(profile) =
+                profile.filter(|p| p.command.is_empty() && p.session_path.is_some())
+            {
                 let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                identity.header_bound = self.caller_pane_token_session().as_deref()
-                    == Some(&session)
-                    && identity
-                        .session
-                        .as_deref()
-                        .zip(identity.transcript.as_ref())
-                        .is_some_and(|(id, named)| {
-                            crate::agents::transcript::valid_session_header(
-                                &named.path,
-                                &profile,
-                                home.as_deref(),
-                                id,
-                            )
-                        });
-                if !identity.header_bound {
-                    identity.transcript = None;
-                }
+                identity.header_bound = Some(
+                    self.caller_pane_token_session().as_deref() == Some(&session)
+                        && identity
+                            .session
+                            .as_deref()
+                            .zip(identity.transcript.as_ref())
+                            .is_some_and(|(id, named)| {
+                                crate::agents::transcript::valid_session_header(
+                                    &named.path,
+                                    &profile,
+                                    home.as_deref(),
+                                    id,
+                                )
+                            }),
+                );
             }
         }
         let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});

@@ -237,7 +237,11 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
 
 /// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
 /// that are absolute (or under `~/`) with no `..`.
-pub(super) fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
+pub(super) fn validate_transcript(
+    k: &str,
+    launch: &[String],
+    t: &TranscriptProfile,
+) -> Option<String> {
     let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
     let root_ok = |r: &str| {
         let rest = r.strip_prefix("~/").unwrap_or(r);
@@ -247,10 +251,35 @@ pub(super) fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<Stri
             && rest.trim_matches('/').len() > 1
             && !rest.split('/').any(|c| c == "..")
     };
-    if t.roots.is_empty() || t.roots.len() > 4 || !t.roots.iter().all(|r| root_ok(r)) {
+    if t.command.is_empty() {
+        if t.messages_path.is_some()
+            || t.roots.is_empty()
+            || t.roots.len() > 4
+            || !t.roots.iter().all(|r| root_ok(r))
+        {
+            return Some(format!(
+                "{k}: a file transcript takes 1 to 4 absolute or `~/` roots with no '..'"
+            ));
+        }
+    } else if !t.roots.is_empty()
+        || t.reply.is_some()
+        || t.command.first() != launch.first()
+        || t.command.len() < 3
+        || t.command.last().map(String::as_str) != Some("{session}")
+        || t.command[..t.command.len() - 1]
+            .iter()
+            .any(|arg| !when_value_ok(arg) || arg.contains(['{', '}']))
+        || crate::agents::launch::check_argv(&t.command).is_err()
+    {
         return Some(format!(
-            "{k}: transcript.roots takes 1 to 4 absolute or `~/` directories with no '..'"
+            "{k}: transcript.command must use the kind's launch executable and end with one {{session}} argument; roots and reply are file-only"
         ));
+    }
+    if t.messages_path
+        .as_ref()
+        .is_some_and(|path| !path.is_empty() && !keys(path))
+    {
+        return Some(format!("{k}: bad transcript.messages_path"));
     }
     if !keys(&t.select.path)
         || t.select.equals.is_empty()

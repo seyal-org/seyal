@@ -68,7 +68,7 @@ fn the_notification_hook_does_not_report_every_notification_as_blocked() {
 fn each_notification_type_maps_to_its_own_state() {
     let note = |ty: &str| {
         map(
-            "claude",
+            CLAUDE,
             "Notification",
             json!({"notification_type": ty, "message": "m"}),
         )
@@ -76,7 +76,7 @@ fn each_notification_type_maps_to_its_own_state() {
     // A generic notification must not overwrite the tool-specific classification.
     assert_eq!(note("permission_prompt"), None);
     for (tool, kind) in [("Bash", "approval"), ("AskUserQuestion", "input")] {
-        let (st, wait) = map("claude", "PermissionRequest", json!({"tool_name": tool})).unwrap();
+        let (st, wait) = map(CLAUDE, "PermissionRequest", json!({"tool_name": tool})).unwrap();
         assert_eq!(st, State::Blocked);
         assert_eq!(wait.unwrap()["kind"], kind);
     }
@@ -95,12 +95,12 @@ fn each_notification_type_maps_to_its_own_state() {
     for ty in ["auth_success", "something_new", ""] {
         assert_eq!(note(ty), None, "{ty}");
     }
-    assert_eq!(map("claude", "Notification", json!({})), None);
+    assert_eq!(map(CLAUDE, "Notification", json!({})), None);
     assert_eq!(
-        map("claude", "Notification", json!({"notification_type": 5})),
+        map(CLAUDE, "Notification", json!({"notification_type": 5})),
         None
     );
-    assert_eq!(map("claude", "Notification", Value::Null), None);
+    assert_eq!(map(CLAUDE, "Notification", Value::Null), None);
 }
 
 #[test]

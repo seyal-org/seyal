@@ -53,6 +53,25 @@ state = "working"
 tail = 6
 contains = ["╰ ≈ Running Tools", "╭──────", "│"]
 
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+tail = 5
+contains = ["╭──────", "│", "╰──────"]
+
+[input.rendered_cursor]
+column = 2
+footer_rows = 0
+footer_rows_max = 0
+separators = ["─"]
+
+[input.rendered_cursor.boxed]
+corners = ["╭", "╮", "╰", "╯"]
+side = "│"
+rows = 3
+markless = true
+rail_labels = true
+
 [launch]
 command = ["amp"]
 resume = ["amp", "threads", "continue", "{session}"]
@@ -61,3 +80,17 @@ resume = ["amp", "threads", "continue", "{session}"]
 register = ["amp", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["amp", "mcp", "list"]
 remove = ["amp", "mcp", "remove", "{name}"]
+
+[transcript]
+command = ["amp", "threads", "export", "{session}"]
+messages_path = ["messages"]
+session_path = ["id"]
+
+[transcript.select]
+path = ["role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

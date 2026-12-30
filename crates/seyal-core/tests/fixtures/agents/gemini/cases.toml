@@ -75,6 +75,321 @@ state = "background"
 origin = "stub-model"
 file = "background120.txt"
 
+[[case]]
+state = "approval"
+file = "832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-external-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-external-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-tool-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-server-session-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-reject-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-repeat-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-approved-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-denied-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-create-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-create-approved-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-create-denied-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-cmd-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-fetch-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-mcp-answered-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-read-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-quote-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-external-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-external-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-create-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-cmd-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-tool-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-server-session-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-mcp-reject-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-edit-repeat-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-edit-answered-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-edit-approved-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-edit-denied-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-create-answered-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-create-approved-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-create-denied-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-cmd-answered-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-fetch-answered-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-mcp-answered-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-read-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-quote-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "832-unfamiliar-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-long-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "832-fetch-long-48.txt"
+origin = "stub-model"
+
 [actions.start]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
@@ -89,7 +404,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.answer]
 status = "tested"
-evidence = "answer.json"
+evidence = "832-live-answer.json"
 
 [actions.handover]
 status = "tested"

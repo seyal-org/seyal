@@ -1,6 +1,5 @@
 //! `thread.transcript`: the last assistant messages of an agent, read on demand from the
-//! provider's own transcript file. Not Seyal's record of anything: a claim from a file the
-//! provider wrote, labelled as such.
+//! provider's transcript file or export. The result is a claim from the provider.
 //!
 //! The file is named only by the agent's own hook (`hooks.transcript_field` of its manifest entry,
 //! delivered through the pane's authenticated `pane.report`) and kept privately on the agent
@@ -14,7 +13,11 @@
 use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -24,6 +27,7 @@ use crate::{
     platform::clip,
     redact::scrub,
     runtime::{CallResult, Runtime, err},
+    sync::LockExt,
 };
 
 /// The tail of the file that is read, and the longest line that is parsed.
@@ -38,6 +42,29 @@ const MAX_MESSAGES: u64 = 20;
 const MAX_PATH: usize = 4096;
 const CURSOR_PREFIX: u64 = 64 * 1024;
 const APPEND_LIMIT: u64 = 1 << 20;
+const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
+const EXPORT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_EXPORTS: usize = 2;
+static EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+struct ExportSlot;
+
+impl ExportSlot {
+    fn acquire() -> Option<Self> {
+        EXPORTS
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < MAX_EXPORTS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        EXPORTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AppendCursor {
@@ -308,15 +335,19 @@ pub(crate) fn read(
     let mut file = open_confined(path, &roots)?;
     check_session_header(&mut file, profile, provider_session)?;
     let bytes = tail(&mut file)?;
-    let texts: Vec<String> = bytes
+    let texts = bytes
         .split(|b| *b == b'\n')
+        .rev()
         .filter(|l| !l.is_empty() && l.len() <= MAX_LINE)
         .filter_map(|l| serde_json::from_slice::<Value>(l).ok())
-        .filter_map(|v| line_text(&v, profile))
-        .collect();
+        .filter_map(|v| line_text(&v, profile));
+    Ok(render(texts, limit, literals))
+}
+
+fn render(texts: impl Iterator<Item = String>, limit: usize, literals: &[String]) -> Extract {
     let (mut entries, mut total, mut truncated) = (Vec::new(), 0, false);
-    for raw in texts.iter().rev().take(limit.max(1)) {
-        let masked = scrub(raw, literals);
+    for raw in texts.take(limit.max(1)) {
+        let masked = scrub(&raw, literals);
         let cut = clip(&masked, MAX_ENTRY);
         truncated |= cut.len() < masked.len();
         if total + cut.len() > MAX_TOTAL {
@@ -327,7 +358,101 @@ pub(crate) fn read(
         entries.push(cut);
     }
     entries.reverse();
-    Ok(Extract { entries, truncated })
+    Extract { entries, truncated }
+}
+
+fn export_entries(
+    bytes: &[u8],
+    profile: &TranscriptProfile,
+    session: &str,
+    limit: usize,
+    literals: &[String],
+) -> Result<Extract, Refusal> {
+    let check_id = |header: Option<&Value>| {
+        if let Some(path) = &profile.session_path
+            && header.and_then(|v| at(v, path)).and_then(Value::as_str) != Some(session)
+        {
+            return Err(Refusal::Changed);
+        }
+        Ok(())
+    };
+    let document;
+    let records;
+    let messages = if let Some(path) = &profile.messages_path {
+        document = serde_json::from_slice(bytes).map_err(|_| Refusal::Unreadable)?;
+        check_id(Some(&document))?;
+        at(&document, path)
+            .and_then(Value::as_array)
+            .ok_or(Refusal::Unreadable)?
+    } else {
+        records = bytes
+            .split(|b| *b == b'\n')
+            .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+            .map(serde_json::from_slice)
+            .collect::<Result<Vec<Value>, _>>()
+            .map_err(|_| Refusal::Unreadable)?;
+        check_id(records.first())?;
+        &records
+    };
+    Ok(render(
+        messages.iter().rev().filter_map(|v| line_text(v, profile)),
+        limit,
+        literals,
+    ))
+}
+
+fn export_cwd(rt: &Runtime, session: &str) -> Option<String> {
+    if rt
+        .st
+        .meta
+        .locked()
+        .get(session)
+        .is_none_or(|meta| meta.off_this_machine())
+    {
+        return None;
+    }
+    rt.get(session)
+        .ok()
+        .and_then(|pane| crate::runtime::state::verified_cwd(&pane))
+}
+
+fn run_export(
+    rt: &Runtime,
+    profile: &TranscriptProfile,
+    cwd: &str,
+    session: &str,
+    limit: usize,
+) -> Result<Extract, Refusal> {
+    if !super::launch::resume_id_ok(session) {
+        return Err(Refusal::Changed);
+    }
+    let (program, args) = profile.command.split_first().ok_or(Refusal::Unreadable)?;
+    let (placeholder, args) = args.split_last().ok_or(Refusal::Unreadable)?;
+    if placeholder != "{session}" {
+        return Err(Refusal::Unreadable);
+    }
+    let program = rt
+        .resolve_program(program, super::launch::Origin::Kind)
+        .map_err(|_| Refusal::Unreadable)?;
+    let mut command = crate::childenv::command(program);
+    command.args(args).arg(session).current_dir(cwd);
+    crate::childenv::clean(&mut command);
+    // An export must not run as a pane hook, even if the service itself was started in a pane.
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("SEYAL_")
+        {
+            command.env_remove(key);
+        }
+    }
+    let output = crate::childenv::run_output(command, EXPORT_TIMEOUT, EXPORT_BYTES)
+        .map_err(|_| Refusal::Unreadable)?;
+    if !output.success() || !output.complete {
+        return Err(Refusal::Unreadable);
+    }
+    export_entries(&output.stdout, profile, session, limit, &rt.redactions())
 }
 
 /// Extracts one assistant message only when the manifest declares exact per-line provider
@@ -479,64 +604,94 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let occupant = rt
         .reachable_occupant(agent)?
         .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
-    let (named, provider_session) = rt.with_occupant(agent, &occupant, |a| {
-        (
-            a.transcript.clone(),
-            a.transcript_session().map(str::to_owned),
-        )
-    })?;
-    let Some(named) = named else {
-        return unavailable(agent, "no transcript has been reported for this agent");
+    let (kind, named, provider_session, observed_session) =
+        rt.with_occupant(agent, &occupant, |a| {
+            (
+                a.kind.clone(),
+                a.transcript.clone(),
+                a.transcript_session().map(str::to_owned),
+                a.observed_provider_session.clone(),
+            )
+        })?;
+    let current_profile = || {
+        rt.x_inner(|i| {
+            i.manifest
+                .active
+                .kind(&kind)
+                .and_then(|k| k.transcript.clone())
+        })
     };
-    let Some(profile) = rt.x_inner(|i| {
-        i.manifest
-            .active
-            .kind(&named.kind)
-            .and_then(|k| k.transcript.clone())
-    }) else {
+    let Some(profile) = current_profile() else {
         return unavailable(agent, "this agent kind has no transcript profile");
     };
-    if profile.session_path.is_none()
-        && !provider_session
+    let exporting = !profile.command.is_empty();
+    let still_same = || {
+        rt.reachable_occupant(agent).ok().flatten().as_ref() == Some(&occupant)
+            && rt
+                .with_occupant(agent, &occupant, |a| {
+                    a.kind == kind
+                        && a.transcript_session() == provider_session.as_deref()
+                        && if exporting {
+                            a.observed_provider_session == observed_session
+                        } else {
+                            a.transcript.as_ref().zip(named.as_ref()).is_some_and(
+                                |(again, named)| {
+                                    again.kind == named.kind && again.path == named.path
+                                },
+                            )
+                        }
+                })
+                .unwrap_or(false)
+            && current_profile().as_ref() == Some(&profile)
+    };
+    let result = if exporting {
+        let Some(session) = observed_session
             .as_deref()
-            .is_some_and(|id| belongs_to_session(&named, id))
-    {
-        return unavailable(agent, "the transcript file is not available");
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let result = read(
-        &named.path,
-        &profile,
-        home.as_deref(),
-        provider_session.as_deref(),
-        limit,
-        &rt.redactions(),
-    );
-    // A rename, takeover or transcript pointer replacement during file I/O must not publish a
-    // reply under the old occupant's identity.
-    let still_same = rt
-        .reachable_occupant(agent)
-        .ok()
-        .flatten()
-        .is_some_and(|current| {
-            current == occupant
-                && rt
-                    .with_occupant(agent, &current, |a| {
-                        a.transcript_session() == provider_session.as_deref()
-                            && a.transcript.as_ref().is_some_and(|again| {
-                                again.kind == named.kind && again.path == named.path
-                            })
-                    })
-                    .unwrap_or(false)
-        });
-    let same_profile = rt.x_inner(|i| {
-        i.manifest
-            .active
-            .kind(&named.kind)
-            .and_then(|kind| kind.transcript.as_ref())
-            == Some(&profile)
-    });
-    if !still_same || !same_profile {
+            .filter(|id| Some(*id) == provider_session.as_deref())
+        else {
+            return unavailable(
+                agent,
+                "no conversation has been reported by the provider hook",
+            );
+        };
+        let Some(_slot) = ExportSlot::acquire() else {
+            return unavailable(agent, "too many transcript exports are running");
+        };
+        let Some(cwd) = export_cwd(rt, &occupant.0) else {
+            return unavailable(agent, "the agent has no verified local working directory");
+        };
+        if !still_same() {
+            return unavailable(agent, "the agent changed before its transcript was read");
+        }
+        let result = run_export(rt, &profile, &cwd, session, limit);
+        if export_cwd(rt, &occupant.0).as_deref() != Some(&cwd) {
+            return unavailable(agent, "the agent changed while its transcript was read");
+        }
+        result
+    } else {
+        let Some(named) = named.as_ref() else {
+            return unavailable(agent, "no transcript has been reported for this agent");
+        };
+        if named.kind != kind
+            || (profile.session_path.is_none()
+                && !provider_session
+                    .as_deref()
+                    .is_some_and(|id| belongs_to_session(named, id)))
+        {
+            return unavailable(agent, "the transcript file is not available");
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        read(
+            &named.path,
+            &profile,
+            home.as_deref(),
+            provider_session.as_deref(),
+            limit,
+            &rt.redactions(),
+        )
+    };
+    // A rename, takeover or source replacement must not publish a reply under the old identity.
+    if !still_same() {
         return unavailable(agent, "the agent changed while its transcript was read");
     }
     match result {
@@ -546,10 +701,11 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "entries": x.entries.iter().map(|t| json!({"text": t})).collect::<Vec<_>>(),
             "truncated": x.truncated,
             "source": "transcript",
-            "note": "a claim from the provider's file",
+            "note": if exporting { "a claim from the provider's export" } else { "a claim from the provider's file" },
         })),
         #[cfg(not(unix))]
         Err(Refusal::Unsupported) => unavailable(agent, "not supported on this platform"),
+        Err(_) if exporting => unavailable(agent, "the transcript export is not available"),
         Err(_) => unavailable(agent, "the transcript file is not available"),
     }
 }
@@ -616,11 +772,61 @@ mod tests {
         let mut names: Vec<String> = Manifest::builtin()
             .kinds
             .into_iter()
-            .filter(|(_, k)| k.transcript.is_some())
+            .filter(|(_, k)| k.transcript.as_ref().is_some_and(|t| t.command.is_empty()))
             .map(|(n, _)| n)
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn an_export_checks_the_header_and_reads_only_selected_jsonl_records() {
+        let mut p = profile(CLAUDE_PROFILE);
+        p.session_path = Some(vec!["id".into()]);
+        let data = b"{\"id\":\"provider-id\"}\n\
+            {\"message\":{\"role\":\"user\",\"content\":\"prompt\"}}\n\
+            {\"message\":{\"role\":\"assistant\",\"content\":\"reply\"}}\n";
+        let got = export_entries(data, &p, "provider-id", 2, &[]).unwrap();
+        assert_eq!(got.entries, ["reply"]);
+        assert!(matches!(
+            export_entries(data, &p, "other-id", 2, &[]),
+            Err(Refusal::Changed)
+        ));
+    }
+
+    #[test]
+    fn a_legacy_launcher_override_does_not_inherit_a_different_executable() {
+        let mut store = crate::agents::manifest::Store::default();
+        let (kind, active) = store
+            .active
+            .manifest
+            .kinds
+            .iter()
+            .find(|(_, k)| k.transcript.as_ref().is_some_and(|t| !t.command.is_empty()))
+            .unwrap();
+        let kind = kind.clone();
+        let export = active.transcript.clone();
+        let original = json!({"version":1, "kinds": {(&kind): {"command":active.command}}});
+        store.load(&original.to_string(), "test", None).unwrap();
+        assert_eq!(store.active.manifest.kinds[&kind].transcript, export);
+
+        let mismatch = json!({"version":1, "kinds": {(&kind): {
+            "command":["local-wrapper"], "transcript": export
+        }}});
+        assert!(store.load(&mismatch.to_string(), "test", None).is_err());
+        let legacy = json!({"version":1, "kinds": {(&kind): {"command":["local-wrapper"]}}});
+        store.load(&legacy.to_string(), "test", None).unwrap();
+        assert!(store.active.manifest.kinds[&kind].transcript.is_none());
+    }
+
+    #[test]
+    fn export_slots_are_bounded_and_reusable() {
+        let mut slots: Vec<_> = (0..MAX_EXPORTS)
+            .map(|_| ExportSlot::acquire().unwrap())
+            .collect();
+        assert!(ExportSlot::acquire().is_none());
+        drop(slots.pop());
+        assert!(ExportSlot::acquire().is_some());
     }
 
     fn claude_line(text: &str) -> String {

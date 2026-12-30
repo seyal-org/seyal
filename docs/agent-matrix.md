@@ -12,9 +12,9 @@
 | codex | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ◐ | ✖ | ✖ | ◐ | ✔ |
+| amp | ✔ | ✔ | ✔ | ◐ | ✖ | ✖ | ✔ | ✔ |
 | pi | ✔ | ✖ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
-| droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ◐ | ✔ |
+| droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
@@ -26,11 +26,11 @@
 | claude | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✖ | ✖ | ✖ | ✔ | ✔ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ |
+| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✔ | ✔ | ✔ | ✔ |
 | pi | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| droid | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✔ | ✖ | ✔ | ✖ | ✖ | ✔ | ✔ | ✖ | ◐ | ✖ | ✔ | ✔ | ✔ | ✔ |
 | antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ |
 
@@ -54,14 +54,12 @@
 - **amp, failed** ◐: The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified.
 - **amp, done** ✖: A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload.
 - **amp, background** ✖: No Amp-side signal confirms that background work is active.
-- **amp, idle** ◐: The empty three-row composer paints an inverted blank in its first row with no VT cursor or text prompt marker.
-- **pi, approval** ✖: The stock bash tool ran the recorded local command directly. Pi extensions can add their own approval UI.
+- **pi, approval** ✖: Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation.
 - **pi, done** ◐: The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result.
 - **pi, background** ✖: No stock background-task report was available from the installed CLI or its settled event.
 - **droid, failed** ◐: A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer.
 - **droid, done** ◐: Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field.
 - **droid, background** ◐: The signed-in composer footer reports a running process. Stop contains no structured task array.
-- **droid, idle** ◐: The empty composer paints an inverted blank inside a box and hides its VT cursor. The current rendered-cursor rule cannot anchor this geometry.
 - **copilot, background** ◐: The recorded composer footer reports background shells with no inferred count. The agentStop event has no task list.
 - **bob, working** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, approval** ✖: Bob Shell requires IBM sign-in before opening a task.
@@ -72,16 +70,12 @@
 - **bob, idle** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, unknown** ✖: Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in.
 - **codex, hooks** ◐: Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open.
-- **opencode, transcript** ◐: The isolated CLI exported a JSON object with info and messages. The transcript reader requires JSONL.
 - **opencode, mcp** ◐: Global registration and idempotent listing are tested. The CLI has no remove subcommand and Seyal prints manual removal instructions.
-- **amp, handover** ◐: The three-row composer hides the VT cursor and has no unique input mark. Current rules cannot verify an empty composer or protect an unsent draft.
-- **amp, transcript** ✖: Amp does not store the account thread transcript locally.
+- **amp, transcript** ✖: The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner.
 - **amp, acp** ✖: The installed CLI rejects amp acp as an unknown command.
 - **amp, hooks** ✖: No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload.
-- **pi, answer** ✖: The stock bash tool did not present an approval prompt.
+- **pi, answer** ✖: The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json.
 - **pi, acp** ✖: The installed CLI exposes its own RPC mode. No ACP command was available.
-- **droid, handover** ◐: The bounded Droid prompt marker exposes draft text. The empty box hides the VT cursor and cannot establish lifecycle idle.
-- **copilot, transcript** ◐: The installed hooks reported a completed turn. The transcript reader did not attach the CLI's JSONL in that pane.
 - **bob, resume** ✖: Bob sign-in prevented generating a task to resume.
 - **bob, answer** ✖: No one-time tool approval choice was reachable before sign-in.
 - **bob, handover** ✖: No empty interactive composer was reachable before sign-in.

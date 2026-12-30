@@ -65,6 +65,114 @@ fn stop_hook(r: &Arc<Runtime>, pane: &str, path: &str) -> String {
 }
 
 #[test]
+fn export_runs_on_demand_in_the_bound_pane_directory() {
+    use seyal_core::access::{Caller, with_caller};
+
+    let runtime = Runtime::new();
+    let work = common::unique_dir("transcript-export");
+    let cli = work.join("export-fixture");
+    common::write_program(
+        &cli,
+        br#"#!/bin/sh
+test "$#" -eq 2 && test "$1" = export && test "$2" = observed-id || exit 3
+test -z "${SEYAL_PANE_TOKEN+x}" || exit 4
+test -f here || exit 5
+printf x >> ran
+cat result.json
+"#,
+    );
+    std::fs::write(work.join("here"), "").unwrap();
+    std::fs::write(
+        work.join("result.json"),
+        json!({"info": {"id": "observed-id"}, "messages": [
+            {"role": "user", "content": "not the user prompt"},
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "first"},
+                {"type": "thinking", "text": "not thinking"},
+                {"type": "tool_use", "text": "not tool data"}]},
+            {"role": "assistant", "content": "second"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let manifest = json!({"version":1, "kinds": {"exportfixture": {
+        "command":[cli], "hooks":{
+            "settings":[".fixture","hooks.json"], "session_field":"sessionId",
+            "events":[{"event":"Finished","report":"hook"}],
+            "rules":[{"event":"Finished","out":{"state":"idle"}}]},
+        "transcript": {
+            "command":[cli,"export","{session}"], "messages_path":["messages"],
+            "session_path":["info","id"],
+            "select":{"path":["role"],"equals":"assistant"},
+            "text":{"path":["content"],"item_types":["text"],"field":"text"}
+        }
+    }}});
+    ok(
+        &runtime,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+    let started = ok(
+        &runtime,
+        "agent.start",
+        json!({"name":"export","kind":"exportfixture","placement":"tab","cwd":work,
+               "argv":["sh","-c","exec sleep 60"]}),
+    );
+    let caller = Caller {
+        scopes: vec!["read".into(), "input".into()],
+        sessions: Some(vec![started["session"].as_str().unwrap().to_owned()]),
+        panes: Some(vec![started["pane"].as_str().unwrap().to_owned()]),
+        ..Caller::full()
+    };
+    let bind = |provider| {
+        with_caller(Some(caller.clone()), || {
+            ok(
+                &runtime,
+                "pane.report",
+                json!({"pane":started["pane"],"hook":{
+                "kind":"exportfixture","event":"Finished","fields":{"sessionId":provider}}}),
+            )
+        });
+    };
+    let read = |limit| {
+        ok(
+            &runtime,
+            "thread.transcript",
+            json!({"agent":"export","limit":limit}),
+        )
+    };
+    common::report_ok(
+        &runtime,
+        json!({"agent":"export","state":"idle","provider_session":"observed-id"}),
+    );
+    assert_eq!(read(2)["available"], false);
+    bind("--invalid");
+    assert_eq!(read(2)["available"], false);
+    bind("observed-id");
+    assert!(!work.join("ran").exists());
+    assert_eq!(
+        read(2)["entries"],
+        json!([{"text":"first"},{"text":"second"}])
+    );
+    common::report_ok(
+        &runtime,
+        json!({"agent":"export","state":"idle","provider_session":"observed-id"}),
+    );
+    assert_eq!(read(1)["entries"], json!([{"text":"second"}]));
+    bind("--invalid");
+    assert_eq!(read(1)["available"], false);
+    bind("observed-id");
+    bind("different-session");
+    assert_eq!(read(1)["available"], false);
+    assert_eq!(std::fs::read_to_string(work.join("ran")).unwrap(), "xx");
+    ok(
+        &runtime,
+        "agent.close",
+        json!({"agent":"export","confirm":true}),
+    );
+}
+
+#[test]
 fn a_hook_names_the_transcript_and_a_read_returns_assistant_text_without_the_path() {
     let r = Runtime::new();
     let pane = new_agent(&r, "hook", "claude", "hook");
@@ -343,7 +451,6 @@ field = "text"
             json!({"role":"assistant", "text":text})
         )
     };
-    std::fs::write(&own, body("test-session", "own reply")).unwrap();
     std::fs::write(&other, body("other-session", "foreign reply")).unwrap();
 
     let caller = Caller {
@@ -379,6 +486,8 @@ field = "text"
     assert_eq!(read()["available"], false);
     own_report(&own, Some("test-session"));
     assert_eq!(identity(), "test-session");
+    assert_eq!(read()["available"], false);
+    std::fs::write(&own, body("test-session", "own reply")).unwrap();
     assert_eq!(read()["entries"], json!([{"text":"own reply"}]));
     assert!(view()["provider_session"].is_null());
     assert!(

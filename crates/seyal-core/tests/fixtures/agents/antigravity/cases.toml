@@ -206,6 +206,12 @@ origin = "account"
 event = "Stop"
 
 
+[[case]]
+state = "failed"
+file = "executor-failure-80.cells.json"
+origin = "account"
+styled = true
+
 [actions.access]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

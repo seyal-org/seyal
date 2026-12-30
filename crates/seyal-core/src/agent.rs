@@ -911,10 +911,10 @@ impl Agent {
     }
 
     pub(crate) fn bind_control_session(&mut self, provider_session: String) {
-        if self.provider_session.as_deref() != Some(&provider_session) {
+        if self.transcript_session() != Some(&provider_session) {
             self.transcript = None;
+            self.observed_provider_session = None;
         }
-        self.observed_provider_session = None;
         self.provider_session = Some(provider_session);
     }
 

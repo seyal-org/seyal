@@ -71,10 +71,28 @@ state = "working"
 tail = 8
 contains = ["Invoking tools...  (Press ESC to stop)", "Enter to steer · Ctrl+Enter to queue", "? for help"]
 
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+tail = 5
+contains = ["│ >", "╰──────", "? for help"]
+
 [input]
 marks = [">"]
 borders = ["│"]
 placeholders = ["Enter to steer · Ctrl+Enter to queue"]
+
+[input.rendered_cursor]
+column = 4
+footer = "? for help"
+footer_rows = 1
+footer_rows_max = 2
+separators = ["─"]
+
+[input.rendered_cursor.boxed]
+corners = ["╭", "╮", "╰", "╯"]
+side = "│"
+rows = 1
 
 [launch]
 command = ["droid"]

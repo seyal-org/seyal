@@ -2,8 +2,12 @@
 //! wait deadline, delivery confirmation, inferred and bound results, readiness for every kind
 //! and children that need a person. One test per behaviour; each fails without its change.
 mod common;
+#[allow(dead_code, reason = "approval replay also reads the plain cell text")]
+#[path = "common/recorded_cells.rs"]
+mod recorded_cells;
 
 use std::{
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -120,6 +124,66 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
 
 fn generic(name: &str) -> Value {
     json!({"name": name, "kind": "generic", "argv": ["/bin/sh","-c",STANDIN], "placement": "tab"})
+}
+
+#[test]
+fn a_recorded_boxed_composer_protects_drafts_then_takes_a_handover() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents");
+    for kind in ["amp", "droid"] {
+        let r = Runtime::new();
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"agent.draft_wait_secs","value":1}),
+        );
+        ok(&r, "agent.start", generic("boss"));
+        let dir = common::unique_dir("boxed-handover");
+        let gate = dir.join("cleared");
+        for (file, name) in [
+            ("boxed-draft-80.cells.json", "draft"),
+            ("boxed-idle-cleared-80.cells.json", "idle"),
+        ] {
+            let capture = std::fs::read_to_string(fixtures.join(kind).join(file)).unwrap();
+            let cells: recorded_cells::RecordedCells = serde_json::from_str(&capture).unwrap();
+            std::fs::write(dir.join(name), cells.ansi()).unwrap();
+        }
+        let script = r#"stty -echo
+cat "$1/draft"
+while [ ! -f "$1/cleared" ]; do sleep 0.05; done
+printf '\033[2J\033[H'
+cat "$1/idle"
+while IFS= read -r line; do printf 'received: %s\n' "$line"; done"#;
+        ok(
+            &r,
+            "agent.start",
+            json!({"name":"worker","kind":kind,"placement":"tab",
+                   "argv":["/bin/sh","-c",script,"replay",dir]}),
+        );
+        until("protected boxed draft", || {
+            let view = ok(&r, "agent.get", json!({"agent":"worker"}));
+            (view["person_draft"] == true && view["lifecycle_state"] == "unknown").then_some(())
+        });
+        let task = ok(
+            &r,
+            "agent.handover",
+            json!({"from":"boss","to":"worker","access":"read","task":"fixture boxed payload"}),
+        )["task"]
+            .clone();
+        until("handover waits for the boxed draft", || {
+            let row = ok(&r, "agent.handovers", json!({"task":task}));
+            (row["delivery"] == "waiting_for_person").then_some(())
+        });
+        assert!(!screen(&r, "worker").contains("fixture boxed payload"));
+        std::fs::write(gate, []).unwrap();
+        delivered(&r, &task);
+        until("the worker received the boxed handover", || {
+            screen(&r, "worker")
+                .contains("fixture boxed payload")
+                .then_some(())
+        });
+        ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
+        common::remove_own(&dir).unwrap();
+    }
 }
 fn await_first(r: &Arc<Runtime>, task: &Value) -> Value {
     until("an await result", || {
