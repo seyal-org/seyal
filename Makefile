@@ -29,7 +29,7 @@ help:
 	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
 	@echo "make audit        supply chain: advisories, licences, sources, secrets, workflows, unsafe, exceptions + negative fixtures (needs cargo-deny, cargo-audit, gitleaks, actionlint)"
 	@echo "make fuzz         longer deterministic fuzz campaign (FUZZ_SEED, FUZZ_SCALE, FUZZ_ITERS; docs/fuzzing.md)"
-	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
+	@echo "make soak         sustained-load scenarios, 1100 pane cycles, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
 	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
 	@echo "make bundle       build $(CHANNEL_APP) (ad-hoc signed, macOS; CHANNEL=dev, beta or release)"
 	@echo "make package      production per-product archives and Seyal.app.zip in dist/"

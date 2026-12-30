@@ -23,7 +23,7 @@ One place for what is shipped, what is verified and what is open. Detail lives i
 | Terminal compatibility: byte-exact PTY input/replies, 12 hostile streams, real programs | [compat](compat.md), [macOS](compat-results-macos.md) and [Linux](compat-results-linux.md) results |
 | GPU renderer on hardware | Apple M5 Pro, Metal, `seyal-term --bench` ([baseline-perf](baseline-perf.md)); no other adapter |
 | Supply chain: advisories, licences, sources, secrets, workflows, unsafe | `make audit` ([engineering](engineering.md)) |
-| Leak soak | `make soak` (10 min) / `make soak-smoke` (60 s) |
+| Leak soak | `make soak` (45 min) / `make soak-smoke` (60 s); [memory per closed pane](fuzzing.md#memory-per-closed-pane-390) |
 
 ## Performance
 
