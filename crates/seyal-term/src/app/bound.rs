@@ -55,14 +55,15 @@ impl App {
     }
 
     /// The binding's params as an object, with each id the action requires (its pane, tab,
-    /// workspace or session) filled from the window unless the binding already names a target.
+    /// workspace or session) filled from the window when the binding leaves that ID out.
     /// An optional one is left out, so the service's own default stands.
     pub(super) fn fill_binding_scope(&self, action: &str, params: &Value) -> Value {
         let mut object = params.as_object().cloned().unwrap_or_default();
-        if !targeted(&object) {
+        if object.get("all") != Some(&Value::Bool(true)) {
             let scope = self.palette_scope();
             for key in ["pane", "tab", "workspace", "session"] {
-                if self.action_requires_id(action, key)
+                if !object.contains_key(key)
+                    && self.action_requires_id(action, key)
                     && let Some(value) = scope.get(key).filter(|v| v.as_str() != Some(""))
                 {
                     object.insert(key.to_owned(), value.clone());

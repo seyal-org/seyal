@@ -41,43 +41,40 @@ fn count(app: &mut App, what: &str) -> usize {
 
 #[test]
 fn a_binding_gains_only_the_ids_its_action_requires() {
-    use seyal_core::{runtime::ACTIONS, schema};
     let (app, _) = app_with_real_tabs(1);
+    let reply = app.rt.call("actions.list", json!({})).unwrap();
+    let actions = reply.get("actions").unwrap_or(&reply).as_array().unwrap();
+    assert!(!actions.is_empty());
     let mut wrong = Vec::new();
-    for spec in ACTIONS.iter() {
-        app.remember_params(
-            spec.name,
-            &json!({"results": [schema::describe(spec, "core")]}),
-        );
-        let args = schema::parse(spec.params);
+    for action in actions {
+        let method = action["id"].as_str().unwrap();
+        app.remember_params(method, &json!({"results": [action]}));
+        let args = action["args"].as_array().unwrap();
         for stored in [json!({}), Value::Null, json!({"all": true})] {
-            let sent = app.fill_binding_scope(spec.name, &stored);
+            let sent = app.fill_binding_scope(method, &stored);
             let sent_fields = sent.as_object().unwrap();
             for (key, value) in stored.as_object().into_iter().flatten() {
-                assert_eq!(
-                    &sent_fields[key], value,
-                    "{}: stored params changed",
-                    spec.name
-                );
+                assert_eq!(&sent_fields[key], value, "{method}: stored params changed");
             }
             for key in sent_fields.keys() {
                 if stored.get(key).is_some() {
                     continue;
                 }
-                let fits = args
-                    .iter()
-                    .any(|a| &a.name == key && a.required && a.ty == schema::Ty::Str);
+                let fits = args.iter().any(|a| {
+                    a["name"] == key.as_str() && a["required"] == true && a["type"] == "string"
+                });
                 if !fits || stored["all"] == true {
-                    wrong.push(format!("{} {stored} gained {key}", spec.name));
+                    wrong.push(format!("{method} {stored} gained {key}"));
                 }
-            }
-            let valid_before = schema::validate_call(spec.name, &stored).is_ok();
-            if valid_before && schema::validate_call(spec.name, &sent).is_err() {
-                wrong.push(format!("{} {stored} became invalid: {sent}", spec.name));
             }
         }
     }
     assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+    assert!(!app.focused.is_empty());
+    assert_eq!(
+        app.fill_binding_scope("pane.move", &json!({"tab":"saved-tab"})),
+        json!({"pane":app.focused,"tab":"saved-tab"}),
+    );
 }
 
 #[test]

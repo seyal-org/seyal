@@ -37,6 +37,7 @@ const NEW_RUN: Duration = Duration::from_secs(30);
 pub(super) struct Reread {
     wanted: u16,
     at: Option<Instant>,
+    last_attempt: Option<Instant>,
     tries: u32,
     in_round: bool,
 }
@@ -46,9 +47,10 @@ impl Reread {
         self.wanted |= what;
         if self
             .at
+            .or(self.last_attempt)
             .is_some_and(|at| now.saturating_duration_since(at) > NEW_RUN)
         {
-            // The loop never came back for it: do not let a stale deadline block new ones.
+            // A stale deadline or an exhausted round must not block a later request.
             self.at = None;
             self.tries = 0;
         }
@@ -73,6 +75,7 @@ impl Reread {
             return 0;
         }
         self.at = None;
+        self.last_attempt = Some(now);
         self.in_round = true;
         std::mem::take(&mut self.wanted)
     }
@@ -240,6 +243,11 @@ mod tests {
         assert_eq!(waits.len(), ATTEMPTS as usize);
         assert_eq!(waits[0], FIRST);
         assert!(waits.iter().all(|w| *w <= LONGEST));
+
+        let later = now + NEW_RUN + FIRST;
+        state.failed(what::CONFIG, later);
+        assert_eq!(state.at, Some(later + FIRST));
+        assert_eq!(state.take_due(later + FIRST), what::HOSTS | what::CONFIG);
     }
 
     #[test]

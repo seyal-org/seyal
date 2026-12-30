@@ -52,16 +52,24 @@ describe('scramble accessibility', () => {
     stop();
   });
 
-  it('restores the element to visible on early cancel', () => {
+  it('restores the last stable text on early cancel', () => {
     document.documentElement.dataset.motion = 'on';
-    vi.stubGlobal('requestAnimationFrame', () => 1);
+    const frame: { cb: FrameRequestCallback | null } = { cb: null };
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+      frame.cb = fn;
+      return 1;
+    });
     vi.stubGlobal('cancelAnimationFrame', () => undefined);
     vi.spyOn(performance, 'now').mockReturnValue(0);
 
     const el = liveEl();
+    el.textContent = 'waiting';
     const stop = scramble(el, 'ready', 320);
+    frame.cb?.(100);
     expect(el.getAttribute('aria-hidden')).toBe('true');
+    expect(el.textContent).toHaveLength('ready'.length);
     stop();
     expect(el.hasAttribute('aria-hidden')).toBe(false);
+    expect(el.textContent).toBe('waiting');
   });
 });

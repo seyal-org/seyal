@@ -1007,10 +1007,22 @@ fn a_wheel_over_the_gap_still_scrolls_the_active_session() {
 
 #[test]
 fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() {
-    let mut app = window();
-    let pane = app.views[0].pane.clone();
+    let runtime = Runtime::new();
+    let workspace = runtime
+        .call("workspace.create", json!({"name":"Mouse reporting"}))
+        .unwrap();
+    // Start the reporting program directly, so its setup cannot be interrupted by login shell
+    // startup or a terminal resize before the shell has read its first line.
+    let tab = runtime
+        .call(
+            "tab.create",
+            json!({"workspace":workspace["workspace"],
+                "argv":["/bin/sh", "-c", "printf '\\033[?1000h\\033[?1006h'; exec /bin/cat -v"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let mut app = window_on(&serve_for_window_tests(runtime));
     let session = view(&app, &pane).session;
-    type_line(&mut app, "printf '\\033[?1000h\\033[?1006h'; cat -v");
     wait_for(&mut app, "mouse reporting on", |a| {
         a.rt.screen(&session)
             .is_some_and(|(screen, _)| screen.mouse)

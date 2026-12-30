@@ -117,6 +117,19 @@ fn a_config_notice_stays_while_the_config_cannot_be_read() {
 }
 
 #[test]
+fn an_unanswered_handover_list_keeps_the_previous_handover_and_retries() {
+    let mut app = fresh();
+    let known = json!([{"task":"known"}]);
+    app.apply_agents(known.clone(), json!([]));
+    app.read_fault = Some(("agent.handovers", "busy"));
+    app.refresh_agent_status();
+    assert_eq!(app.handovers, known);
+    app.read_fault = None;
+    assert_eq!(app.reread_tick(later()), None);
+    assert_eq!(app.handovers, json!([]));
+}
+
+#[test]
 fn a_change_of_desktop_appearance_is_not_lost_to_a_read_that_did_not_answer() {
     let mut app = fresh();
     app.settings();
