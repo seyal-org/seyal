@@ -895,6 +895,8 @@ fn opening_the_view_keeps_every_pane_size_and_nothing_typed_reaches_a_terminal()
     press(&mut app, NamedKey::Tab);
     press(&mut app, NamedKey::Space);
     std::thread::sleep(std::time::Duration::from_millis(300));
+    // Rows are joined: after a long prompt a word wraps, and a search by line would miss it, a
+    // leaked one as well as the control below.
     let read = |app: &mut App| {
         app.views
             .clone()
@@ -903,9 +905,10 @@ fn opening_the_view_keeps_every_pane_size_and_nothing_typed_reaches_a_terminal()
                 app.call("session.read", json!({"session":v.session}))["text"]
                     .as_str()
                     .unwrap_or("")
-                    .to_owned()
+                    .replace('\n', "")
             })
-            .collect::<String>()
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     let seen = read(&mut app);
     for leaked in ["secret", "keys", "imetext", "pastedtext"] {
