@@ -286,7 +286,7 @@ fn unregister_on_path(
     let path = agent_path::child_path(command_path);
     let receipt = match ownership::Receipt::open(km, &executable) {
         Ok(receipt) => receipt,
-        Err(why) if !any_install => return (Removal::Failed(why), cmd),
+        Err(why) if !any_install => return (Removal::Failed(why.to_string()), cmd),
         Err(_) => None,
     };
     let list = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {

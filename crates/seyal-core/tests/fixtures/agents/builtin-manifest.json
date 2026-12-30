@@ -4674,6 +4674,10 @@
      {
       "event": "session.execution.failed",
       "report": "hook"
+     },
+     {
+      "event": "session.execution.interrupted",
+      "report": "hook"
      }
     ],
     "plugin": {
@@ -4683,9 +4687,21 @@
       "plugins",
       "seyal.js"
      ],
-     "text": "import { Plugin } from \"@opencode/plugin\"\nimport { spawn } from \"node:child_process\"\n\nconst types = [\n  \"session.execution.started\",\n  \"session.execution.succeeded\",\n  \"session.execution.failed\",\n]\n\nexport default Plugin.define({\n  id: \"seyal\",\n  setup(ctx) {\n    const cli = process.env.SEYAL_CLI\n    // A managed server keeps the environment of the pane that started it.\n    // Accept only the private stdio server command used by OpenCode 2.5.1.\n    const args = process.argv.slice(2)\n    if (!cli || args.length !== 4 || args[0] !== \"serve\" ||\n        args[1] !== \"--stdio\" || args[2] !== \"--port\" || args[3] !== \"0\") return\n    const controller = new AbortController()\n    void (async () => {\n      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {\n        try {\n          const child = spawn(cli, [\"agent\", \"hook\", \"opencode\", event.type], {\n            stdio: [\"pipe\", \"ignore\", \"ignore\"],\n            timeout: 1000,\n          })\n          child.on(\"error\", () => {})\n          child.stdin.on(\"error\", () => {})\n          child.stdin.end(JSON.stringify({ ...event, session_id: event.data?.sessionID }))\n        } catch {}\n      }\n    })().catch(() => {})\n    return () => controller.abort()\n  },\n})\n"
+     "text": "import { Plugin } from \"@opencode/plugin\"\nimport { spawn } from \"node:child_process\"\n\nconst types = [\n  \"session.execution.started\",\n  \"session.execution.succeeded\",\n  \"session.execution.failed\",\n  \"session.execution.interrupted\",\n]\n\nexport default Plugin.define({\n  id: \"seyal\",\n  setup(ctx) {\n    const cli = process.env.SEYAL_CLI\n    // A managed server keeps the environment of the pane that started it.\n    // Accept only the private stdio server command used by OpenCode 2.5.1.\n    const args = process.argv.slice(2)\n    if (!cli || args.length !== 4 || args[0] !== \"serve\" ||\n        args[1] !== \"--stdio\" || args[2] !== \"--port\" || args[3] !== \"0\") return\n    const controller = new AbortController()\n    void (async () => {\n      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {\n        try {\n          const child = spawn(cli, [\"agent\", \"hook\", \"opencode\", event.type], {\n            stdio: [\"pipe\", \"ignore\", \"ignore\"],\n            timeout: 1000,\n          })\n          child.on(\"error\", () => {})\n          child.stdin.on(\"error\", () => {})\n          child.stdin.end(JSON.stringify({ ...event, session_id: event.data?.sessionID }))\n        } catch {}\n      }\n    })().catch(() => {})\n    return () => controller.abort()\n  },\n})\n"
     },
     "rules": [
+     {
+      "event": "session.execution.interrupted",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "data.reason",
+       "values": [
+        "user"
+       ]
+      }
+     },
      {
       "event": "session.execution.started",
       "out": {

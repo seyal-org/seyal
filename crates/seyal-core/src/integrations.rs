@@ -156,7 +156,7 @@ fn register_with(
     let path = agent_path::child_path(command_path);
     let receipt = match Receipt::open(km, &executable) {
         Ok(receipt) => receipt,
-        Err(why) => return (Outcome::Failed(why), cmd),
+        Err(why) => return (Outcome::Failed(why.to_string()), cmd),
     };
     let listed = match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
         Ok(listed) => listed,

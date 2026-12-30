@@ -61,6 +61,12 @@ origin = "stub-model"
 event = "session.execution.succeeded"
 
 [[case]]
+state = "done"
+file = "2.5.1-escape-interrupted.json"
+origin = "stub-model"
+event = "session.execution.interrupted"
+
+[[case]]
 state = "background"
 origin = "stub-model"
 file = "2.5.1-background-80.txt"

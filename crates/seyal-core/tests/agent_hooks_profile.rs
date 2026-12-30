@@ -1428,5 +1428,7 @@ fn a_plugin_profile_is_validated_and_changing_its_text_needs_approval() {
     );
 }
 
+#[path = "agent_hooks_profile/background_native.rs"]
+mod background_native;
 #[path = "agent_hooks_profile/bundled.rs"]
 mod bundled;

@@ -1,6 +1,9 @@
 //! A receipt for entries created by this installation whose list header omits the command.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::Error,
+    path::{Path, PathBuf},
+};
 
 use sha2::{Digest, Sha256};
 
@@ -19,18 +22,16 @@ pub(crate) struct Receipt {
 }
 
 impl Receipt {
-    pub(crate) fn open(kind: &KindManifest, executable: &Path) -> Result<Option<Self>, String> {
+    pub(crate) fn open(kind: &KindManifest, executable: &Path) -> std::io::Result<Option<Self>> {
         let Some(source) = &kind.mcp_ownership else {
             return Ok(None);
         };
-        let executable_here =
-            std::fs::canonicalize(std::env::current_exe().map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+        let executable_here = std::fs::canonicalize(std::env::current_exe()?)?;
         // The bundled service links to the outer app's executable from its helper bundle.
         let install = std::fs::canonicalize(executable_here.with_file_name("seyal-term"))
             .unwrap_or(executable_here)
             .parent()
-            .ok_or("cannot resolve the Seyal installation")?
+            .ok_or_else(|| Error::other("cannot resolve the Seyal installation"))?
             .to_owned();
         let scope = serde_json::to_vec(&(
             executable.as_os_str().as_encoded_bytes(),
@@ -44,15 +45,16 @@ impl Receipt {
             config_path(source)
                 .as_deref()
                 .map(|path| path.as_os_str().as_encoded_bytes()),
-        ))
-        .map_err(|e| e.to_string())?;
+        ))?;
         let key = format!("{:x}", Sha256::digest(scope));
         let directory = Runtime::default_state_dir().join("mcp-ownership").join(key);
-        private::create_dir(&directory).map_err(|e| e.to_string())?;
-        let lock = match statelock::acquire_with(&directory, false).map_err(|e| e.message)? {
+        private::create_dir(&directory)?;
+        let lock = match statelock::acquire_with(&directory, false)
+            .map_err(|e| Error::other(e.message))?
+        {
             Claim::Held(lock) => lock,
-            Claim::Unavailable(why) => return Err(why),
-            Claim::Lost => return Err("MCP ownership lock lost".into()),
+            Claim::Unavailable(why) => return Err(Error::other(why)),
+            Claim::Lost => return Err(Error::other("MCP ownership lock lost")),
         };
         Ok(Some(Self {
             directory,
