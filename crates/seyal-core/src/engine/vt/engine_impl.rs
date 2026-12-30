@@ -1,6 +1,6 @@
 //! `Engine` for `VtEngine`: feed, screen, selection, search, input encoding.
 
-use super::{keys::physical, *};
+use super::{super::api::Mods, keys::physical, *};
 
 impl VtEngine {
     pub(super) fn history_format(
@@ -771,6 +771,22 @@ impl Engine for VtEngine {
             let mut out = vec![0x1b];
             out.extend_from_slice(letter.to_string().as_bytes());
             return Ok(out);
+        }
+        // The encoder has no legacy bytes for these three (it wants them told apart from Tab,
+        // Return and Escape), so a program that negotiated nothing would get none.
+        let Mods {
+            shift,
+            ctrl,
+            alt,
+            logo,
+        } = press.mods;
+        if let Key::Char(c @ ('i' | 'm' | '[')) = press.key
+            && ctrl
+            && !(shift || alt || logo)
+            && self.other_keys.level() != 2
+            && !self.kitty_keys()
+        {
+            return Ok(ctrl_byte(c).into_iter().collect());
         }
         let mut event = key::Event::new()?;
         let mut mods = key::Mods::empty();

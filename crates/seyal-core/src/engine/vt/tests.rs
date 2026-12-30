@@ -1358,3 +1358,29 @@ fn carried_state_puts_a_new_terminal_in_the_programs_input_modes_and_colours() {
     assert_eq!(screen.background, light.background);
     assert!(!screen.mouse);
 }
+
+#[test]
+fn ctrl_with_i_m_and_bracket_types_tab_return_and_escape_unless_the_program_can_tell_them_apart() {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    let chords = [('i', "\t", "105"), ('m', "\r", "109"), ('[', "\x1b", "91")];
+    for (c, control, code) in chords {
+        // The action path supplies no text; a window may supply the control code or the letter.
+        for text in [None, Some(control.to_owned()), Some(c.to_string())] {
+            let enc = |modes: &[u8]| {
+                let mut e = VtEngine::new(80, 24).unwrap();
+                e.feed(modes);
+                let bytes = e.encode_key(&press(Key::Char(c), ctrl, text.as_deref()));
+                String::from_utf8(bytes.unwrap()).unwrap()
+            };
+            assert_eq!(enc(b""), control, "Ctrl+{c} {text:?}");
+            // Level 1 leaves the keys with a well-known meaning alone.
+            assert_eq!(enc(b"\x1b[>4;1m"), control, "Ctrl+{c} {text:?}");
+            assert_eq!(enc(b"\x1b[>4;2m"), format!("\x1b[27;5;{code}~"));
+            assert_eq!(enc(b"\x1b[>1u"), format!("\x1b[{code};5u"));
+            assert_eq!(enc(b"\x1b[>1u\x1b[<u"), control, "Ctrl+{c} {text:?}");
+        }
+    }
+}

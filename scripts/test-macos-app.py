@@ -371,8 +371,6 @@ def check_keys(seyal, window_pid, hid):
     seyal.show(tab, session)
     want = b""
     for n, letter in enumerate("abcdefghijklmnopqrstuvwxyz", 1):
-        if letter in "im":
-            continue  # Core sends nothing for these two on any platform, whatever the menus do
         hid.key(LETTERS[letter], CTRL)
         want += bytes([n])
         wait_for(f"Ctrl+{letter} in the program", lambda: len(got.read_bytes()) >= len(want), 10)
@@ -382,7 +380,7 @@ def check_keys(seyal, window_pid, hid):
     hid.key(LETTERS["m"], CMD)
     hid.key(LETTERS["a"])
     wait_for("typing after Cmd+H and Cmd+M", lambda: got.read_bytes().endswith(b"a"), 10)
-    print("ok: every Ctrl+letter (but I and M) arrived once, and Cmd+H and Cmd+M left the window alone")
+    print("ok: every Ctrl+letter arrived once, and Cmd+H and Cmd+M left the window alone")
 
     def full_screen():
         return osa(f"return JSON.stringify(se.processes.whose({{unixId: {window_pid}}})[0]"
