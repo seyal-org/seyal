@@ -39,6 +39,8 @@ Removing needs the running service, `mcp.grant` enabled, and the `approve` scope
 
 For OpenCode 2.5.1, `seyalctl setup opencode --remove` edits the global `opencode.json` or `opencode.jsonc` under `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). It removes the entry whose local command exactly matches this Seyal installation and preserves other settings and comments. The first edit keeps a private `.before-seyal` copy beside the configuration file. If both files contain the entry, resolve the duplicate in OpenCode's configuration first.
 
+**Not in release 0.0.1-beta.6.** For Copilot and Pi, ordinary removal uses the private ownership record saved when Seyal registered the server and verifies the current entry against that record. Existing entries without a record and entries with a changed command return `other_install`.
+
 Each agent is reported as `removed`, `not_registered`, `not_installed`, `not_removable`, `other_install` or `failed`. `--any-install` can override `other_install` for CLI removal commands. File-based removal requires an exact match to this installation.
 
 The app registers again at its next start while `integrations.auto_register` and `mcp.grant` are both on. To stay unregistered, turn automatic registration off first, then remove. Seyal does not change either setting for you.

@@ -516,6 +516,9 @@ pub struct KindManifest {
     /// File-based removal when the CLI has no removal command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_remove_config: Option<McpRemoveConfig>,
+    /// Evidence required to remove an entry whose list header omits its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_ownership: Option<McpOwnership>,
     /// Human instructions for removing the entry when the CLI has no removal form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_manual_remove: Option<String>,
@@ -578,6 +581,18 @@ pub struct McpRemoveConfig {
     pub files: Vec<String>,
     /// Object keys leading to the server table.
     pub servers: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpOwnership {
+    IndentedCommand { scope_suffix: String },
+    UserConfig {
+        home_override: String,
+        home_directory: String,
+        file: String,
+        servers: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -776,6 +791,29 @@ impl Manifest {
                     return Err(format!(
                         "{k}: mcp_remove needs exactly one {{name}} argument"
                     ));
+                }
+            }
+            if let Some(ownership) = &m.mcp_ownership {
+                let component = |value: &str| {
+                    !value.is_empty()
+                        && value.len() <= 64
+                        && value != "."
+                        && value != ".."
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                };
+                if m.mcp_add.is_empty()
+                    || m.mcp_remove.is_empty()
+                    || matches!(ownership, McpOwnership::IndentedCommand { scope_suffix }
+                        if scope_suffix.trim().is_empty() || scope_suffix.len() > 64
+                            || scope_suffix.chars().any(char::is_control))
+                    || matches!(ownership, McpOwnership::UserConfig {
+                        home_override, home_directory, file, servers
+                    } if ![home_override, home_directory, file, servers]
+                        .into_iter().all(|value| component(value)))
+                {
+                    return Err(format!("{k}: invalid MCP ownership evidence"));
                 }
             }
             if let Some(config) = &m.mcp_remove_config {

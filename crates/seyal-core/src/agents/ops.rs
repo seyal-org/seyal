@@ -136,6 +136,7 @@ impl Runtime {
                         .map(|(name, k)| (name.clone(), json!({
                             "command": k.command.first().into_iter().collect::<Vec<_>>(),
                             "mcp_list": k.mcp_list,
+                            "mcp_ownership": k.mcp_ownership,
                             "mcp_add": k.mcp_add,
                             "mcp_remove": k.mcp_remove,
                             "mcp_manual_remove": k.mcp_manual_remove,
@@ -330,7 +331,7 @@ impl Runtime {
         selection: AnswerEvidence,
         holder: Option<&str>,
         chords: &[KeyPress],
-        explicit: bool,
+        human_choice_denied: Option<bool>,
     ) -> Result<u64, crate::proto::ErrorBody> {
         if chords.is_empty() || chords.len() > MAX_KEYS {
             return Err(err("no_keys", "invalid approval key count"));
@@ -369,11 +370,14 @@ impl Runtime {
             session.try_submit_answer(chords, selection.foreground, evidence.screen_generation)?;
             Ok(admission)
         })?;
-        if explicit && let Some(guard) = agent.approval_guard.as_mut().filter(|g| !g.ambiguous) {
+        if let Some(denied) = human_choice_denied
+            && let Some(guard) = agent.approval_guard.as_mut().filter(|g| !g.ambiguous)
+        {
             guard.answer = Some(crate::agent::ApprovalAnswer {
                 at: queued_at,
                 screen_generation: evidence.screen_generation,
                 foreground: selection.foreground,
+                denied,
             });
         }
         Ok(evidence.screen_generation)
@@ -469,7 +473,7 @@ impl Runtime {
                     evidence,
                     p["holder"].as_str(),
                     &chords,
-                    true,
+                    Some(choice == "deny"),
                 )
             });
         let generation = match queued {

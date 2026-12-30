@@ -138,6 +138,60 @@ impl Loaded {
         super::read_draft(screen, &self.manifest.input_for(kind))
     }
 
+    /// Count native cancellation notices, optionally requiring the newest one to be
+    /// beside the live empty editor. Keep older notices in the baseline for comparison.
+    pub(crate) fn approval_cancel_notices(
+        &self,
+        kind: &str,
+        screen: &Screen,
+        beside_editor: bool,
+    ) -> Option<u16> {
+        let profile = self.manifest.input_for(kind);
+        let spec = profile.approval_cancelled.as_ref()?;
+        if screen.scroll.offset != 0 {
+            return None;
+        }
+        let end = if beside_editor {
+            if let Some(editor) = super::input::rendered_composer(screen, &profile) {
+                if editor.working || editor.draft.0 != Draft::Absent {
+                    return None;
+                }
+                editor.upper_separator
+            } else {
+                let (draft, _) = cursor_line(screen, &profile)?;
+                if draft != Draft::Absent {
+                    return None;
+                }
+                usize::from(screen.cursor?.y)
+            }
+        } else {
+            screen.rows.len()
+        };
+        let mut count = 0_u16;
+        let mut last = None;
+        let mut detail = None;
+        for i in end.saturating_sub(200)..end {
+            let row = row_text(&screen.rows[i]);
+            let text = row.trim_end().trim_end_matches(spec.right_border).trim();
+            if text.is_empty() {
+                continue;
+            }
+            if text == spec.summary && detail.is_some_and(|previous| i - previous <= 3) {
+                count += 1;
+                last = Some(i);
+            }
+            detail = text
+                .strip_prefix(&spec.detail_prefix)
+                .and_then(|label| label.strip_suffix(')'))
+                .is_some_and(|label| !label.is_empty())
+                .then_some(i);
+        }
+        if beside_editor && last.is_none_or(|i| end - i > 5) {
+            return None;
+        }
+        Some(count)
+    }
+
     /// Detect from one bounded live viewport window. Blocked and working keep priority even
     /// without a usable cursor; idle needs an exact composer anchor.
     pub fn detect_live(&self, kind: &str, screen: &Screen) -> Detection {

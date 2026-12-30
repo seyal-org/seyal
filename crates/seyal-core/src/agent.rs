@@ -262,6 +262,7 @@ pub(crate) struct ApprovalGuard {
     /// evidence cannot be attributed to either process. Keep automation blocked until teardown.
     pub ambiguous: bool,
     pub answer: Option<ApprovalAnswer>,
+    pub cancel_baseline: Option<(usize, i32, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +270,7 @@ pub(crate) struct ApprovalAnswer {
     pub at: Instant,
     pub screen_generation: u64,
     pub foreground: i32,
+    pub denied: bool,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -967,6 +969,7 @@ impl Agent {
             recognized: false,
             ambiguous: true,
             answer: None,
+            cancel_baseline: None,
         });
     }
 
@@ -1004,6 +1007,7 @@ impl Agent {
                 recognized: false,
                 ambiguous: false,
                 answer: None,
+                cancel_baseline: None,
             });
         }
         if report.state == State::Working {

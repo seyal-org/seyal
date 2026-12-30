@@ -87,6 +87,10 @@ register = ["pi", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["pi", "mcp", "list"]
 remove = ["pi", "mcp", "remove", "{name}"]
 
+[mcp.ownership]
+source = "indented_command"
+scope_suffix = ", global)"
+
 [integration]
 mechanism = "plugin-file"
 

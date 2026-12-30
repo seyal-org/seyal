@@ -13,6 +13,7 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         recognized: true,
         ambiguous: false,
         answer: None,
+        cancel_baseline: None,
     };
     let evidence =
         |observed, generation, output_at, screen, confirmed_idle| ApprovalAnswerEvidence {
@@ -114,6 +115,7 @@ fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() 
         recognized: true,
         ambiguous: false,
         answer: None,
+        cancel_baseline: None,
     };
     let terminal = Report {
         state: State::Idle,
@@ -278,6 +280,7 @@ fn ambiguous_approval_veto_is_not_replaced_by_a_later_approval_report() {
         recognized: false,
         ambiguous: true,
         answer: None,
+        cancel_baseline: None,
     });
     rt.call(
         "agent.report",
@@ -295,6 +298,7 @@ fn ambiguous_approval_veto_is_not_replaced_by_a_later_approval_report() {
             recognized: false,
             ambiguous: true,
             answer: None,
+            cancel_baseline: None,
         })
     );
     let _ = rt.shutdown(Duration::from_secs(5));
@@ -988,10 +992,12 @@ fn an_explicit_answer_needs_new_pane_output_and_a_new_terminal_report() {
         generation: 0,
         recognized: true,
         ambiguous: false,
+        cancel_baseline: None,
         answer: Some(crate::agent::ApprovalAnswer {
             at: answered,
             screen_generation: 4,
             foreground: 11,
+            denied: false,
         }),
     };
     let terminal = Report {
@@ -1101,6 +1107,7 @@ fn approval_acknowledgement_does_not_follow_a_new_guard_or_occupant() {
             at,
             screen_generation: 1,
             foreground: 11,
+            denied: false,
         });
     };
     approve();

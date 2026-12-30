@@ -877,7 +877,7 @@ impl Runtime {
         let queued = selected
             .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
             .and_then(|evidence| {
-                self.queue_approval_answer(name, session, evidence, None, &chords, false)
+                self.queue_approval_answer(name, session, evidence, None, &chords, None)
             });
         if let Err(e) = queued {
             self.refund_grant(&decider);

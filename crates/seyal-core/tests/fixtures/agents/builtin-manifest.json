@@ -2456,6 +2456,11 @@
     "copilot v"
    ],
    "input": {
+    "approval_cancelled": {
+     "detail_prefix": "└ - Confirmation cancelled for shell command (",
+     "right_border": "┃",
+     "summary": "● Operation cancelled by user"
+    },
     "borders": [
      "│"
     ],
@@ -2475,6 +2480,13 @@
     "mcp",
     "list"
    ],
+   "mcp_ownership": {
+    "file": "mcp-config.json",
+    "home_directory": ".copilot",
+    "home_override": "COPILOT_HOME",
+    "servers": "mcpServers",
+    "source": "user_config"
+   },
    "mcp_remove": [
     "mcp",
     "remove",
@@ -4891,6 +4903,10 @@
     "mcp",
     "list"
    ],
+   "mcp_ownership": {
+    "scope_suffix": ", global)",
+    "source": "indented_command"
+   },
    "mcp_remove": [
     "mcp",
     "remove",

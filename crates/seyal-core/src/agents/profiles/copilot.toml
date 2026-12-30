@@ -196,6 +196,11 @@ contains = ["interactive · manual approval · / commands", "╹▀", "┃"]
 marks = ["❯", "┃"]
 borders = ["│"]
 
+[input.approval_cancelled]
+detail_prefix = "└ - Confirmation cancelled for shell command ("
+summary = "● Operation cancelled by user"
+right_border = "┃"
+
 [launch]
 command = ["copilot"]
 resume = ["copilot", "--resume", "{session}"]
@@ -207,6 +212,13 @@ command = ["copilot", "--acp"]
 register = ["copilot", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["copilot", "mcp", "list"]
 remove = ["copilot", "mcp", "remove", "{name}"]
+
+[mcp.ownership]
+source = "user_config"
+home_override = "COPILOT_HOME"
+home_directory = ".copilot"
+file = "mcp-config.json"
+servers = "mcpServers"
 
 [integration]
 mechanism = "json-hooks"

@@ -26,6 +26,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_add != b.mcp_add
         || a.mcp_remove != b.mcp_remove
         || a.mcp_remove_config != b.mcp_remove_config
+        || a.mcp_ownership != b.mcp_ownership
         || a.pane_env != b.pane_env
         || a.default_permission != b.default_permission
         || perms(a) != perms(b)

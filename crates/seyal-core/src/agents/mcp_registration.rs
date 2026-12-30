@@ -12,6 +12,7 @@ use crate::{
 };
 
 mod config;
+pub(crate) mod ownership;
 
 /// The registration name: a development build registers beside the released app, never over it.
 pub(crate) const NAME: &str = seyal_client::channel::DIR;
@@ -164,7 +165,16 @@ pub(crate) fn list_registrations(
     list.args(args);
     let program = executable.display();
     match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
-        Ok(o) if o.success() && o.complete => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
+        Ok(o) if o.success() && o.complete => {
+            let mut listing = String::from_utf8_lossy(&o.stdout).into_owned();
+            if !o.stderr.is_empty() {
+                if !listing.is_empty() && !listing.ends_with('\n') {
+                    listing.push('\n');
+                }
+                listing.push_str(&String::from_utf8_lossy(&o.stderr));
+            }
+            Ok(listing)
+        }
         Ok(o) if o.timed_out => Err(Outcome::Failed(format!(
             "{program} mcp list did not finish within {} s",
             crate::childenv::LOCAL_TIMEOUT.as_secs()
@@ -274,16 +284,26 @@ fn unregister_on_path(
         return (Removal::NotInstalled, vec![]);
     };
     let path = agent_path::child_path(command_path);
-    let entry = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
-        Ok(listed) => Ok(listed.lines().find(|l| names_entry(l)).map(str::to_string)),
+    let receipt = match ownership::Receipt::open(km, &executable) {
+        Ok(receipt) => receipt,
+        Err(why) if !any_install => return (Removal::Failed(why), cmd),
+        Err(_) => None,
+    };
+    let list = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
+        Ok(listed) => Ok(listed),
         Err(Outcome::NotInstalled) => Err(Removal::NotInstalled),
         Err(Outcome::Failed(why)) => Err(Removal::Failed(why)),
         Err(other) => Err(Removal::Failed(format!("{other:?}"))),
     };
-    let line = match entry() {
-        Ok(Some(line)) => line,
-        Ok(None) => return (Removal::NotRegistered, vec![]),
+    let listed = match list() {
+        Ok(listed) => listed,
         Err(removal) => return (removal, vec![]),
+    };
+    let Some(line) = listed.lines().find(|line| names_entry(line)) else {
+        return (
+            forget_receipt(receipt.as_ref(), Removal::NotRegistered),
+            vec![],
+        );
     };
     let launch: Vec<String> = mcp_binary()
         .map(|p| p.to_string_lossy().into_owned())
@@ -291,7 +311,14 @@ fn unregister_on_path(
         .collect();
     let mut forms = current_launch_forms(&launch);
     forms.retain(|f| !f.is_empty());
-    if !any_install && !ours_or_gone(&line, &forms) {
+    let owned = if let Some(source) = &km.mcp_ownership {
+        receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.matches(source, &listed))
+    } else {
+        ours_or_gone(line, &forms)
+    };
+    if !any_install && !owned {
         return (Removal::OtherInstall, cmd);
     }
     let mut remove = agent_path::command(&executable, path.as_deref());
@@ -306,9 +333,11 @@ fn unregister_on_path(
             Removal::Failed(String::from_utf8_lossy(&o.stderr).trim().to_string())
         }
         // The listing, not the exit status, says whether the entry is gone.
-        Ok(_) => match entry() {
-            Ok(None) => Removal::Removed,
-            Ok(Some(_)) => Removal::Failed(format!(
+        Ok(_) => match list() {
+            Ok(listed) if !listed.lines().any(names_entry) => {
+                forget_receipt(receipt.as_ref(), Removal::Removed)
+            }
+            Ok(_) => Removal::Failed(format!(
                 "{NAME} is still listed by {program}, perhaps registered in another scope"
             )),
             Err(removal) => removal,
@@ -316,6 +345,15 @@ fn unregister_on_path(
         Err(e) => Removal::Failed(e.to_string()),
     };
     (outcome, cmd)
+}
+
+fn forget_receipt(receipt: Option<&ownership::Receipt>, result: Removal) -> Removal {
+    match receipt.map(ownership::Receipt::clear).transpose() {
+        Ok(_) => result,
+        Err(error) => Removal::Failed(format!(
+            "could not clear the MCP ownership receipt: {error}"
+        )),
+    }
 }
 
 pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
