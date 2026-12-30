@@ -81,7 +81,7 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 ## Follow a turn
 
-**Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
+**Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. An agent that does not report its state can still read as idle too early if it shows its empty prompt and stays still for that long in the middle of a turn. Install its hooks, or raise `agent.settle_ms`. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
 **Unreleased.** Screen-based readiness uses the cursor on the live input line. A profile can also recognize an empty composer that paints its own cursor when the matching frame and styles are visible. A prompt in older output or a prompt with unsent text cannot authorize automatic input. Seyal can still show a question or work in progress while the hardware cursor is hidden.
 

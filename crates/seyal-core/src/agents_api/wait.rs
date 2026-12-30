@@ -222,6 +222,41 @@ mod wait_signature_tests {
     }
 }
 
+/// What the supervisor compares a waited-for agent with: the signature of its last sweep, or of
+/// the first sample a wait slept on.
+#[derive(Default)]
+struct WaitSweepSlot {
+    last: Option<WaitSignature>,
+    sweep: u64,
+}
+
+impl WaitSweepSlot {
+    /// A wait slept on `sampled` after sweep `current`. This never replaces what a sweep is still
+    /// to compare: another wait may sleep on the older state.
+    fn seed(&mut self, sampled: &WaitSignature, current: u64) {
+        if self.last.is_none() || self.sweep + 1 < current {
+            self.last = Some(sampled.clone());
+            self.sweep = current;
+        }
+    }
+
+    /// Records what sweep `current` saw. True when it is what the previous sweep, or a wait since,
+    /// saw too.
+    fn unchanged(&mut self, seen: WaitSignature, current: u64) -> bool {
+        let same = self.sweep + 1 >= current && self.last.as_ref() == Some(&seen);
+        self.last = Some(seen);
+        self.sweep = current;
+        same
+    }
+}
+
+/// How long a wait sleeps when nothing is due and every state it holds is a settled sample. Changes
+/// wake it, and the supervisor's sweep ([`Runtime::wake_changed_waits`]) finds one that did not
+/// announce itself, so this only bounds the loss of both.
+const STEADY_WAIT: Duration = Duration::from_secs(30);
+/// The same for a state that could not be kept as a settled sample.
+const UNSETTLED_WAIT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 struct WaitReportPollSlot {
     next_probe: Option<Instant>,
@@ -404,6 +439,65 @@ impl Runtime {
         result
     }
 
+    /// Wakes the waits of every agent that changed, or went away, since the last call. The
+    /// supervisor does this once for all waits, after it has sampled the agents, so a change that
+    /// published nothing is still found and no wait has to look for itself. ACP agents publish
+    /// their run changes and their waits keep a timer of their own.
+    pub(crate) fn wake_changed_waits(&self) {
+        let sweep = 1 + self
+            .agent_wait
+            .sweeps
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let targets = self.agent_wait.targets();
+        if targets.is_empty() {
+            return;
+        }
+        let settle_window = self.settle_window();
+        let report_limits = self.report_limits();
+        let manifest_marker = self.x_inner(|inner| inner.manifest.active_marker.clone());
+        let names: std::collections::HashMap<String, String> = self
+            .agents
+            .locked()
+            .values()
+            .map(|agent| (agent.session.clone(), agent.name.clone()))
+            .collect();
+        for target in targets {
+            let name = names.get(&target.session);
+            if name.is_some_and(|name| self.is_acp(name)) {
+                continue;
+            }
+            let unchanged = name.and_then(|name| {
+                let snapshot = self.get(&target.session).ok()?.snapshot();
+                let signature = self
+                    .agents
+                    .locked()
+                    .get(name)
+                    .filter(|agent| {
+                        agent.session == target.session && agent.run.id == target.run_id
+                    })
+                    .map(|agent| {
+                        wait_signature(
+                            agent,
+                            snapshot.generation,
+                            snapshot.exited,
+                            snapshot.reports_pending,
+                            settle_window,
+                            report_limits,
+                            manifest_marker.clone(),
+                        )
+                    })?;
+                self.x_per_of(name, &target.session, |per| {
+                    per.slots
+                        .get_mut::<WaitSweepSlot>()
+                        .unchanged(signature, sweep)
+                })
+            });
+            if unchanged != Some(true) {
+                self.agent_wait.publish_target(&target);
+            }
+        }
+    }
+
     pub(super) fn agent_wait(self: &Arc<Self>, p: Value) -> CallResult {
         let a: Wait = params(p)?;
         let until = a
@@ -446,7 +540,7 @@ impl Runtime {
                 let _ = self.poll_report(name, Some(sid));
             }
         }
-        let subscription = self
+        let mut subscription = self
             .agent_wait
             .subscribe(targets.iter().map(|(_, _, target)| target.clone()));
         let begun = Instant::now();
@@ -461,9 +555,10 @@ impl Runtime {
             let mut states: Vec<(String, State, String, Option<String>)> = vec![];
             let mut any_matched = false;
             let mut all_matched = true;
-            let mut fallback = Duration::from_secs(1);
+            let mut fallback = STEADY_WAIT;
             for (name, sid, target) in &targets {
                 if self.is_acp(name) {
+                    fallback = fallback.min(UNSETTLED_WAIT);
                     let v = self.structured_view(name, Some(sid), false)?;
                     if v["run_id"].as_str() != Some(target.run_id.as_str()) {
                         return Err(err("stale", "agent run changed while waiting"));
@@ -517,6 +612,13 @@ impl Runtime {
                 {
                     fallback = fallback.min(next.saturating_duration_since(now));
                 }
+                // Until the report file has been read, the old sample must not set the next wakeup.
+                if matches!(
+                    probe,
+                    Some(ReportProbe::InFlight | ReportProbe::NotDue { usable: false, .. })
+                ) {
+                    sampled.remove(name);
+                }
                 if matches!(probe, Some(ReportProbe::InFlight)) {
                     fallback = fallback.min(REPORT_PROBE_INTERVAL);
                     states.push((name.clone(), State::Unknown, "observed".to_owned(), None));
@@ -543,6 +645,7 @@ impl Runtime {
                     }
                     if let Err(error) = poll_result {
                         if crate::agents::transient_state_error(&error) {
+                            sampled.remove(name);
                             fallback = fallback.min(REPORT_PROBE_INTERVAL);
                             states.push((
                                 name.clone(),
@@ -603,6 +706,8 @@ impl Runtime {
                     if let Some(cached) = cached {
                         cached
                     } else {
+                        // An outdated sample must not set the next wakeup.
+                        sampled.remove(name);
                         let before_view = signature.clone();
                         let sample_started = Instant::now();
                         match self.agent_state(name, Some(sid)) {
@@ -657,7 +762,16 @@ impl Runtime {
                                                 + self.settle_window().saturating_sub(quiet),
                                         );
                                     }
+                                    let sweep = self
+                                        .agent_wait
+                                        .sweeps
+                                        .load(std::sync::atomic::Ordering::Acquire);
+                                    self.x_per_of(name, sid, |per| {
+                                        per.slots.get_mut::<WaitSweepSlot>().seed(&sig, sweep);
+                                    });
                                     sampled.insert(name.clone(), (sig, st, src, deadline));
+                                } else {
+                                    fallback = fallback.min(UNSETTLED_WAIT);
                                 }
                                 (st, src)
                             }
@@ -708,12 +822,15 @@ impl Runtime {
                             "note": "a state is what was seen or reported; idle or done does not mean the task succeeded"}),
                 );
             }
+            if first {
+                subscription.watch_caller(&self.life);
+            }
             first = false;
             let now = Instant::now();
+            // A deadline that has just passed means a fresh sample at once.
             let next_sample = sampled
                 .values()
                 .map(|(_, _, _, deadline)| *deadline)
-                .filter(|deadline| *deadline > now)
                 .min()
                 .map(|deadline| deadline.saturating_duration_since(now))
                 .unwrap_or(fallback);
@@ -940,8 +1057,9 @@ mod file_wait_tests {
         let rt = Runtime::new();
         let name = "quiet-file";
         let sid = start_report_worker(&rt, name);
-        // Start beyond the initial screen publication and quiet window.
-        std::thread::sleep(Duration::from_millis(500));
+        // Start beyond the initial screen publication, the quiet window and the sweeps that
+        // still compare with the wait above.
+        std::thread::sleep(Duration::from_millis(1800));
         let last_probe = || {
             rt.x_per_of(name, &sid, |per| {
                 per.slots.get::<WaitReportPollSlot>().and_then(|slot| {
@@ -988,6 +1106,64 @@ mod file_wait_tests {
     }
 
     #[test]
+    fn a_change_that_published_nothing_still_ends_a_wait() {
+        let rt = Runtime::new();
+        let name = "silent-change";
+        start_report_worker(&rt, name);
+        let wait_for = |until: &str| {
+            let (rt, until) = (rt.clone(), until.to_owned());
+            std::thread::spawn(move || {
+                let out = rt.call(
+                    "agent.wait",
+                    json!({"agents": [name], "until": [until], "timeout_ms": 30_000}),
+                );
+                (Instant::now(), out)
+            })
+        };
+        let blocked = wait_for("blocked");
+        // Past the launch, the quiet window and the first sweeps: the wait sleeps.
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!blocked.is_finished());
+        // Straight into the record, as no publisher would do it.
+        let report = crate::agent::Report {
+            state: State::Blocked,
+            message: None,
+            seq: 1,
+            id: u64::MAX,
+            at: Instant::now(),
+            wait: Some(crate::agent::Wait {
+                kind: crate::agent::WaitKind::Approval,
+                source: Source::Reported,
+                confidence: crate::agent::Confidence::High,
+                detail: None,
+                background: None,
+            }),
+            screen_gen: 0,
+            set_aside: false,
+            reply: None,
+            via: "test",
+        };
+        rt.agents.locked().get_mut(name).unwrap().report = Some(report);
+        let changed = Instant::now();
+        let (returned, out) = blocked.join().unwrap();
+        assert_eq!(out.unwrap()["satisfied"], true);
+        let took = returned.duration_since(changed);
+        assert!(took < Duration::from_secs(5), "{took:?}: found by timer");
+
+        // The same for an agent that is no longer there.
+        let gone = wait_for("done");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!gone.is_finished());
+        rt.agents.locked().remove(name);
+        let removed = Instant::now();
+        let (returned, out) = gone.join().unwrap();
+        let _ = rt.shutdown(Duration::from_secs(5));
+        assert!(out.is_err(), "{out:?}");
+        let took = returned.duration_since(removed);
+        assert!(took < Duration::from_secs(5), "{took:?}: found by timer");
+    }
+
+    #[test]
     fn a_new_wait_reads_a_report_appended_after_another_waiters_sample() {
         let rt = Runtime::new();
         // Keep the independent supervisor from racing the new wait to the report.
@@ -1028,6 +1204,11 @@ mod file_wait_tests {
         let rt = Runtime::new();
         let name = "late-file";
         let sid = start_report_worker(&rt, name);
+        // Only the report scan runs from here: the supervisor's sweep also wakes a wait for a run
+        // that is not there, which is what the unrelated target below looks like.
+        rt.adoption_pending
+            .store(true, std::sync::atomic::Ordering::Release);
+        std::thread::sleep(Duration::from_millis(200));
         let run_id = rt.agents.locked().get(name).unwrap().run.id.clone();
         let target = rt.agent_wait.subscribe([crate::agent_wait::WaitTarget {
             session: sid.clone(),
@@ -1053,7 +1234,7 @@ mod file_wait_tests {
             ),
         )
         .unwrap();
-        target.wait(generation, Duration::from_secs(2));
+        rt.poll_reports();
         let observed = target.generation();
         let other = unrelated.generation();
         let state = rt.agent_state(name, Some(&sid)).unwrap().lifecycle.0;
@@ -1061,7 +1242,7 @@ mod file_wait_tests {
         assert_eq!(
             state,
             State::Blocked,
-            "the supervisor applied the append-only report"
+            "the scan applied the append-only report"
         );
         assert_ne!(observed, generation, "the exact target was not woken");
         assert_eq!(other, unrelated_generation, "an unrelated run woke");

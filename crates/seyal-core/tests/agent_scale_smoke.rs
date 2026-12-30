@@ -8,6 +8,10 @@
 mod common;
 #[path = "agent_scale_smoke/resources.rs"]
 mod resources;
+#[path = "agent_scale_smoke/turns.rs"]
+mod turns;
+#[path = "agent_scale_smoke/waiters.rs"]
+mod waiters;
 
 use std::{
     sync::Arc,
@@ -21,6 +25,12 @@ use seyal_core::runtime::Runtime;
 const AGENTS: usize = 20;
 /// The screen shows work the whole time, so only a report can end a wait.
 const WORKING: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
+
+/// These tests measure the process they share, so they take turns.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
@@ -45,6 +55,7 @@ fn stamped(r: &Arc<Runtime>, agent: &str, stamp: &Value, state: &str, reply: Opt
 
 #[test]
 fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_responsive() {
+    let _alone = alone();
     let r = Runtime::new();
     for i in 0..AGENTS {
         ok(
@@ -104,6 +115,7 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
 /// appears, and every waiter returns on the observed idle (the settle window set short).
 #[test]
 fn observed_only_agents_complete_without_any_report() {
+    let _alone = alone();
     let wide = std::env::var("SEYAL_SCALE_MODE").as_deref() == Ok("300-no-tab");
     let n = if wide || std::env::var_os("SEYAL_SCALE_AGENTS").is_some() {
         gate_agents()
@@ -262,36 +274,13 @@ fn list_len(r: &Arc<Runtime>) -> usize {
 /// Use the normal service connection loop with one private socket. The accept source
 /// ends after this subscription so teardown never leaves a listener waiting for a peer.
 fn event_subscriber(rt: &Arc<Runtime>) -> seyal_core::client::Client {
-    use seyal_core::{client::Client, limits::Gauges, server};
-    use std::{
-        cell::RefCell,
-        os::unix::net::{UnixListener, UnixStream},
-    };
-
-    struct Once(RefCell<Option<UnixListener>>);
-    impl server::Accept for Once {
-        fn accept(&self) -> std::io::Result<Option<UnixStream>> {
-            self.0
-                .take()
-                .map(|l| l.accept().map(|(s, _)| s))
-                .transpose()
-        }
-    }
-
-    let socket = common::unique_socket("scale-events");
-    let listener = Once(RefCell::new(Some(UnixListener::bind(&socket).unwrap())));
-    let service = thread::spawn({
-        let rt = rt.clone();
-        move || server::serve_accepting(rt, &listener, Arc::new(Gauges::default())).unwrap()
-    });
-    let client = Client::connect(&socket).unwrap();
-    common::join_within(service, Duration::from_secs(5));
-    client
+    waiters::clients(rt, 1, &Arc::default()).remove(0)
 }
 
 #[test]
 #[ignore = "scale gate: run by extended CI (soak-smoke) or with --ignored"]
 fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
+    let _alone = alone();
     let n = gate_agents();
     let r = Runtime::new();
     let wide = n == 300;
@@ -410,11 +399,14 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         }
         receipts
     });
+    let mut prompts = Vec::with_capacity(n);
     let mut stamps = vec![Value::Null; n];
     let mut reported_at = vec![Instant::now(); n];
     let mut reported_done = vec![Instant::now(); n];
     for i in (0..n).rev() {
+        let at = Instant::now();
         let stamp = submit(&r, &names[i]);
+        prompts.push(at.elapsed());
         stamped(&r, &names[i], &stamp, "working", None);
         // Taken before the report, so no waiter can return earlier than this and be right.
         reported_at[i] = Instant::now();
@@ -423,6 +415,13 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         stamps[i] = stamp;
         thread::sleep(Duration::from_millis(10));
     }
+    prompts.sort();
+    eprintln!(
+        "scale gate: n={n} agent.prompt: p50 {:?} p99 {:?} max {:?}",
+        pct(&prompts, 50.0),
+        pct(&prompts, 99.0),
+        prompts.last().unwrap()
+    );
     let mut receipts = common::join_within(events, Duration::from_secs(10));
     let mut delivery = Vec::with_capacity(n);
     for (i, name) in names.iter().enumerate() {

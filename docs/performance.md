@@ -43,7 +43,14 @@ For a 300-PTY stress trial, set `SEYAL_SCALE_MODE=300-no-tab` on the same comman
 
 With N synthetic stand-in agents that show work until they report, it asserts: all N starts succeed and `agent.list` shows N; N single-agent waits and one `mode:"all"` wait stay outstanding; with them outstanding, 100 samples each of `agent.list`, `agent.get`, `agent.read` and `thread.get` have p99 under 250 ms and max under 1 s; CPU over 5 s with nothing changing is under 0.5 core, first with no waiters, then with all of them (from `/proc/self/stat` on Linux or process CPU time from `ps` on macOS, with an explicit skip when unavailable); agents then report working and idle with reply `done i` in reverse order, and each waiter returns no earlier than its own report, with completion-to-wait-return p50 under 300 ms and p99 under 1 s, `thread.get {role:"reply", limit:1}` returning `done i`, and the `mode:"all"` waiter returning only after the last report; closing 10 waited-on agents (`confirm:true`) ends their waits within 2 s and 10 new agents start; teardown empties `agent.list` within 5 s. It prints N, the percentiles, CPU, the with/without-waiters ratio and the thread count (`--nocapture`) for PR evidence.
 
-This synthetic test measures liveness and latency under load. Its bounds catch a stalled or runaway service. Single-agent and multi-agent waits subscribe to the target sessions and runs. Output and state changes signal those subscribers. Quiet-window and report expiry deadlines trigger fresh samples. The supervisor scans report files and signals the affected session and run when a report is accepted or a backlog changes. Pending or unreadable reports can still require a retry at 200 ms. On socket waits, disconnect and grant checks run on their own cadence without taking a fresh state sample. The remaining CPU cost is measured with and without waits.
+This synthetic test measures liveness and latency under load. Its bounds catch a stalled or runaway service. Single-agent and multi-agent waits subscribe to the target sessions and runs. Output and state changes signal those subscribers. Quiet-window and report expiry deadlines trigger fresh samples. The supervisor scans report files and signals the affected session and run when a report is accepted or a backlog changes. Every 500 ms it also compares each waited-for agent with what it last saw, once however many waits there are, and wakes the waits of one that changed or went away without a signal. A wait on settled states therefore sleeps up to 30 s, and one shared thread checks every 200 ms whether the socket callers and their grants are still there. Pending or unreadable reports can still require a retry at 200 ms, and a wait on an ACP or discovered agent keeps a timer of its own (1 s and 200 ms).
+
+Two more pairs of tests cover #134. Each has a small form that runs in the `test-linux` job of every pull request together with the scale gate at 10 agents, and an `#[ignore]` form at `SEYAL_SCALE_AGENTS` or `SEYAL_SCALE_MODE=300-no-tab` that extended CI runs at 100.
+
+- `waiters::waiter_cost_at_scale` measures CPU and thread wakeups (Linux) of the same agents with no wait, then with one and two waits for each agent, embedded and over the service socket, quiet and redrawing every second. It fails when a wait adds 0.5 wakeups per second or more. It also measures `agent.list` on another connection and how soon the slot of a closed caller comes back.
+- `turns::completion_correctness_at_scale` scripts full-screen stand-ins whose turn ends are known and counts waits that returned early or not at all, for observed and for reported completion. It ends with a burst of completions that a subscriber reads late.
+
+Run each with `scripts/test.sh --release --locked -p seyal-core --test agent_scale_smoke -- --ignored --exact <name> --nocapture`.
 
 A focused #418 rerun compared `da3f152aa79150201757c316d1708608011cf3c7` with `50daeb04c1945775b25e6e2f7cb872e16f6a12d5` on macOS 27.2.1 arm64 (Apple M5 Pro, 24 GiB, Rust 1.100.1, AC power, automatic power mode). The isolated release harness passed three paired trials per mode. Run `scripts/test.sh --release --locked -p seyal-core --test agent_scale_smoke -- --ignored --exact scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive --nocapture` with `SEYAL_SCALE_AGENTS=100` or `SEYAL_SCALE_MODE=300-no-tab`.
 
@@ -54,7 +61,43 @@ A focused #418 rerun compared `da3f152aa79150201757c316d1708608011cf3c7` with `5
 
 CPU figures are medians from the embedded runtime. With all waits outstanding, the candidate used 50% less CPU at 100 tabs and 75% less at 300 PTYs. CPU still rose when waits were added. The 300 visible-tab target and authenticated provider acceptance require separate evidence.
 
+### Linux results, 2026-12-30
+
+Linux 6.18 x86-64 virtual machine with 4 CPUs, release build. Other builds ran at the same time (one-minute load 9 to 18 for the first table and 13 to 53 for the second), so read the latencies as upper figures. Wakeups do not depend on that load. The baseline is `76ad62fd` with the same test program, and the candidate adds the shared sweep and caller check.
+
+| Quiet agents | Waits | Baseline CPU, wakeups/s | Candidate CPU, wakeups/s |
+|---:|---|---:|---:|
+| 100 | none | 0.003 cores, 18 | 0.004 cores, 18 |
+| 100 | 100 embedded | 0.005 cores, 122 | 0.004 cores, 17 |
+| 100 | 200 embedded | 0.007 cores, 231 | 0.004 cores, 18 |
+| 100 | 200 embedded, 200 socket | 0.018 cores, 1,226 | 0.006 cores, 47 |
+| 300 | none | 0.006 cores, 18 | 0.008 cores, 17 |
+| 300 | 300 embedded | 0.014 cores, 325 | 0.010 cores, 18 |
+| 300 | 600 embedded | 0.019 cores, 638 | 0.010 cores, 18 |
+| 300 | 600 embedded, 600 socket | 0.056 cores, 3,643 | 0.015 cores, 23 |
+
+The idle cost of 300 sessions is 0.006 to 0.008 cores. The first wait on each agent adds the sweep, 0.002 cores for 300 agents, and a second wait on each adds nothing measurable (the resolution is 0.001). Each socket caller still costs one check of its connection five times a second, about 0.001 cores for 100 callers. The service admits 96 waiting requests by default. Agents that redraw are different: each redraw wakes the waits on that agent, so 300 agents redrawing every second use 0.130 cores with no wait and 0.308 cores with 1,199.
+
+At 300 agents and 1,200 waits, `agent.list` on another connection had p50 56 ms and p99 119 ms. A closed caller’s slot came back within 200 ms.
+
+| Stand-in turns | At 100 agents: false idle, missed | At 300 agents: false idle, missed | Turn end to return p50 / p99 at 100 | at 300 |
+|---|---:|---:|---:|---:|
+| Observed, silent with a busy marker | 0, 0 of 300 | 0, 0 of 900 | 1.515 / 1.547 s | 1.541 / 1.611 s |
+| Observed, unrecognised text | 0, 0 of 300 | 0, 0 of 900 | 1.511 / 1.536 s | 1.516 / 1.567 s |
+| Observed, prompt shown for 0.4 s mid-turn | 0, 0 of 300 | 0, 0 of 900 | 1.511 / 1.535 s | 1.535 / 1.653 s |
+| Observed, prompt still for 3 s mid-turn | 300, 0 of 300 | 900, 0 of 900 | none | none |
+| Reported, silent with a busy marker | 0, 0 of 300 | 0, 0 of 900 | 1.2 / 10.5 ms | 1.2 / 11.9 ms |
+| Reported, prompt still for 3 s mid-turn | 0, 0 of 300 | 0, 0 of 900 | 1.3 / 9.4 ms | 1.1 / 14.3 ms |
+
+Observed completion includes the quiet window, `agent.settle_ms`, 1.5 s by default. That window is also the bound on false idle. An agent that does not report reads as idle in the middle of a turn only when its screen shows a prompt the profile recognises as idle, with no busy marker, and nothing changes for the whole window. Then it always does, because the screen is that of a finished turn. A silent or unrecognised screen does not. Raising `agent.settle_ms` moves the bound and delays observed completion by the same amount. An agent whose integration stamps its reports does not have this limit.
+
+A burst of 300 completions in 124 ms left a subscriber that was not reading 1,200 events behind (277 kB as JSON). It caught up in 51 ms without a gap. The event history keeps 4,096 entries.
+
+The scale gate passed at 1, 10, 50, 100 and 300 agents. Completion-to-return p99 was 7.9 ms at 100 and 9.2 ms at 300, and `agent.prompt` p99 was 7.4 and 16.1 ms. With eight waits held on one MCP connection, `agent.list` on that connection had p99 10.2 ms (`mcp_concurrent`). These are synthetic stand-ins. The figures do not qualify a provider.
+
 ## Status of #134 and #388
+
+The figures below predate the shared sweep and caller check. The [Linux results](#linux-results-2026-12-30) show the waiter cost after it. A matched macOS run has not been made.
 
 The following numbers come from the provider-neutral branch at `146a4c15` on macOS 27.2.1, Apple M5 Pro, 24 GiB, Rust 1.100.1, release build. The Mac was on battery with background builds. These are functional scale observations. A second 100-agent run reduced contention. No matched baseline comparison or Linux run is implied.
 

@@ -749,6 +749,7 @@ impl Runtime {
         let runtime = self;
         if tick.is_multiple_of(5) {
             runtime.supervisor_pass("agent states", || runtime.track_agent_states());
+            runtime.supervisor_pass("agent waits", || runtime.wake_changed_waits());
             runtime.supervisor_pass("run history", || runtime.flush_runs());
             runtime.supervisor_pass("approval routing", || runtime.route_child_blocks());
             runtime.supervisor_pass("alert release", || {

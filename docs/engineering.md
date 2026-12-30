@@ -32,6 +32,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR, merge queue and main on Linux; main on macOS every two hours), or `scripts/test.sh hosted` (nightly, weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| agent scale at 10 agents (PR, merge queue and main on Linux; 100 agents weekly) | `SEYAL_SCALE_AGENTS=10 scripts/test.sh --release --locked -p seyal-core --test agent_scale_smoke -- --include-ignored --skip at_scale --nocapture` ([performance](performance.md#agent-scale-gate-134)) |
 | core with every pack off (weekly and manual, Linux) | `scripts/test-core-only.sh` (needs root or passwordless sudo; as root also `SEYAL_CORE_ONLY_USER=<ordinary user>`) |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
