@@ -61,6 +61,8 @@ mod failed_marks;
 mod folder_picker;
 #[path = "form.rs"]
 mod form;
+#[path = "text_edit.rs"]
+mod text_edit;
 #[path = "form_build.rs"]
 mod form_build;
 #[path = "gpu.rs"]
