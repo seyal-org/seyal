@@ -802,8 +802,7 @@ fn title_after_spinner(title: &str) -> Option<&str> {
         | '\u{2600}'..='\u{27BF}' // miscellaneous symbols and dingbats
         | '\u{00B7}'
     );
-    (symbol || (title.starts_with('[') && matches!(mark, '!' | '?')))
-        .then(|| rest.trim_start())
+    (symbol || (title.starts_with('[') && matches!(mark, '!' | '?'))).then(|| rest.trim_start())
 }
 
 #[cfg(test)]
@@ -826,7 +825,17 @@ mod spinner_tests {
         ] {
             assert_eq!(title_after_spinner(title), Some(rest), "{title}");
         }
-        for plain in ["Fix links", "- Fix", "ab Fix", "✳Fix", "*", "", "[WIP] Fix", "[x] Fix", "[!]Fix"] {
+        for plain in [
+            "Fix links",
+            "- Fix",
+            "ab Fix",
+            "✳Fix",
+            "*",
+            "",
+            "[WIP] Fix",
+            "[x] Fix",
+            "[!]Fix",
+        ] {
             assert_eq!(title_after_spinner(plain), None, "{plain}");
         }
     }

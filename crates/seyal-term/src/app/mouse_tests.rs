@@ -1010,7 +1010,10 @@ fn a_program_that_asked_for_the_mouse_gets_the_click_and_escape() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
-    type_line(&mut app, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat -v");
+    type_line(
+        &mut app,
+        "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat -v",
+    );
     wait_for(&mut app, "mouse reporting on", |a| {
         a.rt.screen(&session)
             .is_some_and(|(screen, _)| screen.mouse)

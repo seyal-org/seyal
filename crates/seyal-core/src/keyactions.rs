@@ -369,15 +369,13 @@ impl Runtime {
                             if hint["source"] == "bare" && resolved.is_err() {
                                 continue;
                             }
-                            return Ok(
-                                match resolved {
-                                    Ok(path) => link_answer(&file_url(&path), kind, &spans),
-                                    Err(reason) => {
-                                        json!({"url": null, "kind": kind, "valid": false,
+                            return Ok(match resolved {
+                                Ok(path) => link_answer(&file_url(&path), kind, &spans),
+                                Err(reason) => {
+                                    json!({"url": null, "kind": kind, "valid": false,
                                     "scheme": "file", "reason": reason, "spans": spans})
-                                    }
-                                },
-                            );
+                                }
+                            });
                         }
                         _ => {}
                     }
@@ -498,7 +496,10 @@ mod tests {
         }
         let literal = dir.join("a.rs#L12");
         std::fs::write(&literal, "literal").unwrap();
-        assert_eq!(local_path(literal.to_str().unwrap(), true, || None), Ok(literal));
+        assert_eq!(
+            local_path(literal.to_str().unwrap(), true, || None),
+            Ok(literal)
+        );
     }
 
     #[test]

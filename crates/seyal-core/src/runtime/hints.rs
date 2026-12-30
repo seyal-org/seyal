@@ -215,7 +215,10 @@ fn screen_hints_in(screen: &crate::engine::api::Screen, links: bool) -> Vec<Valu
                 let bare = strip_location(&token);
                 let editor_path = bare != token
                     && !bare.contains(':')
-                    && bare.rsplit('/').next().is_some_and(|name| name.trim_start_matches('.').contains('.'));
+                    && bare
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|name| name.trim_start_matches('.').contains('.'));
                 let kind = hint_kind(&token).filter(|kind| *kind != "hash").unwrap_or(
                     if !editor_path && (token.contains(':') || token.starts_with('#')) {
                         "url"
@@ -277,7 +280,15 @@ mod tests {
         for yes in ["src/lib.rs", "crates/a/b.rs:42:7", "docs/x.md#L3", "./a.rs"] {
             assert!(super::bare_relative(yes), "{yes}");
         }
-        for no in ["and/or", "word", "a.rs", "https://a.b/c.d", "dir/", "-x/y.z", "12/05"] {
+        for no in [
+            "and/or",
+            "word",
+            "a.rs",
+            "https://a.b/c.d",
+            "dir/",
+            "-x/y.z",
+            "12/05",
+        ] {
             assert!(!super::bare_relative(no), "{no}");
         }
     }
