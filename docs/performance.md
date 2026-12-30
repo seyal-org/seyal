@@ -87,7 +87,7 @@ With 4,100 synthetic events filling the 4,096-entry log, a local owner requested
 
 At `92670908`, `make soak` passed all seven scenarios in the isolated Linux arm64 guest with five CPUs and 6 GiB of RAM. The event churn scenario completed 9,704 operations with no refusals or unexpected responses. During the subsequent 607-second flood, RSS peaked at 61.8 MiB. Over the last 46 samples, RSS fell by 0.218 MiB per minute and both thread and descriptor counts stayed flat.
 
-The [authenticated pair and ACP checks](design/agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) cover selected profiles. Release 2026.12.16 predates these changes. The broader #89, #134 and #388 gates remain open.
+The [authenticated pair and ACP checks](design/agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) cover selected profiles. The broader #89, #134 and #388 gates remain open.
 
 Follow-up issues are #416 for legacy hook installer hardening, #417 for #388 evidence gaps, and #418 for #134 measurements and the 300-session decision.
 

@@ -5,7 +5,7 @@ import { ABOUT_SOURCES, BUILT_WITH, NAME_ORIGIN, PRINCIPLES } from './about.ts';
 import type { AnalyticsConfig } from './analytics/config.ts';
 import { PRIVACY_LAST_UPDATED, privacyModel } from './analytics/privacy.ts';
 import { claim, claimChipLabel } from './claims.ts';
-import { BUILD_COMMANDS, ISSUE_26_URL, RELEASES_URL, installOptions } from './download.ts';
+import { BUILD_COMMANDS, RELEASES_URL, installOptions } from './download.ts';
 import { FAQ, answerFor } from './faq.ts';
 import { FEATURES } from './features.ts';
 import { LICENSE_URL, REPO_URL } from './nav.ts';
@@ -54,7 +54,7 @@ export function statusLine(releases: ReleasesData): string {
   if (state === 'no-public-release') {
     return `Status: preview software for macOS on Apple Silicon. There is no public release yet; build from source. Describes build: ${build.label} (${build.note}).`;
   }
-  return `Status: preview software for macOS on Apple Silicon. Latest public ${state === 'stable' ? 'release' : 'beta'}: ${pub?.tag ?? build.label}. Describes build: ${build.label}.`;
+  return `Status: ${state === 'stable' ? 'stable release' : 'public beta'} for macOS on Apple Silicon. Latest public ${state === 'stable' ? 'release' : 'beta'}: ${pub?.tag ?? build.label}. Describes build: ${build.label}.`;
 }
 
 const link = (u: SiteUrls, label: string, route: string): string => `[${label}](${absoluteUrl(u, route)})`;
@@ -72,8 +72,8 @@ const home = (c: RawPageContext): string =>
     '## Pages',
     '',
     [
-      `- ${link(c.urls, 'Features', '/features/')}: what it does, with a status on each feature.`,
-      `- ${link(c.urls, 'Download', '/download/')}: whether a public release exists, and how to build from source.`,
+      `- ${link(c.urls, 'Features', '/features/')}: what it does, and which parts are experimental.`,
+      `- ${link(c.urls, 'Download', '/download/')}: the current release, how to install and verify it.`,
       `- ${link(c.urls, 'Documentation', '/docs/')}: the customer docs (Markdown twins at ${absoluteUrl(c.urls, '/raw/index.md')}).`,
       `- ${link(c.urls, 'Security and privacy', '/security/')}`,
       `- ${link(c.urls, 'FAQ', '/faq/')}`,
@@ -108,10 +108,9 @@ const download = (c: RawPageContext): string => {
   const body =
     options.length === 0
       ? [
-          'No public release yet. The December 16 download was withdrawn. The first public beta waits on signing, notarization and provenance.',
+          'No public release yet.',
           '',
           `- Releases: ${RELEASES_URL}`,
-          `- Issue: ${ISSUE_26_URL}`,
           '',
           '## Build from source',
           '',
@@ -122,6 +121,8 @@ const download = (c: RawPageContext): string => {
       : options.flatMap((o) => [
           `## ${o.channel === 'stable' ? 'Stable' : 'Beta'}: ${o.tag}`,
           '',
+          `Download: ${o.zipUrl}`,
+          `Checksum: ${o.checksumUrl}`,
           `Release: ${o.releaseUrl}`,
           '',
           '```sh',

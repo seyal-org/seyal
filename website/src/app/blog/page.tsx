@@ -20,7 +20,7 @@ export default function BlogIndex() {
       <Breadcrumbs crumbs={[{ label: 'Blog' }]} />
       <h1>Blog</h1>
       <p className={styles.lead}>
-        How Seyal works, written from the repository documents and tests. Every post lists its sources. <a href={`${loadEnv().basePath}/blog/feed.xml`}>Atom feed</a>
+        How to get more done with Seyal. <a href={`${loadEnv().basePath}/blog/feed.xml`}>Atom feed</a>
       </p>
       {featured ? (
         <article className={`${styles.card} ${styles.featured}`}>

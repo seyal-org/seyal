@@ -16,7 +16,7 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
   {
     id: 'agents',
     title: 'Agents, in the open.',
-    lead: 'See who is waiting for you, hand work to another agent, let one drive a browser.',
+    lead: 'See who is waiting for you, let agents hand work to each other, let one drive a browser.',
     features: ['attention', 'handover', 'agent-browser'],
     visual: 'handover',
   },
@@ -30,7 +30,7 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
   {
     id: 'workspace',
     title: 'Review where you work.',
-    lead: 'A checkout for each change, panes you can split and zoom, hosts you can save.',
+    lead: 'A checkout for each change, panes you can split and zoom, remote machines beside your local shells.',
     features: ['worktrees-review', 'keyboard-layout', 'remote-hosts'],
     visual: 'shot',
   },

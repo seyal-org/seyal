@@ -748,7 +748,7 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
-        // The client checks the channel (`core.info`, capped at 1 s) before it sends a token.
+        // The client checks the channel (`core.info`) before it sends a token.
         if let Some(seyal_protocol::frame::Frame::Request(r)) =
             seyal_protocol::frame::read_frame_typed(&mut conn).unwrap()
         {
@@ -784,6 +784,42 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     );
     assert!(took >= low && took < high, "{took:?}");
     drop(held);
+    // A daemon slow to name its channel (more than a second, less than the deadline) still gets
+    // the report: the channel check may use what is left of the hook's budget.
+    let slow = dir.join("slow.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&slow).unwrap();
+    let answered = thread::spawn(move || {
+        use seyal_protocol::frame::{Frame, Response, read_frame_typed, write_frame};
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut methods = Vec::new();
+        while let Ok(Some(Frame::Request(r))) = read_frame_typed(&mut conn) {
+            let reply = if r.method == "core.info" {
+                thread::sleep(std::time::Duration::from_millis(1300));
+                json!({"channel": seyal_client::channel::DIR})
+            } else {
+                // Answers both report requests: the first asks which fields the event needs.
+                json!({"needs": []})
+            };
+            methods.push(r.method);
+            if write_frame(&mut conn, &Response::success(r.id, reply)).is_err() {
+                break;
+            }
+        }
+        methods
+    });
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", &slow)
+        .env("SEYAL_PANE", "p1")
+        .env("SEYAL_PANE_TOKEN", "t")
+        .args(["agent", "hook", "claude", "PermissionRequest"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(
+        answered.join().unwrap(),
+        ["core.info", "core.auth", "pane.report", "pane.report"]
+    );
     // The channel check spends the same deadline: a daemon that names its channel late and answers
     // the authentication only after 2 s in all is never sent the report.
     let late = dir.join("late.sock");
