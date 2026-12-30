@@ -8,6 +8,7 @@ pub(super) struct ApprovalScreen<'a> {
     pub screen: &'a Screen,
     pub generation: u64,
     pub output_at: Option<Instant>,
+    pub observed: State,
 }
 
 pub(super) fn cancellation_sample(
@@ -34,12 +35,11 @@ pub(super) fn native_approval_cancelled(
     guard: ApprovalGuard,
     snap: &ApprovalScreen<'_>,
     generation: u64,
-    observed: State,
 ) -> bool {
     if guard.ambiguous
         || !guard.recognized
         || guard.generation != generation
-        || observed != State::Idle
+        || snap.observed != State::Idle
         || snap.generation <= guard.screen_gen
         || snap.output_at.is_none_or(|at| at <= guard.at)
     {
@@ -76,13 +76,10 @@ pub(super) fn pane_approval_finished(
     generation: u64,
     now: Instant,
     limits: Limits,
-    native_background: bool,
+    own_idle: bool,
 ) -> bool {
     guard.answer.is_none()
         && !guard.ambiguous
-        // Some providers emit PermissionRequest even when their own policy allows
-        // a background command without ever painting an interactive approval.
-        && (guard.recognized || native_background)
         && guard.generation == generation
         && snap.generation > guard.screen_gen
         && snap.output_at.is_some_and(|at| at > guard.at)
@@ -91,9 +88,134 @@ pub(super) fn pane_approval_finished(
         })
         && report.is_some_and(|report| {
             report.via == "pane"
-                && matches!(report.state, State::Idle | State::Done | State::Failed)
+                && match snap.observed {
+                    State::Idle if guard.recognized => {
+                        matches!(report.state, State::Idle | State::Done | State::Failed)
+                    }
+                    // An auto-approved command can emit a permission hook without a dialog.
+                    State::Idle => own_idle && report.state == State::Idle,
+                    State::Failed => report.state == State::Failed,
+                    _ => false,
+                }
                 && report.at > guard.at
                 && report.screen_gen >= guard.screen_gen
                 && report.is_fresh(now, limits)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pane_terminal_release_requires_current_unambiguous_evidence() {
+        let now = Instant::now();
+        let at = now - Duration::from_secs(1);
+        let guard = ApprovalGuard {
+            report_id: 1,
+            at,
+            screen_gen: 1,
+            screen: Some(7),
+            generation: 2,
+            recognized: false,
+            ambiguous: false,
+            answer: None,
+            cancel_baseline: None,
+        };
+        let report = Report {
+            state: State::Idle,
+            message: None,
+            seq: 0,
+            id: 2,
+            at: now,
+            wait: None,
+            screen_gen: 2,
+            set_aside: false,
+            reply: None,
+            via: "pane",
+        };
+        let screen = Screen::default();
+        let mut scrolled = screen.clone();
+        scrolled.scroll.offset = 1;
+        let evaluate = |guard, report: &Report, screen, observed, own_idle| {
+            pane_approval_finished(
+                guard,
+                Some(report),
+                &ApprovalScreen {
+                    screen,
+                    observed,
+                    generation: 2,
+                    output_at: Some(now),
+                },
+                2,
+                now,
+                Limits {
+                    ttl: Duration::from_secs(60),
+                    wait_max: Duration::from_secs(60),
+                },
+                own_idle,
+            )
+        };
+
+        assert!(evaluate(guard, &report, &screen, State::Idle, true));
+        assert!(!evaluate(guard, &report, &screen, State::Idle, false));
+        let recognized = ApprovalGuard {
+            recognized: true,
+            ..guard
+        };
+        assert!(!evaluate(
+            recognized,
+            &report,
+            &screen,
+            State::Blocked,
+            true
+        ));
+        assert!(!evaluate(guard, &report, &screen, State::Unknown, true));
+        assert!(!evaluate(guard, &report, &scrolled, State::Idle, true));
+        assert!(!evaluate(
+            ApprovalGuard {
+                ambiguous: true,
+                ..guard
+            },
+            &report,
+            &screen,
+            State::Idle,
+            true
+        ));
+        for invalid in [
+            Report {
+                at,
+                ..report.clone()
+            },
+            Report {
+                screen_gen: 0,
+                ..report.clone()
+            },
+            Report {
+                via: "control",
+                ..report.clone()
+            },
+        ] {
+            assert!(!evaluate(guard, &invalid, &screen, State::Idle, true));
+        }
+        let failure = Report {
+            state: State::Failed,
+            ..report.clone()
+        };
+        assert!(!evaluate(
+            recognized,
+            &report,
+            &screen,
+            State::Failed,
+            false
+        ));
+        assert!(evaluate(
+            recognized,
+            &failure,
+            &screen,
+            State::Failed,
+            false
+        ));
+        assert!(!evaluate(guard, &failure, &screen, State::Idle, true));
+    }
 }

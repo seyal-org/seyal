@@ -1,0 +1,18 @@
+{
+  "action": "transcript",
+  "outcome": "passed",
+  "recording": {
+    "action": "transcript",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "available": true,
+    "entry_count": 1,
+    "sample": [
+      {
+        "text": "Local live fixture reply settled."
+      }
+    ]
+  }
+}

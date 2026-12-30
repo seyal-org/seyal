@@ -527,6 +527,8 @@ fn claude_stop_after_pane_answer(background: bool, event: &str) {
             "idle",
             if background {
                 include_bytes!("../fixtures/agents/claude/2.1.352-background-screen.txt").as_slice()
+            } else if event == "StopFailure" {
+                include_bytes!("../fixtures/agents/claude/2.1.352-failed.txt").as_slice()
             } else {
                 include_bytes!("../fixtures/agents/claude/2.1.352-idle-after-reply.txt").as_slice()
             },
@@ -566,7 +568,10 @@ printf '\033[?25l'
 cat approval
 "$1" agent hook claude PermissionRequest < permission
 while [ ! -f try-stop ]; do sleep 0.04; done
-if [ -f background ]; then printf '\033[2J\033[Hawaiting external tool'; fi
+# Synthetic dialog with no matching approval rule.
+if [ -f background ]; then
+    printf '\033[2J\033[HTool consent requested\n1. Permit one call\n2. Refuse'
+fi
 "$1" agent hook claude Stop < stop > early-stop 2>&1
 while [ ! -f redraw ]; do sleep 0.04; done
 printf '\033[2J\033[H'
@@ -631,6 +636,16 @@ exec sleep 30
         (view["report"]["via"] == "pane" && view["report"]["state"] == "idle").then_some(view)
     });
     assert_eq!(early["approval_pending"], true, "{early}");
+    if background {
+        assert!(
+            early["text"]
+                .as_str()
+                .unwrap()
+                .contains("Tool consent requested"),
+            "{early}"
+        );
+        assert!(early["detection"].is_null(), "{early}");
+    }
     std::fs::write(files.join("redraw"), []).unwrap();
     wait_for_dialog();
     ok(
@@ -638,8 +653,11 @@ exec sleep 30
         "session.send_key",
         json!({"session":begun["session"],"key":"Enter"}),
     );
-    let idle = wait("idle screen before final Stop", &|| {
+    let before_stop = wait("screen before final Stop", &|| {
         let view = ok(&r, "agent.get", json!({"agent":agent}));
+        if event == "StopFailure" {
+            return (view["detection"]["rule"] == "api-error").then_some(view);
+        }
         view["text"]
             .as_str()
             .is_some_and(|text| {
@@ -651,7 +669,7 @@ exec sleep 30
             })
             .then_some(view)
     });
-    assert_eq!(idle["approval_pending"], true, "{idle}");
+    assert_eq!(before_stop["approval_pending"], true, "{before_stop}");
     std::fs::write(files.join("stop-now"), []).unwrap();
     let expected = if event == "StopFailure" {
         "failed"
@@ -671,6 +689,10 @@ exec sleep 30
         assert_eq!(settled["wait"]["background"]["count"], 1, "{settled}");
     } else if expected == "idle" {
         assert!(settled["wait"].is_null(), "{settled}");
+    } else {
+        let after = ok(&r, "agent.get", json!({"agent":agent}));
+        assert_eq!(after["lifecycle_state"], "failed", "{after}");
+        assert_eq!(after["approval_pending"], false, "{after}");
     }
     ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
     common::remove_own(files).unwrap();

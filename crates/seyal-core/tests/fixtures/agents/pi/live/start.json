@@ -1,0 +1,16 @@
+{
+  "action": "start",
+  "outcome": "passed",
+  "recording": {
+    "action": "start",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "native_version": "1.12.0",
+    "kind": "pi",
+    "read_by_kind": true,
+    "standalone": null,
+    "private_mtimes_unchanged": true,
+    "shipped_pi_example_sha256": "<hex-2>",
+    "detail": "Native kind start"
+  }
+}

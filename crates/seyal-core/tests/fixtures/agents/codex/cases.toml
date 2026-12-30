@@ -105,6 +105,10 @@ state = "input"
 file = "0.180.0-input-api-key.txt"
 origin = "no-account"
 
+[limits.background]
+status = "partial"
+reason = "Codex 0.180.0 reports a running, one-time-approved model exec_command by execution session ID in the tool result. In both recorded runs (with tty enabled and with tty omitted), /ps listed no background terminals while the command was alive. The idle composer and the observed lifecycle hooks supplied no running-state signal. The background footer has separate native replay coverage."
+
 [actions.start]
 status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
