@@ -219,10 +219,11 @@ fn head(
         },
     );
     if layout.since[2] > 0.0 {
-        kit::segmented(
+        kit::segmented_sized(
             scene,
             layout.since,
-            &["All", "Since sent"],
+            &SINCE_LABELS,
+            Some(&since_widths()),
             usize::from(state.review.show_since),
             kit::SegSize::Standard,
             colors,

@@ -640,13 +640,31 @@ pub(in crate::app) fn footer_buttons(footer: Rect) -> [(Rect, &'static str); 2] 
     out
 }
 
+pub(in crate::app) const SINCE_LABELS: [&str; 2] = ["All", "Since sent"];
+/// Left and right of each segment's label, the same for both.
+const SINCE_PAD: f32 = 14.0;
+
+/// The widths of the All and Since sent items.
+pub(in crate::app) fn since_widths() -> [f32; 2] {
+    SINCE_LABELS.map(|label| kit::text_width(label, 12.0).ceil() + 2.0 * SINCE_PAD)
+}
+
+/// The whole control: the items and the tray's padding.
+pub(in crate::app) fn since_width() -> f32 {
+    since_widths().iter().sum::<f32>() + 4.0
+}
+
+/// Whether `point`, inside the control `rect`, is on Since sent.
+pub(in crate::app) fn since_picks_sent(rect: Rect, point: Point) -> bool {
+    point[0] >= rect[0] + 2.0 + since_widths()[0]
+}
+
 /// The All and Since sent segments, at the right of the list's header.
 pub(in crate::app) fn since_rect(title: Rect) -> Rect {
-    let w = SINCE_WIDTH.min((title[2] - 4.0).max(0.0));
+    let w = since_width().min((title[2] - 4.0).max(0.0));
     [title[0] + title[2] - w, title[1] + 3.0, w, 22.0]
 }
 
-pub(in crate::app) const SINCE_WIDTH: f32 = 140.0;
 /// The keycap of the diff head.
 pub(in crate::app) const OPEN_CAP: &str = "\u{23ce} open in pane";
 const EXPAND_WIDTH: f32 = 54.0;
@@ -654,7 +672,9 @@ const EXPAND_WIDTH: f32 = 54.0;
 /// The button that opens the wide view, left of the diff head's keycap.
 pub(in crate::app) fn expand_button(body: Rect) -> Rect {
     let right = body[0] + body[2] - 8.0 - kit::keycap_width(OPEN_CAP) - 6.0;
-    [right - EXPAND_WIDTH, body[1] + 4.0, EXPAND_WIDTH, 20.0]
+    // The keycap's centre line.
+    let centre = body[1] + DIFF_HEAD * 0.5 + 2.0;
+    [right - EXPAND_WIDTH, centre - 10.0, EXPAND_WIDTH, 20.0]
 }
 
 /// The Undo of a hunk, at the right of its `@@` row.
@@ -751,10 +771,10 @@ pub(in crate::app) fn review_hit(
     if state.since_shown() {
         let rect = since_rect(layout.title);
         if contains(rect, point) {
-            return Some(if point[0] < rect[0] + rect[2] * 0.5 {
-                ReviewHit::All
-            } else {
+            return Some(if since_picks_sent(rect, point) {
                 ReviewHit::Since
+            } else {
+                ReviewHit::All
             });
         }
     }

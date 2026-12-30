@@ -41,7 +41,7 @@ fn card(
         title: title.into(),
         subject,
         detail,
-        agents: None,
+        agents: Some("A checkpoint is saved first; you can undo this.".into()),
         action: REVERT.into(),
         params,
         label: label.into(),

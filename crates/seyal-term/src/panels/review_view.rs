@@ -127,7 +127,8 @@ pub(in crate::app) fn view_layout(card: Rect, since: bool) -> ViewLayout {
     let send = [close[0] - 6.0 - send_w, y + 8.0, send_w, 24.0];
     let mode = [send[0] - 10.0 - 132.0, y + 8.0, 132.0, 24.0];
     let since_rect = if since {
-        [mode[0] - 10.0 - 142.0, y + 8.0, 142.0, 24.0]
+        let w = since_width();
+        [mode[0] - 10.0 - w, y + 8.0, w, 24.0]
     } else {
         [mode[0], y + 8.0, 0.0, 0.0]
     };
@@ -471,10 +472,10 @@ pub(in crate::app) fn view_hit(
         };
     }
     if contains(layout.since, point) {
-        return Some(if point[0] < layout.since[0] + layout.since[2] * 0.5 {
-            ViewHit::All
-        } else {
+        return Some(if since_picks_sent(layout.since, point) {
             ViewHit::Since
+        } else {
+            ViewHit::All
         });
     }
     if state.review.undo.is_some() && contains(layout.undo(), point) {

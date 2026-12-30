@@ -313,6 +313,11 @@ fn presses_find_the_controls_of_the_view() {
     assert_eq!(card.title, "Undo this change?");
     assert_eq!(card.focus, 0);
     assert_eq!(card.subject, "a.rs, lines 1-4");
+    assert_eq!(card.detail, "Only the working file changes.");
+    assert_eq!(
+        card.agents.as_deref(),
+        Some("A checkpoint is saved first; you can undo this.")
+    );
     assert_eq!(card.params["hunk"], "@@ -1,4 +1,4 @@");
     assert_eq!(card.params["base"], base());
     assert!(card.params.get("allow_active").is_none());

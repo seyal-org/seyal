@@ -293,10 +293,11 @@ pub(super) fn since(
         return 0.0;
     }
     let rect = review::since_rect(layout.title);
-    kit::segmented(
+    kit::segmented_sized(
         scene,
         rect,
-        &["All", "Since sent"],
+        &review::SINCE_LABELS,
+        Some(&review::since_widths()),
         usize::from(state.review.show_since),
         kit::SegSize::Standard,
         colors,
