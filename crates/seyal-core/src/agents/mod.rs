@@ -1417,14 +1417,16 @@ fn git_out_as(
     } else {
         args.to_vec()
     };
-    git_out_raw(dir, args, profile).map(|out| String::from_utf8_lossy(&out).trim_end().to_string())
+    git_out_raw(dir, args, profile)
+        .map(|out| String::from_utf8_lossy(&out).trim_end().to_string())
+        .map_err(|e| e.message)
 }
 
 /// Publish output with NUL-delimited paths intact, including paths outside UTF-8.
 fn git_out_publish_bytes(
     dir: &std::path::Path,
     args: &[&std::ffi::OsStr],
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ErrorBody> {
     git_out_raw(dir, args, crate::gitsafe::Profile::Publish)
 }
 
@@ -1432,7 +1434,7 @@ fn git_out_raw(
     dir: &std::path::Path,
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
     profile: crate::gitsafe::Profile,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ErrorBody> {
     let mut c = crate::gitsafe::command(dir, profile);
     c.args(args);
     // A publish step may reach a network (a push, hooks): it gets the longer deadline.
@@ -1442,17 +1444,15 @@ fn git_out_raw(
         crate::childenv::NETWORK_TIMEOUT
     };
     let o = crate::childenv::run_output(c, limit, crate::childenv::OUTPUT_CAP)
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|e| err("git_failed", format!("git: {e}")))?;
     if o.timed_out {
-        return Err(format!(
-            "git did not finish within {} s and was stopped",
-            limit.as_secs()
-        ));
+        return Err(crate::childenv::timeout_error("git", limit));
     }
     if o.success() && !o.complete {
-        return Err(
-            "git completed but its output was incomplete; reconcile before retrying".into(),
-        );
+        return Err(err(
+            "outcome_uncertain",
+            "git completed but its output was incomplete; reconcile before retrying",
+        ));
     }
     if o.success() {
         Ok(o.stdout)
@@ -1462,7 +1462,7 @@ fn git_out_raw(
             m = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
         // Child text can carry escapes and a remote's credentials: never shown raw (BIN-01).
-        Err(sanitize(&m, 2000, true))
+        Err(err("git_failed", sanitize(&m, 2000, true)))
     }
 }
 
