@@ -51,7 +51,9 @@ POLICY
     # The mount on /etc keeps the copy; the staging directory itself is not needed any more.
     umount -l "$stage" && rmdir "$stage"
     if [ "$uid" = 0 ]; then exec "$@"; fi
-    exec setpriv --reuid "$uid" --regid "$(id -g "$uid")" --init-groups "$@"
+    # sudo made these root's; a test that signs in to its own sshd uses them.
+    name=$(id -un "$uid")
+    exec setpriv --reuid "$uid" --regid "$(id -g "$uid")" --init-groups env "USER=$name" "LOGNAME=$name" "$@"
     ;;
 --as-user)
     # Cargo's test runner when cargo itself runs as root.
