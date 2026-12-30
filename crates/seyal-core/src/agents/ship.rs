@@ -11,7 +11,9 @@ use std::{
     io,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    process::Command,
     sync::Arc,
+    time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -43,6 +45,7 @@ pub(crate) struct Plan {
     pub head: String,
     pub remote: Option<String>,
     push_urls: Vec<String>,
+    push_destination_error: Option<crate::proto::ErrorBody>,
     pub digest: String,
     pub committed: Option<String>,
     pub pushed: Option<String>,
@@ -470,8 +473,17 @@ impl Runtime {
         // The effective *push* destination (`pushurl`/`url.*.pushInsteadOf`), which is where
         // ship.push actually sends: binding or showing the fetch URL would mislead when they differ.
         // A remote may have several push destinations: every one is shown.
-        let push_urls = super::dispatch::push_urls(&path, remote_name).unwrap_or_default();
+        let (push_urls, push_destination_error) =
+            match super::dispatch::push_urls(&path, remote_name) {
+                Ok(urls) => (urls, None),
+                Err(e) if e.code == "not_found" => (Vec::new(), None),
+                Err(e) => (Vec::new(), Some(e)),
+            };
         let url = super::dispatch::shown_push_urls(&push_urls);
+        let mut remote_view = json!({"name": remote_name, "url": url});
+        if let Some(e) = &push_destination_error {
+            remote_view["error"] = json!(e);
+        }
         let numstat = git_out(&path, &["diff", "--numstat", "HEAD"]).unwrap_or_default();
         // Looked at, never run: reads switch the repository's hooks off, so the real list comes from
         // the repository's own files (see gitsafe::inspect).
@@ -502,6 +514,7 @@ impl Runtime {
                     head: head.clone(),
                     remote: url.as_ref().map(|_| remote_name.to_string()),
                     push_urls,
+                    push_destination_error,
                     digest: dg.clone(),
                     committed: None,
                     pushed: None,
@@ -524,7 +537,7 @@ impl Runtime {
         });
         Ok(
             json!({"plan": id, "source": "observed", "branch": branch, "head": head,
-            "remote": {"name": remote_name, "url": url},
+            "remote": remote_view,
             "changes": {"status": por.lines().take(200).collect::<Vec<_>>(), "numstat_tracked": numstat.lines().take(200).collect::<Vec<_>>()},
             "hooks": {"will_run": hooks, "hooks_path": hooks_cfg, "defined": found.hooks, "program_config": found.config,
                 "trust": trust, "note": "repo hooks run on commit and push; they are never skipped, so a repository that defines code must be trusted first (git.trust)"},
@@ -625,8 +638,12 @@ impl Runtime {
             head,
             remote,
             push_urls,
+            push_destination_error,
             ..
         } = self.plan_get(id)?;
+        if let Some(error) = push_destination_error {
+            return Err(error);
+        }
         if let Some(run_id) = &run_id {
             self.validate_run_checkout(run_id, &path)?;
         }
@@ -671,33 +688,50 @@ impl Runtime {
                 "the remote's push destinations changed since the preview; preview again",
             ));
         }
-        let mut push = crate::gitsafe::command(&path, crate::gitsafe::Profile::Publish);
-        push.args([
-            "push",
-            "--recurse-submodules=no",
-            &remote,
-            &format!("HEAD:refs/heads/{branch}"),
-        ]);
-        let out = crate::childenv::run_output(push, crate::childenv::NETWORK_TIMEOUT, 1 << 20)
-            .map_err(|e| err("git_failed", e.to_string()))?;
+        let timeout = crate::childenv::NETWORK_TIMEOUT;
+        let deadline = Instant::now() + timeout;
+        let out = crate::childenv::run_output(
+            push_command(&path, &remote, &branch, &head),
+            timeout,
+            1 << 20,
+        )
+        .map_err(|e| err("git_failed", e.to_string()))?;
+        let multi = push_urls.len() > 1;
+        let readback_deadline = if multi || out.success() {
+            deadline
+        } else {
+            Instant::now()
+        };
+        let observed = super::dispatch::observed_push(
+            &path.to_string_lossy(),
+            &push_urls,
+            &branch,
+            &head,
+            readback_deadline,
+        );
         if out.timed_out {
-            return Err(crate::childenv::timeout_error(
-                "git push",
-                crate::childenv::NETWORK_TIMEOUT,
-            ));
+            let mut e = crate::childenv::timeout_error("git push", timeout);
+            if multi {
+                e.message = format!("{}. {}", e.message, observed.recovery(&branch));
+            }
+            return Err(e);
         }
         if !out.success() {
-            return Err(err(
-                "push_failed",
-                sanitize(&String::from_utf8_lossy(&out.stderr), 2000, true),
-            ));
+            let mut message = sanitize(&String::from_utf8_lossy(&out.stderr), 2000, true);
+            if multi {
+                message = format!("{message}. {}", observed.recovery(&branch));
+            }
+            return Err(err("push_failed", message));
         }
-        let (remote_sha, ok) =
-            super::dispatch::observed_push(&path.to_string_lossy(), &push_urls, &branch, &head);
+        let remote_sha = observed.first_head();
+        let ok = observed.verified();
         if !out.complete && !ok {
             return Err(err(
                 "outcome_uncertain",
-                "git push exited successfully but its output and remote verification were incomplete; check the remote before retrying",
+                format!(
+                    "git push output was incomplete. {}",
+                    observed.recovery(&branch)
+                ),
             ));
         }
         if ok {
@@ -719,9 +753,13 @@ impl Runtime {
             "ship.pushed",
             json!({"plan": id, "commit": head, "verified": ok}),
         );
-        Ok(
-            json!({"plan": id, "pushed": head, "remote": remote, "branch": branch, "remote_sha": remote_sha, "verified": ok, "source": "observed"}),
-        )
+        let mut reply = json!({"plan": id, "pushed": head, "remote": remote, "branch": branch,
+            "remote_sha": remote_sha, "verified": ok, "source": "observed",
+            "remote_observed": observed.view("git ls-remote after the push")});
+        if !ok {
+            reply["recovery"] = json!(observed.recovery(&branch));
+        }
+        Ok(reply)
     }
 
     fn x_ship_pr(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -1035,6 +1073,17 @@ impl Runtime {
     }
 }
 
+fn push_command(repo: &Path, remote: &str, branch: &str, approved: &str) -> Command {
+    let mut push = crate::gitsafe::command(repo, crate::gitsafe::Profile::Publish);
+    push.args([
+        "push",
+        "--recurse-submodules=no",
+        remote,
+        &format!("{approved}:refs/heads/{branch}"),
+    ]);
+    push
+}
+
 /// For the steps that undo a merge, in a repository that may publish: its filters apply, as they
 /// did when the merge wrote the files, but none of its hooks run.
 const UNDO: [&str; 3] = ["-c", "core.hooksPath=/dev/null", "--literal-pathspecs"];
@@ -1171,6 +1220,34 @@ impl MergeFacts {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn push_command_uses_the_approved_commit_even_after_head_moves() {
+        let root = crate::test_support::unique_dir("ship-pin");
+        let repo = root.join("checkout");
+        let remote = root.join("bare");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+        let git = |args: &[&str]| crate::vcs::git(&repo, args, None).unwrap();
+        git(&["init", "-q", "--template=", "-b", "main"]);
+        git(&["commit", "-qm", "approved", "--allow-empty"]);
+        let approved = git(&["rev-parse", "HEAD"]);
+        crate::vcs::git(&remote, &["init", "-q", "--template=", "--bare"], None).unwrap();
+        let command = push_command(&repo, remote.to_str().unwrap(), "feature", &approved);
+
+        git(&["commit", "-qm", "later", "--allow-empty"]);
+        assert_ne!(git(&["rev-parse", "HEAD"]), approved);
+        let output =
+            crate::childenv::run_output(command, std::time::Duration::from_secs(10), 8192).unwrap();
+        assert!(
+            output.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let pushed = crate::vcs::git(&remote, &["rev-parse", "refs/heads/feature"], None).unwrap();
+        assert_eq!(pushed, approved);
+        let _ = crate::test_support::remove_own(&root);
+    }
 
     #[test]
     fn hashing_does_not_read_past_the_measured_size() {

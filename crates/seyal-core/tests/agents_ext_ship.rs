@@ -606,6 +606,135 @@ fn ship_verifies_the_destinations_it_pushed_to() {
     assert_eq!(git(&fetch, &["for-each-ref"]), "");
 }
 
+#[test]
+fn publishing_reports_partial_pushes_and_checks_the_push_mirrors() {
+    let r = rt();
+    let d = repo("partial-push", &[("f.txt", "approved\n")]);
+    let fetch_only = tmp("partial-fetch");
+    let accepting = tmp("partial-accept");
+    let diverged = tmp("partial-diverged");
+    for remote in [&fetch_only, &accepting, &diverged] {
+        git(remote, &["init", "-q", "--bare", "--template="]);
+    }
+    git(&d, &["checkout", "-qb", "feature"]);
+    let approved = git(&d, &["rev-parse", "HEAD"]);
+    let other = repo("partial-other", &[("other.txt", "unrelated\n")]);
+    let other_head = git(&other, &["rev-parse", "HEAD"]);
+    git(
+        &other,
+        &[
+            "push",
+            diverged.to_str().unwrap(),
+            "HEAD:refs/heads/feature",
+        ],
+    );
+    git(
+        &d,
+        &["remote", "add", "origin", fetch_only.to_str().unwrap()],
+    );
+    for remote in [&accepting, &diverged] {
+        git(
+            &d,
+            &[
+                "remote",
+                "set-url",
+                "--add",
+                "--push",
+                "origin",
+                remote.to_str().unwrap(),
+            ],
+        );
+    }
+
+    let preview = ok(&r, "ship.preview", json!({"path": d}));
+    let error = r
+        .call(
+            "ship.push",
+            json!({"plan": preview["plan"], "confirm": approved}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "push_failed", "{error:?}");
+    assert!(
+        error.message.contains("1 of 2 push destinations confirmed"),
+        "{error:?}"
+    );
+    assert!(error.message.contains("before retrying"), "{error:?}");
+    assert_eq!(
+        git(&accepting, &["rev-parse", "refs/heads/feature"]),
+        approved
+    );
+    assert_eq!(
+        git(&diverged, &["rev-parse", "refs/heads/feature"]),
+        other_head
+    );
+    assert_eq!(git(&fetch_only, &["for-each-ref"]), "");
+
+    let confirmation = ok(
+        &r,
+        "publish.confirm",
+        json!({"dir": d, "step": "push", "revision": approved,
+        "remote": "origin", "branch": "feature"}),
+    );
+    let pushed = ok(
+        &r,
+        "publish.push",
+        json!({"confirmation": confirmation["confirmation"]}),
+    );
+    assert_ne!(pushed["push_exit"], 0, "{pushed}");
+    assert!(pushed["recovery"].is_string(), "{pushed}");
+    let status = ok(
+        &r,
+        "publish.status",
+        json!({"dir": d, "verify_remote": true}),
+    );
+    for observed in [&pushed["remote_observed"], &status["remote_observed"]] {
+        assert_eq!(observed["has_revision"], false, "{observed}");
+        assert_eq!(
+            observed["destinations"][0]["has_revision"], true,
+            "{observed}"
+        );
+        assert_eq!(
+            observed["destinations"][1]["has_revision"], false,
+            "{observed}"
+        );
+    }
+}
+
+#[test]
+fn publish_review_limits_are_distinct_from_a_missing_remote() {
+    let r = rt();
+    let d = repo("push-limit", &[("file.txt", "approved\n")]);
+    git(&d, &["checkout", "-qb", "feature"]);
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    let confirm = || json!({"dir": d, "step": "push", "revision": head, "remote": "origin", "branch": "feature"});
+    let preview = || ok(&r, "ship.preview", json!({"path": d}));
+    assert_eq!(code(&r, "publish.confirm", confirm()), "not_found");
+    assert!(preview()["remote"].get("error").is_none());
+
+    git(
+        &d,
+        &["remote", "add", "origin", "https://fetch.example/repo"],
+    );
+    for i in 0..17 {
+        let url = format!("https://push.example/{i}");
+        git(&d, &["config", "--add", "remote.origin.pushurl", &url]);
+    }
+    assert_eq!(code(&r, "publish.confirm", confirm()), "too_large");
+    let p = preview();
+    assert_eq!(p["remote"]["error"]["code"], "too_large", "{p}");
+    assert_eq!(
+        code(&r, "ship.push", json!({"plan": p["plan"], "confirm": head})),
+        "too_large"
+    );
+
+    git(&d, &["config", "--unset-all", "remote.origin.pushurl"]);
+    let large = format!("https://push.example/{}", "x".repeat(32 * 1024));
+    git(&d, &["config", "--add", "remote.origin.pushurl", &large]);
+    let e = r.call("publish.confirm", confirm()).unwrap_err();
+    assert_eq!(e.code, "too_large", "{e:?}");
+    assert!(e.message.contains("32 KiB"), "{e:?}");
+}
+
 /// Makes every commit in `d` fail.
 fn no_identity(d: &Path) {
     git(d, &["config", "user.useConfigOnly", "true"]);
