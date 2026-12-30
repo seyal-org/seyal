@@ -71,7 +71,7 @@ A comment can also be **Resolved** (**Resolved by an agent** when an agent did i
 
 ### Let the agent mark what it fixed
 
-**Not in release 2026.12.16.** The message also asks the agent to run one Seyal command when it has fixed a comment. An agent can only mark comments that were sent to its own run, and not ones you have edited since; you can always resolve, reopen or edit them yourself. A marked comment reads **Resolved by an agent**. Agents reached over the structured agent protocol, and agents in panes on another machine or in a cluster, are not asked. An agent that cannot run the command says so and carries on, so check the list rather than rely on it.
+**Not in release 2026.12.16.** The message also asks the agent to run one Seyal command when it has fixed a comment. An agent can only mark comments that were sent to its own run, and not ones you have edited since; you can always resolve, reopen or edit them yourself. A marked comment reads **Resolved by an agent**. Reopening a comment that was already sent makes it count as not sent, so **Send…** takes it again. Agents reached over the structured agent protocol, and agents in panes on another machine or in a cluster, are not asked. An agent that cannot run the command says so and carries on, so check the list rather than rely on it.
 
 A comment on removed lines whose diff base has since moved (you committed, or switched between **All** and **Since sent**) has no line to sit on. It stays in the list, labelled **Made on an earlier version**, and you can still edit and send it.
 
