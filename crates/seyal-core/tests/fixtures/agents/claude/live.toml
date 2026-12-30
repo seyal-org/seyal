@@ -15,6 +15,14 @@ outcome = "partial"
 evidence = "live/wait.json"
 
 [[record]]
+action = "wait"
+cli_version = "2.1.352"
+origin = "stub-model"
+seyal_commit = "c3ffd51f9a53461b144323cdbf4aae3714920472"
+outcome = "passed"
+evidence = "live/wait-tail.json"
+
+[[record]]
 action = "answer"
 cli_version = "2.1.352"
 origin = "stub-model"

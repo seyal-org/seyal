@@ -9,7 +9,7 @@
 | Kind | working | approval | input | failed | done | background | idle | unknown |
 |---|---|---|---|---|---|---|---|---|
 | claude | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M |
-| codex | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ A/M/N | ✔ N |
+| codex | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ◐ | ✔ A/M/N | ✔ N |
 | gemini | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M/N |
 | opencode | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ N |
 | amp | ✔ A | ✔ A | ✔ A/N | ◐ | ✔ A | ✖ | ✔ A | ✔ A |
@@ -23,7 +23,7 @@
 
 | Kind | start | resume | wait | answer | handover | result | reply | transcript | acp | hooks | mcp | mail | worktree | access |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| claude | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
+| claude | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | codex | L M | ✔ M · L M | S | ✔ M · L M | ✔ A · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | gemini | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | opencode | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M | L M | L M | L M |
@@ -53,6 +53,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 
 - **claude, start** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **claude, wait** partial (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **claude, wait** passed (M). CLI `2.1.352`, Seyal `c3ffd51f9a53461b144323cdbf4aae3714920472`, evidence `live/wait-tail.json`.
 - **claude, answer** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
 - **claude, handover** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
 - **claude, result** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
@@ -67,6 +68,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **claude, access** passed (M). CLI `2.1.352`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **codex, start** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **codex, wait** partial (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **codex, wait** partial (M). CLI `0.180.0`, Seyal `c3ffd51f9a53461b144323cdbf4aae3714920472`, evidence `live/wait-tail.json`.
 - **codex, answer** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
 - **codex, handover** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
 - **codex, result** passed (M). CLI `0.180.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
@@ -130,6 +132,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
 - **copilot, start** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **copilot, wait** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
+- **copilot, wait** passed (M). CLI `1.0.129`, Seyal `c3ffd51f9a53461b144323cdbf4aae3714920472`, evidence `live/wait-tail.json`.
 - **copilot, answer** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
 - **copilot, handover** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/handover.json`.
 - **copilot, result** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/result.json`.
@@ -149,6 +152,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 
 ## Limits
 
+- **codex, background** ◐ Codex 0.180.0 reports a running, one-time-approved model exec_command by execution session ID in the tool result. In both recorded runs (with tty enabled and with tty omitted), /ps listed no background terminals while the command was alive. The idle composer and the observed lifecycle hooks supplied no running-state signal. The background footer has separate native replay coverage.
 - **amp, failed** ◐ The coordinator saw agent.end with error after a signed-in low-credit refusal. No raw error event was retained; the recorded screen is an input gate.
 - **amp, background** ✖ Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs.
 - **pi, background** ✖ A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs.
