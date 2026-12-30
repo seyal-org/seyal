@@ -157,7 +157,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "capture.stop",
-        "Stop a log capture",
+        "Stop a log capture (a session that ends finishes its file and forgets the capture)",
         "control",
         "{session, delete?}",
     ),
@@ -199,7 +199,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "tape.record_stop",
-        "Stop recording and return an editable tape",
+        "Stop recording and return an editable tape (a session that ends drops its recording, so stop it first)",
         "input",
         "{session}",
     ),

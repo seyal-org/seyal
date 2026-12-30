@@ -913,6 +913,35 @@ fn the_exit_check_under_a_table_lock_never_waits_for_the_child_lock() {
     }
 }
 
+/// #438: the session's two locks have ranks, so taking them against the order is caught the first
+/// time it runs, not when two threads happen to meet.
+#[test]
+fn taking_the_pty_lock_under_the_child_lock_is_caught_as_an_inversion() {
+    let argv = ["/bin/sh".to_string(), "-c".into(), "exec sleep 300".into()];
+    let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    {
+        let _pty = s.pty.locked();
+        let _child = s.child.locked();
+    }
+    // The paths that need both: neither inverts the order.
+    assert!(s.process_identity().0.is_some());
+    assert!(s.handoff_parts().is_some());
+    let caught = crate::lockrank::expecting(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _child = s.child.locked();
+            let _pty = s.pty.locked();
+        }))
+    });
+    let message = *caught
+        .expect_err("a reversed nesting was not caught")
+        .downcast::<String>()
+        .unwrap();
+    assert!(
+        message.contains("taking session.pty") && message.contains("while holding session.child"),
+        "{message}"
+    );
+}
+
 /// Frames published by a flooding session in `span`, counted without counting as a reader.
 fn frames_in(session: &Session, span: Duration, mut read: impl FnMut()) -> u64 {
     let first = internal(|| session.generation());

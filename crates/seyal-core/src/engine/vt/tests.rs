@@ -1294,3 +1294,67 @@ fn styled_history_is_text_and_styles_with_the_columns_kept() {
     );
     assert!(!styled.contains("host.example"), "{styled:?}");
 }
+
+#[test]
+fn extending_with_nothing_to_extend_starts_a_selection_there() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.feed(b"hello world");
+    let drag = |e: &mut VtEngine, from: u16, to: u16| {
+        e.select(Select::Extend { x: from, y: 0 }).unwrap();
+        assert_eq!(selected(e), "", "a press alone selects nothing");
+        e.select(Select::Extend { x: to, y: 0 }).unwrap();
+        selected(e)
+    };
+    assert_eq!(drag(&mut e, 0, 4), "hello");
+    // After a program's click cleared the selection.
+    e.select(Select::Clear).unwrap();
+    assert_eq!(drag(&mut e, 10, 6), "world");
+    // The program switched screens, so the old start means nothing here, both ways.
+    e.feed(b"\x1b[?1049h\x1b[Hother text");
+    assert_eq!(drag(&mut e, 0, 4), "other");
+    e.feed(b"\x1b[?1049l");
+    e.select(Select::Clear).unwrap();
+    assert_eq!(drag(&mut e, 0, 4), "hello");
+    // An existing start is still extended.
+    e.select(Select::Extend { x: 10, y: 0 }).unwrap();
+    assert_eq!(selected(&mut e), "hello world");
+}
+
+#[test]
+fn carried_state_puts_a_new_terminal_in_the_programs_input_modes_and_colours() {
+    let light = Theme::seyal_light();
+    let mut old = VtEngine::new(20, 4).unwrap();
+    old.set_theme(Some(&light)).unwrap();
+    assert_eq!(old.carried_state(), "", "a plain shell needs nothing");
+    old.feed(
+        b"\x1b[?1h\x1b=\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1007l",
+    );
+    old.feed(b"\x1b[>5u\x1b[>4;2m\x1b]11;#102030\x07");
+    let mut new = VtEngine::new(20, 4).unwrap();
+    new.set_theme(Some(&light)).unwrap();
+    new.feed(old.carried_state().as_bytes());
+    assert!(new.take_replies().is_empty(), "the program is told nothing");
+    assert_eq!(new.carried_state(), old.carried_state());
+    let screen = new.screen().unwrap();
+    assert!(screen.mouse);
+    assert_eq!(screen.background, Rgb(0x10, 0x20, 0x30));
+    assert_eq!(screen.foreground, light.foreground, "the theme's own");
+    let event = MouseEvent {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        x: 4,
+        y: 1,
+        mods: Mods::default(),
+    };
+    for e in [&mut old, &mut new] {
+        e.set_cell_size(10, 18).unwrap();
+        assert_eq!(e.encode_mouse(&event).unwrap(), b"\x1b[<0;5;2M");
+        assert!(e.bracketed_paste());
+        assert_eq!(e.focus_report(true), b"\x1b[I");
+    }
+    // The program's reset still leads back to the theme.
+    new.feed(b"\x1b]111\x07\x1b[?1003;1002;1000l");
+    let screen = new.screen().unwrap();
+    assert_eq!(screen.background, light.background);
+    assert!(!screen.mouse);
+}

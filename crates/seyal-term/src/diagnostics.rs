@@ -263,6 +263,23 @@ pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
+/// Keeps only the known colour facts of a window's report, bounded: it is untrusted input.
+pub(super) fn sanitize_theme(theme: &Value) -> Option<Value> {
+    let o = theme.as_object()?;
+    let mut out = serde_json::Map::new();
+    for key in ["background", "foreground", "source"] {
+        if let Some(s) = o.get(key).and_then(Value::as_str) {
+            out.insert(key.into(), json!(s.chars().take(32).collect::<String>()));
+        }
+    }
+    for key in ["system_dark", "app_dark", "unresolved"] {
+        if let Some(b) = o.get(key).and_then(Value::as_bool) {
+            out.insert(key.into(), json!(b));
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 /// Holds the client section (windows and crash records, already masked) under [`CLIENT_BYTES`]:
 /// every text cut to [`MAX_MESSAGE`] characters and ended with `…`, at most [`MAX_WINDOWS`]
 /// windows, then the oldest records and the last windows dropped. Returns how many windows and
@@ -344,7 +361,7 @@ fn install_at(
     rt.register_untargeted_action(
         ActionSpec {
             name: "app.diagnostics",
-            description: "Diagnostics for a bug report, never sent anywhere: Core's redacted diagnostics.bundle plus this build, each attached window's GPU adapter, recently recorded panics and client_notes (internal window events such as a full queue, kept instead of shown). Read it before sharing",
+            description: "Diagnostics for a bug report, never sent anywhere: Core's redacted diagnostics.bundle plus this build, each attached window's GPU adapter and terminal colours, recently recorded panics and client_notes (internal window events such as a full queue, kept instead of shown). Read it before sharing",
             scope: "admin",
             params: "{}",
         },
@@ -354,7 +371,7 @@ fn install_at(
                 message: "service is stopping".into(),
             })?;
             let core = rt.call("diagnostics.bundle", json!({}))?;
-            let mut gpus = redact_json_strings(&rt, json!(windows.gpus()));
+            let mut gpus = redact_json_strings(&rt, json!(windows.diagnostics()));
             let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
             let mut crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
             let mut notes = redact_json_strings(
@@ -438,6 +455,7 @@ mod tests {
             false,
             None,
             Some(json!({"name": "GPU-CUSTOM_EXPORT_MARKER", "driver_info": "driver CUSTOM_EXPORT_MARKER"})),
+            Some(json!({"source": "CUSTOM_EXPORT_MARKER"})),
         );
         install_at(&rt, windows, path.clone()).unwrap();
         let exported = rt.call("app.diagnostics", json!({})).unwrap();
@@ -598,6 +616,7 @@ mod tests {
                 false,
                 None,
                 Some(gpu),
+                sanitize_theme(&json!({"background": "#".repeat(500), "path": "x"})),
             );
         }
         install_at(&rt, windows, path.clone()).unwrap();

@@ -28,11 +28,11 @@ its settings carry values and sources only, without the registry's text (`allowe
 - **One reply (#539)**: the reply must fit one 64 KiB control frame. Core's inline bundle is held
   under `DIAGNOSTICS_INLINE_BYTES` (48 KiB), a hard limit. It lists settings only where the value
   differs from this version's default, setting sources only where they are not the default, at
-  most 32 agents, detections and resource sessions, 16 live and 16 recent connections, the last 8
+  most 32 agents, detections, resource sessions and terminals, 16 live and 16 recent connections, the last 8
   items of any list inside a row (evidence is in screen order, so a detection keeps its newest
   lines, with the line its rule matched last), and text cut to 160 characters. If it is still
   too large, rows are dropped from the end of each list, agent and client rows first (detections,
-  agents, connections, sessions, hosts) and the user's own setting sources and settings last; if
+  agents, connections, sessions, terminals, hosts) and the user's own setting sources and settings last; if
   even that is not enough, only a summary (`summary_only`) is returned.
   Each cut adds a `<name>_truncated` count and `truncated_note`. Masking runs before any cut.
   The client section keeps the rest of the frame less 2 KiB: text cut to 200 characters
@@ -44,6 +44,15 @@ its settings carry values and sources only, without the registry's text (`allowe
   version; `settings.list` has them), with `settings_summary {total, changed, omitted?}` beside
   it. A `config_sources` entry is `{key, origin: {from, file?, line?}}`; it used to hold the whole
   `config.origin` reply, whose `value` is already in the settings row.
+- **Terminal colours (#667)**: `theme` is what a new terminal would start with (`source`,
+  `background`, `foreground`, `system_dark`, or the `error` code when the theme cannot be read).
+  `terminals` has a row per session: the background and text colour drawn, the theme's under them
+  (null: the engine's own black and white), whether the program set its own, the last 8 changes
+  (`at_ms`, `cause` start, client or program), and the states that decide who owns a mouse
+  selection (`alt_screen`, `mouse_reporting`, `selection_shown`, `scrolled_back`). It never holds
+  text, titles, commands or paths. Inline it is capped like the other lists. A window reports the
+  colours it hands out, their source and whether its last read got no answer (`theme` in
+  `window.report`), so a window and Core that disagree can be told apart.
 - **GPU adapter via `window.report`**: a window adds `{name, backend, device_type, driver,
   driver_info, hardware}` to the report it already sends. The service never opens a GPU itself:
   it reports the adapter a real window used, and says so when no window is attached.

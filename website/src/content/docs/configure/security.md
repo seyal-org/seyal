@@ -108,7 +108,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<your words>` | the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full |
 | `<file>` | the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
-| `<part>` | the partial upload beside the remote path with a channel-specific suffix |
+| `<part>` | the channel-specific partial upload beside the remote path |
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->

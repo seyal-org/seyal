@@ -784,6 +784,39 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     );
     assert!(took >= low && took < high, "{took:?}");
     drop(held);
+    // The channel check spends the same deadline: a daemon that names its channel late and answers
+    // the authentication only after 2 s in all is never sent the report.
+    let late = dir.join("late.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&late).unwrap();
+    let served = thread::spawn(move || {
+        use seyal_protocol::frame::{Frame, Response, read_frame_typed, write_frame};
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut methods = Vec::new();
+        while let Ok(Some(Frame::Request(r))) = read_frame_typed(&mut conn) {
+            let (wait, reply) = match r.method.as_str() {
+                "core.info" => (600, json!({"channel": seyal_client::channel::DIR})),
+                _ => (1700, json!({})),
+            };
+            methods.push(r.method);
+            thread::sleep(std::time::Duration::from_millis(wait));
+            if write_frame(&mut conn, &Response::success(r.id, reply)).is_err() {
+                break;
+            }
+        }
+        methods
+    });
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", &late)
+        .env("SEYAL_PANE", "p1")
+        .env("SEYAL_PANE_TOKEN", "t")
+        .args(["agent", "hook", "claude", "PermissionRequest"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_ne!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+    let methods = served.join().unwrap();
+    assert_eq!(methods, ["core.info", "core.auth"]);
 }
 
 #[test]
