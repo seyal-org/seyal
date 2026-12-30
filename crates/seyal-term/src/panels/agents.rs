@@ -844,12 +844,15 @@ fn draw_rail_agent(
     appearance: &super::super::appearance::Appearance,
 ) {
     use crate::app::tokens;
-    if contains(rect, pointer) {
-        shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
-    }
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
     };
+    // Same mark as the full list: the agent in the focused pane sits in the raised card.
+    if state.agent_is_in_focused_pane(agent) {
+        scene.shape(tokens::raised_shape(rect, 12.0, colors.dark));
+    } else if contains(rect, pointer) {
+        shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
+    }
     let process = agent_tile(state, agent);
     let status = PanelsState::agent_status(agent);
     let size = crate::app::icon_metrics::TILE_RAIL;
