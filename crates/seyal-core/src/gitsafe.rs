@@ -15,6 +15,8 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{LazyLock, Mutex},
@@ -239,10 +241,15 @@ fn discover_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Op
         Run::TimedOut => return Err(()),
         Run::Failed => return Ok(None),
         Run::Ok(b) => {
-            let t = String::from_utf8_lossy(&b).into_owned();
-            let mut l = t.lines();
-            match (l.next(), l.next()) {
-                (Some(a), Some(b)) => (PathBuf::from(a), PathBuf::from(b)),
+            let mut lines = b
+                .strip_suffix(b"\n")
+                .unwrap_or(&b)
+                .split(|&byte| byte == b'\n');
+            match (lines.next(), lines.next(), lines.next()) {
+                (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty() => (
+                    PathBuf::from(OsStr::from_bytes(a)),
+                    PathBuf::from(OsStr::from_bytes(b)),
+                ),
                 _ => return Err(()),
             }
         }
@@ -256,8 +263,9 @@ fn discover_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Op
         Run::TimedOut => return Err(()),
         Run::Failed => None,
         Run::Ok(b) => {
-            let t = String::from_utf8_lossy(&b).trim_end().to_string();
-            (!t.is_empty()).then(|| PathBuf::from(t))
+            // Git terminates its path with a newline. Trailing spaces belong to the checkout.
+            let path = b.strip_suffix(b"\n").unwrap_or(&b);
+            (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(path)))
         }
     };
     Ok(Some(Layout { top, gd, common }))
