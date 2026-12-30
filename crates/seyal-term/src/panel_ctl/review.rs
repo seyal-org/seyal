@@ -65,6 +65,7 @@ impl App {
             }
             review.tree = tree;
         }
+        review.place();
         if !failed {
             self.review_refresh();
         }

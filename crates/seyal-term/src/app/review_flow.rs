@@ -209,7 +209,16 @@ impl App {
         let listed = !choices.is_empty();
         let mut field = Field::new("agent", "Agent", Control::Pick(choices));
         field.unset = true;
-        let mut form = Form::new("review.send", "Send Comments", "Send", vec![field]);
+        let mut note = Field::new(
+            "message",
+            "Message",
+            Control::Multiline {
+                max_bytes: MAX_COMMENT_BYTES,
+                rows: 3,
+            },
+        );
+        note.optional = true;
+        let mut form = Form::new("review.send", "Send Comments", "Send", vec![field, note]);
         form.kind = Kind::ReviewSend;
         form.description = Some(format!(
             "{} will be typed into the agent\u{2019}s prompt.",
@@ -246,6 +255,9 @@ impl App {
             params.insert("agent".into(), picked["agent"].clone());
             if picked["run_id"].is_string() {
                 params.insert("run_id".into(), picked["run_id"].clone());
+            }
+            if let Some(message) = values.get("message") {
+                params.insert("message".into(), message.clone());
             }
             "review.send"
         } else {
@@ -317,7 +329,8 @@ impl App {
         }
         review.listing = false;
         let again = std::mem::take(&mut review.list_again);
-        let (comments, off) = match failure(value) {
+        let base = review.base.clone();
+        let (mut comments, off) = match failure(value) {
             None => (parse_comments(value), false),
             // Agent features or the Review pack are off: there is nothing to show.
             Some((code, message)) if code == "disabled" => {
@@ -326,6 +339,10 @@ impl App {
             // A passing failure (or a service without these actions) keeps what was read.
             Some(_) => (review.comments.clone(), review.off),
         };
+        for c in &mut comments {
+            c.elsewhere =
+                !c.new_side && !c.revision.is_empty() && !base.is_empty() && c.revision != base;
+        }
         if comments != review.comments || off != review.off {
             review.comments = comments;
             review.off = off;
@@ -362,13 +379,21 @@ impl App {
             .is_some_and(|f| f.busy && matches!(f.kind, Kind::ReviewComment | Kind::ReviewSend));
         let sending = value["sent"].is_u64();
         match failure(value) {
-            Some((_, message)) if open => {
+            Some((code, message)) if open => {
                 if let Some(form) = self.form.as_mut() {
                     form.busy = false;
-                    if let Some(field) = form.fields.first_mut() {
+                    // A message that leaves no room for a comment is the message's error.
+                    let at = form
+                        .fields
+                        .iter()
+                        .position(|f| {
+                            code == "limit" && f.key == "message" && !f.text.trim().is_empty()
+                        })
+                        .unwrap_or(0);
+                    if let Some(field) = form.fields.get_mut(at) {
                         field.error = Some(message.clone());
                     }
-                    form.focus = 0;
+                    form.focus = at;
                 }
                 self.announce(format!("Error. {message}"));
                 self.force_dirty = true;

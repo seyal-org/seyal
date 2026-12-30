@@ -22,6 +22,8 @@ const MAX_COMMENTS: usize = 512;
 /// What the person can write in one comment.
 pub(in crate::app) const MAX_COMMENT_BYTES: usize = 2000;
 pub(in crate::app) const OFF_NOTE: &str = "Comments are off: agent features are disabled";
+/// The label of a comment whose old-side lines belong to another base.
+const EARLIER: &str = "Made on an earlier version";
 
 /// Where a comment's lines are now, as Core tracks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,10 +56,15 @@ pub(in crate::app) struct Comment {
     /// Kept with its newlines for editing; drawn by its first line.
     pub text: String,
     pub anchor: Anchor,
-    /// Resolved: true when an agent (a grant) did it.
+    /// Resolved: true when an agent did it (anyone but the person).
     pub resolved: Option<bool>,
     pub sent: Option<(String, u64)>,
     pub edited_ms: Option<u64>,
+    /// The base commit the comment was made on.
+    pub revision: String,
+    /// An old-side comment made on another base than the diff on screen: its line numbers name
+    /// nothing there, so it marks no row. It stays listed, editable and sendable.
+    pub elsewhere: bool,
 }
 
 impl Comment {
@@ -90,12 +97,17 @@ impl Comment {
 
     /// The row's third line: who resolved it, else where it went.
     pub(in crate::app) fn meta(&self) -> String {
-        match (self.resolved, &self.sent) {
-            (Some(true), _) => "Resolved by an agent".into(),
-            (Some(false), _) => "Resolved".into(),
+        let meta = match (self.resolved, &self.sent) {
+            (Some(true), _) => return "Resolved by an agent".into(),
+            (Some(false), _) => return "Resolved".into(),
             (None, Some((agent, _))) if self.unsent() => format!("Sent to {agent}, edited since"),
             (None, Some((agent, _))) => format!("Sent to {agent}"),
             (None, None) => "Not sent".into(),
+        };
+        match (self.elsewhere, self.sent.is_some()) {
+            (false, _) => meta,
+            (true, false) => EARLIER.into(),
+            (true, true) => format!("{meta} \u{b7} {EARLIER}"),
         }
     }
 }
@@ -132,7 +144,7 @@ pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
                 anchor,
                 resolved: c["resolved"]
                     .is_object()
-                    .then(|| c["resolved"]["by"] == "grant"),
+                    .then(|| c["resolved"]["by"] != "person"),
                 sent: c["sent"].is_object().then(|| {
                     (
                         plain(c["sent"]["agent"].as_str().unwrap_or("an agent"), 48),
@@ -140,6 +152,8 @@ pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
                     )
                 }),
                 edited_ms: c["edited_ms"].as_u64(),
+                revision: plain(c["revision"].as_str().unwrap_or(""), 64),
+                elsewhere: false,
             })
         })
         .filter(|c| c.id != 0)
@@ -308,12 +322,16 @@ pub(in crate::app) fn marks(comment: &Comment, file: &str, kind: DiffKind, no: L
         _ => None,
     };
     comment.anchor != Anchor::Outdated
+        && !comment.elsewhere
         && comment.file == file
         && number.is_some_and(|n| n >= comment.line && n <= comment.end_line)
 }
 
 /// The row a comment's line is on, for jumping to it.
 pub(in crate::app) fn row_of(comment: &Comment, nos: &[LineNo]) -> Option<usize> {
+    if comment.elsewhere {
+        return None;
+    }
     nos.iter()
         .position(|no| (if comment.new_side { no.new } else { no.old }) == Some(comment.line))
 }
@@ -413,6 +431,15 @@ impl ReviewState {
     pub(in crate::app) fn next_ticket(&mut self) -> u64 {
         self.ticket = self.ticket.wrapping_add(1);
         self.ticket
+    }
+
+    /// Marks the old-side comments that name lines of another base than the one on screen.
+    pub(in crate::app) fn place(&mut self) {
+        let base = &self.base;
+        for c in &mut self.comments {
+            c.elsewhere =
+                !c.new_side && !c.revision.is_empty() && !base.is_empty() && c.revision != *base;
+        }
     }
 
     pub(in crate::app) fn listed(&self) -> bool {
