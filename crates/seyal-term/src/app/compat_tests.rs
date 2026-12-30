@@ -267,6 +267,47 @@ fn option_and_alt_keys_from_the_window_reach_the_program_as_typed_or_escape_pref
         app.send_to(&sid, &press);
         want.push_str(bytes);
     }
+    if mac {
+        assert_eq!(
+            rt.call("settings.get", json!({"key": "term.option_as_alt"}))
+                .unwrap()["value"],
+            false
+        );
+        rt.call(
+            "settings.set",
+            json!({"key": "term.option_as_alt", "value": true}),
+        )
+        .unwrap();
+        app.settings();
+        assert!(app.option_as_alt);
+        #[cfg(target_os = "macos")]
+        {
+            assert!(app.terminal_uses_option_as_alt());
+            app.set_overlay(Overlay::Palette);
+            assert!(!app.terminal_uses_option_as_alt());
+            app.overlay = Overlay::None;
+            assert!(app.terminal_uses_option_as_alt());
+        }
+        // Events after the native window removes Option composition: keycap and Shift-only text.
+        for (base, shift, text, bytes) in [
+            ("b", false, "b", "\x1bb"),
+            ("1", true, "!", "\x1b!"),
+            ("ä", true, "Ä", "\x1bÄ"),
+        ] {
+            app.modifiers = ModifiersState::ALT;
+            if shift {
+                app.modifiers |= ModifiersState::SHIFT;
+            }
+            let key = WinitKey::Character(base.into());
+            let press = key_press(&key, app.modifiers, Some(text.into())).unwrap();
+            app.send_to(&sid, &press);
+            want.push_str(bytes);
+        }
+        rt.call("settings.reset", json!({"key": "term.option_as_alt"}))
+            .unwrap();
+        app.settings();
+        assert!(!app.option_as_alt);
+    }
     rt.call("session.send_text", json!({"session": sid, "text": "|"}))
         .unwrap();
     let end = Instant::now() + Duration::from_secs(20);

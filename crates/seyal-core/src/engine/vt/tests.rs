@@ -62,16 +62,30 @@ fn keys_follow_terminal_modes() {
     assert_eq!(encode(&mut e, press(Key::Home, none, None)), b"\x1bOH");
     assert_eq!(encode(&mut e, press(Key::End, none, None)), b"\x1bOF");
     assert_eq!(encode(&mut e, press(Key::Char('u'), ctrl, None)), b"\x15");
-    // Option-as-Alt: Escape and the letter, whatever the Mac composed (Option+b
-    // types "∫"), and Shift gives the capital.
+    // The macOS client has already removed Option composition and supplied shifted text.
     let alt = Mods { alt: true, ..none };
-    e.set_option_as_alt(true);
-    let composed = press(Key::Char('b'), alt, Some("∫"));
-    assert_eq!(encode(&mut e, composed), b"\x1bb");
     let shifted = Mods { shift: true, ..alt };
+    e.set_option_as_alt(true);
+    assert_eq!(encode(&mut e, press(Key::Char('b'), alt, None)), b"\x1bb");
     assert_eq!(
-        encode(&mut e, press(Key::Char('b'), shifted, Some("∫"))),
-        b"\x1bB"
+        encode(&mut e, press(Key::Char('1'), shifted, Some("!"))),
+        b"\x1b!"
+    );
+    assert_eq!(
+        encode(&mut e, press(Key::Char('ä'), shifted, Some("Ä"))),
+        "\x1bÄ".as_bytes()
+    );
+    e.feed(b"\x1b[?1036l");
+    assert_eq!(encode(&mut e, press(Key::Char('b'), alt, None)), b"b");
+    e.feed(b"\x1b[?1036h\x1b[>4;2m");
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), alt, None)),
+        b"\x1b[27;3;98~"
+    );
+    e.feed(b"\x1b[>1u");
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), alt, None)),
+        b"\x1b[98;3u"
     );
 }
 

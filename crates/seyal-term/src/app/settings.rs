@@ -1,13 +1,104 @@
 use super::appearance::NativeAppearance;
 use super::*;
 
+#[cfg(target_os = "macos")]
+fn read_option_as_alt(backend: &Backend) -> backend::CallResult {
+    backend.call("settings.get", json!({"key": "term.option_as_alt"}))
+}
+
 impl App {
+    #[cfg(target_os = "macos")]
+    pub(super) fn refresh_option_as_alt(&mut self) {
+        let now = Instant::now();
+        self.option_as_alt_retry = Some(now);
+        self.poll_option_as_alt(now, false, read_option_as_alt);
+        self.sync_option_as_alt();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_option_as_alt_setting(&mut self, restarted: bool) {
+        self.poll_option_as_alt(Instant::now(), restarted, read_option_as_alt);
+        self.sync_option_as_alt();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn poll_option_as_alt(
+        &mut self,
+        now: Instant,
+        restarted: bool,
+        read: impl FnOnce(&Backend) -> backend::CallResult,
+    ) {
+        if restarted {
+            // A replacement service may predate the setting and the optional key parameter.
+            self.option_as_alt = false;
+            self.option_as_alt_retry = Some(now);
+        }
+        if self.option_as_alt_retry.is_none_or(|due| due > now) {
+            return;
+        }
+        self.option_as_alt_retry = None;
+        match read(&self.rt) {
+            Ok(value) => {
+                if let Some(enabled) = value["value"].as_bool() {
+                    self.option_as_alt = enabled;
+                }
+            }
+            Err(error) if matches!(error.code.as_str(), "busy" | "unavailable") => {
+                // The window's connection can be busy with another request. An idle window
+                // retries on the normal event-loop deadline, without continuously polling.
+                self.option_as_alt_retry = Some(now + Duration::from_secs(1));
+            }
+            Err(error) if error.code == "not_found" => self.option_as_alt = false,
+            Err(_) => {}
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn terminal_uses_option_as_alt(&mut self) -> bool {
+        self.option_as_alt
+            && !self.surface_has_keys()
+            && self.panels.focus.is_none()
+            && !self.copy_mode
+            && !self.window_mode
+    }
+
+    pub(super) fn option_as_alt_for_current_key(&self) -> bool {
+        if !self.option_as_alt {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window {
+            use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
+            return window.option_as_alt() == OptionAsAlt::Both;
+        }
+        // Test and snapshot input reaches the same routing without an OS window.
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_option_as_alt(&mut self) {
+        use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
+
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let mode = if self.terminal_uses_option_as_alt() {
+            OptionAsAlt::Both
+        } else {
+            OptionAsAlt::None
+        };
+        if window.option_as_alt() != mode {
+            window.set_option_as_alt(mode);
+        }
+    }
+
     pub(super) fn settings(&mut self) {
         let Some(ui) = self.read_ui_settings() else {
             return;
         };
         #[cfg(target_os = "macos")]
         {
+            self.refresh_option_as_alt();
             self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
                 .as_bool()
                 .unwrap_or(true);
@@ -596,5 +687,32 @@ mod native_theme_tests {
             "probe stdout is capped at {OS_PROBE_CAP} bytes, got {}",
             output.stdout.len()
         );
+    }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "embedded"))]
+mod option_as_alt_tests {
+    use super::*;
+
+    #[test]
+    fn option_as_alt_retries_after_a_busy_service_restart() {
+        let mut app = App::with_runtime(None, Runtime::new());
+        app.option_as_alt = true;
+        let now = Instant::now();
+        app.poll_option_as_alt(now, true, |_| {
+            Err(seyal_protocol::ErrorBody::new("busy", "fixture busy"))
+        });
+        assert!(!app.option_as_alt);
+        let retry = app.option_as_alt_retry.unwrap();
+        assert!(retry > now);
+        app.poll_option_as_alt(now, false, |_| panic!("retry ran before its deadline"));
+        app.poll_option_as_alt(retry, false, |_| Ok(json!({"value": true})));
+        assert!(app.option_as_alt);
+        assert!(app.option_as_alt_retry.is_none());
+        app.poll_option_as_alt(retry, true, |_| {
+            Err(seyal_protocol::ErrorBody::new("not_found", "older service"))
+        });
+        assert!(!app.option_as_alt);
+        assert!(app.option_as_alt_retry.is_none());
     }
 }

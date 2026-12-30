@@ -162,6 +162,9 @@ impl App {
             attention_focused: false,
             attention_query: String::new(),
             focus_follows_pointer: false,
+            option_as_alt: false,
+            #[cfg(target_os = "macos")]
+            option_as_alt_retry: None,
             window_mode: false,
             last_header_click: None,
             attention_shown_at: None,

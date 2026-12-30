@@ -755,23 +755,6 @@ impl Engine for VtEngine {
         if let Some(bytes) = self.line_edit_bytes(press) {
             return Ok(bytes);
         }
-        // Done here rather than by the encoder, whose own option-as-alt switch
-        // does not change what a Mac's composed text becomes.
-        if self.option_as_alt
-            && press.mods.alt
-            && !press.mods.ctrl
-            && !press.mods.logo
-            && let Key::Char(c) = press.key
-        {
-            let letter = if press.mods.shift {
-                c.to_ascii_uppercase()
-            } else {
-                c
-            };
-            let mut out = vec![0x1b];
-            out.extend_from_slice(letter.to_string().as_bytes());
-            return Ok(out);
-        }
         let mut event = key::Event::new()?;
         let mut mods = key::Mods::empty();
         mods.set(key::Mods::SHIFT, press.mods.shift);
@@ -836,7 +819,7 @@ impl Engine for VtEngine {
                     Some(t) if !t.is_ascii() && t != own.to_string() && !self.option_as_alt => {
                         return Ok(t.as_bytes().to_vec());
                     }
-                    Some(t) if t.is_ascii() && t.len() == 1 => {
+                    Some(t) if self.option_as_alt || (t.is_ascii() && t.len() == 1) => {
                         bytes.extend_from_slice(t.as_bytes())
                     }
                     _ => bytes.extend_from_slice(own.to_string().as_bytes()),

@@ -343,7 +343,8 @@ impl App {
         #[cfg(target_os = "macos")]
         self.refresh_menu();
         let restarts = self.rt.restarts();
-        if restarts != self.seen_restarts {
+        let restarted = restarts != self.seen_restarts;
+        if restarted {
             // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
             self.restore_notices = restore_notice::Notices::default();
@@ -352,6 +353,8 @@ impl App {
             self.generation.clear();
             self.request_layout();
         }
+        #[cfg(target_os = "macos")]
+        self.sync_option_as_alt_setting(restarted);
         let current_generations: Vec<_> = self
             .views
             .iter()

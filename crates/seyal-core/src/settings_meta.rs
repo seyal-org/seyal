@@ -429,6 +429,7 @@ const META: &[Meta] = &[
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select).hidden(),
     m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with. The default makes agent tools show image previews.").hidden(),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
+    m("term.option_as_alt", "terminal", "Keyboard", "Use Option as Alt", "On macOS, send Option as the terminal Alt modifier instead of composing characters."),
     // terminal: Shell integration
     m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),
     // workspaces: New panes
