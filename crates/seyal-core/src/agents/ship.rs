@@ -223,12 +223,13 @@ fn git_path(out: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(out.strip_suffix(b"\n").unwrap_or(out)))
 }
 
-fn repo_top(repo: &Path) -> Result<PathBuf, String> {
+fn repo_top(repo: &Path) -> Result<PathBuf, crate::proto::ErrorBody> {
     let out = git_bytes(
         repo,
         &["rev-parse", "--show-toplevel"].map(OsStr::new),
         None,
-    )?;
+    )
+    .map_err(|message| err("git_failed", message))?;
     Ok(git_path(&out).into())
 }
 
@@ -239,7 +240,7 @@ fn digest(path: &std::path::Path) -> Result<(String, String, String), String> {
     use sha2::{Digest, Sha256};
     let head = git_out(path, &["rev-parse", "HEAD"])?;
     let por = git_out(path, &["status", "--porcelain"])?;
-    let top = repo_top(path)?;
+    let top = repo_top(path).map_err(|e| e.message)?;
     let listed = git_bytes(
         path,
         &["status", "--porcelain", "-z", "--untracked-files=all"].map(OsStr::new),
@@ -1098,9 +1099,10 @@ fn undo_merge(
     merged: &str,
     sha: &str,
 ) -> Result<Vec<String>, String> {
-    let top = repo_top(repo)?;
+    let top = repo_top(repo).map_err(|e| e.message)?;
     let run_raw = |args: &[&OsStr]| {
         super::git_out_publish_bytes(&top, &[&UNDO.map(OsStr::new)[..], args].concat())
+            .map_err(|e| e.message)
     };
     let run = |args: &[&str]| run_raw(&args.iter().map(OsStr::new).collect::<Vec<_>>());
     if run(&["rev-parse", "HEAD"])?.strip_suffix(b"\n") != Some(base.as_bytes()) {
@@ -1271,8 +1273,10 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         #[cfg(target_os = "linux")]
         let non_utf8 = d.join(OsStr::from_bytes(b"raw-\xff.txt"));
-        let git = |args: &[&str]| crate::vcs::git(&d, args, None).unwrap();
-        git(&["init", "-q", "-b", "main"]);
+        let git = |args: &[&str]| {
+            crate::vcs::git(&d, args, None).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        };
+        git(&["init", "-q", "--template=", "-b", "main"]);
         for (f, text) in [
             ("f", "base"),
             ("shared", "base"),
