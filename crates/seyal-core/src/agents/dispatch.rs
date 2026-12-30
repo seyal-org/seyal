@@ -8,7 +8,12 @@
 //! destination, and the remote's own answer is read back afterwards.
 
 use crate::sync::LockExt;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    ffi::OsStr,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -152,7 +157,7 @@ pub struct Confirm {
     revision: String,
     fingerprint: String,
     remote: Option<String>,
-    remote_url: Option<String>,
+    push_urls: Vec<String>,
     branch: Option<String>,
     expires_ms: u64,
 }
@@ -560,21 +565,74 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     json!({"launched": {"task": tid, "agent": name}})
 }
 
-fn remote_head(dir: &str, remote: &str, branch: &str) -> Option<String> {
+/// Effective push destinations, including URL rewrites and repeated pushurl settings.
+pub(super) fn push_urls(dir: &Path, remote: &str) -> Result<Vec<String>, String> {
+    let out = crate::vcs::git_bytes(
+        dir,
+        &["remote", "get-url", "--push", "--all", "--", remote].map(OsStr::new),
+        None,
+    )?;
+    if out.len() > 32 * 1024 {
+        return Err("too much push destination data to review".into());
+    }
+    let out = String::from_utf8(out).map_err(|_| "push destinations are not UTF-8")?;
+    let urls: Vec<_> = out.split_terminator('\n').map(String::from).collect();
+    if urls.is_empty() || urls.len() > 16 || urls.iter().any(String::is_empty) {
+        return Err("expected between one and sixteen push destinations".into());
+    }
+    Ok(urls)
+}
+
+pub(super) fn shown_push_urls(urls: &[String]) -> Option<String> {
+    (!urls.is_empty()).then(|| {
+        urls.iter()
+            .map(|url| crate::redact::strip_url_userinfo(url))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+fn remote_head(dir: &str, remote: &str, branch: &str, timeout: Duration) -> Option<String> {
+    if timeout.is_zero() {
+        return None;
+    }
     let mut ls = crate::gitsafe::argv(dir, crate::gitsafe::Profile::Read);
     let target = format!("refs/heads/{branch}");
     ls.extend(
-        crate::gitsafe::read_args(&["ls-remote", remote, &target])
+        crate::gitsafe::read_args(&["ls-remote", "--", remote, &target])
             .into_iter()
             .map(String::from),
     );
     let r = run_bounded(
         &ls.iter().map(String::as_str).collect::<Vec<_>>(),
         None,
-        Duration::from_secs(15),
+        timeout,
         8192,
     )?;
     (r.code == Some(0)).then(|| r.out.split_whitespace().next().unwrap_or("").to_string())
+}
+
+/// Observe the first push destination's head and whether every push destination has the revision.
+pub(super) fn observed_push(
+    dir: &str,
+    urls: &[String],
+    branch: &str,
+    revision: &str,
+) -> (Option<String>, bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let observe = |url: &String| {
+        remote_head(
+            dir,
+            url,
+            branch,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+    };
+    let mut urls = urls.iter();
+    let head = urls.next().and_then(observe);
+    let verified = head.as_deref() == Some(revision)
+        && urls.all(|url| observe(url).as_deref() == Some(revision));
+    (head, verified)
 }
 
 fn publish_status(rt: &Arc<Runtime>, p: &Value) -> CallResult {
@@ -618,7 +676,7 @@ fn publish_status(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     if p["verify_remote"] == true
         && let Some(r) = &remote
     {
-        let rh = remote_head(&dir, r, &branch);
+        let rh = remote_head(&dir, r, &branch, Duration::from_secs(15));
         out["remote_observed"] = json!({"remote": r, "head": rh, "has_revision": rh.as_deref() == Some(head.as_str()), "source": "git ls-remote at this moment"});
     }
     Ok(out)
@@ -635,7 +693,7 @@ fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         revision: head.clone(),
         fingerprint: fp,
         remote: None,
-        remote_url: None,
+        push_urls: Vec::new(),
         branch: None,
         expires_ms: now_ms() + CONFIRM_TTL_MS,
     };
@@ -669,14 +727,9 @@ fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
                     "protected or unusual branch names are refused",
                 ));
             }
-            // The effective *push* destination (`pushurl`/`url.*.pushInsteadOf`), which is where
-            // publish.push actually sends; the fetch URL could differ and would mislead.
-            let url = git(&dir, &["remote", "get-url", "--push", remote])
-                .map_err(|_| err("not_found", format!("no remote {remote}")))?
-                .trim()
-                .to_string();
+            c.push_urls = push_urls(Path::new(&dir), remote)
+                .map_err(|why| err("not_found", format!("cannot review {remote}: {why}")))?;
             c.remote = Some(remote.into());
-            c.remote_url = Some(url);
             c.branch = Some(branch.into());
         }
         _ => return Err(err("invalid_params", "step is commit|push")),
@@ -689,7 +742,7 @@ fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     if g.confirms.len() >= 32 {
         g.confirms.remove(0);
     }
-    let v = json!({"confirmation": c.id, "step": c.step, "revision": c.revision, "remote": c.remote, "remote_url": c.remote_url.as_deref().map(crate::redact::strip_url_userinfo), "branch": c.branch, "expires_ms": c.expires_ms, "single_use": true});
+    let v = json!({"confirmation": c.id, "step": c.step, "revision": c.revision, "remote": c.remote, "remote_url": shown_push_urls(&c.push_urls), "branch": c.branch, "expires_ms": c.expires_ms, "single_use": true});
     g.confirms.push(c);
     Ok(v)
 }
@@ -769,22 +822,15 @@ fn publish_commit(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 
 fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let c = take_confirm(rt, str_arg(p, "confirmation")?, "push")?;
-    let (remote, branch, url) = (
+    let (remote, branch) = (
         c.remote.clone().unwrap_or_default(),
         c.branch.clone().unwrap_or_default(),
-        c.remote_url.clone().unwrap_or_default(),
     );
     let (head, _) = tree_state(&c.dir)?;
     if head != c.revision {
         return Err(err(
             "stale",
             "HEAD moved since it was confirmed; confirm again",
-        ));
-    }
-    if git(&c.dir, &["remote", "get-url", "--push", &remote])?.trim() != url {
-        return Err(err(
-            "stale",
-            "the remote's URL changed since it was confirmed",
         ));
     }
     if let Some(g) = crate::agents::attrib::status(rt, &c.dir)?
@@ -804,6 +850,12 @@ fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             ),
         ));
     }
+    if !push_urls(Path::new(&c.dir), &remote).is_ok_and(|urls| urls == c.push_urls) {
+        return Err(err(
+            "stale",
+            "the remote's push destinations changed since it was confirmed",
+        ));
+    }
     let mut push_argv = crate::gitsafe::argv(&c.dir, crate::gitsafe::Profile::Publish);
     push_argv.extend([
         "push".to_string(),
@@ -818,10 +870,10 @@ fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         16 * 1024,
     )
     .ok_or_else(|| err("unsupported", "git is not available"))?;
-    let observed = remote_head(&c.dir, &remote, &branch);
+    let (observed, verified) = observed_push(&c.dir, &c.push_urls, &branch, &c.revision);
     Ok(
-        json!({"push_exit": r.code, "push_output": clip(&crate::redact::strip_url_userinfo(r.out.trim()), 400), "revision": c.revision, "destination": {"remote": remote, "url": crate::redact::strip_url_userinfo(&url), "branch": branch},
-        "remote_observed": {"head": observed, "has_revision": observed.as_deref() == Some(c.revision.as_str()), "source": "git ls-remote after the push"}}),
+        json!({"push_exit": r.code, "push_output": clip(&crate::redact::strip_url_userinfo(r.out.trim()), 400), "revision": c.revision, "destination": {"remote": remote, "url": shown_push_urls(&c.push_urls), "branch": branch},
+        "remote_observed": {"head": observed, "has_revision": verified, "source": "git ls-remote after the push"}}),
     )
 }
 

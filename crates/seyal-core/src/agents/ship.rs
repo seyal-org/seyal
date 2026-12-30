@@ -8,7 +8,9 @@
 use std::{
     collections::{BTreeSet, HashMap},
     ffi::OsStr,
-    path::PathBuf,
+    io,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -40,6 +42,7 @@ pub(crate) struct Plan {
     pub branch: String,
     pub head: String,
     pub remote: Option<String>,
+    push_urls: Vec<String>,
     pub digest: String,
     pub committed: Option<String>,
     pub pushed: Option<String>,
@@ -120,13 +123,7 @@ fn hash_entry(
     budget: &mut u64,
 ) -> std::io::Result<()> {
     use sha2::Digest;
-    use std::{
-        io::Read,
-        os::unix::{
-            ffi::OsStrExt,
-            fs::{MetadataExt, OpenOptionsExt},
-        },
-    };
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e)
@@ -163,21 +160,73 @@ fn hash_entry(
             h.update(n.to_le_bytes());
         }
     } else {
-        *budget -= meta.len();
         let mut file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?;
-        let mut buf = [0; 64 * 1024];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            h.update(&buf[..n]);
+        let version = |m: &std::fs::Metadata| {
+            (
+                m.dev(),
+                m.ino(),
+                m.mode(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime(),
+                m.ctime_nsec(),
+            )
+        };
+        let expected = version(&meta);
+        if version(&file.metadata()?) != expected {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        hash_content(h, &mut file, meta.len(), budget)?;
+        if version(&file.metadata()?) != expected {
+            return Err(io::ErrorKind::InvalidData.into());
         }
     }
     Ok(())
+}
+
+/// Reads at most the bytes agreed before opening the file, including if the file grows.
+fn hash_content(
+    h: &mut sha2::Sha256,
+    input: impl io::Read,
+    expected: u64,
+    budget: &mut u64,
+) -> io::Result<()> {
+    use io::Read;
+    use sha2::Digest;
+    if expected > *budget {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut input = input.take(expected);
+    let mut buf = [0; 64 * 1024];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        *budget -= n as u64;
+        h.update(&buf[..n]);
+    }
+    if input.limit() != 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+}
+
+fn git_path(out: &[u8]) -> &Path {
+    Path::new(OsStr::from_bytes(out.strip_suffix(b"\n").unwrap_or(out)))
+}
+
+fn repo_top(repo: &Path) -> Result<PathBuf, String> {
+    let out = git_bytes(
+        repo,
+        &["rev-parse", "--show-toplevel"].map(OsStr::new),
+        None,
+    )?;
+    Ok(git_path(&out).into())
 }
 
 /// (plan digest, HEAD, porcelain status). The digest covers HEAD, what shows as changed, and the
@@ -185,15 +234,9 @@ fn hash_entry(
 /// `status` reads the same. It is read in pieces, so a large file never refuses a preview.
 fn digest(path: &std::path::Path) -> Result<(String, String, String), String> {
     use sha2::{Digest, Sha256};
-    use std::os::unix::ffi::OsStrExt;
     let head = git_out(path, &["rev-parse", "HEAD"])?;
     let por = git_out(path, &["status", "--porcelain"])?;
-    let top = git_bytes(
-        path,
-        &["rev-parse", "--show-toplevel"].map(OsStr::new),
-        None,
-    )?;
-    let top = std::path::Path::new(OsStr::from_bytes(top.trim_ascii_end()));
+    let top = repo_top(path)?;
     let listed = git_bytes(
         path,
         &["status", "--porcelain", "-z", "--untracked-files=all"].map(OsStr::new),
@@ -427,17 +470,8 @@ impl Runtime {
         // The effective *push* destination (`pushurl`/`url.*.pushInsteadOf`), which is where
         // ship.push actually sends: binding or showing the fetch URL would mislead when they differ.
         // A remote may have several push destinations: every one is shown.
-        let url = git_out(
-            &path,
-            &["remote", "get-url", "--push", "--all", remote_name],
-        )
-        .ok()
-        .map(|u| {
-            u.lines()
-                .map(crate::redact::strip_url_userinfo)
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
+        let push_urls = super::dispatch::push_urls(&path, remote_name).unwrap_or_default();
+        let url = super::dispatch::shown_push_urls(&push_urls);
         let numstat = git_out(&path, &["diff", "--numstat", "HEAD"]).unwrap_or_default();
         // Looked at, never run: reads switch the repository's hooks off, so the real list comes from
         // the repository's own files (see gitsafe::inspect).
@@ -467,6 +501,7 @@ impl Runtime {
                     branch: branch.clone(),
                     head: head.clone(),
                     remote: url.as_ref().map(|_| remote_name.to_string()),
+                    push_urls,
                     digest: dg.clone(),
                     committed: None,
                     pushed: None,
@@ -580,15 +615,6 @@ impl Runtime {
         )
     }
 
-    fn remote_sha(path: &std::path::Path, remote: &str, branch: &str) -> Option<String> {
-        git_out(
-            path,
-            &["ls-remote", remote, &format!("refs/heads/{branch}")],
-        )
-        .ok()
-        .and_then(|o| o.split_whitespace().next().map(String::from))
-    }
-
     fn x_ship_push(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "plan")?;
         let confirm = req_str(p, "confirm")?;
@@ -598,6 +624,7 @@ impl Runtime {
             branch,
             head,
             remote,
+            push_urls,
             ..
         } = self.plan_get(id)?;
         if let Some(run_id) = &run_id {
@@ -638,6 +665,12 @@ impl Runtime {
         if let Some(run_id) = &run_id {
             self.validate_run_checkout(run_id, &path)?;
         }
+        if !super::dispatch::push_urls(&path, &remote).is_ok_and(|urls| urls == push_urls) {
+            return Err(err(
+                "stale_plan",
+                "the remote's push destinations changed since the preview; preview again",
+            ));
+        }
         let mut push = crate::gitsafe::command(&path, crate::gitsafe::Profile::Publish);
         push.args([
             "push",
@@ -659,8 +692,8 @@ impl Runtime {
                 sanitize(&String::from_utf8_lossy(&out.stderr), 2000, true),
             ));
         }
-        let remote_sha = Self::remote_sha(&path, &remote, &branch);
-        let ok = remote_sha.as_deref() == Some(head.as_str());
+        let (remote_sha, ok) =
+            super::dispatch::observed_push(&path.to_string_lossy(), &push_urls, &branch, &head);
         if !out.complete && !ok {
             return Err(err(
                 "outcome_uncertain",
@@ -1016,17 +1049,20 @@ fn undo_merge(
     merged: &str,
     sha: &str,
 ) -> Result<Vec<String>, String> {
-    let top = PathBuf::from(git_out(repo, &["rev-parse", "--show-toplevel"])?);
-    let run = |args: &[&str]| super::git_out_publish(&top, &[&UNDO[..], args].concat());
-    if run(&["rev-parse", "HEAD"])? != base {
+    let top = repo_top(repo)?;
+    let run_raw = |args: &[&OsStr]| {
+        super::git_out_publish_bytes(&top, &[&UNDO.map(OsStr::new)[..], args].concat())
+    };
+    let run = |args: &[&str]| run_raw(&args.iter().map(OsStr::new).collect::<Vec<_>>());
+    if run(&["rev-parse", "HEAD"])?.strip_suffix(b"\n") != Some(base.as_bytes()) {
         return Err("HEAD moved while the merge ran; nothing was changed".into());
     }
-    let names = |args: &[&str]| -> Result<BTreeSet<String>, String> {
+    let names = |args: &[&str]| -> Result<BTreeSet<PathBuf>, String> {
         let out = run(args)?;
         Ok(out
-            .split('\0')
+            .split(|b| *b == 0)
             .filter(|p| !p.is_empty())
-            .map(String::from)
+            .map(|p| PathBuf::from(OsStr::from_bytes(p)))
             .collect())
     };
     let diff = |args: &[&str]| {
@@ -1045,21 +1081,21 @@ fn undo_merge(
     let edited = diff(&["diff-files"])?;
     let added = diff(&["diff-tree", "-r", "--diff-filter=A", base, merged])?;
     let deleted = diff(&["diff-tree", "-r", "--diff-filter=D", base, merged])?;
-    let there = |p: &str| top.join(p).symlink_metadata().ok();
+    let there = |p: &Path| top.join(p).symlink_metadata().ok();
     let (mut unstage, mut remove, mut restore, mut left) = (vec![], vec![], vec![], vec![]);
     for p in &touched {
-        let p = p.as_str();
+        let p = p.as_path();
         if !staged.contains(p) {
             // Never written by the merge, or already back.
             if edited.contains(p) {
-                left.push(p.to_string());
+                left.push(p.to_string_lossy().into_owned());
             }
         } else if unlike.contains(p) {
-            left.push(p.to_string());
+            left.push(p.to_string_lossy().into_owned());
         } else {
             unstage.push(p);
             if edited.contains(p) || (deleted.contains(p) && there(p).is_some()) {
-                left.push(p.to_string());
+                left.push(p.to_string_lossy().into_owned());
             } else if added.contains(p) {
                 remove.push(p);
             } else {
@@ -1067,13 +1103,19 @@ fn undo_merge(
             }
         }
     }
-    for chunk in unstage.chunks(500) {
-        run(&[&["reset", "-q", base, "--"][..], chunk].concat())?;
-    }
+    let apply_paths = |prefix: [&str; 4], paths: &[&Path]| -> Result<(), String> {
+        for chunk in paths.chunks(500) {
+            let mut args = prefix.map(OsStr::new).to_vec();
+            args.extend(chunk.iter().map(|path| path.as_os_str()));
+            run_raw(&args)?;
+        }
+        Ok(())
+    };
+    apply_paths(["reset", "-q", base, "--"], &unstage)?;
     // Removals first: a folder the merge added may stand where `base` has a file.
     for p in remove {
         let path = top.join(p);
-        std::fs::remove_file(&path).map_err(|e| format!("{p}: {e}"))?;
+        std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", p.display()))?;
         for dir in path.ancestors().skip(1).take_while(|d| *d != top) {
             if std::fs::remove_dir(dir).is_err() {
                 break;
@@ -1082,24 +1124,27 @@ fn undo_merge(
     }
     // A folder now where the file goes, or a file or link where its folder goes, holds something
     // the merge did not write.
-    let (clear, blocked): (Vec<&str>, Vec<&str>) = restore.into_iter().partition(|p| {
+    let (clear, blocked): (Vec<&Path>, Vec<&Path>) = restore.into_iter().partition(|p| {
         !there(p).is_some_and(|m| m.is_dir())
-            && std::path::Path::new(p)
-                .ancestors()
+            && p.ancestors()
                 .skip(1)
                 .filter(|a| !a.as_os_str().is_empty())
                 .all(|a| top.join(a).symlink_metadata().map_or(true, |m| m.is_dir()))
     });
-    left.extend(blocked.into_iter().map(String::from));
-    for chunk in clear.chunks(500) {
-        run(&[&["checkout", "-q", base, "--"][..], chunk].concat())?;
-    }
+    left.extend(
+        blocked
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned()),
+    );
+    apply_paths(["checkout", "-q", base, "--"], &clear)?;
     // The merge's own leftover state, so that nothing later picks up its message.
-    if run(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok_and(|m| m == sha) {
+    if run(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        .is_ok_and(|m| m.strip_suffix(b"\n") == Some(sha.as_bytes()))
+    {
         run(&["merge", "--quit"])?;
     }
     for name in ["SQUASH_MSG", "MERGE_MSG"] {
-        let file = top.join(run(&["rev-parse", "--git-path", name])?);
+        let file = top.join(git_path(&run(&["rev-parse", "--git-path", name])?));
         let _ = std::fs::remove_file(file);
     }
     Ok(left)
@@ -1127,12 +1172,28 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn hashing_does_not_read_past_the_measured_size() {
+        use sha2::Digest;
+        let mut input = io::Cursor::new(b"expected then new bytes");
+        let mut digest = sha2::Sha256::new();
+        let mut budget = 9;
+        hash_content(&mut digest, &mut input, 8, &mut budget).unwrap();
+        assert_eq!(input.position(), 8);
+        assert_eq!(budget, 1);
+        assert_eq!(digest.finalize(), sha2::Sha256::digest(b"expected"));
+    }
+
     /// Undoing a failed squash takes back what the merge wrote and nothing else: work done in the
     /// base checkout while it ran stays.
     #[test]
     fn undoing_a_merge_keeps_what_else_changed_in_the_checkout() {
-        let d = crate::test_support::unique_dir("undo-merge");
+        // A checkout name can end with whitespace, as can a file added by the merge.
+        let parent = crate::test_support::unique_dir("undo-merge");
+        let d = parent.join("checkout ");
         fs::create_dir_all(&d).unwrap();
+        #[cfg(target_os = "linux")]
+        let non_utf8 = d.join(OsStr::from_bytes(b"raw-\xff.txt"));
         let git = |args: &[&str]| crate::vcs::git(&d, args, None).unwrap();
         git(&["init", "-q", "-b", "main"]);
         for (f, text) in [
@@ -1143,6 +1204,8 @@ mod tests {
         ] {
             fs::write(d.join(f), text).unwrap();
         }
+        #[cfg(target_os = "linux")]
+        fs::write(&non_utf8, "base raw").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-qm", "base"]);
         let base = git(&["rev-parse", "HEAD"]);
@@ -1151,7 +1214,9 @@ mod tests {
         fs::write(d.join("shared"), "from the branch").unwrap();
         fs::remove_file(d.join("gone")).unwrap();
         fs::create_dir(d.join("new")).unwrap();
-        fs::write(d.join("new/g"), "g").unwrap();
+        fs::write(d.join("new/g "), "g").unwrap();
+        #[cfg(target_os = "linux")]
+        fs::write(&non_utf8, "changed raw").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-qm", "feature"]);
         let sha = git(&["rev-parse", "HEAD"]);
@@ -1174,7 +1239,9 @@ mod tests {
             assert_eq!(read(f).as_deref(), Some(text), "{f}");
         }
         assert!(!d.join("new").exists());
+        #[cfg(target_os = "linux")]
+        assert_eq!(fs::read_to_string(&non_utf8).unwrap(), "base raw");
         assert_eq!(git(&["diff", "--cached", "--name-only"]), "");
-        let _ = crate::test_support::remove_own(&d);
+        let _ = crate::test_support::remove_own(&parent);
     }
 }
