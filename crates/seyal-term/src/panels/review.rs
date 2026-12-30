@@ -60,6 +60,8 @@ pub(in crate::app) struct Comment {
     pub resolved: Option<bool>,
     pub sent: Option<(String, u64)>,
     pub edited_ms: Option<u64>,
+    /// When it was last reopened.
+    pub reopened_ms: Option<u64>,
     /// The base commit the comment was made on.
     pub revision: String,
     /// An old-side comment made on another base than the diff on screen: its line numbers name
@@ -68,11 +70,13 @@ pub(in crate::app) struct Comment {
 }
 
 impl Comment {
-    /// Not yet sent, or edited since it was.
+    /// Not yet sent, or edited or reopened since it was.
     pub(in crate::app) fn unsent(&self) -> bool {
         match &self.sent {
             None => true,
-            Some((_, at)) => self.edited_ms.is_some_and(|edited| edited > *at),
+            Some((_, at)) => [self.edited_ms, self.reopened_ms]
+                .iter()
+                .any(|changed| changed.is_some_and(|ms| ms > *at)),
         }
     }
 
@@ -100,6 +104,9 @@ impl Comment {
         let meta = match (self.resolved, &self.sent) {
             (Some(true), _) => return "Resolved by an agent".into(),
             (Some(false), _) => return "Resolved".into(),
+            (None, Some((agent, at))) if self.reopened_ms.is_some_and(|ms| ms > *at) => {
+                format!("Sent to {agent}, reopened since")
+            }
             (None, Some((agent, _))) if self.unsent() => format!("Sent to {agent}, edited since"),
             (None, Some((agent, _))) => format!("Sent to {agent}"),
             (None, None) => "Not sent".into(),
@@ -152,6 +159,7 @@ pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
                     )
                 }),
                 edited_ms: c["edited_ms"].as_u64(),
+                reopened_ms: c["reopened_ms"].as_u64(),
                 revision: plain(c["revision"].as_str().unwrap_or(""), 64),
                 elsewhere: false,
             })

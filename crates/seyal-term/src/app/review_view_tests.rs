@@ -529,6 +529,50 @@ fn each_state_of_the_view_says_what_it_is() {
 }
 
 #[test]
+fn a_comment_reopened_after_its_send_is_unsent_until_sent_again() {
+    let mut app = view_app();
+    let one = |resolved: Value, sent_at: u64, reopened: Value| {
+        json!({"comments":[{"id":7,"file":"a.rs","side":"new","line":2,"text":"t",
+            "state":"current","resolved":resolved,"reopened_ms":reopened,
+            "sent":{"agent":"fixer","at_ms":sent_at}}]})
+    };
+    listed(&mut app, one(Value::Null, 10, Value::Null));
+    let c = app.panels.review.comments[0].clone();
+    assert!(!c.unsent() && !c.sendable());
+    assert_eq!(c.meta(), "Sent to fixer");
+    listed(
+        &mut app,
+        one(json!({"by":"agent","at_ms":15}), 10, Value::Null),
+    );
+    assert!(!app.panels.review.comments[0].sendable());
+    listed(&mut app, one(Value::Null, 10, json!(20)));
+    let c = app.panels.review.comments[0].clone();
+    assert!(c.unsent() && c.sendable());
+    assert_eq!(c.meta(), "Sent to fixer, reopened since");
+    // The view says so, and Send takes it.
+    let spoken = app.review_view_accessible();
+    assert!(
+        spoken
+            .rows
+            .iter()
+            .any(|r| r.1.contains("Sent to fixer, reopened since"))
+    );
+    letter(&mut app, "s");
+    if app.form.is_none() {
+        agents(&mut app);
+    }
+    assert_eq!(preset_ids(&app), json!([7]));
+    app.form = None;
+    app.set_overlay(Overlay::None);
+    listed(&mut app, one(Value::Null, 30, json!(20)));
+    assert!(!app.panels.review.comments[0].sendable(), "sent again");
+}
+
+fn preset_ids(app: &App) -> Value {
+    app.form.as_ref().expect("the send form").preset["ids"].clone()
+}
+
+#[test]
 fn with_nothing_changed_since_the_send_the_view_says_so_above_the_comments() {
     let mut app = view_app();
     app.panels.review.show_since = true;
