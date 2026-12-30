@@ -1,7 +1,6 @@
 import type { NextConfig } from 'next';
 import { fileURLToPath } from 'node:url';
 import { loadAnalytics } from './src/lib/analytics';
-import { BLOG_ENABLED } from './site/flags';
 import { loadEnv } from './src/lib/env';
 
 const env = loadEnv();
@@ -17,9 +16,8 @@ const config: NextConfig = {
   images: { unoptimized: true },
   ...(env.basePath === '' ? {} : { basePath: env.basePath }),
   // Read by the search palette to find /pagefind/ under the base path.
-  env: { NEXT_PUBLIC_BASE_PATH: env.basePath, NEXT_PUBLIC_BLOG_ENABLED: BLOG_ENABLED ? '1' : '' },
-  // The blog route files are page.blog.tsx / route.blog.ts: they are routes only when BLOG_ENABLED is on (site/flags.ts).
-  pageExtensions: ['tsx', 'ts', ...(BLOG_ENABLED ? ['blog.tsx', 'blog.ts'] : [])],
+  env: { NEXT_PUBLIC_BASE_PATH: env.basePath },
+  pageExtensions: ['tsx', 'ts'],
   productionBrowserSourceMaps: false,
   reactStrictMode: true,
   poweredByHeader: false,

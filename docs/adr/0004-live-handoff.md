@@ -1,6 +1,6 @@
 # ADR-0004: Live daemon handoff
 
-Status: accepted for Unix. Covers STATE-009 and STATE-025. The current development implementation lives in `src/persistence/live.rs`. Stable macOS upgrades use an explicit cold restart ([PR #743](https://github.com/seyal-org/seyal/pull/743)).
+Status: accepted for Unix. Covers STATE-009 and STATE-025. The implementation lives in `src/persistence/live.rs`. Stable macOS upgrades use an explicit cold restart ([PR #743](https://github.com/seyal-org/seyal/pull/743)).
 
 ## Context
 

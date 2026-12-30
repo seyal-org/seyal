@@ -1,4 +1,3 @@
-import { BLOG_ENABLED } from '@site/flags.ts';
 import { describe, expect, it } from 'vitest';
 import { blogPosts } from '@site/blog-content.ts';
 import { FAQ, answerFor } from '@site/faq.ts';
@@ -31,7 +30,7 @@ describe('JSON-LD builders', () => {
     expect(q).toEqual(items.map((i) => plainText(i.answer)));
     expect(q.join('')).not.toContain('`');
   });
-  it.skipIf(!BLOG_ENABLED)('docs and blog graphs validate', () => {
+  it('docs and blog graphs validate', () => {
     const post = blogPosts()[0];
     if (!post) throw new Error('no blog post');
     const g = graphOf(u, [

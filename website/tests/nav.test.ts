@@ -1,4 +1,3 @@
-import { BLOG_ENABLED } from '@site/flags.ts';
 import { describe, expect, it } from 'vitest';
 import { FOOTER_NAV, PAGES, PRIMARY_NAV, isCurrent } from '@site/nav.ts';
 
@@ -18,13 +17,14 @@ describe('nav registry', () => {
     expect(FOOTER_NAV.map((l) => l.label)).toEqual([
       'Docs',
       'Release status',
-      ...(BLOG_ENABLED ? ['Blog'] : []),
+      'Blog',
       'Security',
       'Privacy',
       'Changelog',
       'FAQ',
       'About',
       'For agents',
+      'Report a problem',
       'GitHub',
       'License (Apache-2.0)',
     ]);

@@ -107,7 +107,7 @@ export function ChangelogBody({ releases }: { releases: readonly Release[] }) {
         </ul>
         <p className={styles.after}>
           Behaviour changes for existing users are in the{' '}
-          <a href={sourceUrl('docs/upgrade.md')}>upgrade notes</a>. A feed is not published yet.
+          <a href={sourceUrl('docs/upgrade.md')}>upgrade notes</a>.
         </p>
       </section>
     </Page>

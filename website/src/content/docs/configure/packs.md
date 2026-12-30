@@ -3,7 +3,7 @@ title: Feature packs
 description: Six groups of features you can switch off, what each covers, and what a refused call looks like.
 ---
 
-A pack is a named group of Seyal's actions with its own stored data. Seyal has six, and all are on by default. Terminals, tabs, panes, layout, save and restore, settings, permissions, events, alerts and basic agent control are core, not part of any pack, and always work. (**Not in release 2026.12.16**)
+A pack is a named group of Seyal's actions with its own stored data. Seyal has six, and all are on by default. Terminals, tabs, panes, layout, save and restore, settings, permissions, events, alerts and basic agent control are core, not part of any pack, and always work.
 
 ## The six packs
 
