@@ -223,7 +223,13 @@ fn fixture_files() -> Vec<(String, String, PathBuf)> {
         for f in std::fs::read_dir(kind.path()).unwrap() {
             let f = f.unwrap();
             let name = f.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".jsonl") {
+            // These files are direct ACP wire exchanges and have no recorder envelope.
+            if name.ends_with(".jsonl")
+                && !matches!(
+                    name.as_str(),
+                    "acp-initialize.jsonl" | "acp-no-account.jsonl"
+                )
+            {
                 out.push((
                     kind.file_name().to_string_lossy().into_owned(),
                     name,

@@ -845,7 +845,10 @@ pub struct Agent {
     /// This record's conversation for `thread.*` and `context.*`.
     pub(crate) conversation: Conversation,
     /// The provider's own conversation id, if the agent or its hook reported it.
+    /// Binding selected by control, eligible for recovery and handoff.
     pub provider_session: Option<String>,
+    /// Live pane observation only. Never copied to a durable run or restored.
+    pub(crate) observed_provider_session: Option<String>,
     /// The transcript file this occupant's own hook named, private to Core: never serialized,
     /// logged or shown. See `agents::transcript`.
     pub transcript: Option<TranscriptRef>,
@@ -896,6 +899,20 @@ pub(crate) fn submission_generation_high_water() -> u64 {
 }
 
 impl Agent {
+    pub(crate) fn transcript_session(&self) -> Option<&str> {
+        self.provider_session
+            .as_deref()
+            .or(self.observed_provider_session.as_deref())
+    }
+
+    pub(crate) fn bind_control_session(&mut self, provider_session: String) {
+        if self.provider_session.as_deref() != Some(&provider_session) {
+            self.transcript = None;
+        }
+        self.observed_provider_session = None;
+        self.provider_session = Some(provider_session);
+    }
+
     pub(crate) fn retain_ambiguous_approval(&mut self) {
         if self.approval_guard.is_some_and(|guard| guard.ambiguous) {
             return;

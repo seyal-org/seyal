@@ -1,0 +1,22 @@
+  question
+                     You can use Ctrl+J to write a new line
+
+                                     <WORKSPACE>
+
+       Users should independently verify accuracy of AI-generated content.
+
+
+ ──────────────────────────────────────────────────────────────────────────────
+ Do you trust this folder?
+ Trusting a folder allows Bob Shell to execute commands it suggests. This is a
+ security feature to prevent accidental execution in untrusted directories.
+ ──────────────────────────────────────────────────────────────────────────────
+ → 1. Trust folder (<WORKSPACE>)
+   2. Trust parent folder (<PARENT>)
+   3. Don't trust
+
+   ↑↓ (1/3)
+
+ Press ESC or CTRL+C to exit
+
+ ──────────────────────────────────────────────────────────────────────────────

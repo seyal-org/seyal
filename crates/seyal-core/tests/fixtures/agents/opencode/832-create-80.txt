@@ -1,0 +1,23 @@
+ ! Recorded local reply.         +
+  ┃
+  ┃  issue832-create-first
+  ┃
+
+     ← Write folder-for-recording-very-long-file-paths/nested-directory-for-
+       multiline-edit-preview/created-first.py
+
+  ┃
+  ┃  △ Permission required
+  ┃    → Edit folder-for-recording-very-long-file-paths/nested-directory-
+  ┃      for-multiline-edit-preview/created-first.py
+  ┃
+  ┃   1 + total_01 = 1  # updated recording fixture line 01               █
+  ┃   2 + total_02 = 2  # updated recording fixture line 02               ▀
+  ┃   3 + total_03 = 3  # updated recording fixture line 03
+  ┃   4 + total_04 = 4  # updated recording fixture line 04
+  ┃   5 + total_05 = 5  # updated recording fixture line 05
+  ┃   6 + total_06 = 6  # updated recording fixture line 06
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject  ctrl+f fullscreen  ⇆ select  enter con
+  ┃

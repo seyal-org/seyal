@@ -1,0 +1,129 @@
+recorded_with = "gemini 0.74.1"
+
+[[case]]
+state = "working"
+file = "working80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "working120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "approval120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "persistent120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "trust80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "auth80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "question120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "done"
+file = "after-agent.json"
+origin = "stub-model"
+event = "AfterAgent"
+
+[[case]]
+state = "idle"
+file = "idle80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "idle120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "unknown-help.txt"
+origin = "no-account"
+
+[[case]]
+state = "failed"
+file = "failed80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "failed"
+file = "failed120.cells.json"
+origin = "stub-model"
+styled = true
+
+[limits.background]
+status = "partial"
+reason = "The real CLI footer reports a background process. AfterAgent carries no task list, and Core's screen rules cannot emit a background wait."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "resume.txt"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "tested"
+evidence = "answer.json"
+
+[actions.handover]
+status = "tested"
+evidence = "handover.txt"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "tested"
+evidence = "transcript-read.json"
+
+[actions.acp]
+status = "tested"
+evidence = "acp-initialize.jsonl"
+
+[actions.hooks]
+status = "tested"
+evidence = "after-agent.json"
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp.txt"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

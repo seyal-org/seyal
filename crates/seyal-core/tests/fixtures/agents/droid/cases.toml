@@ -1,0 +1,186 @@
+recorded_with = "droid 1.42.0"
+
+[[case]]
+state = "input"
+file = "sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "sign-in-120.txt"
+origin = "no-account"
+
+[[case]]
+state = "working"
+file = "hook-UserPromptSubmit.json"
+origin = "stub-model"
+event = "UserPromptSubmit"
+
+[[case]]
+state = "done"
+file = "hook-Stop.json"
+origin = "stub-model"
+event = "Stop"
+
+[[case]]
+state = "working"
+file = "hook-PostToolUse.json"
+origin = "stub-model"
+event = "PostToolUse"
+
+[[case]]
+state = "unknown"
+file = "hook-SessionStart.json"
+origin = "stub-model"
+event = "SessionStart"
+
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-short-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-48.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-trust-80.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-question-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-approve-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-deny-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-hook-permission.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "input"
+file = "account-hook-question.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "done"
+file = "account-hook-stop.json"
+origin = "account"
+event = "Stop"
+
+[[case]]
+state = "working"
+file = "account-hook-submit.json"
+origin = "account"
+event = "UserPromptSubmit"
+
+[limits.failed]
+status = "partial"
+reason = "A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer."
+
+[limits.done]
+status = "partial"
+reason = "Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field."
+
+[limits.background]
+status = "partial"
+reason = "The signed-in composer footer reports a running process. Stop contains no structured task array."
+
+[limits.idle]
+status = "partial"
+reason = "The empty composer paints an inverted blank inside a box and hides its VT cursor. The current rendered-cursor rule cannot anchor this geometry."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "partial"
+reason = "Enter approved one edit and Escape cancelled. The active choice is indicated only by foreground and bold cells, so the text rule cannot safely send keys."
+
+[actions.handover]
+status = "partial"
+reason = "The bounded Droid prompt marker exposes draft text. The empty box hides the VT cursor and cannot establish lifecycle idle."
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp-local.txt"
+
+[actions.resume]
+status = "tested"
+evidence = "account-resume-80.txt"
+
+[actions.transcript]
+status = "tested"
+evidence = "account-transcript-reply.jsonl"
+
+[actions.hooks]
+status = "tested"
+evidence = "account-hook-permission.json"
+
+[actions.acp]
+status = "partial"
+reason = "initialize succeeded. session/new required Factory sign-in."

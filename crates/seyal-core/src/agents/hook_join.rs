@@ -132,12 +132,23 @@ impl crate::runtime::Runtime {
             .agents
             .locked()
             .get(name)
-            .filter(|a| a.session == session && a.pane.as_deref() == Some(pane))
+            .filter(|a| {
+                a.session == session
+                    && a.pane.as_deref() == Some(pane)
+                    && a.kind == kind
+                    && a.provider_session
+                        .as_deref()
+                        .is_none_or(|bound| bound == provider_session)
+            })
             .map(|a| {
                 (
                     a.run.id.clone(),
                     a.submission_generation,
-                    a.transcript.clone(),
+                    a.provider_session
+                        .as_deref()
+                        .filter(|id| *id == provider_session)
+                        .and(a.transcript.as_ref())
+                        .cloned(),
                 )
             });
         let Some((run_id, generation, named)) = identity else {
@@ -218,7 +229,14 @@ impl crate::runtime::Runtime {
             .agents
             .locked()
             .get(name)
-            .filter(|a| a.session == session && a.pane.as_deref() == Some(pane))
+            .filter(|a| {
+                a.session == session
+                    && a.pane.as_deref() == Some(pane)
+                    && a.kind == kind
+                    && a.provider_session
+                        .as_deref()
+                        .is_none_or(|bound| bound == provider_session)
+            })
             .map(|a| (a.run.id.clone(), a.submission_generation));
         let Some((run_id, generation)) = identity else {
             return;

@@ -1,0 +1,23 @@
+   Recorded local reply.           Recorded local reply.         +
+  ┃
+
+     Error: Local recording provider rejected the request.
+
+     Build · Recording · 7ms
+
+  ┃
+  ┃  parity-bg-run
+  ┃
+
+     + 1 command
+
+     Recorded local reply.
+
+     Build · Recording · 2.5s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Recording local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  <work>                                            ↓ 1 shell  ctrl+p commands

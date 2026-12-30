@@ -1,0 +1,11 @@
+{
+  "session_id": "<ID>",
+  "transcript_path": "<HOME>/.factory/sessions/<WORKSPACE>/<ID>.jsonl",
+  "cwd": "<HOME>/work",
+  "permission_mode": "auto-low",
+  "hook_event_name": "SessionEnd",
+  "message_id": "<ID>",
+  "reason": "other",
+  "session_duration_ms": 1896,
+  "message_count": 7
+}

@@ -939,13 +939,14 @@ impl Runtime {
     }
 
     fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
-        self.ext_start_made_with_run(p, None)
+        self.ext_start_made_with_run(p, None, None)
     }
 
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
         p: Value,
         stable_identity: Option<&runs::Identity>,
+        takeover_session: Option<&str>,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
@@ -1047,7 +1048,7 @@ impl Runtime {
             .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.start_agent_pty(p.clone(), launch)
+            self.start_agent_pty(p.clone(), launch, takeover_session)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();

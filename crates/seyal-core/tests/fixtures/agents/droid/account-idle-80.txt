@@ -1,0 +1,23 @@
+                             ╔═══════════════════╗
+                             ║     D R O I D     ║
+                             ╚═══════════════════╝
+
+                                    v1.42.0
+
+  TIP: Select Auto Model to automatically pick the best model for each task a…
+
+               shift+tab to cycle modes · ctrl+N to cycle models
+                    ctrl+L for autonomy · tab for reasoning
+
+                      Skills (…)  MCPs (0)  Connectors (…)
+
+   Hooks SessionStart → startup
+    └─ /[redacted]/... : Exit code 0
+
+
+
+ Auto (Med) · allow reversible commands                           GLM-5.3 (Max)
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ >                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+? for help                                                             GHOSTTY ᗣ

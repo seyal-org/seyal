@@ -413,3 +413,106 @@ fn copilot_reads_each_recorded_composer_only_with_the_cursor_on_its_empty_row() 
         assert_eq!(loaded.draft("copilot", &draft), Draft::Present);
     }
 }
+
+#[test]
+fn an_inverted_letter_needs_the_exact_styled_hint_to_count_as_empty() {
+    let kind = "fixture-editor";
+    let mut loaded = loaded();
+    let profile = crate::agents::profile::parse(
+        r#"
+id = "fixture-editor"
+version = "1"
+engine = 1
+display = "Fixture editor"
+[launch]
+command = ["editor"]
+[detect]
+drop_rules = ["*"]
+[[detect.rules]]
+id = "editor"
+state = "idle"
+tail = 5
+contains = ["❯", "for shortcuts"]
+[[detect.rules]]
+id = "failed"
+state = "failed"
+tail = 3
+contains = ["API Error:"]
+[input]
+marks = ["❯"]
+placeholders = ["Send a message to try again"]
+[input.painted_suggestion]
+border = "─"
+plain_foreground = [95, 95, 95]
+[input.rendered_cursor]
+inverted_hint = true
+column = 2
+footer = "? for shortcuts"
+footer_rows = 1
+separators = ["─"]
+[input.failure]
+chrome = ["◐ medium · /effort", "─"]
+"#,
+    )
+    .unwrap();
+    loaded.manifest.kinds.insert(kind.into(), profile.kind);
+
+    let rule = "─".repeat(80);
+    let status = " ".repeat(62) + "◐ medium · /effort";
+    let mut view = screen(
+        &[
+            "∷ API Error: fixture failure",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            &status,
+            &rule,
+            "❯\u{a0}Send a message to try again",
+            &rule,
+            "⏸ manual mode on · ? for shortcuts",
+        ],
+        None,
+        0,
+    );
+    let foreground = Rgb(54, 65, 83);
+    let background = Rgb(255, 255, 255);
+    let error = Rgb(171, 0, 63);
+    for cell in &mut view.rows[0] {
+        cell.fg = error;
+    }
+    for cell in &mut view.rows[10] {
+        cell.fg = foreground;
+        cell.bg = background;
+    }
+    view.rows[10][2].fg = background;
+    view.rows[10][2].bg = foreground;
+    for cell in &mut view.rows[10][3.."❯ Send a message to try again".chars().count()] {
+        cell.fg = Rgb(95, 95, 95);
+    }
+    assert_eq!(loaded.draft(kind, &view), Draft::Absent);
+    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
+
+    let mut draft = view.clone();
+    for cell in &mut draft.rows[10][3..] {
+        cell.fg = foreground;
+    }
+    assert_eq!(loaded.draft(kind, &draft), Draft::Present);
+    assert_eq!(loaded.detect_live(kind, &draft).state, "unknown");
+    let mut other = view.clone();
+    other.rows[10][2].text = "T".into();
+    assert_eq!(loaded.draft(kind, &other), Draft::Present);
+
+    view.rows[10][2].text = " ".into();
+    for cell in &mut view.rows[10][3..] {
+        cell.text.clear();
+    }
+    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
+    view.cursor = Some(Cursor { x: 2, y: 10 });
+    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
+    view.rows[9][0].text = "newer output".into();
+    assert_eq!(loaded.detect_live(kind, &view).state, "idle");
+}
