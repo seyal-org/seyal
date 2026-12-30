@@ -47,6 +47,27 @@ impl Env {
             .unwrap()
     }
 
+    // The window registration probes this socket for its channel using core.info.
+    fn window_endpoint(&self) -> PathBuf {
+        let out = self
+            .command(&["session", "start", "window"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let output = String::from_utf8(out.stdout).unwrap();
+        let path = output
+            .trim_end_matches('\n')
+            .strip_prefix("window\trunning\t")
+            .unwrap_or_else(|| panic!("unexpected session start output: {output:?}"));
+        PathBuf::from(path)
+    }
+
     fn connect(&self) -> Client {
         let end = Instant::now() + Duration::from_secs(15);
         loop {
@@ -323,8 +344,7 @@ fn session_commands_start_and_list_named_services() {
             .is_empty()
     );
     // A window reports in; the service lists it, and forgets it when it says goodbye.
-    let window_socket = env.root.join("window.sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&window_socket).unwrap();
+    let window_socket = env.window_endpoint();
     c.call(
         "window.report",
         json!({"id":"w1","socket":window_socket,"focused":true,"session":"s1"}),
@@ -397,8 +417,7 @@ fn diagnostics_combine_core_the_window_gpu_and_recorded_panics_locally() {
     );
     assert_eq!(d["crashes"][0]["message"], "boom");
     // A window reports the adapter it renders with; unknown fields are dropped.
-    let window_socket = env.root.join("window.sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&window_socket).unwrap();
+    let window_socket = env.window_endpoint();
     c.call(
         "window.report",
         json!({"id": "w1", "socket": window_socket, "focused": true,

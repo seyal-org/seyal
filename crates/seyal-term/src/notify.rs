@@ -280,7 +280,6 @@ mod tests {
 
         let rt = Runtime::new();
         let windows = super::super::windows::install(&rt).unwrap();
-        let test_windows = windows.clone();
         let (tx, rx) = mpsc::channel();
         start(
             rt.clone(),
@@ -289,7 +288,10 @@ mod tests {
                 let _ = tx.send((title.to_owned(), body.to_owned()));
             }),
         );
-        let call = |action, params| rt.call(action, params).unwrap();
+        let call = |action, params| {
+            rt.call(action, params)
+                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
+        };
         assert_eq!(call("alert.config", json!({}))["channel"], "in_app");
         let request = |title| {
             call("request.create", json!({"kind":"approve","title":title}));
@@ -334,24 +336,16 @@ mod tests {
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");
 
-        // This test covers alert routing. The production window.report action separately checks
-        // the socket's channel handshake, so set the state directly instead of using a listener
-        // that cannot answer that handshake.
-        test_windows.report(
-            "test-window",
-            std::path::PathBuf::from("/unused"),
-            true,
-            Some(session.to_owned()),
-            None,
-        );
+        let bridge = super::super::SnapshotSocket::start_private(Runtime::new()).unwrap();
+        let report_window = |focused| {
+            call(
+                "window.report",
+                json!({"id":"test-window","socket":bridge.path,"focused":focused,"session":session}),
+            );
+        };
+        report_window(true);
         request("Approval while focused");
-        test_windows.report(
-            "test-window",
-            std::path::PathBuf::from("/unused"),
-            false,
-            Some(session.to_owned()),
-            None,
-        );
+        report_window(false);
         request("Approval with background window");
         // A subsequent explicit system alert proves that the notifier drained the earlier alerts.
         call(
