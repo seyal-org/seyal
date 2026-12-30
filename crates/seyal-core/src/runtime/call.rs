@@ -298,22 +298,15 @@ impl Runtime {
             "session.send_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                let s = self.get(&a.session)?;
-                guard_input_room(&s)?;
-                s.write_raw(a.text.into_bytes());
+                self.get(&a.session)?.try_write_text(a.text, false)?;
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                let s = self.get(&a.session)?;
-                guard_input_room(&s)?;
                 // A token or grant is automation: its text is not a person typing.
-                if automated_caller() {
-                    s.write_raw(a.text.into_bytes());
-                } else {
-                    s.type_text(a.text);
-                }
+                self.get(&a.session)?
+                    .try_write_text(a.text, !automated_caller())?;
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -675,20 +668,6 @@ pub(crate) fn call_low(
 fn automated_caller() -> bool {
     let c = crate::access::current();
     c.is_grant() || c.restricted() || !c.has("approve")
-}
-
-/// Refuses typed input when the program's input buffer is full, so a caller learns its text was
-/// not delivered instead of the queue dropping it silently (the drop would otherwise only show up
-/// in a test-only counter). Mirrors the `busy` backpressure `try_submit` already surfaces.
-fn guard_input_room(s: &Arc<crate::session::Session>) -> Result<(), crate::proto::ErrorBody> {
-    if s.input_has_room() {
-        Ok(())
-    } else {
-        Err(err(
-            "busy",
-            "terminal input queue is full; the program is not reading its input",
-        ))
-    }
 }
 
 /// The parameters that name a machine, at any depth (an approval or a schedule holds another

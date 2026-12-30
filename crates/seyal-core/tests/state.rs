@@ -313,8 +313,17 @@ fn core_stop_flags_are_checked_in_process() {
     let start = || Runtime::with_state(Some(state.clone())).cold_restore();
     assert!(start()["skipped"].is_string(), "the next start only");
     assert_eq!(start()["restored"].as_array().unwrap().len(), 1);
-    rt.call("core.stop", json!({"discard": true, "confirm": "discard"}))
-        .unwrap();
+    // This marker cannot be unlinked as a file. The next start still skips recovery.
+    std::fs::create_dir(dir.join("skip-restore-once")).unwrap();
+    let refused = start();
+    assert!(refused["cleanup_error"].is_string(), "{refused}");
+    assert_eq!(refused["restored"], json!([]));
+    // A successful discard does not need to replace that marker to skip recovery.
+    rt.call(
+        "core.stop",
+        json!({"discard": true, "confirm": "discard", "restore": false}),
+    )
+    .unwrap();
     assert!(!state.exists());
     assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 3);
     // no later save brings the discarded file back
