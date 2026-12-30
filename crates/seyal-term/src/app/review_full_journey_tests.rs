@@ -4,6 +4,7 @@
 //! again after a restart.
 
 use super::super::panels::review_view as view;
+use super::super::ui_tests::serve_for_window_tests;
 use super::*;
 use crate::test_support::{remove_own, root};
 use std::path::{Path, PathBuf};
@@ -55,12 +56,15 @@ fn scratch() -> Scratch {
     Scratch(dir)
 }
 
-fn app_on(state: &Path) -> App {
-    let mut app = App::with_runtime(None, Runtime::with_state(Some(state.to_owned())));
+/// The window on a Core that also serves its socket, so the agent's `seyalctl` reaches it.
+fn app_on(state: &Path) -> (App, PathBuf) {
+    let runtime = Runtime::with_state(Some(state.to_owned()));
+    let socket = serve_for_window_tests(runtime.clone());
+    let mut app = App::with_runtime(None, runtime);
     app.snapshot_mode = true;
     app.animations = false;
     app.viewport_size = (1400, 900);
-    app
+    (app, socket)
 }
 
 fn until(what: &str, mut ready: impl FnMut() -> bool) {
@@ -128,7 +132,7 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     let fixed = dir.0.join("fixed.out");
     let cli = dir.0.join("cli.txt");
 
-    let mut app = app_on(&state);
+    let (mut app, socket) = app_on(&state);
     let workspace = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
         .expect("workspace id")
@@ -204,7 +208,8 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     std::fs::write(
         &fix,
         format!(
-            "\"$SEYAL_CLI\" review.fixed '{}'\n",
+            "SEYAL_SOCKET='{}' \"$SEYAL_CLI\" review.fixed '{}'\n",
+            socket.display(),
             json!({"session": session.unwrap_or(""), "ids": ids})
         ),
     )
@@ -264,7 +269,7 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     assert_eq!(app.panels.review.undo, None);
     drop(app);
 
-    let app = app_on(&state);
+    let (app, _) = app_on(&state);
     let listed = app.call("review.list", json!({"path":repo}));
     let comments = listed["comments"].as_array().expect("comments");
     assert_eq!(comments.len(), 2, "{listed}");
