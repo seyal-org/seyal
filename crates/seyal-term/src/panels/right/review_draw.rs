@@ -113,7 +113,7 @@ impl Rows {
                 radii: [3.0; 4],
                 ..UiShape::default()
             });
-        } else if hovered && can_add {
+        } else if hovered && can_add && state.review.drag.is_none() {
             text(
                 scene,
                 [r[0] + 1.0, r[1], review::GUTTER, r[3]],

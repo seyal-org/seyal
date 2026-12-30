@@ -646,7 +646,10 @@ impl Frame<'_> {
                 self.colors.accent,
                 3.0,
             );
-        } else if contains(r, self.pointer) && self.can_comment(i) {
+        } else if self.state.review.drag.is_none()
+            && contains(r, self.pointer)
+            && self.can_comment(i)
+        {
             say(
                 scene,
                 [r[0] + 3.0, r[1], 12.0, r[3]],
@@ -732,8 +735,11 @@ fn half_line(
 
 fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     let view = &f.state.review.view;
-    f.under(scene, r, i, view.right_side, view.cursor == i);
-    let undo = hunk_undoable(f.state, &f.lines, i) && (contains(r, f.pointer) || view.cursor == i);
+    let on_cursor = f.state.review.drag.is_none() && view.cursor == i;
+    f.under(scene, r, i, view.right_side, on_cursor);
+    let undo = f.state.review.drag.is_none()
+        && hunk_undoable(f.state, &f.lines, i)
+        && (contains(r, f.pointer) || view.cursor == i);
     let cut = if undo { UNDO_WIDTH + 12.0 } else { 0.0 };
     f.code(scene, [r[0] + 10.0, r[1], r[2] - 20.0 - cut, r[3]], i);
     if undo {
