@@ -99,6 +99,8 @@ pub(crate) struct Record {
     pub edited_ms: Option<u64>,
     pub resolved: Option<Resolved>,
     pub sent: Option<Sent>,
+    /// When a resolved comment was last reopened. `review.fixed` needs a send after it.
+    pub reopened_ms: Option<u64>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -113,7 +115,7 @@ pub(crate) enum Stored {
 }
 
 impl Stored {
-    pub(super) fn known(&self) -> Option<&Record> {
+    pub(crate) fn known(&self) -> Option<&Record> {
         match self {
             Stored::Known(r) => Some(r),
             Stored::Other(_) => None,
@@ -586,7 +588,7 @@ impl Runtime {
         let more = end < total;
         // Only the repository-wide form, for a caller that sees the whole checkout.
         let since = (checkpoint.is_none() && scope.repo && scope.root_ok)
-            .then(|| crate::vcs::worktree::sent_since(&scope.root))
+            .then(|| self.x_sent_since(&scope.root))
             .flatten();
         Ok(
             json!({"checkpoint": checkpoint, "comments": comments, "total": total, "offset": offset,
@@ -655,6 +657,11 @@ impl Runtime {
                 at_ms: now_ms(),
                 by: by.into(),
             });
+            if !resolved {
+                // Later than the send it was resolved on.
+                let sent = r.sent.as_ref().map_or(0, |s| s.at_ms.saturating_add(1));
+                r.reopened_ms = Some(now_ms().max(sent));
+            }
             true
         })?;
         Ok(json!({"id": id, "resolved": resolved}))
@@ -717,7 +724,9 @@ impl Runtime {
                 // A person's mark stays theirs.
                 if r.resolved.is_some() {
                     resolved.push(r.id);
-                } else if r.edited_ms.is_none_or(|edited| edited <= sent_at) {
+                } else if r.edited_ms.is_none_or(|edited| edited <= sent_at)
+                    && r.reopened_ms.is_none_or(|reopened| reopened <= sent_at)
+                {
                     r.resolved = Some(Resolved {
                         at_ms: now_ms(),
                         by: "agent".into(),
@@ -750,30 +759,18 @@ impl Runtime {
         let id = id_of(p)?;
         let scope = self.x_review_scope(p, true)?;
         let file = self.review_file();
-        let emptied = {
+        {
             let mut d = file.edit()?;
             let found = d
                 .review_comments
                 .iter()
                 .position(|c| c.known().is_some_and(|r| r.id == id && scope.sees(r)))
                 .ok_or_else(|| no_comment(id))?;
-            let path = d
-                .review_comments
-                .remove(found)
-                .known()
-                .map(|r| r.path.clone());
-            path.filter(|path| {
-                !d.review_comments
-                    .iter()
-                    .filter_map(Stored::known)
-                    .any(|r| &r.path == path)
-            })
-        };
-        file.commit()?;
-        // The last comment of a checkout takes the snapshot of the last send with it.
-        if let Some(root) = emptied.map(PathBuf::from) {
-            let _ = crate::vcs::worktree::drop_sent(&root, &root);
+            d.review_comments.remove(found);
         }
+        file.commit()?;
+        // The last comment of a checkout takes the snapshot of its last send with it.
+        self.x_sweep_sent();
         Ok(json!({"id": id, "deleted": true}))
     }
 }

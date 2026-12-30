@@ -35,7 +35,7 @@ fn clean_text(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-fn common_dir(top: &Path) -> R<PathBuf> {
+pub(crate) fn common_dir(top: &Path) -> R<PathBuf> {
     let c = PathBuf::from(git(top, &["rev-parse", "--git-common-dir"], None)?);
     Ok(if c.is_absolute() { c } else { top.join(c) })
 }
@@ -469,7 +469,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     git(&top, &args, None)?;
     let _ = std::fs::remove_file(prov_file(&common, name));
     if let Some(root) = root {
-        let _ = drop_sent(&top, &root);
+        let _ = drop_sent(&common, &root);
     }
     Ok(
         json!({"removed": path, "branch": branch, "branch_kept": true,
@@ -504,19 +504,29 @@ fn parse_name_status(out: &str) -> Vec<Value> {
 /// A review start that has no name yet: an unreferenced commit of the working tree as it is now.
 /// Its message keeps the head, what was already dirty, the time and the checkout it was taken in.
 pub(crate) struct Start {
-    commit: String,
+    pub(crate) commit: String,
     head: String,
     dirty: Vec<String>,
 }
+
+/// Bytes of dirty file names a review start keeps, as written into its message.
+const MAX_DIRTY_BYTES: usize = 96 * 1024;
 
 pub(crate) fn make_start(path: &Path) -> std::io::Result<Start> {
     let run = |args: &[&str]| git(path, args, None).map_err(std::io::Error::other);
     let root = crate::vcs::root_of(path)?;
     let tree = snapshot_tree(path).map_err(std::io::Error::other)?;
     let head = run(&["rev-parse", "HEAD"])?;
+    // The message is one argument of `git commit-tree`, which has a size limit.
+    let mut room = MAX_DIRTY_BYTES;
     let dirty: Vec<String> = run(&["status", "--porcelain", "--untracked-files=all"])?
         .lines()
         .take(200)
+        .take_while(|line| {
+            room.checked_sub(Value::from(*line).to_string().len() + 1)
+                .map(|left| room = left)
+                .is_some()
+        })
         .map(String::from)
         .collect();
     let msg = json!({"head": head, "dirty": dirty, "at_ms": crate::platform::now_ms(),
@@ -560,19 +570,22 @@ pub(crate) fn sent_id(root: &Path) -> String {
     format!("sent-{name}")
 }
 
-/// `{begin, at_ms}` of the last send of the checkout at `root`, when one is kept.
-pub(crate) fn sent_since(root: &Path) -> Option<Value> {
+/// `{begin, at_ms}` of the last send of the checkout at `root`, when its ref still names `commit`.
+pub(crate) fn sent_since(root: &Path, commit: &str) -> Option<Value> {
     let id = sent_id(root);
-    let (_, meta) = begin_ref(root, &id).ok()?;
-    (meta["root"].as_str() == Some(root.to_string_lossy().as_ref()))
+    let (found, meta) = begin_ref(root, &id).ok()?;
+    (found == commit && meta["root"].as_str() == Some(root.to_string_lossy().as_ref()))
         .then(|| json!({"begin": id, "at_ms": meta["at_ms"]}))
 }
 
-/// Removes what is kept for the last send of the checkout at `root`, through the repository at
-/// `repo`. Nothing kept is not an error.
-pub(crate) fn drop_sent(repo: &Path, root: &Path) -> std::io::Result<()> {
+/// Removes what is kept for the last send of the checkout at `root` from the repository whose git
+/// directory is `common`. Nothing kept is not an error.
+pub(crate) fn drop_sent(common: &Path, root: &Path) -> std::io::Result<()> {
     let name = private_ref(format_args!("begin/{}", sent_id(root)));
-    git(repo, &["update-ref", "-d", &name], None)
+    let dir = common
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("the repository path is not UTF-8"))?;
+    git(common, &["--git-dir", dir, "update-ref", "-d", &name], None)
         .map(drop)
         .map_err(std::io::Error::other)
 }

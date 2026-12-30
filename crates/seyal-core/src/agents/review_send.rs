@@ -18,7 +18,7 @@ use crate::{
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
-    vcs::worktree::{make_start, name_start, sent_id},
+    vcs::worktree::make_start,
 };
 
 /// Bytes of a prompt that keeps its line breaks (`agent.prompt`'s own limit).
@@ -342,9 +342,8 @@ impl Runtime {
         }
         // Taken before the text is typed, since the agent may edit at once, and named only when
         // the send went through. A failure here never fails the send.
-        let start = (checkpoint.is_none() && !crate::access::current().is_grant())
-            .then(|| make_start(&scope.root).ok())
-            .flatten();
+        let marking = checkpoint.is_none() && !crate::access::current().is_grant();
+        let start = marking.then(|| make_start(&scope.root).ok()).flatten();
         if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
             return Err(replaced());
         }
@@ -358,8 +357,7 @@ impl Runtime {
             false,
             Self::grant_token().as_deref(),
         )?;
-        let since = start
-            .is_some_and(|start| name_start(&scope.root, &sent_id(&scope.root), &start).is_ok());
+        let since = marking && self.x_keep_sent(&scope.root, start.as_ref(), &out.sent);
         let recorded = self.x_review_record_sent(
             &out.sent,
             &Sent {
@@ -419,6 +417,84 @@ mod tests {
             anchor: "current",
         };
         (record, tracked)
+    }
+
+    /// A repository with one comment on its changed line, and the comment's id.
+    fn commented(rt: &Arc<Runtime>, name: &str) -> (std::path::PathBuf, u64) {
+        let d = std::fs::canonicalize(crate::test_support::unique_dir(name)).unwrap();
+        let git = |args: &[&str]| crate::vcs::git(&d, args, None).unwrap();
+        git(&["init", "-q", "--template=", "-b", "main"]);
+        std::fs::write(d.join("f"), "a\n").unwrap();
+        git(&["add", "f"]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(d.join("f"), "b\n").unwrap();
+        let tree = rt.call("changes.get", json!({"path": d})).unwrap()["tree"].clone();
+        let id = rt
+            .call(
+                "review.comment",
+                json!({"path": d, "tree": tree, "file": "f", "line": 1, "text": "x"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        (d, id)
+    }
+
+    #[test]
+    fn a_send_whose_comments_were_deleted_keeps_no_snapshot() {
+        let rt = Arc::new(Runtime::new());
+        for (name, action) in [
+            ("gone-one", "review.delete"),
+            ("gone-all", "privacy.delete"),
+        ] {
+            let (d, id) = commented(&rt, name);
+            let start = make_start(&d).unwrap();
+            // Deleted while the send was being typed.
+            let params = if action == "review.delete" {
+                json!({"path": d, "id": id})
+            } else {
+                json!({"what": ["review_comments"], "confirm": "delete"})
+            };
+            rt.call(action, params).unwrap();
+            assert!(!rt.x_keep_sent(&d, Some(&start), &[id]), "{action}");
+            let refs = crate::vcs::git(&d, &["for-each-ref"], None).unwrap();
+            assert!(!refs.contains("/begin/"), "{action}: {refs}");
+        }
+    }
+
+    #[test]
+    fn a_comment_reopened_while_it_is_being_sent_stays_open() {
+        let rt = Arc::new(Runtime::new());
+        let (d, id) = commented(&rt, "reopened-in-flight");
+        rt.call(
+            "agent.start",
+            json!({"name": "w", "kind": "standin", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+        .unwrap();
+        let (session, run_id) = rt.x_occupant("w").unwrap();
+        let before = now_ms();
+        rt.call("review.resolve", json!({"path": d, "id": id}))
+            .unwrap();
+        rt.call(
+            "review.resolve",
+            json!({"path": d, "id": id, "resolved": false}),
+        )
+        .unwrap();
+        let mut pane = crate::access::Caller::full();
+        pane.scopes = vec!["read".into(), "input".into()];
+        pane.sessions = Some(vec![session.clone()]);
+        let fixed = || {
+            crate::access::with_caller(Some(pane.clone()), || {
+                rt.call("review.fixed", json!({"session": session, "ids": [id]}))
+                    .unwrap()
+            })
+        };
+        let older = rt.x_send_under_way(&run_id, before.saturating_sub(1), &[id]);
+        assert_eq!(fixed()["refused"], json!([id]));
+        drop(older);
+        let _newer = rt.x_send_under_way(&run_id, now_ms() + 1, &[id]);
+        assert_eq!(fixed()["resolved"], json!([id]));
+        rt.call("agent.close", json!({"agent": "w"})).unwrap();
     }
 
     #[test]

@@ -71,12 +71,9 @@ fn revert_hunk(rt: &Arc<Runtime>, p: Value) -> CallResult {
     let mut a: Revert = params(p)?;
     let source = match (a.hunk.as_deref(), a.base.as_deref(), a.from.as_deref()) {
         (Some(hunk), Some(base), None) => vcs::hunk::Source::Hunk { base, hunk },
-        (None, _, Some(from)) => vcs::hunk::Source::Checkpoint { from },
+        (None, None, Some(from)) => vcs::hunk::Source::Checkpoint { from },
         _ => {
-            return Err(err(
-                "invalid_params",
-                "give hunk with base, or from, not both",
-            ));
+            return Err(err("invalid_params", "give hunk with base, or from alone"));
         }
     };
     a.path = rt.authorize_repo(&a.path)?;
