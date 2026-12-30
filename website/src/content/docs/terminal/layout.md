@@ -50,6 +50,8 @@ In the full sidebar, a glyph beside the task name shows the agent's state. Rest 
 
 The activity bars and clock sweep while their work continues. Other glyphs pulse briefly as the agent enters that state. Reduced motion keeps every glyph still.
 
+**Unreleased.** Sidebar tab rows use the same status icons as **Agents**. Rest the pointer on a tab to read the states of its panes. The approval and input icons pulse while the agent needs a response.
+
 Select **View activity** below the agent list or press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity.
 
 With tabs in the full sidebar, drag the divider to resize **Agents** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents appear as tiles and **+N** counts agents that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence.

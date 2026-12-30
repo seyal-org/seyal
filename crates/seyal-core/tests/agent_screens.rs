@@ -19,6 +19,7 @@ fn recorded_screens_read_as_what_they_show() {
     for (kind, file, want) in [
         ("claude", "claude-first.txt", "blocked"),
         ("claude", "claude-idle.txt", "idle"),
+        ("claude", "claude-question.txt", "blocked"),
         ("claude", "claude-working.txt", "working"),
         ("codex", "codex-first.txt", "idle"),
         ("codex", "codex-working.txt", "working"),

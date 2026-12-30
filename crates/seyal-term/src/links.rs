@@ -2,9 +2,8 @@
 //! label itself `https://docs...` and point at `file:///.../run.command`. So there is one
 //! validated opener:
 //! - `http`/`https` links open in the default browser (scheme allowlist, no control characters).
-//! - `file` links are never opened (on macOS `open` would run a `.command` or `.app`); at most the
-//!   file is revealed in the file manager, and not at all when the target is executable, a bundle
-//!   or a script type.
+//! - `file` links open in the default app, and not at all when the target is executable, a
+//!   bundle or a script type (the same check that guards revealing a file).
 //! - Every helper process runs under a deadline.
 //!
 //! Core has its own opener (`remote/modes.rs`, used for forwarded ports); the GUI is a client that
@@ -73,7 +72,9 @@ pub(super) fn file_path(url: &str) -> Result<PathBuf, &'static str> {
     if classify(url) != Link::File {
         return Err("not a file link");
     }
+    // A `#L12` fragment or `?query` is a location in the file, not part of its name.
     let rest = &url["file://".len()..];
+    let rest = &rest[..rest.find(['#', '?']).unwrap_or(rest.len())];
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
         return Err("file link names another host");
@@ -95,7 +96,23 @@ pub(super) fn file_path(url: &str) -> Result<PathBuf, &'static str> {
     if !path.starts_with('/') || path.contains('\0') {
         return Err("file link has no absolute path");
     }
-    Ok(PathBuf::from(path))
+    let mut found = PathBuf::from(&path);
+    // `file.rs:12` or `file.rs:12:3`: use the file when only the whole text does not exist.
+    if !found.exists() {
+        let mut bare = path.as_str();
+        for _ in 0..2 {
+            match bare.rsplit_once(':') {
+                Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                    bare = head
+                }
+                _ => break,
+            }
+        }
+        if bare != path && Path::new(bare).exists() {
+            found = PathBuf::from(bare);
+        }
+    }
+    Ok(found)
 }
 
 /// Why a path must not even be revealed, if so: an executable, an application bundle, a script
@@ -202,6 +219,13 @@ fn web_plan(url: &str, macos: bool, windows: bool) -> Result<(&'static str, Vec<
     } else {
         ("xdg-open", vec![url.to_owned()])
     })
+}
+
+/// What to run to open a file in its default application. Only called for a path that
+/// `refuse_reveal` accepted: no program, script or bundle.
+fn open_file_plan(path: &Path, macos: bool) -> (&'static str, Vec<String>) {
+    let program = if macos { "open" } else { "xdg-open" };
+    (program, vec![path.display().to_string()])
 }
 
 /// What to run to show a file in the file manager (never to open it).
@@ -329,13 +353,13 @@ pub(super) fn activate(url: &str) -> Outcome {
             if !path.exists() {
                 return Outcome::failed("Link not opened: the file does not exist");
             }
-            match reveal_plan(&path, cfg!(target_os = "macos")).map(|(p, a)| run_limited(p, &a)) {
-                Some(Ok(())) => Outcome::done(format!(
-                    "Revealed {}",
+            let (program, args) = open_file_plan(&path, cfg!(target_os = "macos"));
+            match run_limited(program, &args) {
+                Ok(()) => Outcome::done(format!(
+                    "Opened {}",
                     shorten(&path.display().to_string(), 80)
                 )),
-                Some(Err(e)) => Outcome::failed(format!("Link not opened: {e}")),
-                None => Outcome::failed("Link not opened: no file manager on this platform"),
+                Err(e) => Outcome::failed(format!("Link not opened: {e}")),
             }
         }
         Link::Refused => {
@@ -486,6 +510,20 @@ mod tests {
         let t = link_target("https://\\good.com/x");
         assert!(t.contains("good.com"), "{t}");
         assert_eq!(classify("https://example.com/a?b=1\\2"), Link::Web);
+    }
+
+    #[test]
+    fn a_file_link_drops_a_fragment_and_a_line_suffix() {
+        assert_eq!(
+            file_path("file:///tmp/a.txt#L12").unwrap(),
+            PathBuf::from("/tmp/a.txt")
+        );
+        let dir = std::env::temp_dir().join(format!("seyal-fl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.rs");
+        std::fs::write(&f, "x").unwrap();
+        let url = format!("file://{}:12:3", f.display());
+        assert_eq!(file_path(&url).unwrap(), f);
     }
 
     #[test]

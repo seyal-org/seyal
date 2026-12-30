@@ -231,6 +231,8 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         std::fs::write(path.join("sample.txt"), "synthetic").unwrap();
     }
     std::fs::write(actual.join("frame(1).svg"), "synthetic").unwrap();
+    std::fs::create_dir(actual.join("src")).unwrap();
+    std::fs::write(actual.join("src/lib.rs"), "synthetic").unwrap();
     let actual = actual.canonicalize().unwrap();
     let sample = actual.join("sample.txt");
     let script = r#"
@@ -245,6 +247,7 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         printf './sample.txt ../actual/sample.txt\n'
         printf '[Missing file](./absent.txt)\n'
         printf '[Unsafe target](mailto:person@example.test)\n'
+        printf 'src/lib.rs:42 src/lib.rs:42:7 src/lib.rs#L42 src/missing.rs:42\n'
         printf 'chat fixture rendered\n'
         sleep 20
     "#;
@@ -300,6 +303,11 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         "{unsafe_target}"
     );
     assert!(unsafe_target["scheme"].is_null(), "{unsafe_target}");
+    let source_url = format!("file://{}/src/lib.rs", actual.display());
+    for x in [2, 16, 31] {
+        assert_eq!(at(x, 9)["url"], source_url);
+    }
+    assert!(at(46, 9)["url"].is_null());
 }
 
 #[test]

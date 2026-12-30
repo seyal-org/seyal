@@ -149,7 +149,7 @@ impl CardPad {
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
 /// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
-/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
+/// header with its count and chevron, a tab row with its status icon, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
 /// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout

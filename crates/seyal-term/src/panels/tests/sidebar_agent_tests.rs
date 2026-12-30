@@ -592,10 +592,11 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             crate::app::appearance::Appearance::default().colors(false, false),
             &crate::app::appearance::Appearance::default(),
             true,
+            crate::app::gpu::Motion::None,
         );
         assert!(
-            words_of(&scene).iter().any(|text| text == word),
-            "the tab row draws {word}"
+            !words_of(&scene).iter().any(|text| text == word),
+            "the tab row draws an icon, not the word {word}"
         );
     }
     // A tab holding several agents reads the most urgent one's word, and a plain tab has none.
