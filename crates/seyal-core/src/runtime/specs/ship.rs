@@ -35,7 +35,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "review.fixed",
-        description: "An agent marks comments that review.send gave to its own run as fixed. Only the agent in that session's pane may call it; a person uses review.resolve. Refused ids (unknown, another run's, or edited after the send) come back in refused",
+        description: "An agent marks comments that review.send gave it as fixed. Only the agent in that session's pane may call it; a person uses review.resolve. Refused ids (unknown, sent to another agent, or edited after the send) come back in refused",
         scope: "input",
         params: "{session, ids:[int]}",
     },
