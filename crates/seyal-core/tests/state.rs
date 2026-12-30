@@ -307,9 +307,12 @@ fn core_stop_flags_are_checked_in_process() {
     assert_eq!(
         rt.call("settings.get", json!({"key":"core.restore"}))
             .unwrap()["value"],
-        "off"
+        "on"
     );
     assert!(state.exists());
+    let start = || Runtime::with_state(Some(state.clone())).cold_restore();
+    assert!(start()["skipped"].is_string(), "the next start only");
+    assert_eq!(start()["restored"].as_array().unwrap().len(), 1);
     rt.call("core.stop", json!({"discard": true, "confirm": "discard"}))
         .unwrap();
     assert!(!state.exists());

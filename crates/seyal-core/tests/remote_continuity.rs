@@ -306,8 +306,8 @@ fn peer(name: &str, reply: impl Fn(&Value) -> Result<Value, ErrorBody> + Send + 
         for mut c in l.incoming().flatten() {
             while let Ok(Some(Frame::Request(req))) = frame::read_frame_typed(&mut c) {
                 let r = if req.method == "core.hello" {
-                    let hello =
-                        json!({"negotiated": 1, "protocol": 1, "min_protocol": 1, "features": []});
+                    let hello = json!({"negotiated": 1, "protocol": 1, "min_protocol": 1, "features": [],
+                            "channel": seyal_client::channel::DIR});
                     Response::success(req.id, hello)
                 } else {
                     assert_eq!(req.method, "core.restrict", "called without the limits");

@@ -760,6 +760,48 @@ fn a_pane_limit_and_an_expiry_still_apply_to_kube_actions() {
     let _ = common::remove_own(&e.dir);
 }
 
+/// A person's approval of one call on a context the grant lacks opens that pane.
+#[test]
+fn a_person_approved_kube_call_opens_its_pane() {
+    let e = env("approved");
+    ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _) = connect(
+        &sock,
+        &mut admin,
+        json!({"label": "k", "kind": "agent", "subject": "k",
+            "scopes": ["read", "control"], "ttl_secs": 600}),
+    );
+    let params = json!({"context": "prod", "pod": "web-0"});
+    let r = agent
+        .call(
+            "approval.request",
+            json!({"action": "kube.exec_pane", "params": params}),
+        )
+        .unwrap();
+    admin
+        .call(
+            "request.answer",
+            json!({"id": r["request"], "approve": true}),
+        )
+        .unwrap();
+    let ran = agent
+        .call(
+            "approval.run",
+            json!({"approval": r["approval"], "nonce": r["nonce"],
+                "action": "kube.exec_pane", "params": params}),
+        )
+        .unwrap();
+    assert!(ran.to_string().contains("\"pane\""), "{ran}");
+    wait_for("the program", || pids(&e, "exec").len() == 1);
+    let _ = common::remove_own(&e.dir);
+}
+
 #[test]
 fn only_the_person_opening_a_context_makes_it_recent() {
     let e = env("recent-person");

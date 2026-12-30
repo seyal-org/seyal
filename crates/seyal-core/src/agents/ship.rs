@@ -948,7 +948,10 @@ impl Runtime {
             ));
         }
         let sha = f.branch_head.clone();
-        let run = |args: &[&str]| git_out(&repo, args);
+        // The repository's own hooks run here as they do for ship.commit and ship.push, so a
+        // repository that defines any must be trusted first. Recovery makes no commit.
+        crate::security::gittrust::require_publishable(self, &repo)?;
+        let run = |args: &[&str]| super::git_out_publish(&repo, args);
         let result = match strategy {
             "ff" => run(&["merge", "--ff-only", "--end-of-options", &sha]),
             "merge" => run(&["merge", "--no-ff", "-m", &message, "--end-of-options", &sha]),
@@ -960,7 +963,10 @@ impl Runtime {
             // started ff/no-ff merge has a MERGE_HEAD and is aborted, which keeps working-tree
             // edits not involved in the merge. A squash stages its result into the index AND
             // working tree with no MERGE_HEAD to abort: only what it wrote there is taken back.
-            let left = if strategy != "squash" && run(&["merge", "--abort"]).is_ok() {
+            let left = if strategy != "squash"
+                && super::git_out_publish(&repo, &[&UNDO[..], &["merge", "--abort"]].concat())
+                    .is_ok()
+            {
                 Ok(vec![])
             } else {
                 undo_merge(&repo, &f.base_head, &f.merged, &sha)
@@ -996,6 +1002,10 @@ impl Runtime {
     }
 }
 
+/// For the steps that undo a merge, in a repository that may publish: its filters apply, as they
+/// did when the merge wrote the files, but none of its hooks run.
+const UNDO: [&str; 3] = ["-c", "core.hooksPath=/dev/null", "--literal-pathspecs"];
+
 /// Takes back what a failed merge of `sha` wrote into the checkout at `repo`: every path the
 /// merge result `merged` changes whose index entry and file are still exactly what the merge
 /// wrote goes back to `base`. Returns the other paths of the merge that differ from `base` (edited
@@ -1007,7 +1017,7 @@ fn undo_merge(
     sha: &str,
 ) -> Result<Vec<String>, String> {
     let top = PathBuf::from(git_out(repo, &["rev-parse", "--show-toplevel"])?);
-    let run = |args: &[&str]| git_out(&top, &[&["--literal-pathspecs"][..], args].concat());
+    let run = |args: &[&str]| super::git_out_publish(&top, &[&UNDO[..], args].concat());
     if run(&["rev-parse", "HEAD"])? != base {
         return Err("HEAD moved while the merge ran; nothing was changed".into());
     }

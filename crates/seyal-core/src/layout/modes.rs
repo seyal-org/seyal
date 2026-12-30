@@ -129,17 +129,20 @@ impl Model {
     }
 
     pub fn set_master_stack(&mut self, tab: &str, ratio: f32) -> R<()> {
-        self.set_master_stack_in(tab, ratio, false)
+        self.set_master_stack_in(tab, ratio, false, None)
     }
 
     /// Master-stack with the master on the left (`top` false) or on top (`top` true, for a
-    /// portrait viewport) and the other panes stacked beside it.
-    pub fn set_master_stack_in(&mut self, tab: &str, ratio: f32, top: bool) -> R<()> {
-        let (master_dir, stack_dir) = if top {
-            (Dir::Down, Dir::Right)
-        } else {
-            (Dir::Right, Dir::Down)
-        };
+    /// portrait viewport) and the other panes sharing the rest equally beside it. `master` is the
+    /// pane that gets the large place; without one it is the tab's first pane.
+    pub fn set_master_stack_in(
+        &mut self,
+        tab: &str,
+        ratio: f32,
+        top: bool,
+        master: Option<&str>,
+    ) -> R<()> {
+        let dir = if top { Dir::Down } else { Dir::Right };
         if !(0.2..=0.8).contains(&ratio) {
             return Err(LayoutError::Invalid(
                 "master ratio must be within 0.2..=0.8".into(),
@@ -195,30 +198,11 @@ impl Model {
                 "master-stack needs at least two panes".into(),
             ));
         }
-        let mut stack = Node::Pane {
-            pane: ids[1].clone(),
-        };
-        for id in ids.iter().skip(2) {
-            stack = Node::Split {
-                dir: stack_dir,
-                ratio: 0.5,
-                a: Box::new(stack),
-                b: Box::new(Node::Pane { pane: id.clone() }),
-            };
+        if let Some(i) = ids.iter().position(|id| Some(id.as_str()) == master) {
+            ids[..=i].rotate_right(1);
         }
-        // The chain above is left-leaning, so a flat `1/(n-1)` ratio gives the panes wildly
-        // unequal shares (the deepest pane keeps half the stack). Setting each split's ratio from
-        // its pane counts makes every stacked pane the same size.
-        stack.equalize_area();
         t.previous_root = Some(root);
-        t.root = Some(Node::Split {
-            dir: master_dir,
-            ratio,
-            a: Box::new(Node::Pane {
-                pane: ids[0].clone(),
-            }),
-            b: Box::new(stack),
-        });
+        t.root = Node::master_stack(&ids, dir, ratio);
         t.master_ratio = ratio;
         t.layout_mode = LayoutMode::MasterStack;
         Ok(())

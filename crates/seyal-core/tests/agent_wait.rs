@@ -747,7 +747,16 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
-        let first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
+        let mut first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
+        // The client first asks a custom socket which channel it is; that is answered at once.
+        if let Some(seyal_protocol::frame::Frame::Request(r)) = &first
+            && r.method == "core.info"
+        {
+            let info = json!({"channel": seyal_client::channel::DIR});
+            let reply = seyal_protocol::frame::Response::success(r.id, info);
+            seyal_protocol::frame::write_frame(&mut conn, &reply).unwrap();
+            first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
+        }
         thread::sleep(std::time::Duration::from_millis(1900));
         if let Some(seyal_protocol::frame::Frame::Request(r)) = first {
             let reply = seyal_protocol::frame::Response::success(r.id, json!({}));

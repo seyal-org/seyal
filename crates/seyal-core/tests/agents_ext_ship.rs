@@ -166,7 +166,7 @@ fn fan_out_runs_in_separate_worktrees_with_observed_comparison() {
 fn failed_fan_preflight_keeps_references_to_worktrees_created_before_the_error() {
     let r = rt();
     let d = repo("fan-preflight", &[("base.txt", "base\n")]);
-    let occupied = d.join("worktrees").join("preflight-1");
+    let occupied = common::worktree_dir(&d, "preflight-1");
     std::fs::create_dir_all(&occupied).unwrap();
     std::fs::write(occupied.join("keep.txt"), "keep").unwrap();
     let error = r
@@ -871,4 +871,57 @@ fn ship_preview_never_shows_remote_credentials_and_keeps_a_bounded_plan_store() 
     );
     assert!(!c.to_string().contains("ghp_SUPERSECRET123"), "{c}");
     assert!(c.to_string().contains("github.com/o/r.git"), "{c}");
+}
+
+/// `ship.merge` runs the repository's hooks, so it asks for trust first and a refusing hook stops
+/// it with the base as it was.
+#[test]
+fn ship_merge_runs_hooks_of_a_trusted_repository_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    for strategy in ["merge", "squash"] {
+        let d = repo(&format!("hooks-{strategy}"), &[("f.txt", "base\n")]);
+        git(&d, &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(d.join("g.txt"), "g\n").unwrap();
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "feature"]);
+        git(&d, &["checkout", "-q", "main"]);
+        let head = git(&d, &["rev-parse", "HEAD"]);
+        std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+        let hook = d.join(".git/hooks/commit-msg");
+        let set = |body: &str| {
+            std::fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        set("echo rejected-by-hook >&2; exit 1");
+        let merge = || {
+            let c = ok(
+                &r,
+                "ship.merge_check",
+                json!({"repo": d, "branch": "feature", "base": "main"}),
+            );
+            r.call(
+                "ship.merge",
+                json!({"repo": d, "branch": "feature", "base": "main", "strategy": strategy,
+                    "message": "m", "confirm": c["confirm"]}),
+            )
+        };
+        let trust = || {
+            ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+        };
+        assert_eq!(merge().unwrap_err().code, "untrusted_repository");
+        trust();
+        let e = merge().unwrap_err();
+        assert_eq!(e.code, "merge_failed", "{}", e.message);
+        assert!(e.message.contains("rejected-by-hook"), "{}", e.message);
+        assert_eq!(git(&d, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&d, &["status", "--porcelain"]), "");
+        set("touch \"$(git rev-parse --git-dir)/ran\"");
+        trust();
+        assert_eq!(merge().unwrap()["merged"], true);
+        assert!(
+            d.join(".git/ran").exists(),
+            "{strategy}: the hook did not run"
+        );
+    }
 }

@@ -41,7 +41,7 @@ const fn spec(
 pub const SPECS: &[ActionSpec] = &[
     spec(
         "core.stop",
-        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false turns restore-on-start off; restart:true starts it again",
+        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false skips the restore at the next start; restart:true starts it again",
         "approve",
         "{if_idle?, discard?, confirm?:'discard', restore?, restart?}",
     ),

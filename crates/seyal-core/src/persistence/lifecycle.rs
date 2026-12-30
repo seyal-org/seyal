@@ -260,9 +260,23 @@ impl Runtime {
         out
     }
 
+    /// The file `core.stop {restore:false}` leaves for the next start only.
+    fn skip_restore_mark(&self) -> Option<std::path::PathBuf> {
+        Some(
+            self.state_file
+                .as_ref()?
+                .parent()?
+                .join(crate::roots::SKIP_RESTORE),
+        )
+    }
+
     /// Restore missing panes after a daemon restart. An authorized recovery choice starts a new
     /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
+        // Used up by this start whatever the setting says.
+        let skip_once = self
+            .skip_restore_mark()
+            .is_some_and(|mark| std::fs::remove_file(mark).is_ok());
         let on = self
             .settings
             .locked()
@@ -271,6 +285,9 @@ impl Runtime {
             .unwrap_or_default();
         if on == "off" {
             return json!({"restored": [], "skipped": "core.restore is off"});
+        }
+        if skip_once {
+            return json!({"restored": [], "skipped": "the last stop asked for no restore"});
         }
         let want: Vec<_> = {
             let live = self.sessions.locked();
@@ -461,14 +478,6 @@ impl Runtime {
                         return Err(err("busy", format!("not idle: {}", why.join("; "))));
                     }
                 }
-                if a.restore == Some(false) {
-                    let seq = {
-                        let mut s = self.settings.locked();
-                        s.values.insert("core.restore".into(), json!("off"));
-                        s.save()
-                    };
-                    self.flush_settings(seq);
-                }
                 if a.discard {
                     // Frozen first, under the layout write lock: a save still waiting for it sees
                     // the freeze and cannot recreate the file just removed.
@@ -486,6 +495,19 @@ impl Runtime {
                     }
                 } else {
                     self.save_layout();
+                }
+                if a.restore == Some(false)
+                    && let Some(mark) = self.skip_restore_mark()
+                {
+                    crate::private::write_durable(&mark, b"1").map_err(|error| {
+                        err(
+                            "io",
+                            format!(
+                                "could not note to skip the next restore ({:?})",
+                                error.kind()
+                            ),
+                        )
+                    })?;
                 }
                 crate::persistence::restore::save_all(self);
                 // Nobody will be here to answer: a request still waiting is denied now, so the

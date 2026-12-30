@@ -275,6 +275,13 @@ fn bind_approval(
     let mut g = rt.automation_file().edit()?;
     let d = &mut g.sched;
     let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
+        // A stopped schedule never runs again: approving it must not read as a success.
+        if let Some(why) = &s.stopped {
+            return Err(err(
+                "conflict",
+                format!("schedule {id} is over ({why}) and will not run; add it again"),
+            ));
+        }
         let h = digest(&s.action, &s.params);
         (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
             s.approved_hash = Some(h.clone());
@@ -373,6 +380,35 @@ pub struct New {
     pub expires_ms: Option<u64>,
     pub catchup: Option<String>,
     pub overlap: Option<String>,
+}
+
+/// How long past its time a one-shot still waiting for approval may wait. Later than this it is
+/// stopped rather than run at a time nobody chose.
+const APPROVAL_WAIT_MS: u64 = 3_600_000;
+const NEEDS_APPROVAL: &str = "needs approval";
+
+/// Whether a due schedule is a one-shot that has been waiting for approval too long, or was
+/// refused. The first time it is found waiting is put on its log.
+fn lapsed_one_shot(rt: &Arc<Runtime>, s: &Sched, now: u64) -> Option<&'static str> {
+    if s.every_ms.is_some() {
+        return None;
+    }
+    let waiting = !approved(&s.action, &s.params, &s.approved_hash);
+    let waited = waiting || s.log.iter().any(|e| e["skipped"] == NEEDS_APPROVAL);
+    if waited && now.saturating_sub(s.next_ms) > APPROVAL_WAIT_MS {
+        return Some("not approved in time");
+    }
+    let refused = waiting
+        && s.request.as_ref().is_some_and(|r| {
+            // Request ids restart with the process: it must still be this schedule's request.
+            rt.requests.locked().items.get(r).is_some_and(|r| {
+                r.answer == Some(json!(false))
+                    && r.review
+                        .as_ref()
+                        .is_some_and(|v| v["approve_via"]["params"]["id"] == s.id.as_str())
+            })
+        });
+    refused.then_some("refused")
 }
 
 pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
@@ -776,6 +812,25 @@ fn finish(
     rt.automation_file().save();
 }
 
+/// Puts on a one-shot's log, once, that its time came before its approval.
+fn note_waiting(rt: &Arc<Runtime>, s: &Sched, now: u64) {
+    if s.log.iter().any(|e| e["skipped"] == NEEDS_APPROVAL) {
+        return;
+    }
+    if let Some(x) = rt
+        .automation_file()
+        .d
+        .locked()
+        .sched
+        .schedules
+        .iter_mut()
+        .find(|x| x.id == s.id)
+    {
+        x.log.push(json!({"skipped": NEEDS_APPROVAL, "at_ms": now}));
+    }
+    rt.automation_file().save();
+}
+
 /// One firing on a pool worker: runs the action as its creator and records the outcome. The
 /// worker holds an admission and its task is committed, so the action is not refused at the door
 /// and the pool work it hands on (`script.invoke`) is kept and run even after shutdown began.
@@ -839,6 +894,31 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             ran.push(json!({"schedule": s.id, "outcome": {"stopped": why}}));
             continue;
         }
+        if let Some(why) = lapsed_one_shot(rt, &s, now) {
+            if let Some(x) = rt
+                .automation_file()
+                .d
+                .locked()
+                .sched
+                .schedules
+                .iter_mut()
+                .find(|x| x.id == s.id)
+            {
+                x.stopped = Some(why.into());
+                x.log.push(json!({"skipped": why, "at_ms": now}));
+            }
+            rt.automation_file().save();
+            // Nothing is left to approve. Request ids restart with the process: only its own.
+            if let Some(r) = s.request.as_deref()
+                && rt.schedule_to_bind(r).as_deref() == Some(s.id.as_str())
+            {
+                let _ = access::as_embedding(|| {
+                    rt.call("request.cancel", json!({"id": r, "reason": why}))
+                });
+            }
+            ran.push(json!({"schedule": s.id, "outcome": {"stopped": why}}));
+            continue;
+        }
         let every = s.every_ms.unwrap_or(0);
         let late = now.saturating_sub(s.next_ms);
         let missed = late.checked_div(every).unwrap_or(0);
@@ -854,12 +934,19 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
         } else if job_running {
             Some(json!({"skipped": "previous run still running"}))
         } else if !approved(&s.action, &s.params, &s.approved_hash) {
-            Some(json!({"skipped": "needs approval"}))
+            Some(json!({"skipped": NEEDS_APPROVAL}))
         } else {
             None
         };
         if let Some(o) = early {
-            finish(rt, &s, &o, None, now, missed);
+            // A one-shot that is due but not yet approved must not be consumed: `finish` would
+            // mark it finished (every_ms is None) and it would never run. It stays pending, for
+            // at most `APPROVAL_WAIT_MS`; periodic schedules and other skips record and go on.
+            if o["skipped"] == NEEDS_APPROVAL && s.every_ms.is_none() {
+                note_waiting(rt, &s, now);
+            } else {
+                finish(rt, &s, &o, None, now, missed);
+            }
             ran.push(json!({"schedule": s.id, "outcome": o}));
             continue;
         }
@@ -1066,6 +1153,104 @@ mod tests {
         let after = state(&rt, &id);
         assert_eq!(after.0.as_deref(), Some("finished"));
         assert_eq!(after.2, 1);
+    }
+
+    /// A one-shot whose action needs approval and is not approved by its due time must stay
+    /// pending (not be marked finished), so it still fires once approved rather than never.
+    #[test]
+    fn an_unapproved_one_shot_is_not_finished_at_its_due_time() {
+        let rt = Runtime::with_state(None);
+        let at = now_ms() + 1000;
+        let id = rt
+            .call(
+                "schedule.add",
+                json!({"name": "once", "action": "session.close", "params": {"session": "s1"}, "at_ms": at}),
+            )
+            .unwrap()["schedule"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Due, but never approved: ticking past the due time must not consume it.
+        let out = tick(&rt, at + 1_000, true);
+        assert_eq!(
+            out["ran"][0]["outcome"]["skipped"], "needs approval",
+            "{out}"
+        );
+        let (stopped, next, runs) = state(&rt, &id);
+        assert_eq!(stopped, None, "an unapproved one-shot was marked finished");
+        assert_eq!(runs, 0);
+        assert_eq!(next, at, "its due time moved, so it will never fire");
+    }
+
+    fn gated_one_shot(rt: &Arc<Runtime>, at: u64) -> String {
+        rt.call(
+            "schedule.add",
+            json!({"name": "once", "action": "session.close", "params": {"session": "s1"}, "at_ms": at}),
+        )
+        .unwrap()["schedule"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn an_overdue_one_shot_waits_only_so_long_for_its_approval() {
+        let _turn = crate::pool::TEST_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for approve in [true, false] {
+            let rt = Runtime::with_state(None);
+            let at = now_ms() + 60_000;
+            let id = gated_one_shot(&rt, at);
+            tick(&rt, at, true);
+            if approve {
+                rt.call("schedule.approve", json!({"id": id})).unwrap();
+            }
+            let out = tick(&rt, at + APPROVAL_WAIT_MS + 1, true);
+            assert_eq!(
+                out["ran"][0]["outcome"]["stopped"], "not approved in time",
+                "{approve}: {out}"
+            );
+            assert_eq!(state(&rt, &id).2, 0, "it ran at a time nobody chose");
+            let late = rt.call("schedule.approve", json!({"id": id})).unwrap_err();
+            assert_eq!(late.code, "conflict", "{late:?}");
+            let open = rt
+                .call("request.list", json!({"status": "pending"}))
+                .unwrap();
+            assert_eq!(open.as_array().map(Vec::len), Some(0), "{open}");
+        }
+    }
+
+    /// Approved within the wait it runs; approved before its time it runs however late the
+    /// daemon is, as before.
+    #[test]
+    fn a_one_shot_approved_in_time_still_runs() {
+        let _turn = crate::pool::TEST_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (before_due, late) in [(false, 60_000), (true, APPROVAL_WAIT_MS * 30)] {
+            let rt = Runtime::with_state(None);
+            let at = now_ms() + 60_000;
+            let id = gated_one_shot(&rt, at);
+            if !before_due {
+                tick(&rt, at, true);
+            }
+            rt.call("schedule.approve", json!({"id": id})).unwrap();
+            tick(&rt, at + late, true);
+            assert_eq!(state(&rt, &id).2, 1, "{before_due}");
+        }
+    }
+
+    #[test]
+    fn a_refused_one_shot_is_stopped_when_it_comes_due() {
+        let rt = Runtime::with_state(None);
+        let at = now_ms() + 60_000;
+        let id = gated_one_shot(&rt, at);
+        let request = rt.call("schedule.list", json!({})).unwrap()[0]["request"].clone();
+        rt.call("request.answer", json!({"id": request, "approve": false}))
+            .unwrap();
+        tick(&rt, at, true);
+        assert_eq!(state(&rt, &id).0.as_deref(), Some("refused"));
     }
 
     /// A firing whose pool task started before shutdown holds an admission, so its action is not

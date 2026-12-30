@@ -426,7 +426,8 @@ fn setup_without_a_daemon_previews_the_configured_profile() {
     let home = root.join("home");
     let config = root.join("config");
     let state = root.join("state");
-    let profiles = config.join("seyal/agents");
+    let config_dir = config.join(seyal_client::channel::DIR);
+    let profiles = config_dir.join("agents");
     std::fs::create_dir_all(&profiles).unwrap();
     std::fs::write(
         profiles.join("zeta.toml"),
@@ -444,6 +445,10 @@ register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
     )
     .unwrap();
     std::fs::create_dir_all(&state).unwrap();
+    // A custom state directory belongs to the channel that marked it.
+    let marker = state.join(".seyal-channel");
+    std::fs::write(&marker, seyal_client::channel::DIR).unwrap();
+    std::fs::set_permissions(&marker, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     let saved = state.join("agent-profiles.json");
     let temp = state.join(".agent-profiles.json.tmp-999999999-preview");
     let corrupt = b"{this is not valid store json";
@@ -454,7 +459,7 @@ register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &config)
             .env("XDG_STATE_HOME", root.join("xdg-state"))
-            .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
+            .env("SEYAL_CONFIG", config_dir.join("config.toml"))
             .env("SEYAL_STATE_DIR", &state)
             .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
             .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")

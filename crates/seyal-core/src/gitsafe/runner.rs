@@ -49,13 +49,12 @@ pub(super) fn git_version_from_cache(
     program: &std::ffi::OsStr,
     deadline: Option<Instant>,
 ) -> Option<(u32, u32)> {
-    let guard = if deadline.is_some() {
-        cache.try_lock().ok()
+    // A budgeted caller never waits for the lock: held for a moment, it reads as not cached yet.
+    let cached = if deadline.is_some() {
+        cache.try_lock().ok().and_then(|entry| *entry)
     } else {
-        Some(cache.lock().unwrap_or_else(|e| e.into_inner()))
-    }?;
-    let cached = *guard;
-    drop(guard);
+        *cache.lock().unwrap_or_else(|e| e.into_inner())
+    };
     if let Some(version) = cached {
         return Some(version);
     }

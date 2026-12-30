@@ -127,8 +127,7 @@ fn a_replaced_confirmed_worktree_source_closes_only_the_launched_child() {
             .is_err()
     );
     assert!(
-        moved
-            .join("worktrees/preserve-this-worktree")
+        common::worktree_dir(&moved, "preserve-this-worktree")
             .join(".git")
             .is_file(),
         "the created checkout is preserved after exact child cleanup"

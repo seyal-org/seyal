@@ -19,7 +19,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 - History is the scrollback plus screen (newest max_lines, 400 bytes per line); off by default; redacted best effort.
 - Resume: only allowlisted executables, flags and unexpired records; no OSC 7577 parser (reports
   arrive as the `resume.report` action); live agent resume was not run against real providers.
-- Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches.
+- Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches. A one-time schedule that comes due unapproved still runs if it is approved within an hour; after that it is over, and approving it is refused.
 - `handoff.plan.live_handoff.supported` describes service capability. `handoff.snapshot` records
   inspection evidence, and `handoff.verify` compares it with the running service. Neither action
   transfers terminal ownership. On eligible Unix services, `handoff.live` transfers local terminals

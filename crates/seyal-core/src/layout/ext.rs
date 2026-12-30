@@ -51,6 +51,9 @@ fn find_border<'a>(
     }
 }
 
+/// Marks a master-stack tab in [`Model::shapes`].
+const MASTER: char = '*';
+
 impl Model {
     fn tab_mut(&mut self, tab: &str) -> R<&mut Tab> {
         self.workspaces
@@ -91,7 +94,7 @@ impl Model {
     }
 
     /// The shape of every tab's layout (panes and split directions, not ratios), to notice a
-    /// topology change.
+    /// topology change. A master-stack tab's starts with [`MASTER`].
     pub fn shapes(&self) -> std::collections::BTreeMap<String, String> {
         fn shape(n: &Node, out: &mut String) {
             match n {
@@ -112,6 +115,9 @@ impl Model {
             .flat_map(|w| &w.tabs)
             .map(|t| {
                 let mut s = String::new();
+                if t.layout_mode == super::LayoutMode::MasterStack {
+                    s.push(MASTER);
+                }
                 if let Some(r) = &t.root {
                     shape(r, &mut s);
                 }
@@ -141,12 +147,27 @@ impl Model {
             let Ok(t) = self.tab_mut(id) else { continue };
             t.zoomed = None;
             t.zoomed_by = None;
-            // Master-stack and columns layouts have their own geometry.
-            if t.layout_mode != super::LayoutMode::Bsp {
-                continue;
-            }
-            if t.autobalance.unwrap_or(default_autobalance) {
-                let _ = self.balance(id);
+            let balance = t.autobalance.unwrap_or(default_autobalance);
+            match t.layout_mode {
+                super::LayoutMode::Bsp if balance => {
+                    let _ = self.balance(id);
+                }
+                // One master with its share (the first pane, also when the last one closed), the
+                // other panes equal. A tab that only now became master-stack is already so.
+                super::LayoutMode::MasterStack if balance => {
+                    let was = before.get(id).and_then(|s| s.strip_prefix(MASTER));
+                    if let (Some(was), Some(root)) = (was, &t.root) {
+                        let dir = if was.starts_with('[') {
+                            Dir::Down
+                        } else {
+                            Dir::Right
+                        };
+                        let mut panes = Vec::new();
+                        root.panes(&mut panes);
+                        t.root = Node::master_stack(&panes, dir, t.master_ratio);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -184,8 +205,15 @@ impl Model {
         let id = self.split(target, dir, share, session)?;
         if before {
             let t = self.tab_of_pane(&id)?;
+            let mode = t.layout_mode;
             if let Some(root) = &mut t.root {
-                root.swap_new_first(&id);
+                let mut panes = Vec::new();
+                root.panes(&mut panes);
+                // Splitting the master adds to the stack; it does not make the new pane master.
+                let of_master = panes.first().is_some_and(|first| first == target);
+                if mode != super::LayoutMode::MasterStack || !of_master {
+                    root.swap_new_first(&id);
+                }
             }
         }
         Ok(id)

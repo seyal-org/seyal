@@ -16,6 +16,43 @@ impl Node {
         }
     }
 
+    /// The master-stack tree of `panes`: the first one with `ratio` of the space, the others in
+    /// equal shares beside it (`dir` right) or below it (`dir` down).
+    pub(super) fn master_stack(panes: &[String], dir: Dir, ratio: f32) -> Option<Node> {
+        // Halved, not chained, so that many panes stay a shallow tree.
+        fn stack(panes: &[String], dir: Dir) -> Option<Node> {
+            let half = panes.len().div_ceil(2);
+            match panes {
+                [] => None,
+                [pane] => Some(Node::Pane { pane: pane.clone() }),
+                _ => Some(Node::Split {
+                    dir,
+                    ratio: half as f32 / panes.len() as f32,
+                    a: Box::new(stack(&panes[..half], dir)?),
+                    b: Box::new(stack(&panes[half..], dir)?),
+                }),
+            }
+        }
+        let (master, rest) = panes.split_first()?;
+        let master = Node::Pane {
+            pane: master.clone(),
+        };
+        let across = if dir == Dir::Right {
+            Dir::Down
+        } else {
+            Dir::Right
+        };
+        Some(match stack(rest, across) {
+            None => master,
+            Some(b) => Node::Split {
+                dir,
+                ratio,
+                a: Box::new(master),
+                b: Box::new(b),
+            },
+        })
+    }
+
     pub(crate) fn equalize_area(&mut self) -> usize {
         match self {
             Node::Pane { .. } => 1,

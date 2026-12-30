@@ -468,6 +468,53 @@ mod tests {
     }
 
     #[test]
+    fn a_named_master_gets_the_large_place_and_a_new_pane_an_equal_share() {
+        let (mut m, _, t, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        let p3 = m.split(&p2, Dir::Down, 0.5, "s3").unwrap();
+        m.set_master_stack_in(&t, 0.6, false, Some(&p3)).unwrap();
+        let check = |m: &Model, master: &str, rest: &[&String]| {
+            let rects = m.tab_rects(&t).unwrap();
+            let rect = |id: &str| rects.iter().find(|(pid, _)| pid == id).unwrap().1;
+            assert!((rect(master)[2] - 0.6).abs() < 1e-5, "{rects:?}");
+            assert!((rect(master)[3] - 1.).abs() < 1e-5, "{rects:?}");
+            for id in rest {
+                let share = 1. / rest.len() as f32;
+                assert!((rect(id)[3] - share).abs() < 1e-5, "{id}: {rects:?}");
+            }
+        };
+        check(&m, &p3, &[&p1, &p2]);
+        let before = m.shapes();
+        let p4 = m.split(&p2, Dir::Down, 0.5, "s4").unwrap();
+        m.settle_topology(&before, true);
+        check(&m, &p3, &[&p1, &p2, &p4]);
+        // Splitting the master adds to the stack, on either side of it.
+        let before = m.shapes();
+        let p5 = m.split_toward(&p3, "right", 0.5, "s5").unwrap();
+        m.settle_topology(&before, true);
+        let before = m.shapes();
+        let p6 = m.split_toward(&p3, "left", 0.5, "s6").unwrap();
+        m.settle_topology(&before, true);
+        check(&m, &p3, &[&p1, &p2, &p4, &p5, &p6]);
+        // Closing the master hands its place to the next pane, down to two panes.
+        for left in (1..5).rev() {
+            let mut ids = Vec::new();
+            m.tab_ref(&t)
+                .unwrap()
+                .root
+                .as_ref()
+                .unwrap()
+                .panes(&mut ids);
+            let before = m.shapes();
+            m.close_pane(&ids[0]).unwrap();
+            m.settle_topology(&before, true);
+            let rest: Vec<_> = ids[2..].iter().collect();
+            assert_eq!(rest.len(), left);
+            check(&m, &ids[1], &rest);
+        }
+    }
+
+    #[test]
     fn bad_input_is_rejected() {
         let (mut m, _, _, p) = model();
         assert!(matches!(
