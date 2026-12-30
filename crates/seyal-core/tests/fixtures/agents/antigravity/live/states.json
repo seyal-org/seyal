@@ -1,0 +1,49 @@
+{
+ "cli_version": "1.6.6",
+ "seyal_commit": "4142a629c220d6f484c2fcf16c0104996f3db972",
+ "response": {
+  "sent": true,
+  "transitions": [
+   [
+    0.0,
+    "unknown",
+    "working",
+    null,
+    "observed",
+    "composer"
+   ],
+   [
+    0.3,
+    "working",
+    "working",
+    null,
+    "observed",
+    "generating"
+   ],
+   [
+    3.7,
+    "working",
+    "working",
+    null,
+    "observed",
+    null
+   ],
+   [
+    23.2,
+    "unknown",
+    "unknown",
+    null,
+    "observed",
+    "composer"
+   ],
+   [
+    24.6,
+    "idle",
+    "idle",
+    null,
+    "observed",
+    "composer"
+   ]
+  ]
+ }
+}

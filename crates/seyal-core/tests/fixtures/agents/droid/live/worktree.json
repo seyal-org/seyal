@@ -1,0 +1,16 @@
+{
+ "cli_version": "1.42.0",
+ "seyal_commit": "dacb8d0da69b51baa076505776ad6a088f4f32ac",
+ "response": {
+  "task": "t37",
+  "to": "apart-droid-74390",
+  "kind": "droid",
+  "state": "blocked",
+  "home": "<path>/apart-droid-74390",
+  "delivery": "delivered",
+  "checkouts": 2,
+  "distinct": true,
+  "marker": true,
+  "error": null
+ }
+}

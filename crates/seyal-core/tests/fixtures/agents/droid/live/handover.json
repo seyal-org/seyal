@@ -1,0 +1,119 @@
+{
+ "cli_version": "1.42.0",
+ "seyal_commit": "dacb8d0da69b51baa076505776ad6a088f4f32ac",
+ "response": {
+  "handover": {
+   "created": false,
+   "delivery": "queued",
+   "depth": 1,
+   "excluded": [
+    "credentials",
+    "conversation history",
+    "terminal history"
+   ],
+   "from": "boss",
+   "included": [
+    "notes",
+    "files"
+   ],
+   "next": "agent.handovers {task} shows delivery; agent.wait {agents:[to]} and agent.read {agent:to} follow the work; the result arrives as mail to the sender",
+   "redacted": false,
+   "task": "t40",
+   "to": "l-droid"
+  },
+  "transitions": [
+   [
+    0.0,
+    "unknown",
+    "working",
+    null,
+    "observed",
+    "composer-idle"
+   ],
+   [
+    0.3,
+    "working",
+    "working",
+    null,
+    "reported",
+    null
+   ],
+   [
+    0.8,
+    "blocked",
+    "blocked",
+    "approval",
+    "observed",
+    "high-impact-command-approval"
+   ],
+   [
+    0.0,
+    "blocked",
+    "blocked",
+    "approval",
+    "reported",
+    null
+   ],
+   [
+    0.0,
+    "blocked",
+    "blocked",
+    "approval",
+    "reported",
+    null
+   ],
+   [
+    0.0,
+    "blocked",
+    "blocked",
+    "approval",
+    "reported",
+    null
+   ]
+  ],
+  "answer": {
+   "agent": "l-droid",
+   "by": "c1508",
+   "choice": "approve",
+   "keys": [
+    "Enter"
+   ],
+   "rule": "high-impact-command-approval",
+   "screen_changed": true,
+   "source": "observed"
+  },
+  "receipt": {
+   "age_ms": 1489,
+   "delivered": {
+    "delivered": true,
+    "ready_evidence": "rule:composer-idle",
+    "reason": null
+   },
+   "delivery": "delivered",
+   "depth": 1,
+   "from": "boss",
+   "inferred": null,
+   "needs_attention": {
+    "kind": "approval",
+    "reason": "waiting for an approval",
+    "since_ms": 1798674585343
+   },
+   "outcome_age_ms": null,
+   "result": {
+    "at_ms": 1798674585786,
+    "source": "claimed",
+    "text": "handed",
+    "untrusted": true
+   },
+   "result_pending_settlement": true,
+   "status": "result_ready",
+   "summary": "Reply with exactly the single word handed as the result of this task. Use the agent result command you were given. Chang",
+   "task": "t40",
+   "timed_out": false,
+   "to": "l-droid"
+  },
+  "await": {
+   "error": "invalid_params: agent.await has no parameter \"task\"; it takes tasks, mode, timeout_ms, from"
+  }
+ }
+}

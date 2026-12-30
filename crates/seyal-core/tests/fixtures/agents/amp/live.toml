@@ -40,3 +40,29 @@ outcome = "partial"
 evidence = "account-live-497edab1.md"
 origin = "account"
 limitation = "The coordinator observed an export-backed reply. The raw transcript response from this run was not retained."
+
+[[record]]
+action = "mail"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "4142a629c220d6f484c2fcf16c0104996f3db972"
+outcome = "passed"
+evidence = "live/mail.json"
+origin = "account"
+
+[[record]]
+action = "worktree"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "4142a629c220d6f484c2fcf16c0104996f3db972"
+outcome = "passed"
+evidence = "live/worktree.json"
+origin = "account"
+limitation = "The task was delivered in its own checkout. The account's low balance stopped the turn before a reply."
+
+[[record]]
+action = "access"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "4142a629c220d6f484c2fcf16c0104996f3db972"
+outcome = "passed"
+evidence = "live/access.json"
+origin = "account"
+limitation = "The second writer was refused and the reader's task was delivered. The turn had no credit to finish."

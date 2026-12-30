@@ -1,0 +1,19 @@
+{
+ "cli_version": "1.6.6",
+ "seyal_commit": "4142a629c220d6f484c2fcf16c0104996f3db972",
+ "response": {
+  "writer": {
+   "task": "t26",
+   "to": "w1-antigravity-73938",
+   "error": null
+  },
+  "second_writer": "shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true",
+  "reader": {
+   "task": "t27",
+   "delivery": "queued",
+   "error": null
+  },
+  "reader_kind": "antigravity",
+  "ready_state": "blocked"
+ }
+}

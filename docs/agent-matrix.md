@@ -27,12 +27,12 @@
 | codex | L M | ✔ M · L M | S | ✔ M · L M | ✔ A · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | gemini | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | opencode | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M | L M | L M | L M |
-| amp | L A | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
+| amp | L A | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | L A | L A | L A |
 | pi | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
-| droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ✔ A | ✔ A | ✔ N | S | S | S |
+| droid | L A | ✔ A | L A | ✔ A · L A | ✔ A · L A | L A | L A | ✔ A · L A | ✔ A · L A | ✔ A | ✔ N | L A | L A | L A |
 | copilot | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | bob | S | ✖ | S | ✖ | ✖ | S | S | ✖ | ◐ | ✖ | ✔ N | S | S | S |
-| antigravity | L A | ✔ A | S | ✔ M · L A | ✔ M · L A | L A | S | ✔ A | ✔ M | ✔ M | ✔ M | S | S | S |
+| antigravity | L A | ✔ A | L A | ✔ M · L A | ✔ M · L A | L A | L A | ✔ A | ✔ M | ✔ M | ✔ M | L A | S | L A |
 
 Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind`.
 
@@ -114,6 +114,9 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **amp, handover** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `handover-t1.raw.json`. The coordinator observed delivery. The retained receipt was restored and lists the task as orphaned.
 - **amp, result** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `handover-t1.raw.json`. The restored receipt contains the claimed result handed and still marks it pending settlement.
 - **amp, transcript** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`. The coordinator observed an export-backed reply. The raw transcript response from this run was not retained.
+- **amp, mail** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/mail.json`.
+- **amp, worktree** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/worktree.json`. The task was delivered in its own checkout. The account's low balance stopped the turn before a reply.
+- **amp, access** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/access.json`. The second writer was refused and the reader's task was delivered. The turn had no credit to finish.
 - **pi, start** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **pi, wait** partial (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
 - **pi, answer** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
@@ -130,6 +133,16 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **pi, access** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **droid, start** passed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-no-plan.cells.json`.
 - **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **droid, wait** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/states.json`. Signed-in CLI with a local stand-in model. Working, idle, failed and recovery, with and without the hooks. Background, input and done were not part of this run.
+- **droid, answer** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/answer.json`. Signed-in CLI with a local stand-in model. One command allowed once, one denied. Both returned to the composer and accepted the next prompt.
+- **droid, handover** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model.
+- **droid, result** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model. The result was claimed by the agent and reached result_ready.
+- **droid, reply** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/reply.json`. Signed-in CLI with a local stand-in model.
+- **droid, transcript** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/transcript.json`. Signed-in CLI with a local stand-in model. The test service ran with a private home, so its manifest named the session folder explicitly.
+- **droid, mail** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/mail.json`. Signed-in CLI with a local stand-in model.
+- **droid, worktree** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/worktree.json`. Signed-in CLI with a local stand-in model. The task ran to its result in the new checkout.
+- **droid, access** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/access.json`. Signed-in CLI with a local stand-in model. In a new folder Droid first asks the person to trust it, so the reader's task waits. In a trusted folder it was delivered.
+- **droid, acp** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/acp.json`. Signed-in CLI with a local stand-in model.
 - **copilot, start** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **copilot, wait** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
 - **copilot, wait** passed (M). CLI `1.0.129`, Seyal `c3ffd51f9a53461b144323cdbf4aae3714920472`, evidence `live/wait-tail.json`.
@@ -149,6 +162,11 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **antigravity, answer** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `antigravity-answers.json`. The driver retained both approval with Enter and denial with Escape.
 - **antigravity, handover** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `handover-t3.raw.json`. The second handover was also delivered before denial. Its receipt is handover-t4.raw.json.
 - **antigravity, result** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `handover-t3.raw.json`. The result was claimed by the agent and reached result_ready. The denied task has no result.
+- **antigravity, wait** passed (A). CLI `1.6.6`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/states.json`. Working and idle only.
+- **antigravity, reply** passed (A). CLI `1.6.6`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/handover.json`. The same record holds the approval, the claimed result and the reply.
+- **antigravity, mail** passed (A). CLI `1.6.6`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/mail.json`.
+- **antigravity, worktree** partial (A). CLI `1.6.6`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/worktree.json`. The checkout was created. The task waits until the person trusts the new folder, which Seyal does not answer.
+- **antigravity, access** passed (A). CLI `1.6.6`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/access.json`. The second writer was refused and the reader admitted. Its task waits until the person trusts the new folder.
 
 ## Limits
 
