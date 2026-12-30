@@ -173,13 +173,13 @@ pack = "teamwork"
 [[entry]]
 id = "git (local reads)"
 kind = "program"
-where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs", "crates/seyal-core/src/gitsafe/runner.rs"]
+where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/review.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs", "crates/seyal-core/src/gitsafe/runner.rs"]
 finds = ["spawn:git-Read", "spawn:git_bin()", "spawn:program", "spawn:\"sh\"", "git-net:fetch", "git-net:pull", "git-net:ls-remote"]
 purpose = "Read repository state (status, diff, worktrees, checkpoints). Remote-talking subcommands are forced to the plain transport with no lazy fetching, hooks or filters from the repository"
 trigger = "user action"
 default = "off"
 data_sent = "Nothing leaves the machine"
-data_kept = "Checkpoints and review records, locally"
+data_kept = "Checkpoints, review records and review comments with a short quote of the code, locally"
 turn_off = "Turn the Review pack off (`packs.review`)"
 pack = "review"
 
