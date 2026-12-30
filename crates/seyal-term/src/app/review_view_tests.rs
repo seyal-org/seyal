@@ -169,7 +169,7 @@ fn split_needs_a_wide_window_and_pairs_removed_lines_with_added_ones() {
     letter(&mut app, "u");
     assert_eq!(
         app.panels.review.status.as_deref(),
-        Some("Too narrow for old beside new")
+        Some("Too narrow for side by side")
     );
 }
 
@@ -800,11 +800,11 @@ fn a_screen_reader_meets_the_header_files_sides_and_comments() {
     let words: Vec<&str> = panel.rows.iter().map(|r| r.1.as_str()).collect();
     for want in [
         "Close the review view",
-        "Old beside new",
+        "Side by side",
         "File a.rs, M, 2 comments",
         "old side, Removed line 2: two",
         "new side, Added line 2: TWO, has comment: check overflow",
-        "Comment on a.rs:2. Current. Not sent. check overflow",
+        "Comment on a.rs:2. Not sent. check overflow",
         "Edit comment on a.rs:2",
     ] {
         assert!(words.contains(&want), "{want} not in {words:#?}");

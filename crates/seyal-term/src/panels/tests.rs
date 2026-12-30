@@ -603,7 +603,7 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
             "A",
             "pane_header.rs",
             "src/app",
-            "@@ -1,2 +1,2 @@",
+            "Lines 1\u{2013}2",
             "-old",
             "+new",
         ] {

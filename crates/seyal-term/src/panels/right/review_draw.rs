@@ -2,7 +2,7 @@
 //! selection and line cursor, the footer strip and the comment list. Static: nothing here
 //! animates, and every string was made printable when it was kept.
 
-use super::super::review::{self, Anchor, LineNo, Mode};
+use super::super::review::{self, LineNo, Mode};
 use super::*;
 
 /// The diff rows of the selected file, numbered once per frame.
@@ -160,15 +160,6 @@ fn small_button(
     );
 }
 
-fn anchor_tone(anchor: Anchor) -> ChipTone {
-    match anchor {
-        Anchor::Current => ChipTone::Run,
-        Anchor::Moved => ChipTone::Work,
-        Anchor::ChangedAround => ChipTone::Need,
-        Anchor::Outdated => ChipTone::Bad,
-    }
-}
-
 /// The comment list, in place of the diff tray. True when it was drawn there.
 pub(super) fn list(
     scene: &mut UiScene,
@@ -225,14 +216,11 @@ pub(super) fn list(
         if selected && keyed {
             kit::row_focus_ring(scene, row, colors);
         }
-        let used = chip(
-            scene,
-            row[0] + row[2] - 6.0,
-            row[1] + 13.0,
-            comment.anchor.label(),
-            anchor_tone(comment.anchor),
-            colors,
-        );
+        let mut used = 0.0;
+        for (word, tone) in comment.chips() {
+            let right = row[0] + row[2] - 6.0 - used;
+            used += chip(scene, right, row[1] + 13.0, &word, tone, colors) + 4.0;
+        }
         text(
             scene,
             [
@@ -341,7 +329,7 @@ pub(super) fn head(
         return 0.0;
     }
     let button = review::expand_button(layout.body);
-    small_button(scene, button, "Wide", false, pointer, colors);
+    small_button(scene, button, "Expand", false, pointer, colors);
     layout.body[0] + layout.body[2] - 8.0 - kit::keycap_width(review::OPEN_CAP) - button[0] + 6.0
 }
 

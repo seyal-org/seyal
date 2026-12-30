@@ -264,7 +264,7 @@ impl App {
         self.view_show_row(rows.len(), end);
         self.view_show_row(rows.len(), head.saturating_sub(2));
         if let Some(c) = self.panels.review.comments.iter().find(|c| c.id == id) {
-            let words = format!("{}. {}. {}", c.location(), c.anchor.label(), c.first_line());
+            let words = format!("{}. {}", c.spoken(), c.first_line());
             self.announce(words);
         }
     }
@@ -395,7 +395,7 @@ impl App {
 
     fn view_mode(&mut self, split: bool) {
         if split && !self.review_view_layout().split_allowed {
-            self.review_status("Too narrow for old beside new");
+            self.review_status("Too narrow for side by side");
             return;
         }
         let review = &mut self.panels.review.view;
@@ -416,7 +416,7 @@ impl App {
         if let Some(row) = view::row_index(&rows, cursor) {
             self.view_show_row(rows.len(), row);
         }
-        self.announce(if split { "Split" } else { "Unified" }.to_owned());
+        self.announce(if split { "Side by side" } else { "Unified" }.to_owned());
     }
 
     pub(super) fn view_line_press(&mut self, at: usize, right: bool, extend: bool) {

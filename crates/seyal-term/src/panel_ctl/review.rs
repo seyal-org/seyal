@@ -368,7 +368,7 @@ impl App {
             *first = keep_visible(*first, to, rows, count);
         }
         if let Some(c) = self.panels.review.comments.get(to) {
-            let words = format!("{}. {}. {}", c.location(), c.anchor.label(), c.first_line());
+            let words = format!("{}. {}", c.spoken(), c.first_line());
             self.announce(words);
         }
     }

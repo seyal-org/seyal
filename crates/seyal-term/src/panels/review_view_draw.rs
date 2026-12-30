@@ -1,7 +1,7 @@
 //! Drawing the wide review view. Static: nothing here animates, and every string was made
 //! printable when it was kept.
 
-use super::super::super::right::{ChipTone, LIST_ROW, chip, diff_fill, diff_text, split_path};
+use super::super::super::right::{LIST_ROW, chip, diff_fill, diff_text, split_path};
 use super::*;
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::process_tile::TileKind;
@@ -100,7 +100,7 @@ pub(in crate::app) fn hunk_undo_draw(
     say(
         scene,
         [rect[0] + 8.0, rect[1], rect[2] - 8.0, rect[3]],
-        "Undo",
+        UNDO_LABEL,
         11.0,
         colors.text,
         Style {
@@ -233,7 +233,7 @@ fn head(
     let items = kit::segmented(
         scene,
         layout.mode,
-        &["Unified", "Split"],
+        &["Unified", "Side by side"],
         usize::from(split),
         kit::SegSize::Standard,
         colors,
@@ -307,16 +307,14 @@ fn footer(
         tokens::text_secondary(colors.dark),
         REGULAR,
     );
-    let put_back = if undo { " \u{b7} Z put back" } else { "" };
-    let hints = format!(
-        "\u{23ce} comment \u{b7} S send \u{b7} L next comment \u{b7} [ ] file \u{b7} R undo{put_back} \u{b7} U split \u{b7} Esc close"
-    );
-    let hint_w = kit::text_width(&hints, 11.0) + 8.0;
+    // Two at most: the other keys are in the tooltips and the docs.
+    let hints = "Drag over lines to comment \u{b7} Esc close";
+    let hint_w = kit::text_width(hints, 11.0) + 8.0;
     if right - hint_w > footer[0] + used + 16.0 {
         say(
             scene,
             [right - hint_w, footer[1], hint_w, footer[3]],
-            &hints,
+            hints,
             11.0,
             tokens::text_tertiary(colors.dark),
             Style {
@@ -500,15 +498,6 @@ fn file_head(
             tokens::text_secondary(colors.dark),
             REGULAR,
         );
-    }
-}
-
-fn anchor_tone(anchor: Anchor) -> ChipTone {
-    match anchor {
-        Anchor::Current => ChipTone::Run,
-        Anchor::Moved => ChipTone::Work,
-        Anchor::ChangedAround => ChipTone::Need,
-        Anchor::Outdated => ChipTone::Bad,
     }
 }
 
@@ -741,7 +730,17 @@ fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
         && hunk_undoable(f.state, &f.lines, i)
         && (contains(r, f.pointer) || view.cursor == i);
     let cut = if undo { UNDO_WIDTH + 12.0 } else { 0.0 };
-    f.code(scene, [r[0] + 10.0, r[1], r[2] - 20.0 - cut, r[3]], i);
+    say(
+        scene,
+        [r[0] + 10.0, r[1], r[2] - 20.0 - cut, r[3]],
+        &hunk_label(&f.lines[i].1),
+        11.0,
+        tokens::text_tertiary(f.colors.dark),
+        Style {
+            medium: true,
+            ..REGULAR
+        },
+    );
     if undo {
         hunk_undo_draw(scene, hunk_undo_button(r), f.pointer, f.colors);
     }
@@ -769,15 +768,9 @@ fn comment_head(scene: &mut UiScene, f: &Frame, r: Rect, id: u64) {
     let view = &f.state.review.view;
     let buttons = head_buttons(r, c.resolved.is_some(), view.armed == Some(id));
     let mut x = buttons[0].0[0] - 8.0;
-    let used = chip(
-        scene,
-        x,
-        r[1] + r[3] * 0.5,
-        c.anchor.label(),
-        anchor_tone(c.anchor),
-        f.colors,
-    );
-    x -= used + 8.0;
+    for (word, tone) in c.chips() {
+        x -= chip(scene, x, r[1] + r[3] * 0.5, &word, tone, f.colors) + 8.0;
+    }
     let location = c.location();
     let w = (kit::text_width(&location, 11.5) + 10.0).min((x - at[0] - 10.0).max(0.0));
     say(

@@ -12,6 +12,7 @@ use crate::app::gpu::{UiShape, UiText};
 use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::process_tile::TileKind;
 use crate::app::{kit, tokens};
+use std::borrow::Cow;
 
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
@@ -1117,14 +1118,19 @@ fn draw_diff(
             let at = state.diff_first + i;
             marks.row(scene, state, at, *kind, r, pointer, colors)
         });
+        let words = match kind {
+            DiffKind::Hunk => Cow::Owned(super::review::hunk_label(line)),
+            _ => Cow::Borrowed(line.as_str()),
+        };
         text(
             scene,
             [r[0] + left, r[1], r[2] - left - 10.0 - taken, r[3]],
-            line,
+            &words,
             11.5,
             diff_text(*kind, colors),
             TextStyle {
-                mono: true,
+                mono: *kind != DiffKind::Hunk,
+                medium: *kind == DiffKind::Hunk,
                 ..TextStyle::default()
             },
         );

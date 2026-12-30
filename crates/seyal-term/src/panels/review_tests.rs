@@ -136,7 +136,7 @@ fn comments_are_parsed_clean_and_marks_follow_their_side() {
     assert_eq!(comments[0].location(), "src/a.rs:2-3");
     assert_eq!(comments[0].first_line(), "check this");
     assert_eq!(comments[1].location(), "src/a.rs:2 (removed)");
-    assert_eq!(comments[1].meta(), "Resolved by an agent");
+    assert_eq!(comments[1].meta(), "Fixed by grant");
     assert_eq!(comments[2].meta(), "Sent to fixer, edited since");
     assert_eq!(comments[3].meta(), "Sent to fixer");
     assert!(!comments[3].text.contains('\u{1b}') && !comments[3].text.contains('\u{202e}'));
@@ -166,7 +166,7 @@ fn comments_are_parsed_clean_and_marks_follow_their_side() {
     );
     assert_eq!(
         row_words(&lines, &nos, 6, &comments, "src/a.rs"),
-        "Hunk @@ -20,3 +20,4 @@ fn later() {"
+        "Lines 20\u{2013}23 \u{b7} fn later"
     );
 }
 
@@ -299,7 +299,7 @@ fn accessibility_rows_say_the_line_or_the_comment_and_their_ids_press_back() {
     assert!(
         selected
             .1
-            .contains("(removed). Moved. Resolved by an agent. Comment: why dropped?"),
+            .contains("(removed). Moved. Fixed by grant. Comment: why dropped?"),
         "{}",
         selected.1
     );
@@ -318,4 +318,42 @@ fn accessibility_rows_say_the_line_or_the_comment_and_their_ids_press_back() {
         Some(ReviewHit::Edit(0))
     );
     assert_eq!(accessible_hit(0x7100_0001), None);
+}
+
+#[test]
+fn hunk_rows_and_chips_read_in_plain_words() {
+    for (header, words) in [
+        (
+            "@@ -8,5 +8,5 @@ fn mean(items: &[u32]) -> u32 {",
+            "Lines 8\u{2013}12 \u{b7} fn mean",
+        ),
+        ("@@ -3 +3 @@", "Line 3"),
+        ("@@ -0,0 +1,195 @@", "New file \u{b7} 195 lines"),
+        ("@@ -1,4 +0,0 @@", "Deleted file"),
+        (
+            "@@ -7,2 +6,0 @@ class Foo:",
+            "Removed after line 6 \u{b7} class Foo",
+        ),
+    ] {
+        assert_eq!(hunk_label(header), words, "{header}");
+    }
+    let comments = parse_comments(&json!({"comments":[
+        {"id":1,"file":"a","line":1,"text":"t","state":"current"},
+        {"id":2,"file":"a","line":1,"text":"t","state":"outdated"},
+        {"id":3,"file":"a","line":1,"text":"t","resolved":{"by":"claude"}},
+        {"id":4,"file":"a","line":1,"text":"t","sent":{"agent":"claude","at_ms":5}},
+    ]}));
+    let words: Vec<Vec<String>> = comments
+        .iter()
+        .map(|c| c.chips().into_iter().map(|(w, _)| w).collect())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            vec![],
+            vec!["Code changed since".to_owned()],
+            vec!["Fixed by claude".to_owned()],
+            vec!["Sent to claude".to_owned()],
+        ]
+    );
 }

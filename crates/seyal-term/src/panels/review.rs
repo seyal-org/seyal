@@ -5,7 +5,7 @@
 //!
 //! Diff text and comment text are untrusted: everything kept is made printable and bounded.
 
-use super::right::{DIFF_HEAD, DIFF_LINE, RightLayout};
+use super::right::{ChipTone, DIFF_HEAD, DIFF_LINE, RightLayout};
 use super::*;
 use crate::app::kit;
 
@@ -35,12 +35,13 @@ pub(in crate::app) enum Anchor {
 }
 
 impl Anchor {
+    /// What happened to the code, in words; nothing while it is as it was.
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
-            Self::Current => "Current",
+            Self::Current => "",
             Self::Moved => "Moved",
-            Self::ChangedAround => "Changed around it",
-            Self::Outdated => "Outdated",
+            Self::ChangedAround => "Nearby code changed",
+            Self::Outdated => "Code changed since",
         }
     }
 }
@@ -58,6 +59,8 @@ pub(in crate::app) struct Comment {
     pub anchor: Anchor,
     /// Resolved: true when an agent did it (anyone but the person).
     pub resolved: Option<bool>,
+    /// Who resolved it, when not the person.
+    pub resolved_by: String,
     pub sent: Option<(String, u64)>,
     pub edited_ms: Option<u64>,
     /// When it was last reopened.
@@ -70,6 +73,44 @@ pub(in crate::app) struct Comment {
 }
 
 impl Comment {
+    /// Where it is, how it stands and what became of it, for a screen reader.
+    pub(in crate::app) fn spoken(&self) -> String {
+        [self.location().as_str(), self.anchor.label(), &self.meta()]
+            .into_iter()
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(". ")
+    }
+
+    /// Only what needs saying beside the text, with its tone.
+    pub(in crate::app) fn chips(&self) -> Vec<(String, ChipTone)> {
+        let mut out = Vec::new();
+        match self.resolved {
+            Some(true) => out.push((format!("Fixed by {}", self.resolved_by), ChipTone::Run)),
+            Some(false) => out.push(("Resolved".into(), ChipTone::Run)),
+            None => {
+                let tone = match self.anchor {
+                    Anchor::Current => None,
+                    Anchor::Moved => Some(ChipTone::Work),
+                    Anchor::ChangedAround => Some(ChipTone::Need),
+                    Anchor::Outdated => Some(ChipTone::Bad),
+                };
+                if let Some(tone) = tone {
+                    out.push((self.anchor.label().into(), tone));
+                }
+                if let Some((agent, _)) = &self.sent
+                    && !self.unsent()
+                {
+                    out.push((format!("Sent to {agent}"), ChipTone::Work));
+                }
+            }
+        }
+        if self.elsewhere {
+            out.push((EARLIER.into(), ChipTone::Need));
+        }
+        out
+    }
+
     /// Not yet sent, or edited or reopened since it was.
     pub(in crate::app) fn unsent(&self) -> bool {
         match &self.sent {
@@ -102,7 +143,7 @@ impl Comment {
     /// The row's third line: who resolved it, else where it went.
     pub(in crate::app) fn meta(&self) -> String {
         let meta = match (self.resolved, &self.sent) {
-            (Some(true), _) => return "Resolved by an agent".into(),
+            (Some(true), _) => return format!("Fixed by {}", self.resolved_by),
             (Some(false), _) => return "Resolved".into(),
             (None, Some((agent, at))) if self.reopened_ms.is_some_and(|ms| ms > *at) => {
                 format!("Sent to {agent}, reopened since")
@@ -152,6 +193,7 @@ pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
                 resolved: c["resolved"]
                     .is_object()
                     .then(|| c["resolved"]["by"] != "person"),
+                resolved_by: plain(c["resolved"]["by"].as_str().unwrap_or("an agent"), 48),
                 sent: c["sent"].is_object().then(|| {
                     (
                         plain(c["sent"]["agent"].as_str().unwrap_or("an agent"), 48),
@@ -373,7 +415,7 @@ pub(in crate::app) fn row_words(
         return String::new();
     };
     let what = match (kind, no.new, no.old) {
-        (DiffKind::Hunk, ..) => return format!("Hunk {}", plain(text, 120)),
+        (DiffKind::Hunk, ..) => return hunk_label(text),
         (DiffKind::Add, Some(n), _) => format!("Added line {n}"),
         (DiffKind::Del, _, Some(n)) => format!("Removed line {n}"),
         (_, Some(n), _) => format!("Line {n}"),
@@ -671,9 +713,9 @@ pub(in crate::app) fn footer_buttons(footer: Rect) -> [(Rect, &'static str); 2] 
     out
 }
 
-pub(in crate::app) const SINCE_LABELS: [&str; 2] = ["All", "Since sent"];
+pub(in crate::app) const SINCE_LABELS: [&str; 2] = ["All changes", "New since I sent"];
 /// Left and right of each segment's label, the same for both.
-const SINCE_PAD: f32 = 14.0;
+const SINCE_PAD: f32 = 10.0;
 
 /// The widths of the All and Since sent items.
 pub(in crate::app) fn since_widths() -> [f32; 2] {
@@ -698,7 +740,7 @@ pub(in crate::app) fn since_rect(title: Rect) -> Rect {
 
 /// The keycap of the diff head.
 pub(in crate::app) const OPEN_CAP: &str = "\u{23ce} open in pane";
-const EXPAND_WIDTH: f32 = 54.0;
+const EXPAND_WIDTH: f32 = 62.0;
 
 /// The button that opens the wide view, left of the diff head's keycap.
 pub(in crate::app) fn expand_button(body: Rect) -> Rect {
@@ -709,7 +751,8 @@ pub(in crate::app) fn expand_button(body: Rect) -> Rect {
 }
 
 /// The Undo of a hunk, at the right of its `@@` row.
-pub(in crate::app) const UNDO_WIDTH: f32 = 44.0;
+pub(in crate::app) const UNDO_WIDTH: f32 = 86.0;
+pub(in crate::app) const UNDO_LABEL: &str = "Undo change";
 
 pub(in crate::app) fn hunk_undo_button(row: Rect) -> Rect {
     [
@@ -751,20 +794,53 @@ pub(in crate::app) fn hunk_undoable(
     !(last && (state.changes.truncated || lines.len() >= super::MAX_DIFF_LINES))
 }
 
-/// The new-side line range of a `@@` header, in words.
-pub(in crate::app) fn hunk_range(header: &str) -> String {
+/// Start and count of the `-` or `+` part of a `@@` header.
+fn hunk_side(header: &str, mark: char) -> (u64, u64) {
     let word = header
         .split_whitespace()
         .skip(1)
-        .find_map(|w| w.strip_prefix('+'))
+        .take(2)
+        .find_map(|w| w.strip_prefix(mark))
         .unwrap_or("");
     let mut parts = word.split(',').map(|n| n.parse::<u64>().unwrap_or(0));
     let start = parts.next().unwrap_or(0);
-    let count = parts.next().unwrap_or(1);
+    (start, parts.next().unwrap_or(1))
+}
+
+/// The new-side line range of a `@@` header, in words.
+pub(in crate::app) fn hunk_range(header: &str) -> String {
+    let (start, count) = hunk_side(header, '+');
     match count {
         0 => format!("after line {start}"),
         1 => format!("line {start}"),
         n => format!("lines {start}-{}", start.saturating_add(n - 1)),
+    }
+}
+
+/// The name in a `@@` header's context: what the hunk is in, up to its arguments or body.
+fn hunk_context(header: &str) -> String {
+    let context = header.splitn(3, "@@").nth(2).unwrap_or("");
+    let name = context.split(['(', '{', ':', '=']).next().unwrap_or("");
+    plain(name.trim(), 40)
+}
+
+/// The `@@` row in plain words: "Lines 8\u{2013}12 \u{b7} fn mean". The header itself never
+/// shows.
+pub(in crate::app) fn hunk_label(header: &str) -> String {
+    let (new_start, new_count) = hunk_side(header, '+');
+    let range = match (hunk_side(header, '-'), (new_start, new_count)) {
+        (_, (0, 0)) => return "Deleted file".into(),
+        ((0, 0), (1, n)) => {
+            let lines = if n == 1 { "line" } else { "lines" };
+            return format!("New file \u{b7} {n} {lines}");
+        }
+        (_, (start, 0)) => format!("Removed after line {start}"),
+        (_, (start, 1)) => format!("Line {start}"),
+        (_, (start, n)) => format!("Lines {start}\u{2013}{}", start.saturating_add(n - 1)),
+    };
+    match hunk_context(header).as_str() {
+        "" => range,
+        context => format!("{range} \u{b7} {context}"),
     }
 }
 
@@ -974,13 +1050,7 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         for (i, c) in review.comments.iter().enumerate() {
             rows.push((
                 A11Y_COMMENTS + i as u64,
-                format!(
-                    "{}. {}. {}. Comment: {}",
-                    c.location(),
-                    c.anchor.label(),
-                    c.meta(),
-                    c.first_line()
-                ),
+                format!("{}. Comment: {}", c.spoken(), c.first_line()),
                 i == sel,
             ));
             let resolve = if c.resolved.is_some() {

@@ -61,8 +61,6 @@ mod failed_marks;
 mod folder_picker;
 #[path = "form.rs"]
 mod form;
-#[path = "text_edit.rs"]
-mod text_edit;
 #[path = "form_build.rs"]
 mod form_build;
 #[path = "gpu.rs"]
@@ -94,6 +92,8 @@ mod layout_boot;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+#[path = "text_edit.rs"]
+mod text_edit;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]

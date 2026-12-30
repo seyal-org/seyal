@@ -662,7 +662,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
         (A11Y_WIDE + 3, "Unified".into(), !split),
     ];
     if layout.split_allowed {
-        out.push((A11Y_WIDE + 4, "Old beside new".into(), split));
+        out.push((A11Y_WIDE + 4, "Side by side".into(), split));
     }
     if state.since_known() {
         out.push((
@@ -739,7 +739,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
         }
         let base = A11Y_TEXT + i as u64 * PER_COMMENT;
         let chars: Vec<char> = c.text.chars().collect();
-        let head = format!("{}. {}. {}.", c.location(), c.anchor.label(), c.meta());
+        let head = format!("{}.", c.spoken());
         for (k, part) in chars.chunks(SPOKEN_PART).enumerate().take(4) {
             let part: String = part.iter().collect();
             let words = if k == 0 {
