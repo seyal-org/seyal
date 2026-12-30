@@ -48,7 +48,7 @@ pub(in crate::app) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, Strin
 /// same but for a rename, which is what tells a ` b/` inside one from the one between them.
 pub(super) fn header_name(rest: &str) -> Option<&str> {
     let n = rest.len().checked_sub(5)? / 2;
-    let same = (rest.len() - 5) % 2 == 0
+    let same = (rest.len() - 5).is_multiple_of(2)
         && rest.starts_with("a/")
         && rest.get(2 + n..5 + n) == Some(" b/")
         && rest.get(2..2 + n) == rest.get(5 + n..);
