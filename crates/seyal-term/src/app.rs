@@ -1,3 +1,5 @@
+#[path = "app/a11y_text.rs"]
+mod a11y_text;
 #[path = "app/accessibility.rs"]
 mod accessibility;
 #[cfg(test)]
@@ -61,10 +63,13 @@ mod failed_marks;
 mod folder_picker;
 #[path = "form.rs"]
 mod form;
-#[path = "text_edit.rs"]
-mod text_edit;
 #[path = "form_build.rs"]
 mod form_build;
+#[cfg(test)]
+#[path = "app/form_edit_tests.rs"]
+mod form_edit_tests;
+#[path = "app/form_pointer.rs"]
+mod form_pointer;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -94,6 +99,8 @@ mod layout_boot;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+#[path = "text_edit.rs"]
+mod text_edit;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -776,6 +783,7 @@ struct App {
     /// What a paste into the palette reads in tests: no test touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
+    form_pointer: form_pointer::FormPointer,
     prep_seq: u64,
     prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
     prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,

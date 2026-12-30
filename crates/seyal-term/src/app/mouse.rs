@@ -842,6 +842,9 @@ impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
         self.hover_selects_row();
+        if self.form_drag() {
+            return;
+        }
         if self.cx_open() {
             return self.cx_hover();
         }
@@ -890,6 +893,9 @@ impl App {
             let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
+                None if self.over_form_text(self.logical_pointer()) => {
+                    winit::window::CursorIcon::Text
+                }
                 None => self.float_grab_at_pointer().map_or_else(
                     || {
                         // An open hand over the header's handle: grab it to move the pane.
@@ -1028,6 +1034,11 @@ impl App {
             return false;
         }
         let [_, _, width, height] = self.geometry().viewport;
+        // A long multiline text scrolls by its own lines, a list by its rows.
+        let by_line = self.wheel_points(delta, 20.0);
+        if self.form_text_wheel(by_line) {
+            return true;
+        }
         let by = self.wheel_points(delta, ROW);
         if let Some(form) = self.form.as_mut()
             && crate::app::cx::forward_form::wheel(form, width, height, by)
@@ -1312,6 +1323,7 @@ impl App {
     }
 
     pub(super) fn left_release(&mut self) {
+        self.form_release();
         if self.settings_open() {
             self.settings_release();
             return;

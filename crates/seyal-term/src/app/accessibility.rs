@@ -482,6 +482,14 @@ pub(super) fn accessibility_tree(
                 }
                 if form.focus == index {
                     focus_node = Some(id);
+                    // The focused text field says where its caret and selection are.
+                    if field.accepts_text() && !form.on_choose {
+                        let lines = field.text.split_inclusive('\n').count().max(1)
+                            + usize::from(field.text.ends_with('\n'));
+                        let ids: Vec<NodeId> = (0..lines).map(|_| take()).collect();
+                        let all = form.selected.then_some(0..field.text.len());
+                        super::a11y_text::describe(&mut node, field, all, &ids, &mut nodes);
+                    }
                 }
                 nodes.push((id, node));
                 members.push(id);
