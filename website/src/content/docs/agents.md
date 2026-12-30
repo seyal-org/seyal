@@ -82,7 +82,9 @@ seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","label
 
 Seyal classifies screens with manifest rules. A rule can match all of its `contains` strings and optionally require the last non-blank line to equal one of its `last_line` strings. Matching ignores case. A rule needs one or both fields. `tail` defaults to 25 lines and can be set from 1 to 200. A kind can declare up to 64 rules in addition to inherited defaults. Each rule can name up to eight exact last lines.
 
-Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
+Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt for kinds that inherit it.
+
+**Not in release 0.0.1-beta.6.** Bundled kinds that drop the shared prompt rule need their provider's recognized input box before Seyal can deliver queued work. For a wrapper that prints a plain `>` prompt, set `"kind": "generic"` and pass the wrapper's executable and arguments as `argv` in [`agent.start`](/agents/automation/). To recognize a different prompt, load a custom kind with `agent.manifest_load` using the example below, then start the wrapper with that kind.
 
 Built-in screen rules exist for Claude Code (including the folder-trust prompt), Codex, Gemini CLI, GitHub Copilot CLI and OpenCode, taken from recorded screens. An agent with no rule reads `unknown`, never idle: add rules for it with a manifest as below. A startup prompt that blocks the agent is `blocked`. `agent.get` and the `ready` result of `agent.start` with `wait_ready` show its text as `blocked_prompt`/`prompt`. Seyal never answers it; ask the person.
 

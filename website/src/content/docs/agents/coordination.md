@@ -91,7 +91,9 @@ When calling `agent.start` or starting a new receiver with `agent.handover` from
 
 The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
 
-Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice. If Copilot asks you to scroll to review a path access request, review it in the pane before confirming.
+Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+
+**Not in release 0.0.1-beta.6.** If Copilot asks you to scroll to review a path access request, review it in the pane before confirming.
 
 **Not in release 0.0.1-beta.6.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
 

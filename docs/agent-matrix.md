@@ -27,12 +27,12 @@
 | codex | S | ✔ M | S | ✔ M | ✔ A | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | gemini | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | opencode | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| amp | S | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
+| amp | L A | ✔ A | S | ✔ A | ✔ A · L A | ✔ A · L A | S | ✔ A · L A | ◐ | ✔ A · L A | ✔ N | S | S | S |
 | pi | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
-| droid | S | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
+| droid | L A | ✔ A | S | ✔ A | ✔ A | S | S | ✔ A | ◐ | ✔ A | ✔ N | S | S | S |
 | copilot | S | ✔ M | S | ✔ M | ✔ M | S | S | ✔ M | ✔ M | ✔ M | ✔ M | S | S | S |
 | bob | S | ✖ | S | ✖ | ✖ | S | S | ✖ | ◐ | ✖ | ✔ N | S | S | S |
-| antigravity | S | ✔ A | S | ✔ M | ✔ M | S | S | ✔ A | ✔ M | ✔ M | ✔ M | S | S | S |
+| antigravity | L A | ✔ A | S | ✔ M · L A | ✔ M · L A | L A | S | ✔ A | ✔ M | ✔ M | ✔ M | S | S | S |
 
 Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind`.
 
@@ -48,6 +48,20 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - copilot: copilot 1.0.129
 - bob: bob 2.2.0
 - antigravity: agy 1.6.6
+
+## Live runs
+
+- **amp, hooks** passed (A). CLI `unrecorded`, Seyal `85c8d9c1`, evidence `account-live-error-events.jsonl`.
+- **amp, start** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
+- **amp, handover** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
+- **amp, result** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-handover.json`.
+- **amp, transcript** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `497edab1`, evidence `account-live-497edab1.md`.
+- **droid, start** passed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-no-plan.cells.json`.
+- **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **antigravity, start** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **antigravity, answer** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **antigravity, handover** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
+- **antigravity, result** passed (A). CLI `1.6.6`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
 
 ## Limits
 
@@ -79,7 +93,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **gemini, resume** ✔ `recorded_native_resume_reopens_history_in_a_new_pane` replays `review-resumed.txt`.
 - **gemini, answer** ✔ `recorded_approval_choices_write_exact_pty_bytes` replays `approval120.txt`.
 - **gemini, handover** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `handover.txt`.
-- **gemini, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `transcript-excerpt.json`.
+- **gemini, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `transcript-excerpt.json`. The replay prepends a synthetic session identity header to the recorded assistant-message excerpt.
 - **gemini, acp** ✔ `recorded_acp_permission_turns_replay_through_seyal` replays `acp-permission-turn.json`.
 - **gemini, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `after-agent.json`.
 - **gemini, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp.txt`.
@@ -96,19 +110,19 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **amp, result** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `account-live-handover.json`.
 - **amp, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `account-export-reply.json`.
 - **amp, acp** ◐ The community adapter initialized and opened a session, but the prompt hit the guard against starting the signed-in CLI. No permission request was observed.
-- **amp, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `account-hook-agent-done.json`.
+- **amp, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `account-hook-agent-error.json`.
 - **amp, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp-local.txt`.
 - **pi, resume** ✔ `recorded_native_resume_reopens_history_in_a_new_pane` replays `review-resumed.txt`.
 - **pi, answer** ✔ `recorded_approval_choices_write_exact_pty_bytes` replays `permission-example-80-yes.cells.json`. Uses Pi's example permission-gate extension.
 - **pi, handover** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `handover.txt`.
-- **pi, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `transcript-excerpt.json`.
+- **pi, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `transcript-excerpt.json`. The replay prepends a synthetic session identity header to the recorded assistant-message excerpt.
 - **pi, acp** ✔ `recorded_acp_permission_turns_replay_through_seyal` replays `acp-permission-turn.json`. Uses the community Pi ACP adapter with Pi's example permission-gate extension enabled.
 - **pi, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `agent-settled-stop.json`.
 - **pi, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp.txt`.
 - **droid, resume** ✔ `recorded_native_resume_reopens_history_in_a_new_pane` replays `account-resume-80.txt`.
 - **droid, answer** ✔ `recorded_approval_choices_write_exact_pty_bytes` replays `approval-edit.cells.json`.
 - **droid, handover** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `boxed-idle-80.cells.json`.
-- **droid, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `account-transcript-reply.jsonl`.
+- **droid, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `account-transcript-reply.jsonl`. The replay prepends a synthetic session identity header to the recorded assistant-message excerpt.
 - **droid, acp** ◐ The native ACP server initialized, then session/new required Factory authentication even with a local model.
 - **droid, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `account-hook-permission.json`.
 - **droid, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp-local.txt`.

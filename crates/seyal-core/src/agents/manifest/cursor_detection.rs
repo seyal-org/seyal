@@ -453,28 +453,8 @@ impl Loaded {
         {
             return None;
         }
-        let banner = error_banner(screen, above, layout, lookback, background).or_else(|| {
-            let marker = layout?.plain_before.as_ref()?;
-            let hook = (above.saturating_sub(8)..above)
-                .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
-            let end =
-                (hook.saturating_sub(3)..hook).rfind(|&row| row_has_content(&screen.rows[row]))?;
-            let first = (end.saturating_sub(2)..=end).rfind(|&row| {
-                screen.rows[row]
-                    .iter()
-                    .find(|cell| !cell.text.trim().is_empty())
-                    .is_some_and(|cell| {
-                        cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD
-                    })
-            })?;
-            Some(
-                screen.rows[first..=end]
-                    .iter()
-                    .map(row_text)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        })?;
+        let banner = error_banner(screen, above, layout, lookback, background)
+            .or_else(|| plain_failure_banner(screen, above, layout?))?;
         let failure = self.detect_states(kind, &banner, &["failed"]);
         failure.rule.as_ref()?;
         Some(Detection {
@@ -482,6 +462,43 @@ impl Loaded {
             ..failure
         })
     }
+}
+
+fn plain_failure_banner(
+    screen: &Screen,
+    above: usize,
+    layout: &super::input::FailureLayout,
+) -> Option<String> {
+    let (end, height) = layout
+        .plain_notice
+        .as_ref()
+        .and_then(|notice| {
+            // 'above' includes the upper separator of the already verified box. Its mode
+            // row must be directly above that separator and follow the notice without output
+            // from a newer turn in between.
+            let mode = above.checked_sub(2)?;
+            if !row_text(&screen.rows[mode]).trim_start().starts_with(&notice.mode_prefix) {
+                return None;
+            }
+            let end = (mode.saturating_sub(6)..mode)
+                .rfind(|&row| row_has_content(&screen.rows[row]))?;
+            (row_text(&screen.rows[end]).trim() == notice.last_line).then_some((end, 6))
+        })
+        .or_else(|| {
+            let marker = layout.plain_before.as_ref()?;
+            let hook = (above.saturating_sub(8)..above)
+                .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
+            (hook.saturating_sub(3)..hook)
+                .rfind(|&row| row_has_content(&screen.rows[row]))
+                .map(|row| (row, 2))
+        })?;
+    let first = (end.saturating_sub(height)..=end).rfind(|&row| {
+        screen.rows[row]
+            .iter()
+            .find(|cell| !cell.text.trim().is_empty())
+            .is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
+    })?;
+    Some(screen.rows[first..=end].iter().map(row_text).collect::<Vec<_>>().join("\n"))
 }
 
 fn working_frame(screen: &Screen, profile: &super::InputProfile, footer: usize) -> bool {

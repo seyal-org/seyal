@@ -100,6 +100,7 @@ const RULE: &[(&str, N)] = &[
     ("contains", Leaf),
     ("last_line", Leaf),
     ("last_line_contains", Leaf),
+    ("footer_count", T(&[("offset", Leaf), ("menu_footer", Leaf), ("prefix", Leaf), ("suffix", Leaf)])),
     (
         "background_row",
         T(&[
@@ -303,6 +304,7 @@ const TOP: &[(&str, N)] = &[
                     ("notice", Leaf),
                     ("notice_id_prefix", Leaf),
                     ("plain_before", Leaf),
+                    ("plain_notice", T(&[("last_line", Leaf), ("mode_prefix", Leaf)])),
                 ]),
             ),
             (
@@ -508,6 +510,7 @@ struct RuleDoc {
     last_line: Vec<String>,
     #[serde(default)]
     last_line_contains: Vec<String>,
+    footer_count: Option<super::manifest::FooterCount>,
     tail: Option<usize>,
     confidence: Option<String>,
     #[serde(default)]
@@ -843,6 +846,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             contains: r.contains,
             last_line: r.last_line,
             last_line_contains: r.last_line_contains,
+            footer_count: r.footer_count,
             tail: r.tail.unwrap_or(25),
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,

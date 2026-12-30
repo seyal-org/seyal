@@ -223,8 +223,7 @@
      ],
      "id": "allow-once-selected",
      "last_line_contains": [
-      "Enter select · Esc cancel",
-      "╰ ≈ Running T"
+      "Enter select · Esc cancel"
      ],
      "state": "blocked",
      "tail": 24,
@@ -244,7 +243,64 @@
      "deny_keys": [],
      "id": "tool-permission",
      "last_line_contains": [
-      "Enter select · Esc cancel",
+      "Enter select · Esc cancel"
+     ],
+     "state": "blocked",
+     "tail": 24,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "Up next (",
+      "Approval Required",
+      "│ ‣ Allow Once",
+      "│   Reject with feedback",
+      "│   Allow All for This Session",
+      "│   Allow All for Every Session",
+      "↑/↓/j/k move · Enter select · Esc cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "footer_count": {
+      "menu_footer": "Enter select · Esc cancel",
+      "offset": 6,
+      "prefix": "Up next (",
+      "suffix": ")"
+     },
+     "id": "running-allow-once-selected",
+     "last_line_contains": [
+      "╰ ≈ Running T"
+     ],
+     "state": "blocked",
+     "tail": 24,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "Up next (",
+      "Approval Required",
+      "Allow Once",
+      "Reject with feedback",
+      "Allow All for This Session",
+      "Allow All for Every Session",
+      "↑/↓/j/k move · Enter select · Esc cancel"
+     ],
+     "deny_keys": [],
+     "footer_count": {
+      "menu_footer": "Enter select · Esc cancel",
+      "offset": 6,
+      "prefix": "Up next (",
+      "suffix": ")"
+     },
+     "id": "running-tool-permission",
+     "last_line_contains": [
       "╰ ≈ Running T"
      ],
      "state": "blocked",
@@ -261,6 +317,9 @@
      ],
      "deny_keys": [],
      "id": "choice-question",
+     "last_line_contains": [
+      "Enter select · Esc cancel"
+     ],
      "state": "blocked",
      "tail": 13,
      "wait": "input"
@@ -3041,7 +3100,11 @@
      "│"
     ],
     "failure": {
-     "plain_before": "Hooks Stop"
+     "plain_before": "Hooks Stop",
+     "plain_notice": {
+      "last_line": "• Or subscribe: /billing",
+      "mode_prefix": "Auto ("
+     }
     },
     "marks": [
      ">"
@@ -3276,6 +3339,19 @@
      "id": "offline-request",
      "state": "failed",
      "tail": 5
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "No active subscription found.",
+      "To keep going:",
+      "Or subscribe: /billing"
+     ],
+     "deny_keys": [],
+     "id": "subscription-required",
+     "state": "failed",
+     "tail": 7
     }
    ],
    "transcript": {

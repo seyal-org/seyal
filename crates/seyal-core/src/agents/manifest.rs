@@ -61,6 +61,9 @@ pub struct Rule {
     /// The last nonblank row contains one of these fragments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_line_contains: Vec<String>,
+    /// An optional count at a fixed row below the menu and above the final status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_count: Option<FooterCount>,
     #[serde(default = "tail_default")]
     pub tail: usize,
     #[serde(default = "conf_default")]
@@ -93,6 +96,15 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FooterCount {
+    /// Physical rows above the last nonblank line.
+    pub offset: u8,
+    pub menu_footer: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundRow {
     /// A signed physical row offset from the composer. Zero is the last nonblank row.
@@ -140,6 +152,11 @@ impl Rule {
             && let Some(fields) = j.as_array_mut()
         {
             fields.push(serde_json::json!({"last_line_contains": self.last_line_contains}));
+        }
+        if let Some(count) = &self.footer_count
+            && let Some(fields) = j.as_array_mut()
+        {
+            fields.push(serde_json::json!({"footer_count": count}));
         }
         sha_hex(&[&j.to_string()])[..16].to_string()
     }
@@ -985,6 +1002,17 @@ impl Manifest {
                 {
                     s(c, "rule string")?;
                 }
+                if let Some(count) = &rule.footer_count {
+                    if rule.state != "blocked" || usize::from(count.offset) + 1 >= rule.tail {
+                        return Err(format!("{k}/{}: footer_count must be within a blocked rule's tail", rule.id));
+                    }
+                    for part in [&count.menu_footer, &count.prefix, &count.suffix] {
+                        if part.is_empty() || part.trim() != part {
+                            return Err(format!("{k}/{}: footer_count strings must be nonempty and trimmed", rule.id));
+                        }
+                        s(part, "footer count")?;
+                    }
+                }
                 if rule.approve_keys.len() > 8 || rule.deny_keys.len() > 8 {
                     return Err(format!("{k}/{}: too many keys", rule.id));
                 }
@@ -1341,6 +1369,19 @@ fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool 
                     .iter()
                     .any(|part| line.contains(&part.to_lowercase()))
             }))
+        && rule.footer_count.as_ref().is_none_or(|spec| {
+            let mut rows = joined.lines().skip_while(|line| line.trim().is_empty());
+            let count = rows.nth(usize::from(spec.offset)).and_then(|line| {
+                line.trim()
+                    .strip_prefix(&spec.prefix.to_lowercase())?
+                    .strip_suffix(&spec.suffix.to_lowercase())
+            });
+            count.is_some_and(|count| {
+                count.bytes().all(|byte| byte.is_ascii_digit())
+                    && count.parse::<u32>().is_ok_and(|n| n > 0)
+            }) && rows.next().is_some_and(|line| line.contains(&spec.menu_footer.to_lowercase()))
+        })
+
 }
 
 /// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker

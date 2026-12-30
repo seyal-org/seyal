@@ -136,6 +136,15 @@ pub struct FailureLayout {
     /// A hook summary immediately after an uncolored native failure banner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_before: Option<String>,
+    /// A native uncolored notice ending immediately above the boxed composer's mode row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_notice: Option<PlainFailureNotice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlainFailureNotice {
+    pub last_line: String,
+    pub mode_prefix: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,6 +307,10 @@ impl InputProfile {
                 .plain_before
                 .as_ref()
                 .is_some_and(|row| !valid_screen_text(row, 64))
+                || layout.plain_notice.as_ref().is_some_and(|notice| {
+                    !valid_screen_text(&notice.last_line, 128)
+                        || !valid_screen_text(&notice.mode_prefix, 64)
+                })
                 || layout.chrome.len() > 6
                 || layout.optional_chrome.len() > 8
                 || layout

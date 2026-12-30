@@ -206,6 +206,7 @@ mod tests {
             contains: vec![],
             last_line: vec!["allow? (y/n)".into()],
             last_line_contains: vec![],
+            footer_count: None,
             tail: 25,
             confidence: "high".into(),
             approve_keys: approve.iter().map(|s| s.to_string()).collect(),

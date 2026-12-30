@@ -36,7 +36,7 @@ contains = ["│ Error", "Try Again", "Dismiss", "╰──────"]
 id = "allow-once-selected"
 state = "blocked"
 wait = "approval"
-last_line_contains = ["Enter select · Esc cancel", "╰ ≈ Running T"]
+last_line_contains = ["Enter select · Esc cancel"]
 tail = 24
 contains = ["Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 approve_keys = ["Enter"]
@@ -46,14 +46,36 @@ deny_keys = ["Escape"]
 id = "tool-permission"
 state = "blocked"
 wait = "approval"
-last_line_contains = ["Enter select · Esc cancel", "╰ ≈ Running T"]
+last_line_contains = ["Enter select · Esc cancel"]
 tail = 24
 contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+
+# The approval queue is rendered between the menu and the running composer.
+[[detect.rules]]
+id = "running-allow-once-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["╰ ≈ Running T"]
+footer_count = { offset = 6, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+tail = 24
+contains = ["Up next (", "Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "running-tool-permission"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["╰ ≈ Running T"]
+footer_count = { offset = 6, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+tail = 24
+contains = ["Up next (", "Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 
 [[detect.rules]]
 id = "choice-question"
 state = "blocked"
 wait = "input"
+last_line_contains = ["Enter select · Esc cancel"]
 tail = 13
 contains = ["╭─ ", "│ ‣ ", "↑/↓/j/k move · Enter select · Esc cancel"]
 

@@ -1,0 +1,39 @@
+[[record]]
+action = "hooks"
+cli_version = "unrecorded"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-error-events.jsonl"
+origin = "account"
+
+[[record]]
+action = "start"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "497edab1"
+outcome = "passed"
+evidence = "account-live-497edab1.md"
+origin = "account"
+
+[[record]]
+action = "handover"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "497edab1"
+outcome = "passed"
+evidence = "account-live-handover.json"
+origin = "account"
+
+[[record]]
+action = "result"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "497edab1"
+outcome = "passed"
+evidence = "account-live-handover.json"
+origin = "account"
+
+[[record]]
+action = "transcript"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "497edab1"
+outcome = "passed"
+evidence = "account-live-497edab1.md"
+origin = "account"

@@ -230,6 +230,7 @@ status = "tested"
 evidence = "account-transcript-reply.jsonl"
 replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
 origin = "account"
+reason = "The replay prepends a synthetic session identity header to the recorded assistant-message excerpt."
 
 [actions.hooks]
 status = "tested"
@@ -272,5 +273,11 @@ styled = true
 [[case]]
 state = "failed"
 file = "account-off-failed-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "failed"
+file = "account-no-subscription.cells.json"
 origin = "account"
 styled = true

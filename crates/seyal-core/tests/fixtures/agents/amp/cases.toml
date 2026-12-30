@@ -101,6 +101,12 @@ origin = "account"
 event = "agent.start"
 
 [[case]]
+state = "failed"
+file = "account-hook-agent-error.json"
+origin = "account"
+event = "agent.end"
+
+[[case]]
 state = "done"
 file = "account-hook-agent-done.json"
 origin = "account"
@@ -173,7 +179,7 @@ origin = "account"
 
 [actions.hooks]
 status = "tested"
-evidence = "account-hook-agent-done.json"
+evidence = "account-hook-agent-error.json"
 replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
 origin = "account"
 

@@ -206,6 +206,7 @@ status = "tested"
 evidence = "transcript-excerpt.json"
 replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
 origin = "stub-model"
+reason = "The replay prepends a synthetic session identity header to the recorded assistant-message excerpt."
 
 [actions.acp]
 status = "tested"

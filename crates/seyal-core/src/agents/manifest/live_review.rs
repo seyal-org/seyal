@@ -87,6 +87,7 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
                 && r.contains == new.contains
                 && r.last_line == new.last_line
                 && r.last_line_contains == new.last_line_contains
+                && r.footer_count == new.footer_count
                 && r.tail == new.tail
                 && r.selected == new.selected
                 && r.selected_rows == new.selected_rows
@@ -160,6 +161,7 @@ pub(super) fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<Stri
                             && old.contains == new.contains
                             && old.last_line == new.last_line
                             && old.last_line_contains == new.last_line_contains
+                            && old.footer_count == new.footer_count
                             && old.tail == new.tail
                     })
                 })
