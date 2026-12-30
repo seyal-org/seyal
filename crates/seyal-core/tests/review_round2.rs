@@ -358,6 +358,55 @@ fn instruction_first() {
     assert!(got.len() <= 4000);
 }
 
+#[test]
+fn a_structured_agent_is_not_asked_to_run_a_command() {
+    with_cli("a_structured_agent_is_not_asked_to_run_a_command", || {
+        let dir = common::unique_dir("r2-acp");
+        let adapter = dir.join("adapter.sh");
+        std::fs::write(&adapter, include_str!("fixtures/acp-adapter.sh")).unwrap();
+        let trace = dir.join("trace");
+        let command = serde_json::to_string(&[
+            "/bin/sh",
+            adapter.to_str().unwrap(),
+            "--trace",
+            trace.to_str().unwrap(),
+        ])
+        .unwrap();
+        let profile = format!(
+            "id=\"fixture\"\nversion=\"1\"\nengine=1\n[launch]\ncommand=[\"/bin/cat\"]\n[drivers.acp]\ncommand={command}\n"
+        );
+        let r = Runtime::with_state(Some(dir.join("state/layout.json")));
+        ok(&r, "agent.manifest_load", json!({"json": profile}));
+        let d = under_review("r2-acp-repo");
+        comment(&r, &d, "src.rs", 2, "structured");
+        let started = r.call(
+            "agent.start",
+            json!({"name": "s", "kind": "fixture", "driver": "acp", "cwd": dir, "wait_ready": true}),
+        );
+        match started {
+            Err(e) if e.code == "locked" || e.code == "disabled" => {
+                common::skipped(&format!("structured agents are unavailable: {}", e.message));
+                return;
+            }
+            other => {
+                other.unwrap_or_else(|e| panic!("agent.start: {} {}", e.code, e.message));
+            }
+        }
+        ok(&r, "review.send", json!({"path": d, "agent": "s"}));
+        let wire = until("the prompt reaches the adapter", || {
+            read(&trace)
+                .lines()
+                .find(|l| l.contains("session/prompt"))
+                .map(String::from)
+        });
+        assert!(
+            wire.contains("structured") && !wire.contains("review.fixed"),
+            "{wire}"
+        );
+        let _ = r.call("agent.close", json!({"agent": "s"}));
+    });
+}
+
 // ------------------------------------------------------------------ note and text limits
 
 #[test]
