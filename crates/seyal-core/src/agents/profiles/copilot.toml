@@ -8,6 +8,8 @@ display = "Copilot"
 order = 8
 
 [detect]
+# The installed npm entrypoint remains the immediate parent of its native CLI.
+hook_launcher_scripts = ["npm-loader.js"]
 process_names = ["copilot", "copilot-darwin-arm64", "copilot-darwin-x64", "copilot-linux-arm64", "copilot-linux-x64"]
 identify = ["copilot v"]
 drop_rules = ["*"]

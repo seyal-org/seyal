@@ -461,6 +461,16 @@ impl Runtime {
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if let Some(diagnostics) = self
+            .x_per_of(&ag.name, &ag.session, |per| {
+                per.slots
+                    .get::<crate::pane_env::IgnoredHookReports>()?
+                    .diagnostics()
+            })
+            .flatten()
+        {
+            view["diagnostics"] = diagnostics;
+        }
         if crate::access::acts_for_person(&crate::access::current())
             && self.pack_state("teamwork") == crate::packs::PackState::On
             && let Some(task) = self

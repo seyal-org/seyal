@@ -8,6 +8,8 @@ display = "Gemini"
 order = 3
 
 [detect]
+# The bootstrap re-runs the same script and arguments in a child with this marker set.
+hook_relaunch_env = "GEMINI_CLI_NO_RELAUNCH"
 process_names = ["gemini", "gemini-cli"]
 identify = ["gemini cli v"]
 drop_rules = ["*"]

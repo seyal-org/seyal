@@ -172,6 +172,8 @@ const TOP: &[(&str, N)] = &[
         "detect",
         T(&[
             ("process_names", Leaf),
+            ("hook_launcher_scripts", Leaf),
+            ("hook_relaunch_env", Leaf),
             ("resting_title_marks", Leaf),
             ("identify", Leaf),
             ("drop_rules", Leaf),
@@ -456,6 +458,10 @@ fn walk(
 struct Detect {
     #[serde(default)]
     process_names: Vec<String>,
+    #[serde(default)]
+    hook_launcher_scripts: Vec<String>,
+    #[serde(default)]
+    hook_relaunch_env: Option<String>,
     #[serde(default)]
     resting_title_marks: Vec<char>,
     #[serde(default)]
@@ -886,6 +892,8 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     };
     let kind = KindManifest {
         process_names: detect.process_names,
+        hook_launcher_scripts: detect.hook_launcher_scripts,
+        hook_relaunch_env: detect.hook_relaunch_env,
         resting_title_marks: detect.resting_title_marks,
         identify: detect.identify,
         rules,

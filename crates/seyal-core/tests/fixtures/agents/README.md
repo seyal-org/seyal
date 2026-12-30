@@ -107,3 +107,10 @@ evidence = "live/answer.json"      # nonempty file within this kind's fixture di
 
 Only a passed run earns the L mark. The matrix lists all recorded outcomes with their provenance
 and evidence path.
+
+
+`hook-process-chains.jsonl` records ordered executable basenames and the classifier’s
+evidence from isolated real CLI launches. Each row starts at the hook caller, or at
+the observed program when no hook fired. Process IDs, paths, arguments, session
+identifiers, and payloads are omitted. The Core ancestry test replays the same
+launcher, relaunch, and nested-process decisions on these rows.

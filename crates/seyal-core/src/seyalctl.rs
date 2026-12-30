@@ -482,6 +482,23 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     &mut std::io::stdin().take((1 << 20) + 1),
                     &mut std::io::sink(),
                 );
+                if let Some(pane) = seyal_client::channel::pane_id()
+                    && let Ok(mut client) = socket.connect_with_timeout(Some(HOOK_DEADLINE))
+                {
+                    let _ = client.set_reply_timeout(Some(HOOK_DEADLINE / 3));
+                    let auth = crate::client::pane_token().is_none_or(|token| {
+                        client
+                            .call("core.auth", serde_json::json!({"token":token}))
+                            .is_ok()
+                    });
+                    if auth {
+                        let _ = client.call(
+                            "pane.report",
+                            serde_json::json!({"pane":pane,
+                            "hook":{"kind":kind,"event":event,"ancestry_suppressed":true}}),
+                        );
+                    }
+                }
                 return Ok(());
             }
             let Some(pane) = seyal_client::channel::pane_id() else {

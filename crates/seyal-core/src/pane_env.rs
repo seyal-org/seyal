@@ -123,6 +123,16 @@ fn add_pane_agent(
     name
 }
 
+/// Only fixed ancestry reasons are counted. No commands, paths, or payloads are retained.
+#[derive(Default)]
+pub(crate) struct IgnoredHookReports(std::collections::BTreeMap<&'static str, u64>);
+
+impl IgnoredHookReports {
+    pub(crate) fn diagnostics(&self) -> Option<Value> {
+        (!self.0.is_empty()).then(|| json!({"ignored_reports": self.0}))
+    }
+}
+
 pub(crate) type PaneReportOccupant<'a> = (
     &'a str,
     &'a str,
@@ -141,6 +151,24 @@ pub(crate) struct PaneHookIdentity {
 }
 
 impl Runtime {
+    fn note_ignored_hook(&self, pane: &str, session: &str, reason: &'static str) {
+        let agents = self.agents.locked();
+        if let Some(agent) = agents
+            .values()
+            .find(|agent| agent.session == session && agent.pane.as_deref() == Some(pane))
+        {
+            self.x_per(&agent.name, session, |per| {
+                let count = per
+                    .slots
+                    .get_mut::<IgnoredHookReports>()
+                    .0
+                    .entry(reason)
+                    .or_default();
+                *count = count.saturating_add(1);
+            });
+        }
+    }
+
     /// The pane's own approval arrived after a record retired. Protect exactly that
     /// still-live pane/session without assigning the report to its replacement.
     pub(crate) fn hold_changed_pane_approval(
@@ -601,6 +629,9 @@ impl Runtime {
             /// Asks which payload fields the profile reads for this event; nothing is applied.
             #[serde(default)]
             needs: bool,
+            /// The hook command withheld its payload after its local ancestry check.
+            #[serde(default)]
+            ancestry_suppressed: bool,
             revision: Option<String>,
         }
         #[derive(Deserialize)]
@@ -629,6 +660,16 @@ impl Runtime {
         // Only a declared, mapped provider hook can carry this identity.
         let mut hook_identity = None;
         if let Some(h) = a.hook.take() {
+            if h.ancestry_suppressed {
+                let Some(session) = self.caller_pane_token_session() else {
+                    return Err(err(
+                        "denied",
+                        "hook diagnostics require the pane's own connection",
+                    ));
+                };
+                self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
+                return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
+            }
             let profile = self
                 .x_inner(|i| {
                     i.manifest
@@ -675,19 +716,23 @@ impl Runtime {
                     .ok()
                     .and_then(|pane| pane.leader_pid())
                     .and_then(|pid| u32::try_from(pid).ok());
-                if !shell.is_some_and(|shell| {
-                    self.x_inner(|inner| {
-                        crate::hooks::ancestry::pane_hook_allowed(
+                let rejection = match shell {
+                    Some(shell) => self.x_inner(|inner| {
+                        crate::hooks::ancestry::pane_hook_rejection(
                             &inner.manifest.active.manifest,
                             &h.kind,
                             peer,
                             shell,
                         )
-                    })
-                }) {
-                    return Ok(
-                        json!({"applied":false, "reason":"hook process is not attributable to the pane agent"}),
-                    );
+                    }),
+                    None => Some(crate::hooks::ancestry::HookRejection::Unattributable),
+                };
+                if let Some(rejection) = rejection {
+                    let reason = rejection.reason();
+                    self.note_ignored_hook(&a.pane, &session, reason);
+                    return Ok(json!({"applied":false,
+                        "reason":"hook process is not attributable to the pane agent",
+                        "ignored_reason":reason}));
                 }
             }
             // Only the fields the event's rules read, wherever they are in the payload: a cap on
@@ -982,6 +1027,28 @@ mod report_race_tests {
                 "/synthetic/nested-thread.jsonl"
             )["applied"],
             false
+        );
+        let dropped = report(
+            child,
+            "Stop",
+            "nested-thread",
+            "/synthetic/nested-thread.jsonl",
+        );
+        assert_eq!(dropped["ignored_reason"], "nested_agent");
+        let suppressed = with_caller(Some(caller.clone()), || {
+            rt.call(
+                "pane.report",
+                json!({"pane":pane, "hook":{
+                    "kind":"fixture","event":"Stop","ancestry_suppressed":true
+                }}),
+            )
+            .unwrap()
+        });
+        assert_eq!(suppressed["ignored_reason"], "client_ancestry_guard");
+        let view = rt.call("agent.get", json!({"agent":"fixture"})).unwrap();
+        assert_eq!(
+            view["diagnostics"]["ignored_reports"],
+            json!({"nested_agent":2,"client_ancestry_guard":1})
         );
         {
             let agents = rt.agents.locked();

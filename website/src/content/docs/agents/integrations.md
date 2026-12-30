@@ -57,6 +57,8 @@ The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, a
 
 Profile and legacy installers refuse symlinks anywhere in the settings path. If settings change during a confirmed edit, Seyal reports a conflict. Retry to apply the edit to the latest settings.
 
+**Not in release 0.0.1-beta.6.** If a hook from a nested agent is ignored, `agent.get` shows a count by reason under `diagnostics.ignored_reports`. The count includes no hook payload or command text.
+
 ## Cooperative reply frames
 
 A custom wrapper can supply a last-resort reply for a visible Teamwork task with `reply:"turn"`. Opt in with `screen_reply = { protocol = "seyal-frame-v1" }` under the profile’s `[integration]` table. No bundled profile enables this.
