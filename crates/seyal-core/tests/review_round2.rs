@@ -1003,6 +1003,7 @@ fn journey() {
 IFS= read -r l; printf '%s\n' "$l" > '{got}'
 sed 's/let c = 30;/const C: u8 = 30;/' '{src}' > '{out}/new'; cat '{out}/new' > '{src}'
 ids=$(printf '%s' "$l" | sed -n 's/.*number=id: \([0-9=, ]*\)).*/\1/p' | sed 's/[0-9]*=//g')
+echo "token=${{SEYAL_PANE_TOKEN:+set}}" > '{out}/token'
 cmd=$(printf '%s' "$l" | sed -n "s/.*, run \(\"\$SEYAL_CLI\" review\.fixed '[^']*'\).*/\1/p" | sed "s/\[ID\]/[$ids]/")
 eval "$cmd" > '{said}' 2>&1; echo "exit $?" >> '{said}'
 echo FINISHED; sleep 120"#,
@@ -1012,7 +1013,11 @@ echo FINISHED; sleep 120"#,
         src = src.display(),
         out = out.display(),
     );
-    start(&r, "worker", &script);
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "worker", "kind": "fake", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+    );
     let sent = ok(
         &r,
         "review.send",
@@ -1027,6 +1032,8 @@ echo FINISHED; sleep 120"#,
     let prompt = read(&got);
     assert!(prompt.contains("Overall note: keep it small"), "{prompt}");
     assert!(read(&said).contains("exit 0"), "{}\n{prompt}", read(&said));
+    // The agent spoke with its pane's own token, as one in a window does.
+    assert_eq!(read(&out.join("token")), "token=set\n");
     for id in [&first, &second] {
         assert_eq!(
             one(&r, &d, id)["resolved"]["by"],
