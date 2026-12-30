@@ -8,7 +8,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
-use super::support::boxed;
+use super::support::{boxed, sheet};
 use super::*;
 use crate::app::keyboard::KeyInput;
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -465,36 +465,32 @@ fn agents(app: &mut App) {
 }
 
 #[test]
-fn the_send_form_has_an_optional_note_and_returns_to_the_view() {
+fn the_send_sheet_has_an_optional_note_and_stays_in_the_view() {
     let mut app = view_app();
     letter(&mut app, "s");
-    // The panel is covered: the agent list still opens the form over the view.
-    if app.form.is_none() {
-        agents(&mut app);
-    }
-    let form = app.form.as_ref().expect("the send form");
-    assert_eq!(form.fields[1].key, "message");
-    assert!(form.fields[1].optional && form.values().get("message").is_none());
-    assert!(app.cx_review_is_under());
-    let form = app.form.as_mut().unwrap();
-    form.fields[1].text = "Please\nfix these".into();
-    assert_eq!(form.values()["message"], "Please\nfix these");
-    // A note that leaves no room for a comment is the note's error.
-    form.busy = true;
+    // No agent runs here; answer as if one did.
+    app.panels.review.sheet = None;
+    agents(&mut app);
+    assert!(app.overlay == Overlay::ReviewView);
+    // The only agent of this checkout is chosen, so typing is the message.
+    assert_eq!(sheet(&app).to(), "fixer");
+    app.composer_text("Please\nfix these");
+    assert_eq!(sheet(&app).message.text(), "Please\nfix these");
+    // A note that leaves no room for a comment is told on the sheet.
+    app.panels.review.sheet.as_mut().unwrap().busy = true;
     let ticket = app.panels.review.form_ticket;
-    app.review_finished(Reply::Form {
+    app.review_finished(Reply::Send {
         ticket,
         repo: REPO.into(),
         value: json!({"error":{"code":"limit","message":"Too long with the comments"}}),
     });
-    let form = app.form.as_ref().expect("still up");
     assert_eq!(
-        form.fields[1].error.as_deref(),
+        sheet(&app).error.as_deref(),
         Some("Too long with the comments")
     );
-    assert_eq!(form.focus, 1);
+    assert_eq!(sheet(&app).message.text(), "Please\nfix these");
     press(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.panels.review.sheet.is_none() && app.overlay == Overlay::ReviewView);
 }
 
 #[test]
@@ -558,18 +554,13 @@ fn a_comment_reopened_after_its_send_is_unsent_until_sent_again() {
             .any(|r| r.1.contains("Sent to fixer, reopened since"))
     );
     letter(&mut app, "s");
-    if app.form.is_none() {
+    if app.panels.review.sheet.is_none() {
         agents(&mut app);
     }
-    assert_eq!(preset_ids(&app), json!([7]));
-    app.form = None;
-    app.set_overlay(Overlay::None);
+    assert_eq!(sheet(&app).ids, [7]);
+    app.panels.review.sheet = None;
     listed(&mut app, one(Value::Null, 30, json!(20)));
     assert!(!app.panels.review.comments[0].sendable(), "sent again");
-}
-
-fn preset_ids(app: &App) -> Value {
-    app.form.as_ref().expect("the send form").preset["ids"].clone()
 }
 
 #[test]
@@ -737,10 +728,10 @@ fn one_undo_at_a_time_and_counts_stay_beside_it_until_the_next_send() {
     listed(&mut app, answer());
     assert_eq!(
         app.panels.review.summary(),
-        "Change undone \u{b7} 2 open \u{b7} 1 outdated"
+        "Change undone \u{b7} 3 comments"
     );
     app.panels.review.form_ticket = 9;
-    app.review_finished(Reply::Form {
+    app.review_finished(Reply::Send {
         ticket: 9,
         repo: REPO.into(),
         value: json!({"sent":1,"agent":"fixer"}),

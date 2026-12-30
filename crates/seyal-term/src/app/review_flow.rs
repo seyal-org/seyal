@@ -1,12 +1,10 @@
-//! The two review forms (write or edit a comment, send comments to a running agent) and what
-//! Core's answers do. An answer is taken only by the request it belongs to: one for an earlier
-//! request, another checkout or a closed form changes nothing on screen.
+//! What the comment box and the Send sheet ask of Core, and what Core's answers do. An answer is
+//! taken only by the request it belongs to: one for an earlier request, another checkout or a
+//! closed box changes nothing on screen.
 
-use super::form::{Choice, Control, Field, Form, Kind};
+use super::form::Choice;
 use super::panels::review_composer::Place;
-use super::panels::{
-    self, Comment, MAX_COMMENT_BYTES, ReviewMode, ReviewTarget, parse_comments, parse_since,
-};
+use super::panels::{self, Comment, ReviewMode, ReviewTarget, parse_comments, parse_since};
 use super::*;
 
 pub(super) use super::panels::REVIEW_OFF_NOTE as OFF_NOTE;
@@ -42,8 +40,8 @@ pub(super) enum Reply {
         repo: String,
         value: Value,
     },
-    /// What a form submitted.
-    Form {
+    /// What `review.send` answered.
+    Send {
         ticket: u64,
         repo: String,
         value: Value,
@@ -58,10 +56,6 @@ fn failure(value: &Value) -> Option<(String, String)> {
         .or_else(|| error.as_str())
         .unwrap_or("That did not work");
     Some((code, panels::plain(message, 300)))
-}
-
-fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 /// What `review.send` did, in one line.
@@ -87,7 +81,16 @@ pub(super) fn send_summary(value: &Value) -> String {
 
 /// The running agents as picker rows, those in `repo` first. The value keeps the run, so Core
 /// refuses when another run has taken the name.
+#[cfg(test)]
 pub(super) fn agent_choices(agents: &Value, repo: &str) -> Vec<Choice> {
+    agent_rows(agents, repo)
+        .into_iter()
+        .map(|(_, choice)| choice)
+        .collect()
+}
+
+/// [`agent_choices`], each with whether it works in `repo`.
+pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<(bool, Choice)> {
     let inside =
         |path: &str| path == repo || path.strip_prefix(repo).is_some_and(|r| r.starts_with('/'));
     let mut rows: Vec<(bool, Choice)> = agents
@@ -135,22 +138,10 @@ pub(super) fn agent_choices(agents: &Value, repo: &str) -> Vec<Choice> {
         })
         .collect();
     rows.sort_by_key(|(here, _)| !here);
-    rows.into_iter().map(|(_, choice)| choice).collect()
+    rows
 }
 
 impl App {
-    fn show_review_form(&mut self, form: Form) {
-        // Over the wide view, the form returns to it.
-        self.cx_keep_under();
-        self.announce(form.title.clone());
-        self.panels.review.status = None;
-        self.form = Some(form);
-        self.set_overlay(Overlay::Palette);
-        self.force_dirty = true;
-        self.sync();
-    }
-
-    /// The form for a new comment on `target`, about the diff on screen.
     /// Opens the box for a comment on the lines of `target`, in the file on screen.
     pub(super) fn open_comment_form(&mut self, target: ReviewTarget) {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
@@ -188,93 +179,6 @@ impl App {
         self.open_composer(place, &comment.text);
     }
 
-    /// The form that sends every open, anchored, unsent comment to one running agent.
-    fn open_send_form(&mut self, agents: &Value) {
-        let ids: Vec<u64> = self
-            .panels
-            .review
-            .comments
-            .iter()
-            .filter(|c| c.sendable())
-            .map(|c| c.id)
-            .collect();
-        if ids.is_empty() {
-            self.review_status("Nothing new to send");
-            return;
-        }
-        let repo = self.panels.review.repo.clone();
-        let choices = agent_choices(agents, &repo);
-        let none = choices.iter().all(|c| c.disabled);
-        let listed = !choices.is_empty();
-        let mut field = Field::new("agent", "Agent", Control::Pick(choices));
-        field.unset = true;
-        let mut note = Field::new(
-            "message",
-            "Message",
-            Control::Multiline {
-                max_bytes: MAX_COMMENT_BYTES,
-                rows: 3,
-            },
-        );
-        note.optional = true;
-        let mut form = Form::new("review.send", "Send Comments", "Send", vec![field, note]);
-        form.kind = Kind::ReviewSend;
-        form.description = Some(format!(
-            "{} will be typed into the agent\u{2019}s prompt.",
-            plural(ids.len(), "comment")
-        ));
-        if none {
-            form.blocked = Some(
-                if listed {
-                    "No agent can take a prompt now"
-                } else {
-                    "No agents are running"
-                }
-                .into(),
-            );
-        }
-        form.preset.insert("path".into(), json!(repo));
-        form.preset.insert("ids".into(), json!(ids));
-        self.show_review_form(form);
-    }
-
-    /// A validated review form: it stays up, with what was typed, until Core answers.
-    pub(super) fn review_form_run(&mut self, form: Form) {
-        let values = form.values();
-        let mut params = form.preset.clone();
-        let method = {
-            let picked: Value = values
-                .get("agent")
-                .and_then(Value::as_str)
-                .and_then(|v| serde_json::from_str(v).ok())
-                .unwrap_or_default();
-            if picked["agent"].as_str().is_none() {
-                return;
-            }
-            params.insert("agent".into(), picked["agent"].clone());
-            if picked["run_id"].is_string() {
-                params.insert("run_id".into(), picked["run_id"].clone());
-            }
-            if let Some(message) = values.get("message") {
-                params.insert("message".into(), message.clone());
-            }
-            "review.send"
-        };
-        let Some(open) = self.form.as_mut().filter(|f| !f.busy) else {
-            return;
-        };
-        open.busy = true;
-        let ticket = self.panels.review.next_ticket();
-        self.panels.review.form_ticket = ticket;
-        let repo = params["path"].as_str().unwrap_or("").to_owned();
-        self.force_dirty = true;
-        self.review_call(method, Value::Object(params), move |value| Reply::Form {
-            ticket,
-            repo,
-            value,
-        });
-    }
-
     pub(super) fn review_finished(&mut self, reply: Reply) {
         match reply {
             Reply::List {
@@ -304,7 +208,7 @@ impl App {
                 }
                 match failure(&value) {
                     Some((_, message)) => self.review_status(message),
-                    None => self.open_send_form(&value),
+                    None => self.open_send_sheet(&value),
                 }
             }
             Reply::Composer {
@@ -315,11 +219,15 @@ impl App {
                 let why = failure(&value).map(|(_, message)| message);
                 self.composer_answered(ticket, &repo, why);
             }
-            Reply::Form {
+            Reply::Send {
                 ticket,
                 repo,
                 value,
-            } => self.review_form_answered(ticket, &repo, &value),
+            } => {
+                let why = failure(&value).map(|(_, message)| message);
+                let summary = send_summary(&value);
+                self.sheet_answered(ticket, &repo, why, summary);
+            }
             Reply::Reverted {
                 repo,
                 params,
@@ -383,58 +291,6 @@ impl App {
         if again {
             self.review_refresh();
         }
-    }
-
-    fn review_form_answered(&mut self, ticket: u64, repo: &str, value: &Value) {
-        if ticket != self.panels.review.form_ticket {
-            // An earlier form's call: what it changed still shows in the list.
-            self.review_refresh();
-            return;
-        }
-        let here = self.panels.review.repo == repo;
-        let open = self
-            .form
-            .as_ref()
-            .is_some_and(|f| f.busy && f.kind == Kind::ReviewSend);
-        let sending = value["sent"].is_u64();
-        match failure(value) {
-            Some((code, message)) if open => {
-                if let Some(form) = self.form.as_mut() {
-                    form.busy = false;
-                    // A message that leaves no room for a comment is the message's error.
-                    let at = form
-                        .fields
-                        .iter()
-                        .position(|f| {
-                            code == "limit" && f.key == "message" && !f.text.trim().is_empty()
-                        })
-                        .unwrap_or(0);
-                    if let Some(field) = form.fields.get_mut(at) {
-                        field.error = Some(message.clone());
-                    }
-                    form.focus = at;
-                }
-                self.announce(format!("Error. {message}"));
-                self.force_dirty = true;
-            }
-            Some((_, message)) => self.failed("Comment not saved or sent", &message),
-            None => {
-                if open {
-                    self.form = None;
-                    self.set_overlay(Overlay::None);
-                }
-                if here {
-                    self.panels.review.select = None;
-                    if sending {
-                        // A new round: the last undo is behind it.
-                        self.panels.review.undo = None;
-                        self.review_status(send_summary(value));
-                    }
-                }
-                self.force_dirty = true;
-            }
-        }
-        self.review_refresh();
     }
 }
 

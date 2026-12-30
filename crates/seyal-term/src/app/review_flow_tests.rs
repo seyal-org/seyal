@@ -7,7 +7,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::app_with_real_tabs;
-use super::support::{box_params, boxed};
+use super::support::{box_params, boxed, sheet};
 use super::*;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -164,18 +164,13 @@ fn list_keys_edit_arm_delete_and_leave() {
         "a Mac's delete key asks too and never reaches the terminal"
     );
     assert_eq!(selected(&app), Some((0, Some(7))));
-    assert!(named(&mut app, NamedKey::Enter));
+    assert!(letter(&mut app, "e"));
     assert_eq!(boxed(&app).title(), "Edit comment");
     assert_eq!(boxed(&app).editor.text(), "check overflow");
     assert_eq!(box_params(&app)["id"], 7);
-    app.panels.review.composer = None;
-    assert!(named(&mut app, NamedKey::Escape));
+    // Editing goes to where the comment is: the list is left.
     assert_eq!(app.panels.review.mode, ReviewMode::Normal);
-    assert_eq!(
-        app.panels.focus,
-        Some(PanelFocus::Right),
-        "Esc left the list only"
-    );
+    assert_eq!(app.panels.focus, Some(PanelFocus::Right));
 }
 
 #[test]
@@ -355,23 +350,24 @@ fn a_reply_for_an_earlier_request_or_another_checkout_changes_nothing() {
         repo: REPO.into(),
         value: json!([]),
     });
-    assert!(app.form.is_none());
+    assert!(app.panels.review.sheet.is_none());
 
     assert!(letter(&mut app, "m"));
     assert!(letter(&mut app, "s"));
-    // `s` asked for the agents; that answer opened the send form.
-    let form = app.form.as_mut().expect("the send form");
-    form.busy = true;
+    // `s` asked for the agents; that answer opened the sheet.
+    app.panels
+        .review
+        .sheet
+        .as_mut()
+        .expect("the send sheet")
+        .busy = true;
     app.panels.review.form_ticket = 30;
-    app.review_finished(Reply::Form {
+    app.review_finished(Reply::Send {
         ticket: 29,
         repo: REPO.into(),
         value: json!({"sent":1,"agent":"x"}),
     });
-    assert!(
-        app.form.as_ref().is_some_and(|f| f.busy),
-        "not this form's answer"
-    );
+    assert!(sheet(&app).busy, "not this sheet's answer");
 }
 
 #[test]
@@ -405,14 +401,12 @@ fn send_lists_agents_keeps_the_run_and_reports_what_happened() {
         repo: REPO.into(),
         value: agents,
     });
-    let form = app.form.as_ref().expect("the send form");
-    assert_eq!(form.kind, Kind::ReviewSend);
-    assert!(form.fields[0].unset, "nothing is preselected");
     assert_eq!(
-        app.form.as_ref().unwrap().preset["ids"],
-        json!([7]),
-        "outdated is left out"
+        sheet(&app).to(),
+        "fixer",
+        "the only agent that can take it here"
     );
+    assert_eq!(sheet(&app).ids, [7], "outdated is left out");
     assert_eq!(
         send_summary(&json!({"sent":3,"agent":"fixer","skipped_outdated":[1],
             "skipped_resolved":[],"not_sent":[2,3],"recorded":false})),
@@ -420,23 +414,46 @@ fn send_lists_agents_keeps_the_run_and_reports_what_happened() {
     );
 
     app.panels.review.form_ticket = 3;
-    app.form.as_mut().unwrap().busy = true;
-    app.review_finished(Reply::Form {
+    app.panels.review.sheet.as_mut().unwrap().busy = true;
+    app.review_finished(Reply::Send {
         ticket: 3,
         repo: REPO.into(),
         value: json!({"error":{"code":"blocked","message":"fixer is blocked"}}),
     });
-    let form = app.form.as_ref().expect("the refusal stays on the form");
-    assert!(!form.busy);
-    assert_eq!(form.fields[0].error.as_deref(), Some("fixer is blocked"));
-    app.form.as_mut().unwrap().busy = true;
-    app.review_finished(Reply::Form {
+    assert!(!sheet(&app).busy, "the refusal stays on the sheet");
+    assert_eq!(sheet(&app).error.as_deref(), Some("fixer is blocked"));
+    app.panels.review.sheet.as_mut().unwrap().busy = true;
+    app.review_finished(Reply::Send {
         ticket: 3,
         repo: REPO.into(),
         value: json!({"sent":1,"agent":"fixer","recorded":true}),
     });
-    assert!(app.form.is_none() && app.overlay == Overlay::None);
+    assert!(app.panels.review.sheet.is_none() && app.overlay == Overlay::None);
     assert_eq!(app.panels.review.status.as_deref(), Some("Sent 1 to fixer"));
+}
+
+#[test]
+fn the_agent_is_chosen_only_when_it_cannot_be_mistaken() {
+    let two = json!([
+        {"agent":"one","run_id":"r1","cwd":REPO},
+        {"agent":"two","run_id":"r2","cwd":REPO},
+    ]);
+    let open = |comments: Value, agents: &Value| {
+        let mut app = review_app();
+        list(&mut app, comments);
+        app.open_send_sheet(agents);
+        sheet(&app).to()
+    };
+    assert_eq!(open(answer(), &two), "Choose an agent");
+    // The run it was last sent to, while it is still that run.
+    let sent = |run: &str| {
+        json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current",
+             "sent":{"agent":"two","run_id":run,"at_ms":5},"edited_ms":9},
+        ]})
+    };
+    assert_eq!(open(sent("r2"), &two), "two");
+    assert_eq!(open(sent("gone"), &two), "Choose an agent");
 }
 
 #[test]
@@ -478,12 +495,8 @@ fn features_off_no_agents_and_nothing_new_are_said_out_loud() {
         repo: REPO.into(),
         value: json!([]),
     });
-    assert_eq!(
-        app.form.as_ref().unwrap().blocked.as_deref(),
-        Some("No agents are running")
-    );
-    app.form = None;
-    app.set_overlay(Overlay::None);
+    assert_eq!(sheet(&app).error.as_deref(), Some("No agents are running"));
+    app.panels.review.sheet = None;
     app.panels.review.comments.retain(|c| c.id == 8);
     assert!(letter(&mut app, "m"));
     assert!(letter(&mut app, "s"));
@@ -491,7 +504,7 @@ fn features_off_no_agents_and_nothing_new_are_said_out_loud() {
         app.panels.review.status.as_deref(),
         Some("Nothing new to send")
     );
-    assert!(app.form.is_none());
+    assert!(app.panels.review.sheet.is_none());
 
     // No snapshot from the service: nothing can be commented, and `m` stays the terminal's.
     let mut app = review_app();

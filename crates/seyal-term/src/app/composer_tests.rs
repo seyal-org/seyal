@@ -500,3 +500,61 @@ fn an_empty_box_is_not_sent_and_the_row_grows_with_the_text() {
     app.composer_text(&"line\n".repeat(6));
     assert!(height(&app) > small);
 }
+
+#[test]
+fn the_sheet_has_the_keys_and_the_pointer_while_it_is_up() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text("a comment");
+        app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+        app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (before, screen) = (outside(&app), screen_text(&app));
+        let primary = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+        app.fake_clipboard = Some("pasted".into());
+        send(&mut app, letter("v"), primary, None, false);
+        send(&mut app, letter("a"), primary, None, false);
+        send(
+            &mut app,
+            letter("o"),
+            ModifiersState::empty(),
+            Some("o"),
+            false,
+        );
+        let message = |app: &App| {
+            app.panels
+                .review
+                .sheet
+                .as_ref()
+                .expect("the sheet")
+                .message
+                .text()
+                .to_owned()
+        };
+        assert_eq!(message(&app), "o", "view={view}");
+        assert_eq!(outside(&app), before);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(screen_text(&app), screen);
+        send(
+            &mut app,
+            named(NamedKey::Escape),
+            ModifiersState::empty(),
+            None,
+            false,
+        );
+        assert!(app.panels.review.sheet.is_none());
+        assert_eq!(app.overlay == Overlay::ReviewView, view);
+        // A press outside closes it and does nothing else.
+        app.open_send_sheet(&json!([]));
+        app.pointer = (2.0, 2.0);
+        app.left_press();
+        app.left_release();
+        assert!(app.panels.review.sheet.is_none());
+        assert_eq!(outside(&app), before);
+    }
+}

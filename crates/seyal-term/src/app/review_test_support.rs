@@ -1,6 +1,7 @@
 //! What the review tests share: the comment box, read and driven as a person does.
 
 use super::super::panels::review_composer::{Composer, Place};
+use super::super::panels::review_sheet::SendSheet;
 use super::*;
 use crate::app::keyboard::KeyInput;
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -53,4 +54,9 @@ pub(super) fn click_rect(app: &mut App, rect: [f32; 4]) {
     ));
     app.left_press();
     app.left_release();
+}
+
+/// The Send sheet.
+pub(super) fn sheet(app: &App) -> &SendSheet {
+    app.panels.review.sheet.as_ref().expect("the send sheet")
 }

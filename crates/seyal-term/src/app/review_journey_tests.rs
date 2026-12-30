@@ -3,7 +3,7 @@
 //! resolve one, and find both again after a restart.
 
 use super::super::panels::{PanelFocus, ReviewAnchor, ReviewMode};
-use super::support::{input, type_words};
+use super::support::{click_rect, input, sheet, type_words};
 use super::*;
 use crate::test_support::{remove_own, root};
 use std::path::{Path, PathBuf};
@@ -81,13 +81,6 @@ fn letter(app: &mut App, c: &str) {
         app.panel_key(&WinitKey::Character(c.into())),
         "{c} was not used"
     );
-}
-
-/// Presses the form's submit button the way the keyboard does.
-fn submit(app: &mut App) {
-    let form = app.form.as_mut().expect("a form");
-    form.focus = form.submit_stop();
-    app.form_key(&WinitKey::Named(NamedKey::Enter));
 }
 
 /// Moves the line cursor to the first diff row holding `text` and comments on it.
@@ -170,13 +163,20 @@ fn comment_send_track_resolve_and_keep_across_a_restart() {
     assert_eq!(app.panels.review.comments.len(), 2);
 
     letter(&mut app, "s");
+    // The agent was started outside this checkout, so it is chosen by hand, then sent.
+    assert_eq!(sheet(&app).to(), "Choose an agent");
+    let to = app.sheet_parts().expect("the sheet on screen").to;
+    click_rect(&mut app, to);
+    let row = app.sheet_parts().expect("the agents").options[0].0;
+    click_rect(&mut app, row);
+    assert_eq!(sheet(&app).to(), "fixer");
     until("the agent to take the prompt", || {
-        if app.form.is_none() {
+        if app.panels.review.sheet.is_none() {
             return true;
         }
-        app.form_key(&WinitKey::Named(NamedKey::ArrowDown));
-        submit(&mut app);
-        app.form.is_none()
+        let send = app.sheet_parts().expect("the sheet on screen").send;
+        click_rect(&mut app, send);
+        app.panels.review.sheet.is_none()
     });
     until("the agent to receive both", || {
         std::fs::read_to_string(&received).is_ok_and(|text| {

@@ -5,7 +5,7 @@
 
 use super::super::panels::review_view as view;
 use super::super::ui_tests::serve_for_window_tests;
-use super::support::{click_rect, type_words};
+use super::support::{click_rect, sheet, type_words};
 use super::*;
 use crate::test_support::{remove_own, root, skipped};
 use std::path::{Path, PathBuf};
@@ -82,12 +82,6 @@ fn press(app: &mut App, key: NamedKey) {
 
 fn letter(app: &mut App, c: &str) {
     app.review_view_key(&WinitKey::Character(c.into()));
-}
-
-fn submit(app: &mut App) {
-    let form = app.form.as_mut().expect("a form");
-    form.focus = form.submit_stop();
-    app.form_key(&WinitKey::Named(NamedKey::Enter));
 }
 
 /// Moves the view's cursor to the diff line `text` and comments on it.
@@ -189,16 +183,16 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     assert_eq!(app.panels.review.comments.len(), 2);
 
     // Sent with a note, over the view.
-    until("the send form", || {
-        if app.form.is_none() {
+    until("the send sheet", || {
+        if app.panels.review.sheet.is_none() {
             letter(&mut app, "s");
         }
-        app.form.is_some()
+        app.panels.review.sheet.is_some()
     });
-    app.form_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.form_key(&WinitKey::Named(NamedKey::Tab));
-    app.form_text("Mind the overflow");
-    submit(&mut app);
+    assert_eq!(sheet(&app).to(), "fixer");
+    type_words(&mut app, "Mind the overflow");
+    let send = app.sheet_parts().expect("the sheet on screen").send;
+    click_rect(&mut app, send);
     until("the agent to receive it", || {
         std::fs::read_to_string(&received).is_ok_and(|text| {
             text.contains("Mind the overflow") && text.contains("Check the second change")

@@ -302,7 +302,6 @@ pub(super) enum Kind {
     Pods,
     /// Writes or edits a review comment on diff lines (`review_flow.rs`).
     /// Sends review comments to a running agent (`review_flow.rs`).
-    ReviewSend,
     /// The sentence that saves a port forward (`cx/forward_form.rs`).
     Forward(Box<super::cx::forward_form::Sheet>),
 }

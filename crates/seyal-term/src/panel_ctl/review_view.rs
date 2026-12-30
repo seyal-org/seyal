@@ -51,6 +51,16 @@ impl App {
             self.logical_pointer(),
             self.chrome_colors(),
         );
+        if let Some(parts) = self.sheet_parts() {
+            scene.start_popover();
+            view::draw_sheet(
+                scene,
+                &self.panels,
+                &parts,
+                self.logical_pointer(),
+                self.chrome_colors(),
+            );
+        }
     }
 
     pub(in crate::app) fn review_view_accessible(

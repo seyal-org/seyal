@@ -15,6 +15,8 @@ use super::*;
 pub(in crate::app) mod composer;
 #[path = "review_drag.rs"]
 mod drag;
+#[path = "send_sheet.rs"]
+mod send_sheet;
 #[path = "review_view.rs"]
 mod view;
 
@@ -244,6 +246,20 @@ impl App {
         true
     }
 
+    /// Scrolls so that the card of comment `id` shows, with the line above it.
+    fn panel_show_comment(&mut self, id: u64) {
+        let Some(rect) = self.geometry().right_panel else {
+            return;
+        };
+        let (area, rows, strip) = self.panels.panel_rows(&panel_layout(rect, &self.panels));
+        if let Some(head) = rows.iter().position(|r| *r == review_model::Row::Head(id)) {
+            let end = (head + 2).min(rows.len().saturating_sub(1));
+            let first = strip.first(self.panels.diff_first, area[3]);
+            let first = strip.show(first, end, area[3]);
+            self.panels.diff_first = strip.show(first, head.saturating_sub(1), area[3]);
+        }
+    }
+
     /// The first diff line on screen.
     fn panel_top_line(&self) -> usize {
         let Some(rect) = self.geometry().right_panel else {
@@ -423,7 +439,7 @@ impl App {
                 self.review_keep_row((sel + 1).min(count.saturating_sub(1)));
             }
             WinitKey::Named(NamedKey::ArrowUp) => self.review_keep_row(sel.saturating_sub(1)),
-            WinitKey::Named(NamedKey::Enter) => self.review_edit(sel),
+            WinitKey::Named(NamedKey::Enter) => self.review_jump(sel),
             WinitKey::Named(NamedKey::Escape) => self.panels.review.mode = ReviewMode::Normal,
             WinitKey::Named(NamedKey::Space) if keyed => self.review_resolve(sel),
             // A Mac's delete key is Backspace.
@@ -436,6 +452,10 @@ impl App {
             _ => match letter {
                 "l" if keyed => self.panels.review.mode = ReviewMode::Normal,
                 "s" if keyed => self.review_send(),
+                "e" if keyed => {
+                    self.review_jump(sel);
+                    self.review_edit(sel);
+                }
                 "z" if keyed && self.panels.review.undo.is_some() => self.review_undo_last(),
                 _ => return false,
             },
@@ -495,7 +515,7 @@ impl App {
         if self.review_off() {
             return;
         }
-        if !self.panels.review.comments.iter().any(Comment::sendable) {
+        if self.panels.review.sendable() == 0 {
             self.review_status("Nothing new to send");
             return;
         }
@@ -531,8 +551,10 @@ impl App {
         let (_, nos) = self.panels.review_rows();
         let row = review_row_of(&comment, &nos)
             .filter(|_| comment.anchor != super::super::panels::ReviewAnchor::Outdated);
+        self.panels.review.view.comment = Some(comment.id);
         self.panels.review.select = row.map(|row| (row, row));
         self.panel_show_line(row.unwrap_or(0));
+        self.panel_show_comment(comment.id);
     }
 
     // ------------------------------------------------------------ mouse
@@ -627,10 +649,10 @@ impl App {
             ReviewHit::Expand => self.review_open_view(),
             ReviewHit::Undo => self.review_undo_last(),
             ReviewHit::UndoHunk(at) => self.review_ask_undo(at),
-            ReviewHit::Row(index) => match self.panels.review.mode {
-                ReviewMode::List { sel, .. } if sel == index => self.review_jump(index),
-                _ => self.review_keep_row(index),
-            },
+            ReviewHit::Row(index) => {
+                self.review_keep_row(index);
+                self.review_jump(index);
+            }
             ReviewHit::Card(hit) => self.review_card(hit),
             ReviewHit::Edit(index) => {
                 self.review_keep_row(index);

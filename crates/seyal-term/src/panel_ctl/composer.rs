@@ -29,6 +29,8 @@ pub(in crate::app) struct TextDrag {
 #[derive(Default)]
 pub(in crate::app) struct ComposerPointer {
     drag: Option<TextDrag>,
+    /// A held press in the sheet's message.
+    pub(super) sheet_drag: bool,
     last_click: Option<(Instant, Point, u8)>,
 }
 
@@ -144,13 +146,16 @@ impl App {
         (composer.place.file() == path).then_some(view)
     }
 
+    /// The box or the Send sheet has the keys.
     pub(in crate::app) fn composer_focused(&self) -> bool {
-        self.panels
-            .review
-            .composer
-            .as_ref()
-            .is_some_and(|c| c.focused)
-            && self.composer_shown().is_some()
+        self.sheet_shown()
+            || self
+                .panels
+                .review
+                .composer
+                .as_ref()
+                .is_some_and(|c| c.focused)
+                && self.composer_shown().is_some()
     }
 
     /// The row the box is in and how far its card starts in.
@@ -405,18 +410,34 @@ impl App {
         if !self.composer_focused() {
             return false;
         }
-        let Some(composer) = self.panels.review.composer.as_ref() else {
-            return false;
+        // Over the box, the sheet has the keys.
+        let sheet = self.sheet_shown();
+        let control = match self.panels.review.composer.as_ref() {
+            _ if sheet => Control::Text,
+            Some(composer) => composer.control,
+            None => return false,
         };
-        let control = composer.control;
+        let in_text = match self.panels.review.sheet.as_ref().filter(|_| sheet) {
+            Some(held) => held.focus == crate::app::panels::review_sheet::Focus::Message,
+            None => control == Control::Text,
+        };
         let take = composer_takes(
             cfg!(target_os = "macos"),
             self.modifiers,
             &input.logical,
             base,
             input.text.as_deref(),
-            control == Control::Text,
+            in_text,
         );
+        if sheet {
+            if take == Take::Pass {
+                return false;
+            }
+            self.sheet_take(take, &input.logical);
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
         match take {
             Take::Pass => return false,
             Take::Swallow => {}
@@ -470,11 +491,21 @@ impl App {
 
     pub(in crate::app) fn composer_text(&mut self, text: &str) {
         self.panels.review.preedit.clear();
+        if self.sheet_shown() {
+            self.sheet_insert(text);
+            self.force_dirty = true;
+            return self.sync();
+        }
         self.composer_insert(text);
         self.composer_typed();
     }
 
     pub(in crate::app) fn composer_paste(&mut self) {
+        if self.sheet_shown() {
+            self.sheet_edit(EditCommand::Paste);
+            self.force_dirty = true;
+            return self.sync();
+        }
         if let Some(text) = self.clipboard_text() {
             self.composer_insert(&text);
             self.composer_typed();
@@ -483,6 +514,10 @@ impl App {
 
     /// The box's selected text, for the Copy menu item.
     pub(in crate::app) fn composer_selection(&self) -> Option<String> {
+        if self.sheet_shown() {
+            let held = self.panels.review.sheet.as_ref()?;
+            return held.message.selected_text().map(str::to_owned);
+        }
         let composer = self.panels.review.composer.as_ref()?;
         composer.editor.selected_text().map(str::to_owned)
     }
@@ -539,6 +574,9 @@ impl App {
     /// A press anywhere: true when it was the box's. Elsewhere the box gives up the keys and
     /// keeps what it holds.
     pub(in crate::app) fn composer_press(&mut self) -> bool {
+        if self.sheet_press() {
+            return true;
+        }
         let pointer = self.logical_pointer();
         let parts = self.composer_parts().filter(|p| contains(p.card, pointer));
         let Some(parts) = parts else {
@@ -588,6 +626,9 @@ impl App {
 
     /// The pointer moved with the button held in the text. False when no such drag is on.
     pub(in crate::app) fn composer_drag(&mut self) -> bool {
+        if self.sheet_drag() {
+            return true;
+        }
         let Some(drag) = self.composer_pointer.drag.as_ref() else {
             return false;
         };
@@ -610,6 +651,7 @@ impl App {
 
     pub(in crate::app) fn composer_release(&mut self) {
         self.composer_pointer.drag = None;
+        self.composer_pointer.sheet_drag = false;
     }
 
     /// Whether `pointer` is over the box's text, for the pointer's shape.

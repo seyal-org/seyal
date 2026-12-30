@@ -904,9 +904,6 @@ impl App {
         if form.kind == form::Kind::Handover {
             return self.review_handover(&form);
         }
-        if form.kind == form::Kind::ReviewSend {
-            return self.review_form_run(form);
-        }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }

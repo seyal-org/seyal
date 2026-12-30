@@ -772,6 +772,24 @@ pub(in crate::app) fn draw_right(
         return;
     }
     review_draw::footer(scene, &layout, state, pointer, colors);
+    if let Some(sheet) = state.review.sheet.as_ref().filter(|_| state.review_here()) {
+        // Drawn last, above the list or the diff.
+        let bottom = if layout.footer[3] > 0.0 {
+            layout.footer[1] - 6.0
+        } else {
+            rect[1] + rect[3] - 8.0
+        };
+        let parts = super::review::sheet::parts(
+            sheet,
+            rect[0] + 6.0,
+            rect[2] - 12.0,
+            super::review::sheet::At::Above(bottom),
+        );
+        draw_changes(scene, &layout, state, pointer, colors);
+        scene.start_overlay();
+        super::review::sheet::draw(scene, sheet, &parts, &state.review.preedit, pointer, colors);
+        return;
+    }
     match state.content_mode() {
         RightMode::Changes => draw_changes(scene, &layout, state, pointer, colors),
         RightMode::Files => draw_files(scene, &layout, state, pointer, colors),

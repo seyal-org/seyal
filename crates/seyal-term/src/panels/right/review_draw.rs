@@ -179,24 +179,29 @@ pub(super) fn list(
         return true;
     }
     let comments = &state.review.comments;
+    let count = comments.len();
     text(
         scene,
-        [area[0] + 6.0, area[1], area[2] - 80.0, 22.0],
-        &format!("Comments ({})", comments.len()),
+        [area[0] + 6.0, area[1], area[2] - 12.0, 22.0],
+        &format!("{count} comment{}", if count == 1 { "" } else { "s" }),
         12.0,
-        t2(colors),
+        colors.text,
         TextStyle {
             semibold: true,
+            right: true,
             ..TextStyle::default()
         },
     );
-    small_button(
+    text(
         scene,
         review::back_button(area),
-        "Back",
-        false,
-        pointer,
-        colors,
+        review::ALL_FILES,
+        12.0,
+        colors.accent,
+        TextStyle {
+            medium: true,
+            ..TextStyle::default()
+        },
     );
     let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
     let visible = review::list_rows(area);
@@ -216,31 +221,9 @@ pub(super) fn list(
         if selected && keyed {
             kit::row_focus_ring(scene, row, colors);
         }
-        let mut used = 0.0;
-        for (word, tone) in comment.chips() {
-            let right = row[0] + row[2] - 6.0 - used;
-            used += chip(scene, right, row[1] + 13.0, &word, tone, colors) + 4.0;
-        }
         text(
             scene,
-            [
-                row[0] + 8.0,
-                row[1] + 5.0,
-                (row[2] - used - 20.0).max(0.0),
-                16.0,
-            ],
-            &comment.location(),
-            11.5,
-            t2(colors),
-            TextStyle {
-                medium: true,
-                middle: true,
-                ..TextStyle::default()
-            },
-        );
-        text(
-            scene,
-            [row[0] + 8.0, row[1] + 23.0, (row[2] - 16.0).max(0.0), 16.0],
+            [row[0] + 8.0, row[1] + 6.0, (row[2] - 16.0).max(0.0), 18.0],
             &comment.first_line(),
             12.5,
             if comment.resolved.is_some() {
@@ -252,24 +235,43 @@ pub(super) fn list(
         );
         let buttons =
             review::row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
-        let meta_right = if selected {
+        let mut end = if selected {
             buttons[0].0[0] - 6.0
         } else {
             row[0] + row[2] - 8.0
+        };
+        if !selected {
+            for (word, tone) in comment.chips() {
+                end -= chip(scene, end, row[1] + 36.0, &word, tone, colors) + 4.0;
+            }
+        }
+        let lines = if comment.end_line > comment.line {
+            format!("lines {}\u{2013}{}", comment.line, comment.end_line)
+        } else {
+            format!("line {}", comment.line)
         };
         text(
             scene,
             [
                 row[0] + 8.0,
-                row[1] + 43.0,
-                (meta_right - row[0] - 8.0).max(0.0),
+                row[1] + 28.0,
+                (end - row[0] - 12.0).max(0.0),
                 16.0,
             ],
-            &comment.meta(),
+            &format!("{} \u{b7} {lines}", comment.file),
             11.0,
             t3(colors),
-            TextStyle::default(),
+            TextStyle {
+                start: true,
+                ..TextStyle::default()
+            },
         );
+        scene.shape(UiShape {
+            rect: [row[0], row[1] + row[3] - 1.0, row[2], 1.0],
+            fill: tokens::line(colors.dark),
+            border_width: Some(0.0),
+            ..UiShape::default()
+        });
         if selected {
             for (i, (rect, label)) in buttons.into_iter().enumerate() {
                 let danger = i == 2 && armed == Some(comment.id);
@@ -378,38 +380,49 @@ pub(super) fn footer(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    // The list has its own Back, so only Send… stays under it.
-    let skip = usize::from(state.review.listed());
-    let buttons = review::footer_buttons(footer);
-    let shown = !state.review.comments.is_empty();
+    let sendable = state.review.sendable();
+    let send = review::send_button(footer, sendable);
     let undo = state.review.undo.is_some();
     let right = if undo {
-        review::footer_undo_button(footer, shown)[0] - 6.0
-    } else if shown {
-        buttons[skip].0[0] - 6.0
+        review::footer_undo_button(footer, sendable)[0] - 6.0
     } else {
-        footer[0] + footer[2]
+        send[0] - 6.0
     };
+    let words = [
+        footer[0] + 4.0,
+        footer[1],
+        (right - footer[0] - 4.0).max(0.0),
+        footer[3],
+    ];
+    let listable = !state.review.comments.is_empty() && !state.review.listed();
     text(
         scene,
-        [
-            footer[0] + 4.0,
-            footer[1],
-            (right - footer[0] - 4.0).max(0.0),
-            footer[3],
-        ],
+        words,
         &state.review.summary(),
         11.5,
-        t2(colors),
+        if listable && contains(words, pointer) {
+            colors.accent
+        } else {
+            t2(colors)
+        },
         TextStyle::default(),
     );
     if undo {
-        let rect = review::footer_undo_button(footer, shown);
+        let rect = review::footer_undo_button(footer, sendable);
         small_button(scene, rect, "Undo", false, pointer, colors);
     }
-    if shown {
-        for (rect, label) in buttons.into_iter().skip(skip) {
-            small_button(scene, rect, label, false, pointer, colors);
-        }
+    if sendable > 0 {
+        kit::pill_button(
+            scene,
+            send,
+            &review::send_label(sendable),
+            kit::ButtonKind::Primary,
+            kit::ButtonState {
+                hot: contains(send, pointer),
+                ..kit::ButtonState::default()
+            },
+            None,
+            colors,
+        );
     }
 }

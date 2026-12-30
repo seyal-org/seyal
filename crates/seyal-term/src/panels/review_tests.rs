@@ -214,7 +214,7 @@ fn the_footer_takes_its_strip_only_when_there_are_comments() {
     assert_eq!(layout.footer[3], FOOTER);
     assert!(layout.body[3] <= plain.body[3] - FOOTER);
     assert!(layout.body[1] + layout.body[3] <= layout.footer[1]);
-    assert_eq!(state.review.summary(), "2 open · 1 outdated · 1 resolved");
+    assert_eq!(state.review.summary(), "1 fixed \u{b7} 3 still open");
     // Comments on files that no longer differ stay reachable.
     state.changes.files.clear();
     let empty = panel_layout(CARD, &state);
@@ -257,7 +257,8 @@ fn presses_find_rows_gutter_footer_and_list_buttons() {
         Some(ReviewHit::Line(3))
     );
     assert_eq!(hit(&state, [body[0] + 80.0, body[1] + 10.0]), None);
-    let [(comments, _), (send, _)] = footer_buttons(layout.footer);
+    let send = send_button(layout.footer, state.review.sendable());
+    let comments = [layout.footer[0], layout.footer[1], 60.0, layout.footer[3]];
     assert_eq!(hit(&state, middle(comments)), Some(ReviewHit::Comments));
     assert_eq!(hit(&state, middle(send)), Some(ReviewHit::Send));
 

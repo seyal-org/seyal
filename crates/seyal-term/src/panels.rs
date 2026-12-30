@@ -1456,15 +1456,16 @@ pub(super) use review::composer::{self as review_composer};
 #[cfg(test)]
 pub(super) use review::hunk_undo_button;
 pub(super) use review::rows as review_model;
+pub(super) use review::sheet as review_sheet;
 pub(super) use review::{
     Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
-    DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, MAX_COMMENT_BYTES,
-    Mode as ReviewMode, OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY,
-    Target as ReviewTarget, accessible_hit as review_node, accessible_review, commentable,
-    hunk_range, hunk_rows as review_hunk_rows, hunk_undoable, line_numbers,
-    list_area as review_list_area, list_rows as review_list_rows, marks as review_marks,
-    parse_comments, parse_since, review_hit, row_of as review_row_of, row_words,
-    target as review_target, target_side as review_target_side, view as review_view, within_hunk,
+    DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, Mode as ReviewMode,
+    OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY, Target as ReviewTarget,
+    accessible_hit as review_node, accessible_review, commentable, hunk_range,
+    hunk_rows as review_hunk_rows, hunk_undoable, line_numbers, list_area as review_list_area,
+    list_rows as review_list_rows, marks as review_marks, parse_comments, parse_since, review_hit,
+    row_of as review_row_of, row_words, target as review_target, target_side as review_target_side,
+    view as review_view, within_hunk,
 };
 #[path = "panels/accessibility.rs"]
 mod accessible;

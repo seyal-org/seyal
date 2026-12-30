@@ -13,8 +13,8 @@ use crate::app::kit;
 pub(in crate::app) const FOOTER: f32 = 30.0;
 /// The list's header (title and Back).
 pub(in crate::app) const LIST_HEAD: f32 = 26.0;
-/// One comment row of the list: location and state, first line of text, status and buttons.
-pub(in crate::app) const COMMENT_ROW: f32 = 66.0;
+/// One comment row of the list: its first line, then where it is and how it stands.
+pub(in crate::app) const COMMENT_ROW: f32 = 50.0;
 /// Left of the diff text: the comment dot and the `+`.
 pub(in crate::app) const GUTTER: f32 = 10.0;
 /// A card in the side panel starts this far in.
@@ -64,6 +64,8 @@ pub(in crate::app) struct Comment {
     /// Who resolved it, when not the person.
     pub resolved_by: String,
     pub sent: Option<(String, u64)>,
+    /// The run it was sent to; empty when not known.
+    pub sent_run: String,
     pub edited_ms: Option<u64>,
     /// When it was last reopened.
     pub reopened_ms: Option<u64>,
@@ -202,6 +204,7 @@ pub(in crate::app) fn parse_comments(value: &Value) -> Vec<Comment> {
                         c["sent"]["at_ms"].as_u64().unwrap_or(0),
                     )
                 }),
+                sent_run: plain(c["sent"]["run_id"].as_str().unwrap_or(""), 128),
                 edited_ms: c["edited_ms"].as_u64(),
                 reopened_ms: c["reopened_ms"].as_u64(),
                 revision: plain(c["revision"].as_str().unwrap_or(""), 64),
@@ -472,6 +475,8 @@ pub(in crate::app) struct ReviewState {
     pub drag: Option<Drag>,
     /// The box a comment is written in; closed with text, the draft kept.
     pub composer: Option<composer::Composer>,
+    /// The Send sheet, while it is up.
+    pub sheet: Option<sheet::SendSheet>,
     /// An input method's unfinished text, shown in the box while it has the keys.
     pub preedit: String,
     /// Identifies the list request, agent reading and form call whose answer is wanted.
@@ -563,29 +568,32 @@ impl ReviewState {
         if self.off {
             return OFF_NOTE.into();
         }
-        let resolved = self
+        let fixed = self
             .comments
             .iter()
-            .filter(|c| c.resolved.is_some())
+            .filter(|c| c.resolved == Some(true))
             .count();
-        let outdated = self
+        let open = self
             .comments
             .iter()
-            .filter(|c| c.resolved.is_none() && c.anchor == Anchor::Outdated)
+            .filter(|c| c.resolved.is_none())
             .count();
-        let open = self.comments.len() - resolved - outdated;
-        let mut parts = Vec::new();
+        let words = match (fixed, open, self.comments.len()) {
+            (0, _, 1) => "1 comment".into(),
+            (0, _, n) => format!("{n} comments"),
+            (fixed, 0, _) => format!("{fixed} fixed"),
+            (fixed, open, _) => format!("{fixed} fixed \u{b7} {open} still open"),
+        };
         if self.undo.is_some() {
-            parts.push("Change undone".to_owned());
+            format!("Change undone \u{b7} {words}")
+        } else {
+            words
         }
-        parts.push(format!("{open} open"));
-        if outdated > 0 {
-            parts.push(format!("{outdated} outdated"));
-        }
-        if resolved > 0 {
-            parts.push(format!("{resolved} resolved"));
-        }
-        parts.join(" · ")
+    }
+
+    /// How many comments Send takes.
+    pub(in crate::app) fn sendable(&self) -> usize {
+        self.comments.iter().filter(|c| c.sendable()).count()
     }
 }
 
@@ -706,9 +714,11 @@ pub(in crate::app) fn comment_row(area: Rect, n: usize) -> Rect {
     ]
 }
 
+pub(in crate::app) const ALL_FILES: &str = "\u{2039} All files";
+
 pub(in crate::app) fn back_button(area: Rect) -> Rect {
-    let w = kit::button_width("Back", None, true);
-    [area[0] + area[2] - w, area[1], w, 22.0]
+    let w = kit::text_width(ALL_FILES, 12.0) + 14.0;
+    [area[0], area[1], w, 22.0]
 }
 
 /// The row buttons of the selected comment: Edit, Resolve or Reopen, Delete.
@@ -727,24 +737,23 @@ pub(in crate::app) fn row_buttons(
     for i in (0..3).rev() {
         let w = kit::button_width(labels[i], None, true) - 8.0;
         right -= w;
-        out[i] = ([right, row[1] + 40.0, w, 22.0], labels[i]);
+        out[i] = ([right, row[1] + 25.0, w, 22.0], labels[i]);
         right -= 4.0;
     }
     out
 }
 
-/// The footer's buttons: Comments and Send… (the list has its own Back, so only Send… then).
-pub(in crate::app) fn footer_buttons(footer: Rect) -> [(Rect, &'static str); 2] {
-    let labels = ["Comments", "Send\u{2026}"];
-    let mut right = footer[0] + footer[2];
-    let mut out = [([0.0; 4], ""); 2];
-    for i in (0..2).rev() {
-        let w = kit::button_width(labels[i], None, true) - 6.0;
-        right -= w;
-        out[i] = ([right, footer[1] + 3.0, w, 24.0], labels[i]);
-        right -= 6.0;
+/// The side panel's Send button; empty when nothing waits to be sent.
+pub(in crate::app) fn send_button(footer: Rect, sendable: usize) -> Rect {
+    if sendable == 0 {
+        return [footer[0] + footer[2], footer[1] + 3.0, 0.0, 24.0];
     }
-    out
+    let w = kit::button_width(&send_label(sendable), None, true) - 4.0;
+    [footer[0] + footer[2] - w, footer[1] + 3.0, w, 24.0]
+}
+
+pub(in crate::app) fn send_label(sendable: usize) -> String {
+    format!("Send {sendable}\u{2026}")
 }
 
 pub(in crate::app) const SINCE_LABELS: [&str; 2] = ["All changes", "New since I sent"];
@@ -798,13 +807,9 @@ pub(in crate::app) fn hunk_undo_button(row: Rect) -> Rect {
 }
 
 /// The footer's Undo, left of Comments and Send….
-pub(in crate::app) fn footer_undo_button(footer: Rect, comments: bool) -> Rect {
+pub(in crate::app) fn footer_undo_button(footer: Rect, sendable: usize) -> Rect {
     let w = kit::button_width("Undo", None, true) - 6.0;
-    let right = if comments {
-        footer_buttons(footer)[0].0[0] - 6.0
-    } else {
-        footer[0] + footer[2]
-    };
+    let right = send_button(footer, sendable)[0] - if sendable > 0 { 6.0 } else { 0.0 };
     [right - w, footer[1] + 3.0, w, 24.0]
 }
 
@@ -927,23 +932,20 @@ pub(in crate::app) fn review_hit(
         return None;
     }
     if state.review_footer() && contains(layout.footer, point) {
+        let sendable = state.review.sendable();
         if state.review.undo.is_some()
-            && contains(
-                footer_undo_button(layout.footer, !state.review.comments.is_empty()),
-                point,
-            )
+            && contains(footer_undo_button(layout.footer, sendable), point)
         {
             return Some(ReviewHit::Undo);
         }
         if state.review.comments.is_empty() {
             return None;
         }
-        let [(comments, _), (send, _)] = footer_buttons(layout.footer);
-        return if !state.review.listed() && contains(comments, point) {
-            Some(ReviewHit::Comments)
+        return Some(if contains(send_button(layout.footer, sendable), point) {
+            ReviewHit::Send
         } else {
-            contains(send, point).then_some(ReviewHit::Send)
-        };
+            ReviewHit::Comments
+        });
     }
     if let Mode::List { sel, first, armed } = state.review.mode {
         let area = list_area(layout, state);
@@ -1186,6 +1188,8 @@ pub(in crate::app) mod card;
 pub(in crate::app) mod composer;
 #[path = "review_rows.rs"]
 pub(in crate::app) mod rows;
+#[path = "review_sheet.rs"]
+pub(in crate::app) mod sheet;
 
 #[path = "review_drag.rs"]
 mod drag;

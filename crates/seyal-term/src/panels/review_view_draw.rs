@@ -157,6 +157,19 @@ pub(in crate::app) fn draw(
     diff(scene, layout, state, pointer, colors);
 }
 
+/// The Send sheet, over the view.
+pub(in crate::app) fn draw_sheet(
+    scene: &mut UiScene,
+    state: &PanelsState,
+    parts: &super::super::sheet::Parts,
+    pointer: Point,
+    colors: ChromeColors,
+) {
+    if let Some(sheet) = &state.review.sheet {
+        super::super::sheet::draw(scene, sheet, parts, &state.review.preedit, pointer, colors);
+    }
+}
+
 /// What the view says when there is no diff to show.
 pub(in crate::app) fn empty_words(
     state: &PanelsState,
@@ -249,12 +262,18 @@ fn head(
             7.0,
         );
     }
-    button(
+    let sendable = state.review.sendable();
+    kit::pill_button(
         scene,
         layout.send,
-        "Send\u{2026}",
-        kit::ButtonKind::Secondary,
-        pointer,
+        &wide_send_label(sendable),
+        kit::ButtonKind::Primary,
+        kit::ButtonState {
+            hot: contains(layout.send, pointer),
+            disabled: sendable == 0,
+            ..kit::ButtonState::default()
+        },
+        None,
         colors,
     );
     if contains(layout.close, pointer) {
