@@ -10,6 +10,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         title: "t".into(),
         titled: true,
         agent_title: None,
+        title_mark: None,
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,

@@ -34,6 +34,8 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
+    /// The state comes from the mark in the terminal's title, not from a report or Core's checks.
+    pub inferred: bool,
     /// When a brief state-entry animation ends. Refreshes of the same state keep this deadline.
     pub icon_until: Option<Instant>,
     pub parent: Option<String>,
@@ -262,6 +264,29 @@ pub(in crate::app) struct Activity {
 }
 
 impl Activity {
+    /// An agent that states nothing gets the state its terminal title's mark shows: a spinner
+    /// frame is working, a resting mark is idle. A report or Core's own check always wins, and
+    /// the row says the state is inferred.
+    pub(in crate::app) fn infer_from_titles(&mut self, rows: &[super::PaneRow]) {
+        use super::TitleMark;
+        for agent in &mut self.agents {
+            if agent.dot != Dot::Unknown {
+                continue;
+            }
+            let mark = agent
+                .place
+                .as_ref()
+                .and_then(|place| rows.iter().find(|row| row.pane == place.pane))
+                .and_then(|row| row.title_mark);
+            agent.dot = match mark {
+                Some(TitleMark::Working) => Dot::Working,
+                Some(TitleMark::Idle) => Dot::Idle,
+                None => continue,
+            };
+            agent.inferred = true;
+        }
+    }
+
     pub(in crate::app) fn track_icon_changes(&mut self, previous: &Self, now: Instant) {
         let old: std::collections::HashMap<_, _> = previous
             .agents
@@ -333,6 +358,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
+                inferred: false,
                 icon_until: None,
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,

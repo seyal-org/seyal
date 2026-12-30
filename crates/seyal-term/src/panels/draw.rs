@@ -117,6 +117,7 @@ pub(super) fn draw_tab_row_with(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
     own_lens: bool,
+    icon_motion: &mut super::agents::AgentIconMotion,
 ) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
@@ -135,8 +136,9 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // The state is always a tag with its word: it takes its width first and the title gives way.
-    // The word is the agent row's own (the most urgent agent of the tab), never a second reading.
+    // The state is one icon at the right end, as in the agent rows: it takes its width first and
+    // the title gives way. It is the agent row's own state (the most urgent agent of the tab),
+    // never a second reading; the word stays in the accessible description.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -151,15 +153,16 @@ pub(super) fn draw_tab_row_with(
         appearance,
     );
     if let Some((status, word)) = status {
-        let width = super::agents::tag_width(&word);
-        crate::app::chrome::status_pill_words(
+        let size = super::agents::STATUS_ICON_SIZE;
+        let motion = icon_motion.for_status(status);
+        super::agents::draw_status_icon(
             scene,
-            [right - width, y, width, h],
-            status,
-            &word,
+            [right - size, mid - size * 0.5],
+            super::agents::dot_for(status, &word),
+            motion,
             colors,
         );
-        right -= width + 6.0;
+        right -= size + 6.0;
     }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
@@ -563,6 +566,7 @@ pub(in crate::app) fn draw_sidebar_with(
                     colors,
                     appearance,
                     own_lens,
+                    agent_motion,
                 );
             }
             NavigatorRow::Pane(pane) => {

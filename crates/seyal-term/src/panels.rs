@@ -149,7 +149,7 @@ impl CardPad {
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
 /// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
-/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
+/// header with its count and chevron, a tab row with its status icon, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
 /// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
@@ -293,6 +293,23 @@ mod remote;
 pub(crate) use identity::{Attention, Connection, Identity};
 pub(crate) use remote::{Ended, TypedSsh};
 
+/// What a terminal title's leading mark says about the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TitleMark {
+    Working,
+    Idle,
+}
+
+impl TitleMark {
+    fn parse(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "working" => Some(Self::Working),
+            "idle" => Some(Self::Idle),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -304,6 +321,9 @@ pub(super) struct PaneRow {
     pub titled: bool,
     /// The title to use in an agent row when Core removed a terminal-title spinner.
     pub agent_title: Option<String>,
+    /// What the mark in front of the terminal title says: `working` (a spinner frame) or `idle`
+    /// (a resting mark). Read from terminal text, so it is only ever an inference.
+    pub title_mark: Option<TitleMark>,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -597,6 +617,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 title,
                 titled,
                 agent_title,
+                title_mark: TitleMark::parse(&row["title_mark"]),
                 folder,
                 agent,
                 process: opt(&row["process"], 128),

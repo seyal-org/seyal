@@ -4,7 +4,7 @@ use super::{AgentNode, ChromeColors, Dot, NONE, PanelsState, Point, Rect, Status
 use crate::app::gpu::{Motion, UiShape};
 use std::time::Instant;
 
-pub(super) const STATUS_ICON_SIZE: f32 = 22.0;
+pub(in crate::app::panels) const STATUS_ICON_SIZE: f32 = 22.0;
 
 /// Motion for the currently drawn agent rows. The pane signal budget is kept separate.
 #[derive(Default)]
@@ -24,12 +24,30 @@ impl AgentIconMotion {
         }
     }
 
+    /// Motion for a tab row's icon, which has only the tab's most urgent status: working and
+    /// background work sweep, a wait for the person pulses.
+    pub(in crate::app::panels) fn for_status(&mut self, status: Status) -> Motion {
+        if self.now.is_none() || self.remaining == 0 {
+            return Motion::None;
+        }
+        let motion = match status {
+            Status::Working | Status::Running | Status::Background(_) => Motion::Sweep,
+            Status::Approval | Status::AwaitingInput => Motion::Pulse,
+            _ => return Motion::None,
+        };
+        self.remaining -= 1;
+        self.active = true;
+        motion
+    }
+
     pub(super) fn for_agent(&mut self, agent: &AgentNode) -> Motion {
         let Some(now) = self.now.filter(|_| self.remaining > 0) else {
             return Motion::None;
         };
         let motion = match agent.dot {
             Dot::Working | Dot::Background => Motion::Sweep,
+            // An agent waiting for the person keeps pulsing until it is answered.
+            Dot::Approval | Dot::Blocked => Motion::Pulse,
             _ => {
                 let Some(end) = agent.icon_until.filter(|end| *end > now) else {
                     return Motion::None;
@@ -41,6 +59,24 @@ impl AgentIconMotion {
         self.remaining -= 1;
         self.active = true;
         motion
+    }
+}
+
+/// The icon a tab row's status word stands for. An agent whose state is not known has the
+/// word `UNKNOWN_WORD` with a neutral status.
+pub(in crate::app::panels) fn dot_for(status: Status, word: &str) -> Dot {
+    if word == super::UNKNOWN_WORD {
+        return Dot::Unknown;
+    }
+    match status {
+        Status::Working | Status::Running => Dot::Working,
+        Status::AwaitingInput => Dot::Blocked,
+        Status::Approval => Dot::Approval,
+        Status::Background(_) => Dot::Background,
+        Status::Succeeded | Status::Completed => Dot::Unseen,
+        Status::Failed => Dot::Failed,
+        Status::Idle | Status::Exited => Dot::Idle,
+        Status::Stale => Dot::Unknown,
     }
 }
 
@@ -166,9 +202,47 @@ mod tests {
         let mut quiet = AgentIconMotion::new(Some(end));
         assert_eq!(quiet.for_agent(&same.agents[0]), Motion::None);
         assert!(!quiet.active);
+        let waiting = report("blocked");
+        let mut motion = AgentIconMotion::new(Some(later));
+        assert_eq!(motion.for_agent(&waiting.agents[0]), Motion::Pulse);
+        assert!(motion.active && motion.next_settle.is_none());
         assert_eq!(
             AgentIconMotion::new(None).for_agent(&activity.agents[0]),
             Motion::None
         );
+    }
+
+    #[test]
+    fn a_title_mark_stands_in_for_a_state_nothing_reports_and_never_overrides_one() {
+        use crate::app::panels::{TitleMark, pane_rows};
+        let rows = |mark: Option<TitleMark>| {
+            let word = match mark {
+                Some(TitleMark::Working) => json!("working"),
+                Some(TitleMark::Idle) => json!("idle"),
+                None => json!(null),
+            };
+            pane_rows(&json!({"rows": [{"pane": "p1", "title": "x", "title_mark": word}]}))
+        };
+        let agents = |state: &str| {
+            parse_activity(&json!({"activity": {"agents": [
+                {"agent": "claude", "state": state, "pane": "p1", "tab": "t1", "workspace": "w1"}
+            ]}}))
+        };
+        let mut unknown = agents("unknown");
+        unknown.infer_from_titles(&rows(Some(TitleMark::Working)));
+        assert_eq!(unknown.agents[0].dot, Dot::Working);
+        assert!(unknown.agents[0].inferred);
+        let mut resting = agents("unknown");
+        resting.infer_from_titles(&rows(Some(TitleMark::Idle)));
+        assert_eq!(resting.agents[0].dot, Dot::Idle);
+        let mut none = agents("unknown");
+        none.infer_from_titles(&rows(None));
+        assert_eq!(none.agents[0].dot, Dot::Unknown);
+        assert!(!none.agents[0].inferred);
+        // A reported state is never replaced by the title.
+        let mut reported = agents("blocked");
+        reported.infer_from_titles(&rows(Some(TitleMark::Working)));
+        assert_eq!(reported.agents[0].dot, Dot::Blocked);
+        assert!(!reported.agents[0].inferred);
     }
 }

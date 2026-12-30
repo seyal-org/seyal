@@ -249,7 +249,7 @@ fn tab_rows_project_folder_process_and_verified_status() {
 }
 
 #[test]
-fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
+fn a_tab_row_draws_its_process_tile_and_a_status_icon_without_a_word() {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
@@ -281,6 +281,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
             colors,
             &appearance,
             true,
+            &mut crate::app::panels::agents::AgentIconMotion::default(),
         );
         scene
             .texts()
@@ -294,7 +295,10 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         "a glyph, not the program's letters: {words:?}"
     );
     assert!(words.contains(&"api".to_owned()));
-    assert!(words.iter().any(|t| t.contains("Needs you")), "{words:?}");
+    assert!(
+        !words.iter().any(|t| t.contains("Needs you")),
+        "the state is an icon, not a word: {words:?}"
+    );
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
     assert!(
@@ -351,6 +355,7 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         colors,
         &appearance,
         true,
+        &mut crate::app::panels::agents::AgentIconMotion::default(),
     );
     let subtitle = scene
         .texts()
@@ -377,6 +382,7 @@ fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
         colors,
         &appearance,
         true,
+        &mut crate::app::panels::agents::AgentIconMotion::default(),
     );
     scene
 }
@@ -426,7 +432,7 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
 }
 
 #[test]
-fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
+fn a_tab_row_shows_its_state_as_one_icon_and_never_a_tile_dot() {
     // Shapes on the tile (the leading 34 pt): a state dot adds some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
@@ -434,13 +440,17 @@ fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
     let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
     let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
-    assert_eq!(words(&wide), 1, "a wide row shows the chip");
+    assert_eq!(words(&wide), 0, "no chip word on a wide row");
+    assert_eq!(words(&narrow), 0, "none on a narrow row either");
+    assert!(
+        wide.shapes().len() > wide_plain.shapes().len(),
+        "the status icon is drawn"
+    );
     assert_eq!(
         on_tile(&wide),
         on_tile(&wide_plain),
         "and the tile has no dot"
     );
-    assert_eq!(words(&narrow), 1, "a narrow row still has the whole word");
     assert_eq!(
         on_tile(&narrow),
         on_tile(&narrow_plain),
@@ -975,6 +985,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
             colors,
             &appearance,
             true,
+            &mut crate::app::panels::agents::AgentIconMotion::default(),
         );
         scene
     };

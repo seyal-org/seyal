@@ -19,6 +19,24 @@ pub(super) fn hint_kind(token: &str) -> Option<&'static str> {
     }
 }
 
+/// A bare relative file reference as agents print it: `src/lib.rs`, `crates/a/b.rs:42:7`,
+/// `README.md#L3`. It needs a `/` and a dotted last name (a location suffix is ignored), so
+/// ordinary words and `and/or` are not offered. The caller keeps it only if the file exists.
+fn bare_relative(token: &str) -> bool {
+    if token.contains("://") || token.starts_with(['-', '@', '#']) || !token.contains('/') {
+        return false;
+    }
+    if !token
+        .chars()
+        .all(|c| c.is_alphanumeric() || "/._-+@:#~,=".contains(c))
+    {
+        return false;
+    }
+    let name = token.split(['#', ':']).next().unwrap_or("");
+    let last = name.rsplit('/').next().unwrap_or("");
+    !last.is_empty() && last.trim_start_matches('.').contains('.') && !name.ends_with('/')
+}
+
 const HINT_TRIM: &str = ",.;:()[]{}<>\"";
 const MAX_HINT_BYTES: usize = 2048;
 
@@ -179,6 +197,8 @@ fn screen_hints_in(screen: &crate::engine::api::Screen, links: bool) -> Vec<Valu
                 ("url", None)
             } else if let Some(kind) = hint_kind(&token) {
                 (kind, None)
+            } else if links && bare_relative(&token) {
+                ("path", Some("bare"))
             } else {
                 continue;
             };
@@ -221,6 +241,16 @@ pub(super) fn shell_quote_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bare_relative_paths_need_a_slash_and_an_extension() {
+        for yes in ["src/lib.rs", "crates/a/b.rs:42:7", "docs/x.md#L3", "./a.rs"] {
+            assert!(super::bare_relative(yes), "{yes}");
+        }
+        for no in ["and/or", "word", "a.rs", "https://a.b/c.d", "dir/", "-x/y.z", "12/05"] {
+            assert!(!super::bare_relative(no), "{no}");
+        }
+    }
+
     use super::{extract_hints, shell_quote_path};
     #[test]
     fn visible_hints_are_typed_bounded_and_deduplicated() {
