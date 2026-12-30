@@ -53,3 +53,17 @@ resume = ["amp", "threads", "continue", "{session}"]
 register = ["amp", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["amp", "mcp", "list"]
 remove = ["amp", "mcp", "remove", "{name}"]
+
+[transcript]
+command = ["amp", "threads", "export", "{session}"]
+messages_path = ["messages"]
+session_path = ["id"]
+
+[transcript.select]
+path = ["role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

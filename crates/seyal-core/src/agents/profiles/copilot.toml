@@ -189,6 +189,7 @@ mechanism = "json-hooks"
 settings = [".copilot", "hooks", "seyal.json"]
 shape = "flat"
 transcript_field = "transcriptPath"
+session_field = "sessionId"
 
 [[integration.hooks.events]]
 event = "userPromptSubmitted"
@@ -226,6 +227,7 @@ out = { state = "failed", fields = ["error"] }
 
 [transcript]
 roots = ["~/.copilot/session-state"]
+session_path = ["data", "sessionId"]
 
 [transcript.select]
 path = ["type"]

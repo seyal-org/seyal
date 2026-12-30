@@ -1,0 +1,12 @@
+{
+  "agent": "<agent>",
+  "available": true,
+  "entries": [
+    {
+      "text": "Recorded local reply."
+    }
+  ],
+  "note": "a claim from the provider's file",
+  "source": "transcript",
+  "truncated": false
+}

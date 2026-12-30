@@ -307,8 +307,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
-status = "partial"
-reason = "The CLI recorded assistant.message JSONL and reported its path. The Seyal installer and transcript attachment need the flat hook installer."
+status = "tested"
+evidence = "transcript-read.json"
 
 [actions.wait]
 status = "tested"

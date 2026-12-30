@@ -100,7 +100,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "thread.transcript",
-        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's own transcript file, read on demand: assistant text only, masked, each cut to 8 KiB and 64 KiB in all. A claim from that file, never Seyal's record; the path is never shown. A pane agent may read its own transcript and its descendants’ transcripts",
+        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's transcript file or CLI export. Reading an export runs the provider's CLI on demand. Returns masked assistant text only, each entry cut to 8 KiB and 64 KiB in all. The source is labelled and the file path is never shown. A pane agent may read its own transcript and its descendants’ transcripts",
         scope: "read",
         params: "{agent, limit?}",
     },

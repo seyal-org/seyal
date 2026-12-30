@@ -110,8 +110,8 @@ status = "tested"
 evidence = "account-resume-80.txt"
 
 [actions.transcript]
-status = "none"
-reason = "Amp does not store the account thread transcript locally."
+status = "blocked"
+reason = "The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner."
 
 [actions.hooks]
 status = "blocked"

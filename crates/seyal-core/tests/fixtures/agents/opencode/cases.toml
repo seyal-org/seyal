@@ -202,8 +202,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
-status = "partial"
-reason = "The isolated CLI exported a JSON object with info and messages. The transcript reader requires JSONL."
+status = "tested"
+evidence = "transcript-read.json"
 
 [actions.wait]
 status = "tested"

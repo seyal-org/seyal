@@ -272,13 +272,19 @@ pub struct TranscriptReplyProfile {
     pub turn_path: Vec<String>,
 }
 
-/// How `thread.transcript` reads one provider's transcript file. `roots` are the only directories
-/// a reported transcript path may lie under (`~` is the home directory). Nothing is read for a
-/// kind that has no profile.
+/// How `thread.transcript` reads a provider file or invokes a provider export on demand.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptProfile {
+    /// Allowed directories for a file source. `~` is the home directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<String>,
-    /// Identity field in the first JSONL record. Absent uses the existing filename rule.
+    /// Export argv ending with the bound provider session as one argument.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// JSON document path to its messages. Absent selects JSONL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages_path: Option<Vec<String>>,
+    /// Identity in the document or first JSONL record. Files without it use their basename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_path: Option<Vec<String>>,
     pub select: TranscriptSelect,
@@ -623,7 +629,7 @@ impl Manifest {
             if let Some(e) = m
                 .transcript
                 .as_ref()
-                .and_then(|t| validate_transcript(k, t))
+                .and_then(|t| validate_transcript(k, &m.command, t))
             {
                 return Err(e);
             }
@@ -852,7 +858,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
 
 /// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
 /// that are absolute (or under `~/`) with no `..`.
-fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
+fn validate_transcript(k: &str, launch: &[String], t: &TranscriptProfile) -> Option<String> {
     let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
     let root_ok = |r: &str| {
         let rest = r.strip_prefix("~/").unwrap_or(r);
@@ -862,10 +868,35 @@ fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
             && rest.trim_matches('/').len() > 1
             && !rest.split('/').any(|c| c == "..")
     };
-    if t.roots.is_empty() || t.roots.len() > 4 || !t.roots.iter().all(|r| root_ok(r)) {
+    if t.command.is_empty() {
+        if t.messages_path.is_some()
+            || t.roots.is_empty()
+            || t.roots.len() > 4
+            || !t.roots.iter().all(|r| root_ok(r))
+        {
+            return Some(format!(
+                "{k}: a file transcript takes 1 to 4 absolute or `~/` roots with no '..'"
+            ));
+        }
+    } else if !t.roots.is_empty()
+        || t.reply.is_some()
+        || t.command.first() != launch.first()
+        || t.command.len() < 3
+        || t.command.last().map(String::as_str) != Some("{session}")
+        || t.command[..t.command.len() - 1]
+            .iter()
+            .any(|arg| !when_value_ok(arg) || arg.contains(['{', '}']))
+        || super::launch::check_argv(&t.command).is_err()
+    {
         return Some(format!(
-            "{k}: transcript.roots takes 1 to 4 absolute or `~/` directories with no '..'"
+            "{k}: transcript.command must use the kind's launch executable and end with one {{session}} argument; roots and reply are file-only"
         ));
+    }
+    if t.messages_path
+        .as_ref()
+        .is_some_and(|path| !path.is_empty() && !keys(path))
+    {
+        return Some(format!("{k}: bad transcript.messages_path"));
     }
     if !keys(&t.select.path)
         || t.select.equals.is_empty()
@@ -1172,7 +1203,9 @@ impl Store {
                 kind.legacy_hooks = active.legacy_hooks.clone();
             }
             if !named(transcript) {
-                kind.transcript = active.transcript.clone();
+                kind.transcript = active.transcript.clone().filter(|profile| {
+                    profile.command.is_empty() || profile.command.first() == kind.command.first()
+                });
             }
             if !named(screen_reply) {
                 kind.screen_reply = active.screen_reply.clone();

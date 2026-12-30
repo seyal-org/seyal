@@ -1130,10 +1130,18 @@ impl Runtime {
             && x.kind == identity.kind
         {
             let mut matches_control = true;
-            if own_pane && let Some(reported) = &identity.session {
+            if own_pane && identity.malformed_session {
+                matches_control = false;
+                x.observed_provider_session = None;
+                x.transcript = None;
+                self.clear_hook_join(&x.name, &x.session);
+            } else if own_pane && let Some(reported) = &identity.session {
                 if let Some(control) = &x.provider_session {
                     matches_control = reported == control;
-                    if !matches_control {
+                    if matches_control {
+                        x.observed_provider_session.clone_from(&identity.session);
+                    } else {
+                        x.observed_provider_session = None;
                         x.transcript = None;
                         self.clear_hook_join(&x.name, &x.session);
                     }
@@ -1148,13 +1156,16 @@ impl Runtime {
             if matches_control
                 && let Some(named) = identity.transcript
                 && x.transcript_session().is_some_and(|id| {
-                    if x.provider_session.is_none() || identity.header_bound {
-                        own_pane
-                            && identity.session.as_deref() == Some(id)
-                            && (identity.header_bound
-                                || crate::agents::transcript::belongs_to_session(&named, id))
-                    } else {
-                        crate::agents::transcript::belongs_to_session(&named, id)
+                    let own_session = own_pane && identity.session.as_deref() == Some(id);
+                    match identity.header_bound {
+                        // Some providers flush after reporting. Keep an initial candidate
+                        // for the on-demand header check, and keep a prior path if the new
+                        // header could not be checked.
+                        Some(verified) => own_session && (verified || x.transcript.is_none()),
+                        None => {
+                            (x.provider_session.is_some() || own_session)
+                                && crate::agents::transcript::belongs_to_session(&named, id)
+                        }
                     }
                 })
             {

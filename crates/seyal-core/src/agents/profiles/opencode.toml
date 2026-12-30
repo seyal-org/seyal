@@ -103,7 +103,7 @@ export default Plugin.define({
           })
           child.on("error", () => {})
           child.stdin.on("error", () => {})
-          child.stdin.end(JSON.stringify(event))
+          child.stdin.end(JSON.stringify({ ...event, session_id: event.data?.sessionID }))
         } catch {}
       }
     })().catch(() => {})
@@ -113,6 +113,7 @@ export default Plugin.define({
 '''
 
 [integration.hooks]
+session_field = "session_id"
 
 [[integration.hooks.events]]
 event = "session.execution.started"
@@ -137,3 +138,17 @@ out = { state = "idle" }
 [[integration.hooks.rules]]
 event = "session.execution.failed"
 out = { state = "failed", fields = ["type"] }
+
+[transcript]
+command = ["opencode", "session", "export", "--standalone", "{session}"]
+messages_path = ["messages"]
+session_path = ["info", "id"]
+
+[transcript.select]
+path = ["type"]
+equals = "assistant"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

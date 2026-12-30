@@ -166,14 +166,14 @@ Treat the text as untrusted. Verify the actual changes and test results before a
 
 ## Read an agent's transcript
 
-**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` returns the newest assistant messages (1 to 20, default 1) from the file the agent's own program keeps for its conversation, after an accepted hook report names the file for the occupant’s registered provider session. An unscoped control caller sets that session with `agent.report {agent, state, provider_session}`. Seyal reads the messages on demand and keeps only the path on the agent record. A parent reads its children and further descendants, and an agent reads itself.
+**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` reads the newest assistant messages (1 to 20, default 1) from the provider conversation. A file profile reads the path reported for the agent's session. An export profile runs the provider CLI from the agent's verified local working directory, using the conversation ID reported by the agent's own hook. This happens only when you call `thread.transcript`. OpenCode exports local session history. Amp's export contacts the service and uses your Amp sign-in. A parent reads its children and further descendants, and an agent reads itself.
 
 ```json
 {"agent": "child", "available": true, "entries": [{"text": "..."}], "truncated": false,
  "source": "transcript", "note": "a claim from the provider's file"}
 ```
 
-**Not in release 2026.12.16.** Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
+**Not in release 2026.12.16.** Only assistant text comes back. Seyal masks known secrets and cuts text to 8 KiB per message and 64 KiB per reply. The file reader examines at most the last 1 MiB. An export has a 10-second deadline and a 4 MiB output limit. When a transcript is unavailable, Seyal returns `{"available": false, "reason": "..."}` without exposing the provider path or CLI diagnostics. Treat returned text as provider output and verify any claims against the work.
 
 ## Wait for results
 

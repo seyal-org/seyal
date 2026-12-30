@@ -286,6 +286,8 @@ const TOP: &[(&str, N)] = &[
         "transcript",
         T(&[
             ("roots", Leaf),
+            ("command", Leaf),
+            ("messages_path", Leaf),
             ("session_path", Leaf),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
