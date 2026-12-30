@@ -8,7 +8,7 @@ fn recover_local_shell_modes(
     engine: &mut VtEngine,
     login_shell: &std::sync::atomic::AtomicBool,
     shell_pid: Option<u32>,
-    pty: &Mutex<Pty>,
+    pty: &crate::lockrank::Ranked<Pty>,
 ) -> bool {
     if login_shell.load(std::sync::atomic::Ordering::Acquire)
         && engine.shell_modes_may_need_recovery()
@@ -32,7 +32,7 @@ pub(super) fn run(
     (stop, interest, pty, input_control): (
         &std::sync::atomic::AtomicBool,
         &Interest,
-        &Mutex<Pty>,
+        &crate::lockrank::Ranked<Pty>,
         &crate::pty_input::InputControl,
     ),
     (cols, rows, login_shell, shell_pid): (

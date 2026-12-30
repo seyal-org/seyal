@@ -25,6 +25,7 @@ use crate::{
         },
         vt::{MAX_SCROLLBACK, VtEngine},
     },
+    lockrank::{Ranked, rank},
     pty::{self, Child, Pty},
 };
 
@@ -290,7 +291,7 @@ pub struct Session {
     /// Whether a client reads this session: it sets how often the screen is rebuilt.
     interest: Arc<Interest>,
     /// Shared with the engine thread, which sets the kernel size after the grid (SYS-03).
-    pty: Arc<Mutex<Pty>>,
+    pty: Arc<Ranked<Pty>>,
     /// Stops the sole reader before a handoff snapshot; an adopted successor stays inactive until
     /// the predecessor has exited.
     reader_control: Arc<ReaderControl>,
@@ -303,7 +304,7 @@ pub struct Session {
     /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
     /// fallback for a screen the input profile cannot read; the screen decides where it can.
     person_unsent: std::sync::atomic::AtomicBool,
-    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
+    child: Arc<Ranked<Box<dyn Child + Send + Sync>>>,
     /// Termination is owned once under `child`; ChildKiller may signal a cached PID after wait.
     child_termination_owned: std::sync::atomic::AtomicBool,
     /// A rejected session is cleaned by the poller, whose Drop must never signal a reaped PID.
@@ -542,7 +543,11 @@ impl Session {
         let reader_tap = tap.clone();
         let screen_reply_tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_screen_reply_tap = screen_reply_tap.clone();
-        let child = Arc::new(Mutex::new(spawned.child));
+        let child = Arc::new(Ranked::new(
+            rank::SESSION_CHILD,
+            "session.child",
+            spawned.child,
+        ));
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
@@ -584,7 +589,7 @@ impl Session {
         };
 
         let state = shared.clone();
-        let pty = Arc::new(Mutex::new(spawned.pty));
+        let pty = Arc::new(Ranked::new(rank::SESSION_PTY, "session.pty", spawned.pty));
         let engine_pty = pty.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
