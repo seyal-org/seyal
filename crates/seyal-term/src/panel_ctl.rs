@@ -1341,6 +1341,10 @@ impl App {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
+        if !self.panels.changes.usable(&file) {
+            self.review_status(super::panels::READ_ONLY);
+            return;
+        }
         let repo = self.panels.changes.repo.clone();
         if self.proxy.is_some() {
             self.launch_action("diff.view".into(), json!({"path":repo,"file":file}));

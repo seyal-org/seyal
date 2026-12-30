@@ -37,7 +37,7 @@ impl App {
             let path = view::shown_path(&self.panels)?;
             (path, view::lines(&self.panels).0, split)
         } else {
-            if self.overlay != Overlay::None
+            if !self.panel_unobstructed()
                 || self.geometry().right_panel.is_none()
                 || !self.panels.review_here()
                 || (self.panels.split_changes() && self.panels.shown_file().is_none())

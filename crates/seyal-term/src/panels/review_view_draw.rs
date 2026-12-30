@@ -667,7 +667,9 @@ impl Frame<'_> {
     }
 
     fn can_comment(&self, i: usize) -> bool {
-        !self.state.review.tree.is_empty() && commentable(self.nos[i])
+        !self.state.review.tree.is_empty()
+            && commentable(self.nos[i])
+            && self.state.changes.usable(&self.path)
     }
 
     /// The wash, the selection and the cursor under one line.

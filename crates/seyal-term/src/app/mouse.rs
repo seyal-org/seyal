@@ -747,6 +747,10 @@ impl App {
         if self.overlay == Overlay::Attention && self.attention_click() {
             return;
         }
+        // Nothing under the card takes a press on it.
+        if self.on_request_card(self.logical_pointer()) {
+            return;
+        }
         if self.overlay == Overlay::Palette
             && (self.form.is_some() || self.pending_action.is_none())
         {

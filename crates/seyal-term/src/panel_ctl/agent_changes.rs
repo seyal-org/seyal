@@ -1257,6 +1257,7 @@ impl App {
             diff: changes["diff"].as_str().unwrap_or("").into(),
             truncated: changes["truncated"] == true,
             error: None,
+            unusable: Vec::new(),
         };
         if let Some(run) = self
             .panels

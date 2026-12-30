@@ -424,7 +424,11 @@ impl App {
 
     /// A press inside a panel. True when the panel took it.
     pub(in crate::app) fn panel_click_at_pointer(&mut self) -> bool {
-        if self.overlay != Overlay::None {
+        // Around a card without the keys, the changes panel is still pressed.
+        let beside_card = self.panel_unobstructed()
+            && (self.geometry().right_panel)
+                .is_some_and(|rect| contains(rect, self.logical_pointer()));
+        if self.overlay != Overlay::None && !beside_card {
             return false;
         }
         let point = self.logical_pointer();

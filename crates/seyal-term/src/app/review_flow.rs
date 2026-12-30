@@ -59,6 +59,7 @@ pub(super) fn send_summary(value: &Value) -> String {
     for (key, what) in [
         ("skipped_outdated", "outdated not sent"),
         ("skipped_resolved", "resolved not sent"),
+        ("skipped_sent", "already sent"),
         ("not_sent", "didn\u{2019}t fit; send again"),
     ] {
         if count(key) > 0 {
@@ -157,6 +158,10 @@ impl App {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
+        if !self.panels.changes.usable(&file) {
+            self.review_status(panels::READ_ONLY);
+            return;
+        }
         let review = &self.panels.review;
         let mut params = json!({
             "path": review.repo,
@@ -211,13 +216,18 @@ impl App {
                 let here = if self.overlay == Overlay::ReviewView {
                     self.panels.review_bound()
                 } else {
-                    self.overlay == Overlay::None && self.panels.review_here()
+                    self.panel_unobstructed() && self.panels.review_here()
                 };
                 if ticket != review.agents_ticket || repo != review.repo || !here {
                     return;
                 }
                 match failure(&value) {
                     Some((_, message)) => self.review_status(message),
+                    // The list was slow and a comment is being written: the sheet does not
+                    // take the keys in the middle of it.
+                    None if self.composer_owns() && self.panels.review.sheet.is_none() => {
+                        self.review_status("Finish your comment, then Send");
+                    }
                     None => self.open_send_sheet(&value),
                 }
             }
@@ -245,6 +255,13 @@ impl App {
         }
         review.listing = false;
         let again = std::mem::take(&mut review.list_again);
+        // Only a listing that worked, asked for after a send failed, says what went.
+        if failure(value).is_none() {
+            review.listed_ticket = ticket;
+            review
+                .unconfirmed
+                .retain(|(held, after)| held != repo || ticket <= *after);
+        }
         let (comments, off, since) = match failure(value) {
             None => (parse_comments(value), false, parse_since(value)),
             // Agent features or the Review pack are off: there is nothing to show.
@@ -287,6 +304,7 @@ impl App {
             }
             self.force_dirty = true;
         }
+        self.composer_found_saved();
         self.composer_check_comment();
         self.sheet_narrow();
         if reread {
@@ -316,6 +334,9 @@ mod names_tests;
 #[cfg(test)]
 #[path = "review_ownership_tests.rs"]
 mod ownership_tests;
+#[cfg(test)]
+#[path = "review_recheck_tests.rs"]
+mod recheck_tests;
 #[cfg(test)]
 #[path = "review_test_support.rs"]
 mod support;

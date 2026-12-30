@@ -68,5 +68,9 @@ pub(super) fn sent_as(app: &mut App, ticket: u64) {
         sheet.busy = true;
         sheet.ticket = Some(ticket);
     }
-    app.panels.review.sending = Some(crate::app::panels::Sending { ticket, repo });
+    app.panels.review.sending.retain(|s| s.repo != repo);
+    app.panels
+        .review
+        .sending
+        .push(crate::app::panels::Sending { ticket, repo });
 }

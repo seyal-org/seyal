@@ -19,7 +19,10 @@ pub(super) struct Rows {
 
 impl Rows {
     pub(super) fn new(state: &PanelsState, lines: &[(DiffKind, String)]) -> Option<Self> {
-        if !state.review_here() {
+        let usable = state
+            .selected_file()
+            .is_some_and(|f| state.changes.usable(&f.path));
+        if !state.review_here() || !usable {
             return None;
         }
         let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
@@ -354,7 +357,14 @@ pub(super) fn hint(
     text(
         scene,
         [tray[0] + 10.0, under + 4.0, tray[2] - 20.0, 16.0],
-        "Drag over lines to comment",
+        if state
+            .selected_file()
+            .is_some_and(|f| !state.changes.usable(&f.path))
+        {
+            super::super::READ_ONLY
+        } else {
+            "Drag over lines to comment"
+        },
         11.0,
         t3(colors),
         TextStyle::default(),

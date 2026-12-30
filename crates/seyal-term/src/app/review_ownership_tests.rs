@@ -451,7 +451,7 @@ fn comments_on_their_way_cannot_be_sent_again() {
         ticket: 50,
         value: json!({"error":{"message":"lost"}}),
     });
-    assert!(app.panels.review.sending.is_none(), "it always ends");
+    assert!(app.panels.review.sending.is_empty(), "it always ends");
 }
 
 #[test]

@@ -45,6 +45,8 @@ pub(in crate::app) struct SendSheet {
     pub busy: bool,
     /// A send failed: what was sent is being read again before another.
     pub stale: bool,
+    /// The person was told it is not on screen.
+    pub told_hidden: bool,
     pub error: Option<String>,
     pub window: Cell<usize>,
     /// Set while the wheel has scrolled the message away from its caret.
@@ -83,6 +85,7 @@ impl SendSheet {
             ticket: None,
             busy: false,
             stale: false,
+            told_hidden: false,
             error,
             window: Cell::new(0),
             browsing: Cell::new(None),

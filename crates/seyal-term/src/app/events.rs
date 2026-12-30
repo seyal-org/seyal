@@ -280,7 +280,14 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.overlay == Overlay::None =>
+                        && (self.overlay == Overlay::None
+                            || (self.panel_unobstructed()
+                                && (crate::app::panels::changes_node(request.target_node.0)
+                                    .is_some()
+                                    || crate::app::panels::review_node(
+                                        request.target_node.0,
+                                    )
+                                    .is_some()))) =>
                 {
                     if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()

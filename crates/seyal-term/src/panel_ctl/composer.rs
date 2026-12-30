@@ -141,7 +141,7 @@ impl App {
         if self.overlay == Overlay::ReviewView {
             return Some((true, review_model_path(&self.panels)?));
         }
-        if self.overlay != Overlay::None
+        if !self.panel_unobstructed()
             || self.geometry().right_panel.is_none()
             || !self.panels.review_here()
             || self.panels.review.listed()
@@ -150,6 +150,18 @@ impl App {
             return None;
         }
         Some((false, self.panels.selected_file()?.path.clone()))
+    }
+
+    /// Nothing is in front of the side panel but, at most, a request card that has not taken
+    /// the keys: the panel is drawn and pressed as ever around it.
+    pub(in crate::app) fn panel_unobstructed(&self) -> bool {
+        self.overlay == Overlay::None
+            || (self.overlay == Overlay::Attention && !self.attention_focused)
+    }
+
+    /// `point` is on the request card, which is over everything else.
+    pub(in crate::app) fn on_request_card(&self, point: Point) -> bool {
+        self.overlay == Overlay::Attention && self.card_contains(point)
     }
 
     /// The box is on screen, in the wide view (`true`) or the side panel.
@@ -202,7 +214,7 @@ impl App {
             && let Some(composer) = self.panels.review.composer.take()
         {
             self.composer_keep(composer);
-            if let Some(at) = self.composer_drafts.iter().position(|c| c.repo == repo) {
+            if let Some(at) = self.composer_drafts.iter().rposition(|c| c.repo == repo) {
                 self.panels.review.composer = Some(self.composer_drafts.remove(at));
             }
         }
@@ -211,7 +223,19 @@ impl App {
 
     /// Says once that the box is still open when something took it off screen.
     pub(in crate::app) fn composer_check_shown(&mut self) {
-        if self.panels.review.sheet.is_some() || !self.composer_owns() {
+        if self.panels.review.sheet.is_some() {
+            let shown = self.sheet_shown();
+            let Some(sheet) = self.panels.review.sheet.as_mut() else {
+                return;
+            };
+            let tell = !shown && !sheet.told_hidden;
+            sheet.told_hidden = !shown;
+            if tell {
+                self.confirm("Still writing your message. Esc closes it and keeps it");
+            }
+            return;
+        }
+        if !self.composer_owns() {
             return;
         }
         let shown = self.composer_shown().is_some();
@@ -353,7 +377,7 @@ impl App {
         composer.told_hidden = false;
         let title = composer.title();
         self.panels.review.status = None;
-        if self.overlay == Overlay::None {
+        if self.panel_unobstructed() {
             self.panels.focus = Some(PanelFocus::Right);
         }
         match say {
@@ -471,7 +495,9 @@ impl App {
     /// A draft set aside for its checkout.
     fn composer_keep(&mut self, mut composer: Composer) {
         composer.focused = false;
-        self.composer_drafts.retain(|c| c.repo != composer.repo);
+        // A newer text for the same place takes its draft's; a different draft stays.
+        self.composer_drafts
+            .retain(|c| c.repo != composer.repo || !c.place.same(&composer.place));
         self.composer_drafts.push(composer);
         if self.composer_drafts.len() > MAX_DRAFTS {
             self.composer_drafts.remove(0);
@@ -531,8 +557,19 @@ impl App {
         }
     }
 
+    /// The latest draft kept for the checkout on screen, when no box is held for it.
+    fn composer_restore_kept(&mut self) {
+        let repo = &self.panels.review.repo;
+        if self.panels.review.composer.is_none()
+            && let Some(at) = self.composer_drafts.iter().rposition(|c| c.repo == *repo)
+        {
+            self.panels.review.composer = Some(self.composer_drafts.remove(at));
+        }
+    }
+
     fn composer_done(&mut self) {
         self.composer_restore_aside();
+        self.composer_restore_kept();
         self.composer_pointer.drag = None;
         self.panels.review.preedit.clear();
         self.panels.review.select = None;
@@ -555,6 +592,29 @@ impl App {
             self.announce(format!("Error. {why}"));
             return;
         }
+        // It may already be there: read the list before adding it again.
+        if let Some(after) = composer.failed_after {
+            if self.panels.review.listed_ticket <= after {
+                self.review_refresh();
+            }
+            if self.composer_found_saved() {
+                return;
+            }
+            let unknown = self.panels.review.listed_ticket <= after;
+            let Some(composer) = self.panels.review.composer.as_mut() else {
+                return;
+            };
+            if unknown {
+                composer.error = Some("Not known yet whether it was saved. Try again.".into());
+                self.force_dirty = true;
+                return;
+            }
+            composer.failed_after = None;
+        }
+        let known: Vec<u64> = self.panels.review.comments.iter().map(|c| c.id).collect();
+        let Some(composer) = self.panels.review.composer.as_mut() else {
+            return;
+        };
         let text = composer.editor.text().to_owned();
         if text.trim().is_empty() {
             composer.error = Some("Write a comment first".into());
@@ -574,6 +634,7 @@ impl App {
         };
         params.insert("text".into(), json!(text));
         composer.busy = true;
+        composer.known = known;
         composer.ticket = Some(ticket);
         composer.error = None;
         self.force_dirty = true;
@@ -582,8 +643,33 @@ impl App {
         });
     }
 
+    /// A comment whose adding seemed to fail is in the list after all: the box is done with it.
+    pub(in crate::app) fn composer_found_saved(&mut self) -> bool {
+        let review = &self.panels.review;
+        let saved = review.composer.as_ref().is_some_and(|c| {
+            let Place::New { file, new_side, .. } = &c.place else {
+                return false;
+            };
+            c.failed_after
+                .is_some_and(|after| review.listed_ticket > after)
+                && c.repo == review.repo
+                && review.comments.iter().any(|x| {
+                    !c.known.contains(&x.id)
+                        && x.file == *file
+                        && x.new_side == *new_side
+                        && x.text.trim() == c.editor.text().trim()
+                })
+        });
+        if saved {
+            self.composer_cancel();
+            self.confirm("The comment had been saved");
+        }
+        saved
+    }
+
     /// Core's answer to what the box sent, wherever that box is by now.
     pub(in crate::app) fn composer_answered(&mut self, ticket: u64, failure: Option<String>) {
+        let after = self.panels.review.ticket;
         let sent = |c: &Composer| c.ticket == Some(ticket);
         if self.panels.review.composer.as_ref().is_some_and(sent) {
             match &failure {
@@ -592,6 +678,7 @@ impl App {
                         composer.busy = false;
                         composer.ticket = None;
                         composer.error = Some(message.clone());
+                        composer.failed_after = Some(after);
                     }
                     self.announce(format!("Error. {message}"));
                 }
@@ -604,6 +691,7 @@ impl App {
                     draft.busy = false;
                     draft.ticket = None;
                     draft.error = Some(message.clone());
+                    draft.failed_after = Some(after);
                     self.failed("Comment not saved", message);
                 }
                 // Added: the copy set aside is not a draft any more.
@@ -612,8 +700,17 @@ impl App {
                 }
             }
         } else if self.composer_aside.as_ref().is_some_and(sent) {
-            if failure.is_none() {
-                self.composer_aside = None;
+            match &failure {
+                Some(message) => {
+                    if let Some(aside) = self.composer_aside.as_mut() {
+                        aside.busy = false;
+                        aside.ticket = None;
+                        aside.error = Some(message.clone());
+                        aside.failed_after = Some(after);
+                    }
+                    self.failed("Comment not saved", message);
+                }
+                None => self.composer_aside = None,
             }
         } else if let Some(message) = &failure {
             self.failed("Comment not saved", message);
@@ -639,7 +736,7 @@ impl App {
         {
             self.composer_keep(composer);
         }
-        if let Some(at) = self.composer_drafts.iter().position(|c| c.repo == repo) {
+        if let Some(at) = self.composer_drafts.iter().rposition(|c| c.repo == repo) {
             self.panels.review.composer = Some(self.composer_drafts.remove(at));
         }
     }
@@ -820,16 +917,29 @@ impl App {
     /// A press anywhere: true when it was the box's. Elsewhere the box gives up the keys and
     /// keeps what it holds.
     pub(in crate::app) fn composer_press(&mut self) -> bool {
+        let pointer = self.logical_pointer();
+        // The card's presses are the card's, and the keys go with them.
+        if self.on_request_card(pointer) {
+            self.release_review_keys();
+            return false;
+        }
+        // A press beside the panel takes the keys from a card that had them.
+        if self.overlay == Overlay::Attention
+            && self.attention_focused
+            && (self.geometry().right_panel).is_some_and(|rect| contains(rect, pointer))
+        {
+            self.attention_focused = false;
+            self.force_dirty = true;
+        }
         if self.sheet_press() {
             return true;
         }
-        let pointer = self.logical_pointer();
         let parts = self.composer_parts().filter(|p| contains(p.card, pointer));
         let Some(parts) = parts else {
             self.release_review_keys();
             return false;
         };
-        if self.overlay == Overlay::None {
+        if self.panel_unobstructed() {
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
         }
@@ -897,6 +1007,9 @@ impl App {
     /// The wheel over a box whose text overflows scrolls that text by lines, the caret left
     /// where it is. False elsewhere, and past an end, where the diff may scroll.
     pub(in crate::app) fn composer_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        if self.on_request_card(self.logical_pointer()) {
+            return false;
+        }
         // The Send sheet is over the box.
         if self.sheet_shown() {
             return self.sheet_wheel(delta);
@@ -930,8 +1043,10 @@ impl App {
 
     /// Whether `pointer` is over the box's text, for the pointer's shape.
     pub(in crate::app) fn over_composer_text(&self, pointer: Point) -> bool {
-        self.composer_parts()
-            .is_some_and(|p| contains(p.area, pointer))
+        !self.on_request_card(pointer)
+            && self
+                .composer_parts()
+                .is_some_and(|p| contains(p.area, pointer))
     }
 
     /// A press on a comment's button that the box takes the place of.

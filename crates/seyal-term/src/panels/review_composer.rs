@@ -96,6 +96,10 @@ pub(in crate::app) struct Composer {
     pub ticket: Option<u64>,
     /// The person was told it is not on screen.
     pub told_hidden: bool,
+    /// The comments there were when it was last added.
+    pub known: Vec<u64>,
+    /// Adding failed, after this request: it may have been saved all the same.
+    pub failed_after: Option<u64>,
     pub control: Control,
     pub busy: bool,
     pub error: Option<String>,
@@ -118,6 +122,8 @@ impl Composer {
             stale: false,
             ticket: None,
             told_hidden: false,
+            known: Vec::new(),
+            failed_after: None,
             control: Control::Text,
             busy: false,
             error: None,

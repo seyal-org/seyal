@@ -292,14 +292,19 @@ pub(super) fn head(
             ..TextStyle::default()
         },
     );
-    kit::keycap(
-        scene,
-        head.open[0],
-        head.open[1] + head.open[3] * 0.5,
-        split::OPEN_CAP,
-        kit::CapSurface::Plain,
-        colors,
-    );
+    if state
+        .selected_file()
+        .is_some_and(|f| state.changes.usable(&f.path))
+    {
+        kit::keycap(
+            scene,
+            head.open[0],
+            head.open[1] + head.open[3] * 0.5,
+            split::OPEN_CAP,
+            kit::CapSurface::Plain,
+            colors,
+        );
+    }
     text(
         scene,
         head.folder,

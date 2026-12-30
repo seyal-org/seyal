@@ -31,6 +31,7 @@ impl App {
         let rows = rows.into_iter().map(|a| (a.here, a.choice)).collect();
         let mut sheet = SendSheet::new(ids, rows, picked);
         sheet.repo = self.panels.review.repo.clone();
+        sheet.stale = self.panels.review.unconfirmed(&sheet.repo);
         // What was written and cancelled is still there.
         if let Some(at) = self
             .send_messages
@@ -49,6 +50,9 @@ impl App {
         self.panels.review.status = None;
         self.announce(words);
         self.force_dirty = true;
+        if self.panels.review.unconfirmed(&self.panels.review.repo) {
+            self.review_refresh();
+        }
         self.sync();
     }
 
@@ -65,14 +69,18 @@ impl App {
     pub(in crate::app) fn sheet_narrow(&mut self) {
         let repo = self.panels.review.repo.clone();
         let sendable = self.sendable_ids();
+        let unconfirmed = self.panels.review.unconfirmed(&repo);
         let Some(held) = self.panels.review.sheet.as_mut() else {
             return;
         };
         if held.repo != repo || held.busy {
             return;
         }
+        held.stale = unconfirmed;
+        if held.stale {
+            return;
+        }
         held.ids.retain(|id| sendable.contains(id));
-        held.stale = false;
         if held.ids.is_empty() {
             held.error = Some("These comments were already sent.".into());
         }
@@ -86,7 +94,7 @@ impl App {
         if self.overlay == Overlay::ReviewView {
             return self.panels.review_bound();
         }
-        self.overlay == Overlay::None
+        self.panel_unobstructed()
             && self.geometry().right_panel.is_some()
             && self.panels.review_here()
     }
@@ -166,6 +174,12 @@ impl App {
         if self.panels.review.sending_here() {
             return;
         }
+        // Still unknown what went: ask again; Send stays off until a listing answers.
+        if self.panels.review.sheet.as_ref().is_some_and(|s| s.stale) {
+            self.review_status("Checking what was sent\u{2026}");
+            self.review_refresh();
+            return;
+        }
         let ticket = self.panels.review.next_ticket();
         let Some(held) = self.panels.review.sheet.as_mut() else {
             return;
@@ -187,7 +201,9 @@ impl App {
             return;
         }
         let repo = held.repo.clone();
-        let mut params = json!({"path": repo, "ids": held.ids, "agent": picked["agent"]});
+        // Never a second time, even when Core is still typing a send this window gave up on.
+        let mut params = json!({"path": repo, "ids": held.ids, "agent": picked["agent"],
+            "unsent_only": true});
         if picked["run_id"].is_string() {
             params["run_id"] = picked["run_id"].clone();
         }
@@ -197,7 +213,8 @@ impl App {
         held.busy = true;
         held.ticket = Some(ticket);
         held.error = None;
-        self.panels.review.sending = Some(Sending { ticket, repo });
+        self.panels.review.sending.retain(|s| s.repo != repo);
+        self.panels.review.sending.push(Sending { ticket, repo });
         self.force_dirty = true;
         self.review_call("review.send", params, move |value| Reply::Send {
             ticket,
@@ -212,16 +229,18 @@ impl App {
         failure: Option<String>,
         summary: String,
     ) {
-        let Some(sent) = self
-            .panels
-            .review
-            .sending
-            .clone()
-            .filter(|s| s.ticket == ticket)
-        else {
+        let sending = &mut self.panels.review.sending;
+        let Some(at) = sending.iter().position(|s| s.ticket == ticket) else {
             return;
         };
-        self.panels.review.sending = None;
+        let sent = sending.remove(at);
+        if failure.is_some() {
+            // Part of it may have been typed, and Core may still be at it.
+            let after = self.panels.review.ticket;
+            let unconfirmed = &mut self.panels.review.unconfirmed;
+            unconfirmed.retain(|(repo, _)| *repo != sent.repo);
+            unconfirmed.push((sent.repo.clone(), after));
+        }
         let here = sent.repo == self.panels.review.repo;
         let own = self
             .panels

@@ -15,10 +15,9 @@ pub(in crate::app) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, Strin
     let mut out = Vec::new();
     let mut keep = false;
     let mut in_hunk = false;
-    let wanted = format!(" b/{file}");
     for line in diff.lines() {
-        if line.starts_with("diff --git ") {
-            keep = line.ends_with(&wanted);
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            keep = header_name(rest) == Some(file);
             in_hunk = false;
         }
         if !keep {
@@ -43,6 +42,21 @@ pub(in crate::app) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, Strin
         out.push((kind, plain(line, MAX_LINE_CHARS)));
     }
     out
+}
+
+/// The file a `diff --git` header names, from what follows those words. The two names are the
+/// same but for a rename, which is what tells a ` b/` inside one from the one between them.
+pub(super) fn header_name(rest: &str) -> Option<&str> {
+    let n = rest.len().checked_sub(5)? / 2;
+    let same = (rest.len() - 5) % 2 == 0
+        && rest.starts_with("a/")
+        && rest.get(2 + n..5 + n) == Some(" b/")
+        && rest.get(2..2 + n) == rest.get(5 + n..);
+    if same {
+        rest.get(5 + n..)
+    } else {
+        rest.rsplit_once(" b/").map(|(_, path)| path)
+    }
 }
 
 /// A folder heading's height.
@@ -150,7 +164,7 @@ pub(in crate::app) fn counts(diff: &str, truncated: bool) -> HashMap<&str, (u32,
     let (mut file, mut in_hunk) = (None, false);
     for line in diff.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
-            file = rest.rsplit_once(" b/").map(|(_, path)| path);
+            file = header_name(rest);
             in_hunk = false;
         } else if line.starts_with("@@") {
             in_hunk = true;

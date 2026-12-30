@@ -487,8 +487,12 @@ pub(in crate::app) struct ReviewState {
     pub composer: Option<composer::Composer>,
     /// The Send sheet, while it is up.
     pub sheet: Option<sheet::SendSheet>,
-    /// The send Core has not answered yet. Kept apart from the sheet, which may be closed.
-    pub sending: Option<Sending>,
+    /// The sends Core has not answered yet, one per checkout. Kept apart from the sheet, which
+    /// may be closed.
+    pub sending: Vec<Sending>,
+    /// Checkouts whose last send failed, with the last request made before it was known:
+    /// what was sent is unknown until a listing asked for later succeeds.
+    pub unconfirmed: Vec<(String, u64)>,
     /// An input method's unfinished text, shown in the box while it has the keys.
     pub preedit: String,
     /// Identifies the list request, agent reading and form call whose answer is wanted.
@@ -498,6 +502,8 @@ pub(in crate::app) struct ReviewState {
     /// A list request is on its way; another reading asked meanwhile.
     pub listing: bool,
     pub list_again: bool,
+    /// The last listing of this checkout that worked.
+    pub listed_ticket: u64,
     /// Where the last send of this checkout started from, as `review.list` says.
     pub since: Option<Since>,
     /// The Changes view shows only what changed after that send.
@@ -546,13 +552,15 @@ impl ReviewState {
         // (put aside just before by the window when it had no keys), the sheet and the send.
         let composer = self.composer.take();
         let sheet = self.sheet.take();
-        let sending = self.sending.take();
+        let sending = std::mem::take(&mut self.sending);
+        let unconfirmed = std::mem::take(&mut self.unconfirmed);
         *self = Self {
             repo: repo.to_owned(),
             ticket,
             composer,
             sheet,
             sending,
+            unconfirmed,
             ..Self::default()
         };
     }
@@ -648,7 +656,12 @@ impl ReviewState {
 
     /// A send of this checkout has not been answered.
     pub(in crate::app) fn sending_here(&self) -> bool {
-        self.sending.as_ref().is_some_and(|s| s.repo == self.repo)
+        self.sending.iter().any(|s| s.repo == self.repo)
+    }
+
+    /// Whether what `repo` last sent is still unknown.
+    pub(in crate::app) fn unconfirmed(&self, repo: &str) -> bool {
+        self.unconfirmed.iter().any(|(held, _)| held == repo)
     }
 
     /// What the Send buttons offer: nothing while the sheet is up or a send is on its way.
@@ -902,7 +915,9 @@ pub(in crate::app) fn hunk_undoable(
         .is_none_or(|(kind, _)| *kind != DiffKind::Hunk)
         || state.review.tree.is_empty()
         || state.review.base.is_empty()
-        || state.selected_file().is_none_or(|f| f.status != 'M')
+        || state
+            .selected_file()
+            .is_none_or(|f| f.status != 'M' || !state.changes.usable(&f.path))
     {
         return false;
     }

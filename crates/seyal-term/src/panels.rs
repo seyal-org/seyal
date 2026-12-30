@@ -18,7 +18,9 @@ pub(super) mod draw;
 mod navigator;
 #[path = "panels/right.rs"]
 mod right;
-pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
+pub(super) use right::agent_changes::{
+    AgentChanges, ChangedFile, Changes, READ_ONLY, parse_changes,
+};
 pub(super) use right::{
     ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents, act_hit,
     act_keep_visible, panel_layout, right_hit, right_layout,

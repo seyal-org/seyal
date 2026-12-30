@@ -23,14 +23,27 @@ pub(in crate::app) struct ChangedFile {
 pub(in crate::app) struct Changes {
     pub repo: String,
     pub files: Vec<ChangedFile>,
+    /// The listed names that cannot be given back to Core as they are: shown, never acted on.
+    pub unusable: Vec<String>,
     pub diff: std::sync::Arc<str>,
     pub truncated: bool,
     pub error: Option<String>,
 }
 
-/// A name as git writes one it will not print as it is (non-ASCII, quotes, control bytes):
-/// in quotes with C escapes. Anything else comes back unchanged.
-fn unquoted(name: &str) -> std::borrow::Cow<'_, str> {
+/// Why a listed file takes no comment, undo or pane of its own.
+pub(in crate::app) const READ_ONLY: &str =
+    "This file\u{2019}s name can\u{2019}t be used: read only here";
+
+impl Changes {
+    /// Whether the listed `path` can be given to Core: to comment on, undo in or open.
+    pub(in crate::app) fn usable(&self, path: &str) -> bool {
+        !self.unusable.iter().any(|held| held == path)
+    }
+}
+
+/// The bytes of a name as git writes one it will not print as it is (non-ASCII, quotes,
+/// control bytes): in quotes with C escapes. Anything else is its own bytes.
+fn unquoted(name: &str) -> Vec<u8> {
     let Some(body) = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) else {
         return name.into();
     };
@@ -58,23 +71,60 @@ fn unquoted(name: &str) -> std::borrow::Cow<'_, str> {
             other => other,
         });
     }
-    String::from_utf8_lossy(&bytes).into_owned().into()
+    bytes
+}
+
+/// What a file git calls `written` is listed as, and whether that is a name Core takes back.
+/// A name is never cleaned or cut into another: one that cannot be used as it is stays as git
+/// wrote it, escaped, so that no two files share a row.
+fn listed_name(written: &str) -> (String, bool) {
+    let name = String::from_utf8(unquoted(written))
+        .ok()
+        .map(|name| super::path(&name))
+        // What Core takes as a file of a checkout.
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 512
+                && !name.starts_with(['/', '-'])
+                && !name.split('/').any(|part| part == ".." || part.is_empty())
+                && !name.chars().any(char::is_control)
+                && !name.contains('\u{fffd}')
+        });
+    match name {
+        Some(name) => (name, true),
+        None => {
+            let shown = written.chars().flat_map(|c| {
+                let plain = c == ' ' || c.is_ascii_graphic();
+                let escaped = (!plain).then(|| c.escape_unicode());
+                escaped.into_iter().flatten().chain(plain.then_some(c))
+            });
+            (shown.collect(), false)
+        }
+    }
 }
 
 /// The diff with each file's header naming it as the list does.
-fn unquoted_headers(diff: &str) -> String {
+fn listed_headers(diff: &str) -> String {
     let mut out = String::with_capacity(diff.len());
     for line in diff.split_inclusive('\n') {
-        let new_name = line
-            .strip_prefix("diff --git ")
-            .and_then(|rest| rest.trim_end().rfind(" \"b/").map(|at| (rest, at)));
-        match new_name {
-            Some((rest, at)) => {
-                let name = unquoted(rest[at + 1..].trim_end());
-                out.push_str("diff --git ");
-                out.push_str(&rest[..at]);
-                out.push(' ');
-                out.push_str(&plain(&name, 1024));
+        let written = line.strip_prefix("diff --git ").and_then(|rest| {
+            let rest = rest.trim_end_matches(['\n', '\r']);
+            match rest.rfind(" \"b/") {
+                // Quoted: the name is what follows `b/` inside the quotes.
+                Some(at) => Some(format!("\"{}", &rest[at + 4..])),
+                None => {
+                    let name = super::changes_split::header_name(rest)?;
+                    (!listed_name(name).1).then(|| name.to_owned())
+                }
+            }
+        });
+        match written {
+            Some(written) => {
+                let (name, _) = listed_name(&written);
+                out.push_str("diff --git a/");
+                out.push_str(&name);
+                out.push_str(" b/");
+                out.push_str(&name);
                 out.push('\n');
             }
             None => out.push_str(line),
@@ -88,7 +138,8 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
         .as_str()
         .or_else(|| value["error"]["message"].as_str())
         .map(|m| plain(m, 160));
-    Changes {
+    let mut unusable = Vec::new();
+    let mut changes = Changes {
         repo: repo.to_owned(),
         files: value["files"]
             .as_array()
@@ -96,8 +147,12 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
             .flatten()
             .take(MAX_FILES)
             .filter_map(|f| {
+                let (path, usable) = listed_name(f["path"].as_str()?);
+                if !usable {
+                    unusable.push(path.clone());
+                }
                 Some(ChangedFile {
-                    path: plain(&unquoted(f["path"].as_str()?), 1024),
+                    path,
                     status: f["status"]
                         .as_str()
                         .and_then(|s| s.chars().next())
@@ -105,10 +160,13 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
                 })
             })
             .collect(),
-        diff: unquoted_headers(value["diff"].as_str().unwrap_or("")).into(),
+        diff: listed_headers(value["diff"].as_str().unwrap_or("")).into(),
         truncated: value["truncated"] == true,
         error,
-    }
+        unusable: Vec::new(),
+    };
+    changes.unusable = unusable;
+    changes
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
