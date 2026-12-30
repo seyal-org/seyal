@@ -1006,11 +1006,11 @@ fn a_wheel_over_the_gap_still_scrolls_the_active_session() {
 }
 
 #[test]
-fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() {
+fn a_program_that_asked_for_the_mouse_gets_the_click_and_escape() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
-    type_line(&mut app, "printf '\\033[?1000h\\033[?1006h'; cat -v");
+    type_line(&mut app, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat -v");
     wait_for(&mut app, "mouse reporting on", |a| {
         a.rt.screen(&session)
             .is_some_and(|(screen, _)| screen.mouse)
@@ -1025,6 +1025,16 @@ fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() 
     wait_for(&mut app, "the press report", |a| {
         let text = screen_text_of(a);
         text.contains("[<0;5;4M") && text.contains("[<0;5;4m")
+    });
+    let escape = WinitKey::Named(NamedKey::Escape);
+    app.handle_key(&KeyInput {
+        logical: escape.clone(),
+        bare: escape,
+        text: None,
+        repeat: false,
+    });
+    wait_for(&mut app, "Escape after the plain click", |a| {
+        screen_text_of(a).contains("[<0;5;4m^[")
     });
     // With Shift held the terminal keeps the click for its own selection.
     app.modifiers = ModifiersState::SHIFT;
