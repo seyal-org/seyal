@@ -131,6 +131,62 @@ fn last_reply_hides_when_reply_shows_an_older_turn() {
 }
 
 #[test]
+fn last_reply_hides_after_another_turn_finished_while_reply_was_closed() {
+    use crate::app::panels::ReplyTurn;
+    let mut run = RunEvidence {
+        reply_text: Some("first answer".into()),
+        reply_turns: vec![ReplyTurn {
+            generation: 1,
+            ..Default::default()
+        }],
+        reply_follow_latest: true,
+        reply_text_turns: Some(1),
+        turns: Some(1),
+        ..base()
+    };
+    let has = |run: &RunEvidence| {
+        now_summary(run, NOW)
+            .rows
+            .iter()
+            .any(|row| row.label == "Last reply")
+    };
+    assert!(has(&run));
+    // The agent finishes turn 2 while Reply is closed: the cached text is turn 1's.
+    run.turns = Some(2);
+    assert!(
+        !has(&run),
+        "a reply from an older turn is not the last reply"
+    );
+    // Reopening Reply loads turn 2 and records it.
+    run.reply_text = Some("second answer".into());
+    run.reply_text_turns = Some(2);
+    assert!(has(&run));
+}
+
+#[test]
+fn tasks_heading_names_approvals_and_drops_an_unknown_task_count() {
+    let approval = |id: &str| RunApproval {
+        id: id.into(),
+        title: "Allow?".into(),
+        kind: "approval".into(),
+    };
+    let with_tasks = RunEvidence {
+        task_count: Some(3),
+        approvals: vec![approval("a"), approval("b")],
+        ..base()
+    };
+    assert_eq!(
+        tasks_heading(&with_tasks),
+        "3 tasks \u{b7} 0 open \u{b7} 2 approvals to review"
+    );
+    let only_approval = RunEvidence {
+        approvals: vec![approval("a")],
+        ..base()
+    };
+    assert_eq!(tasks_heading(&only_approval), "1 approval to review");
+}
+
+#[test]
 fn tasks_heading_says_what_it_counts() {
     let run = RunEvidence {
         task_count: Some(4),
@@ -161,6 +217,7 @@ fn rich_run_links_changes_reply_tasks_and_usage() {
         files_touched: Some(3),
         reply_text: Some("\n  Done: the pricing page now builds.\nMore".into()),
         reply_follow_latest: true,
+        reply_text_turns: Some(4),
         task_count: Some(3),
         tasks: vec![
             RunTask {
@@ -333,7 +390,7 @@ fn stalled_and_unknown_states_stay_labelled() {
         ("State unknown", Status::Stale)
     );
     let details = detail_lines(&unknown, NOW);
-    assert_eq!(details[0], "Run run-01234567");
+    assert_eq!(details[0], "run-01234567");
     assert!(details[1].contains("seyal"), "{details:?}");
 }
 

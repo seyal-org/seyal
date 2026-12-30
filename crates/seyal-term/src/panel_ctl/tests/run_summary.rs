@@ -141,3 +141,42 @@ fn needs_you_card_click_opens_tasks_and_reply_keys_keep_their_meaning() {
         RunView::Reply
     );
 }
+
+#[test]
+fn needs_you_card_does_nothing_without_a_review_hint() {
+    use crate::app::panels::RunView;
+    // Blocked, but nothing in the run lists what to review.
+    let run = crate::app::panels::RunEvidence {
+        run_id: "run-nohint".into(),
+        run_state: "blocked".into(),
+        disposition: "live".into(),
+        view: RunView::Now,
+        ..Default::default()
+    };
+    let mut app = summary_app(run);
+    click_summary(&mut app, |layout| {
+        [layout.card[0] + 20.0, layout.card[1] + 10.0]
+    });
+    assert_eq!(app.panels.run_evidence.as_ref().unwrap().view, RunView::Now);
+}
+
+#[test]
+fn summary_accessibility_label_carries_the_run_id_once() {
+    let run = crate::app::panels::RunEvidence {
+        run_id: "run-0123456789abcdef".into(),
+        agent: "deploy".into(),
+        run_state: "working".into(),
+        disposition: "live".into(),
+        view: crate::app::panels::RunView::Now,
+        ..Default::default()
+    };
+    let app = summary_app(run);
+    let panels = crate::app::panels::accessible_panels(&app.panels, true, &mut Default::default());
+    let label = panels
+        .iter()
+        .flat_map(|panel| panel.rows.iter().map(|row| row.1.clone()))
+        .find(|text| text.contains("State:"))
+        .expect("summary row");
+    assert!(label.contains("run-01234567"), "{label}");
+    assert!(!label.contains("run run-"), "{label}");
+}

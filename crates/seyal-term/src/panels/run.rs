@@ -120,6 +120,8 @@ pub(in crate::app) struct RunEvidence {
     pub prompt_excerpts: Vec<(u64, String)>,
     /// Reply text is fetched only after the person opens the Reply view.
     pub reply_loaded: bool,
+    /// The run's turn count when `reply_text` was loaded; the text is the last reply only while it still matches.
+    pub reply_text_turns: Option<u64>,
     pub reply_loading: bool,
     pub reply_generation: Option<u64>,
     pub reply_turns: Vec<ReplyTurn>,

@@ -1046,12 +1046,7 @@ impl App {
             reply_history_gap: timeline["gap"] == true,
             reply_history_error: None,
             reply_unavailable_reason: None,
-            reply_text: None,
-            reply_source: None,
-            reply_provenance: None,
             reply_availability: "unknown".into(),
-            reply_error: None,
-            reply_display_truncated: false,
             earlier_changes: first
                 .and_then(|w| w["earlier_changes"].as_str())
                 .map(str::to_owned),
@@ -1126,6 +1121,7 @@ impl App {
             started_ms: run["started_ms"].as_u64(),
             files_touched: run["files_touched"].as_u64().map(|n| n as usize),
             details_open: false,
+            ..Default::default()
         });
         let selected_target = previous_selection
             .as_ref()

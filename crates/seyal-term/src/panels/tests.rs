@@ -865,6 +865,26 @@ fn past_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
 }
 
 #[test]
+fn closed_runs_say_failed_for_a_failed_outcome_and_ended_for_any_other() {
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.activity.runs = super::activity::parse_runs(&serde_json::json!({"items":[
+        {"run_id":"run-f","agent":"alpha","state":"failed","disposition":"closed","started_ms":3},
+        {"run_id":"run-o","agent":"beta","state":"mystery","disposition":"closed","started_ms":2},
+        {"run_id":"run-i","agent":"gamma","state":"idle","disposition":"closed","started_ms":1}
+    ]}));
+    let names: Vec<_> = state.act_rows().into_iter().map(|r| r.name).collect();
+    assert_eq!(
+        names,
+        [
+            "alpha \u{b7} Failed",
+            "beta \u{b7} Ended",
+            "gamma \u{b7} Ended"
+        ]
+    );
+}
+
+#[test]
 fn recent_runs_are_bounded_and_keep_attention_source() {
     let value = serde_json::json!({"items":[
         {"run_id":"run-a","agent":"worker","state":"working","disposition":"live","source":"observed","activity":"Waiting","wait":{"kind":"approval"},"pinned":true},

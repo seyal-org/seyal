@@ -315,29 +315,41 @@ fn nothing_note(run: &RunEvidence) -> Option<String> {
 /// The Tasks view's heading: every receipt, how many are still open and what waits for review.
 pub(in crate::app) fn tasks_heading(run: &RunEvidence) -> String {
     let total = run.task_count.unwrap_or(run.tasks.len());
+    let review = (!run.approvals.is_empty()).then(|| {
+        format!(
+            "{} to review",
+            plural(run.approvals.len() as u64, "approval", "approvals")
+        )
+    });
+    // Without a task count only the approvals are known, so say just that.
+    if total == 0
+        && let Some(review) = &review
+    {
+        return review.clone();
+    }
     let mut text = format!(
         "{} \u{b7} {} open",
         plural(total as u64, "task", "tasks"),
         open_tasks(run)
     );
-    if !run.approvals.is_empty() {
-        text.push_str(&format!(
-            " \u{b7} {} to review",
-            plural(run.approvals.len() as u64, "approval", "approvals")
-        ));
+    if let Some(review) = review {
+        text.push_str(" \u{b7} ");
+        text.push_str(&review);
     }
     text
 }
 
 fn reply_is_latest(run: &RunEvidence) -> bool {
-    run.reply_follow_latest
-        || run.reply_selected_turn.is_some_and(|selected| {
-            run.reply_turns
-                .iter()
-                .map(|turn| turn.generation)
-                .max()
-                .is_some_and(|newest| newest == selected)
-        })
+    // A reply loaded before the agent finished another turn is no longer the last one.
+    run.reply_text_turns == run.turns
+        && (run.reply_follow_latest
+            || run.reply_selected_turn.is_some_and(|selected| {
+                run.reply_turns
+                    .iter()
+                    .map(|turn| turn.generation)
+                    .max()
+                    .is_some_and(|newest| newest == selected)
+            }))
 }
 
 fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
@@ -422,10 +434,7 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
     if state_parts.is_empty() {
         state_parts.push("Run state not recorded".into());
     }
-    let mut rows = vec![format!(
-        "Run {}",
-        run.run_id.chars().take(12).collect::<String>()
-    )];
+    let mut rows = vec![run.run_id.chars().take(12).collect::<String>()];
     rows.push(state_parts.join(" \u{b7} "));
     if let Some(age) = run.state_since_ms.map(|since| elapsed(now_ms, since)) {
         rows.push(format!("In this state for {age}"));

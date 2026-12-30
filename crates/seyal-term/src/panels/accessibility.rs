@@ -88,7 +88,7 @@ pub(in crate::app) fn accessible_panels(
                     let mut rows = vec![(
                         A11Y_RIGHT + 1,
                         format!(
-                            "{}, run {}. State: {}.{}",
+                            "{}, {}. State: {}.{}",
                             summary.name,
                             run.run_id.chars().take(12).collect::<String>(),
                             summary.pill.words,
