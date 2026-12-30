@@ -1104,11 +1104,16 @@ mod tests {
 
     #[test]
     fn failed_discard_keeps_the_layout_and_recovery_choices() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
         let dir = crate::test_support::unique_dir("discard-rollback");
         let layout = dir.join("layout.json");
         let recovery = dir.join("more/program-recovery.json");
         let rt = Runtime::with_state(Some(layout.clone()));
-        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
         let called = stopped.clone();
         rt.set_shutdown_hook(move || called.store(true, Ordering::SeqCst));
         rt.save_layout();
