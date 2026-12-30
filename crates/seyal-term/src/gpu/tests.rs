@@ -86,12 +86,15 @@ fn emoji_uses_color_glyph_image() {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
     remove_bitmap_only_faces(&mut db);
+    // The family the painter draws cells with under the default settings, not the bare alias: the
+    // alias tries every monospaced face first, and some of those hold outline emoji.
+    let family = choose_font_family("monospace", "", &db);
     let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
     let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.04, 18.0));
     buffer.set_size(Some(16.8), Some(18.0));
     buffer.set_text(
         "🦀",
-        &Attrs::new().family(Family::Monospace),
+        &Attrs::new().family(terminal_family(&family)),
         Shaping::Advanced,
         None,
     );
