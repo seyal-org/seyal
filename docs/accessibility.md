@@ -24,6 +24,10 @@ Examples of what a node says (**Not in release 2026.12.16**):
 
 Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`). No screen reader has read these surfaces, so they are **unverified** with VoiceOver, NVDA or Orca. (**Not in release 2026.12.16**)
 
+## Text fields in forms (**Not in release 2026.12.16**)
+
+The focused text field of a form has one text run per line, each with its character lengths, and a text selection (caret and anchor). A text of more than 4096 bytes, or one that is read out with escaped characters, has its value only. Soft-wrapped lines are not separate runs, and no run has bounds. Tested on the node data; not yet heard with a screen reader.
+
 ## Verified / unverified
 | Item | Status | Evidence |
 |---|---|---|

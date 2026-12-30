@@ -41,6 +41,23 @@ On the development branch, click once in the text area to clear a Seyal drag sel
 
 **Not in release 2026.12.16.** These keys work only while the Changes panel has the keyboard: open it with its shortcut and press an arrow key. Press **M** for a line cursor (with no changed files left, it opens the comment list), then **Up**/**Down** (with **Shift** for a range), **Return** to comment, **L** for the comment list, **S** to send, **W** for the wide view, **R** to undo the change under the cursor, **Z** to put it back, and **M** or **Esc** to leave. In the list, **Return** edits, **Space** resolves or reopens, **Delete** twice removes, and **Esc** or **L** goes back. In the wide view (also **Review Changes** in the palette): **Up**/**Down** (**Shift** to extend), **Left**/**Right** for the side in Split, **Return** comment, **E** edit, **Space** resolve, **Delete** twice, **L** next comment, **[** and **]** file, **S** send, **U** Unified/Split, **V** All/Since sent, **R** undo, **Z** put back, **Esc** clear the selection or close. See [comment on a diff](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent).
 
+## Edit text in a form
+
+**Not in release 2026.12.16.** The text boxes in a form, such as a review comment, a new agent's task or a port forward, edit like other text boxes. Click to place the caret, drag or **Shift**-click to select, double-click for a word and triple-click for a line. The wheel scrolls a long multiline box.
+
+| Task | macOS | Linux |
+| --- | --- | --- |
+| Move by word | Option+Left / Right | Ctrl+Left / Right |
+| Start / end of line | Cmd+Left / Right, Home / End | Home / End |
+| Start / end of text | Cmd+Up / Down | Ctrl+Home / End |
+| Delete a word | Option+Backspace / Delete | Ctrl+Backspace / Delete |
+| Delete to the line start | Cmd+Backspace | |
+| Select all, copy, cut, paste | Cmd+A / C / X / V | Ctrl+A / C / X / V |
+| Undo / redo | Cmd+Z / Cmd+Shift+Z | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
+| Run the form from a multiline box | Cmd+Return | Ctrl+Enter |
+
+Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control. The palette search, the Settings search and the rename boxes do not have these keys yet.
+
 ## Use the command palette
 
 Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)

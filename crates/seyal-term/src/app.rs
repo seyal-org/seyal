@@ -1,3 +1,5 @@
+#[path = "app/a11y_text.rs"]
+mod a11y_text;
 #[path = "app/accessibility.rs"]
 mod accessibility;
 #[cfg(test)]
@@ -63,6 +65,11 @@ mod folder_picker;
 mod form;
 #[path = "form_build.rs"]
 mod form_build;
+#[cfg(test)]
+#[path = "app/form_edit_tests.rs"]
+mod form_edit_tests;
+#[path = "app/form_pointer.rs"]
+mod form_pointer;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -776,6 +783,7 @@ struct App {
     /// What a paste into the palette reads in tests: no test touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
+    form_pointer: form_pointer::FormPointer,
     prep_seq: u64,
     prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
     prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,

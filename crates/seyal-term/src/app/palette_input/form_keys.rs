@@ -27,6 +27,10 @@ impl App {
     /// Feeds one key to the form. A held Cmd or Ctrl makes a shortcut: V pastes, A selects the
     /// field, and nothing types a letter.
     pub(crate) fn form_key(&mut self, key: &WinitKey) {
+        // A text field takes its editing keys first (app/form_pointer.rs).
+        if self.form_edit_key(key) {
+            return;
+        }
         let shift = self.modifiers.shift_key();
         let key = if self.chord_held() {
             match key {
@@ -222,7 +226,7 @@ impl App {
                             None if matches!(form.fields[at].control, Control::Toggle) => {
                                 form.toggle(at)
                             }
-                            None => form.focus_field(at),
+                            None => self.form_press(at, pointer),
                         }
                     }
                 }

@@ -204,6 +204,7 @@ impl App {
             portable_keys: Default::default(),
             #[cfg(test)]
             fake_clipboard: None,
+            form_pointer: Default::default(),
             prep_seq: 0,
             prep_tx,
             prep_rx,

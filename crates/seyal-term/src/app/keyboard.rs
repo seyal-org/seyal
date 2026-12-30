@@ -618,6 +618,13 @@ impl App {
             self.run_command(command);
             return;
         }
+        // A text field's editing shortcuts (undo, redo) are not the window's.
+        if self.form_takes(&key) {
+            self.form_key(&key);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         let leader = if cfg!(target_os = "macos") {
             self.modifiers.super_key() && !self.modifiers.shift_key()
         } else {

@@ -82,6 +82,16 @@ The palette's row actions key (`palette.actions_key`; ⌘K or Ctrl+K) and `palet
 - ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox (**Not in release 2026.12.16**; in the release, click the bell to review a pending request or list waiting and finished agents). Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show, Snooze or Clear), Esc closes. Snooze and Clear on a finished or failed agent hide its outcome (see `docs/panels.md`). After ⌘J or Show, keys go to the pane that was revealed. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
 - To zoom on Linux, double-click the pane header. In the release palette, choose `pane.zoom_toggle` and press Enter at the blank pane prompt to zoom the focused pane or restore its split. To end a pane’s process, choose `pane.terminate`, type the pane ID, press Enter, and confirm. On the development branch, search the palette for **End Pane's Process** (**Not in release 2026.12.16**). The resize and workspace slot shortcuts above replace their older leader keys. Use the down arrow with the leader for directional focus.
 
+## Text fields in forms (**Not in release 2026.12.16**)
+
+Single-line and multiline fields share one editor (`crates/seyal-term/src/text_edit.rs`); its `edit_command` table is the keymap for each platform and is tested for both. These keys are fixed, not bindings.
+
+- Both: arrows move (with Shift they select), Home/End, Backspace and Delete, mouse click, drag, Shift+click, double-click a word, triple-click a line, wheel over a long multiline field. In a multiline field Up/Down and PageUp/PageDown move by visual line, Return adds a line and ⌘Return / Ctrl+Enter runs the form. Tab leaves the field.
+- macOS: ⌥←/→ words; ⌘←/→ line ends; ⌘↑/↓ text ends; ⌥⌫/⌥⌦ a word; ⌘⌫/⌘⌦ to the line's start or end; ⌘A/C/X/V/Z and ⇧⌘Z; ⌃A/E/F/B/N/P/D/H/K (⌃V also pastes).
+- Linux: Ctrl+←/→ words; Ctrl+Home/End text ends; Ctrl+Backspace/Delete a word; Ctrl+A/C/X/V/Z, Ctrl+Y and Ctrl+Shift+Z.
+- While a form field has the keyboard, its undo and redo keys are the field's, not the window's zoom or reopen keys.
+- Not yet on this editor: the palette search, the Settings search and text settings, the rename prompts, find in scrollback, the confirmation word, and the Connections view and new-host fields.
+
 ## Mouse
 
 - A plain click (no drag, no Shift) on the shell's command line moves the text cursor there by sending cursor keys, counting characters (wide characters, tabs, wrapped rows). It needs the prompt marks the shell integration reports (zsh, bash, fish 4) and does nothing on output rows, the prompt's own text, a full-screen program or a program that asked for the mouse; `terminal.click_to_move_cursor` (default on) turns it off. Core action: `session.click_cursor`. Shells in vi mode need their own bindings for the cursor keys.

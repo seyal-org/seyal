@@ -1273,7 +1273,7 @@ impl App {
         self.force_dirty = true;
     }
 
-    fn form_outcome(&mut self, outcome: Outcome) {
+    pub(super) fn form_outcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Nothing | Outcome::Changed => {}
             Outcome::Cancel | Outcome::Back if self.leave_pods_form() => {}
