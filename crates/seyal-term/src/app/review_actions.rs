@@ -67,6 +67,8 @@ impl App {
             .and_then(|r| r.repo.clone())
             .unwrap_or_default();
         self.cx_let_go();
+        // The view shows the checkout: a retained run's or an agent's changes are closed first.
+        self.close_agent_changes();
         self.panels.review.mode = panels::ReviewMode::Normal;
         self.set_overlay(Overlay::ReviewView);
         let view = &mut self.panels.review.view;
@@ -90,7 +92,11 @@ impl App {
     /// Reads the changes of the shown checkout again.
     pub(in crate::app) fn review_reread(&mut self) {
         let repo = self.panels.review.repo.clone();
-        if repo.is_empty() || self.panels.focused_row().and_then(|r| r.repo.as_ref()) != Some(&repo)
+        // A retained run or an agent's changes own the list: leave them alone.
+        if self.panels.agent_changes.is_some()
+            || self.panels.run_evidence.is_some()
+            || repo.is_empty()
+            || self.panels.focused_row().and_then(|r| r.repo.as_ref()) != Some(&repo)
         {
             return;
         }
@@ -172,6 +178,10 @@ impl App {
     }
 
     fn review_revert(&mut self, params: Value) {
+        // One undo at a time: a second press would act on a file that is changing.
+        if std::mem::replace(&mut self.panels.review.reverting, true) {
+            return;
+        }
         let repo = self.panels.review.repo.clone();
         let sent = params.clone();
         self.review_call(REVERT, params, move |value| Reply::Reverted {
@@ -204,8 +214,10 @@ impl App {
     /// The answer to an undo (`params` had `hunk`) or to a put-back (`params` had `from`).
     pub(super) fn review_reverted(&mut self, repo: &str, params: Value, value: &Value) {
         if self.panels.review.repo != repo {
+            self.review_reverted_elsewhere(repo, &params, value);
             return;
         }
+        self.panels.review.reverting = false;
         let back = params.get("from").is_some();
         if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
             let code = error["code"].as_str().unwrap_or("");
@@ -229,19 +241,48 @@ impl App {
                 .then(|| undo["params"].clone());
             let safety = panels::plain(value["safety_checkpoint"].as_str().unwrap_or(""), 80);
             self.panels.review.undo = if back { None } else { next };
-            let words = match (back, verified, self.panels.review.undo.is_some()) {
-                (true, true, _) => "Change put back".to_owned(),
-                (true, false, _) => "Change put back, not verified".to_owned(),
-                (false, _, false) => format!("Change undone. Safety checkpoint {safety}"),
-                (false, true, true) => "Change undone".to_owned(),
-                (false, false, true) => "Change undone, not verified".to_owned(),
-            };
-            self.review_status(words);
+            match (back, verified, self.panels.review.undo.is_some()) {
+                (true, true, _) => self.review_status("Change put back"),
+                (true, false, _) => self.review_status("Change put back, not verified"),
+                (false, _, false) => {
+                    self.review_status(format!("Change undone. Safety checkpoint {safety}"));
+                }
+                // The footer's own words say it, beside the comment counts.
+                (false, true, true) => {
+                    self.panels.review.status = None;
+                    self.announce("Change undone".to_owned());
+                }
+                (false, false, true) => self.review_status("Change undone, not verified"),
+            }
         }
         self.panels.review.view.file_changed();
         self.review_reread();
         self.review_refresh();
         self.force_dirty = true;
+    }
+
+    /// The answer came after another checkout took the view: the file may have changed all the
+    /// same, so say so in a notice.
+    fn review_reverted_elsewhere(&mut self, repo: &str, params: &Value, value: &Value) {
+        let file = panels::plain(params["file"].as_str().unwrap_or("a file"), 200);
+        let folder = panels::folder_name(repo);
+        match value.get("error").filter(|e| !e.is_null()) {
+            Some(error) => {
+                let message = error["message"].as_str().unwrap_or("That did not work");
+                self.failed(
+                    "Change not undone",
+                    format!("{file} in {folder}: {}", panels::plain(message, 300)),
+                );
+            }
+            None => {
+                let what = if params.get("from").is_some() {
+                    "put back"
+                } else {
+                    "undone"
+                };
+                self.confirm(format!("Change {what} in {file} ({folder})"));
+            }
+        }
     }
 
     /// An agent works in the checkout: a second question, naming it.

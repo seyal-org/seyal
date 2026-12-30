@@ -1434,7 +1434,7 @@ impl App {
     }
 
     /// Back to the focused pane's changes. False when no agent's were shown.
-    pub(super) fn close_agent_changes(&mut self) -> bool {
+    pub(in crate::app) fn close_agent_changes(&mut self) -> bool {
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }

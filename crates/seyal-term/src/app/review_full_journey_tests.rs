@@ -6,7 +6,7 @@
 use super::super::panels::review_view as view;
 use super::super::ui_tests::serve_for_window_tests;
 use super::*;
-use crate::test_support::{remove_own, root};
+use crate::test_support::{remove_own, root, skipped};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -65,21 +65,6 @@ fn app_on(state: &Path) -> (App, PathBuf) {
     app.animations = false;
     app.viewport_size = (1400, 900);
     (app, socket)
-}
-
-/// Counts a part that was not checked, in the log `scripts/test-runner.sh` reports.
-fn skipped(reason: &str) {
-    use std::io::Write;
-    let name = std::thread::current().name().unwrap_or("?").to_owned();
-    eprintln!("SEYAL-TEST-SKIPPED: {name}: {reason}");
-    if let Some(root) = std::env::var_os("SEYAL_TEST_ROOT")
-        && let Ok(mut log) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(Path::new(&root).join("skipped.log"))
-    {
-        let _ = writeln!(log, "{name}: {reason}");
-    }
 }
 
 fn until(what: &str, mut ready: impl FnMut() -> bool) {

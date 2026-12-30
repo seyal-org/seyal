@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 term="${SEYAL_TERM:-$root/target/release/seyal-term}"
 out="${SEYAL_SHOT_OUT:-$root/docs/screens/review}"
 size="${SEYAL_SHOT_SIZE:-1280x720}"
-scale="${SEYAL_SHOT_SCALE:-3}"
+scale="${SEYAL_SHOT_SCALE:-2}"
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home" "$out"

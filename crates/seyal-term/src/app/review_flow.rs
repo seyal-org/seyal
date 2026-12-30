@@ -436,6 +436,8 @@ impl App {
                 if here {
                     self.panels.review.select = None;
                     if sending {
+                        // A new round: the last undo is behind it.
+                        self.panels.review.undo = None;
                         self.review_status(send_summary(value));
                     }
                 }

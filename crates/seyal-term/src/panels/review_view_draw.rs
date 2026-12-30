@@ -307,13 +307,16 @@ fn footer(
         tokens::text_secondary(colors.dark),
         REGULAR,
     );
-    let hints = "\u{23ce} comment \u{b7} S send \u{b7} L next comment \u{b7} [ ] file \u{b7} R undo \u{b7} U split \u{b7} Esc close";
-    let hint_w = kit::text_width(hints, 11.0) + 8.0;
+    let put_back = if undo { " \u{b7} Z put back" } else { "" };
+    let hints = format!(
+        "\u{23ce} comment \u{b7} S send \u{b7} L next comment \u{b7} [ ] file \u{b7} R undo{put_back} \u{b7} U split \u{b7} Esc close"
+    );
+    let hint_w = kit::text_width(&hints, 11.0) + 8.0;
     if right - hint_w > footer[0] + used + 16.0 {
         say(
             scene,
             [right - hint_w, footer[1], hint_w, footer[3]],
-            hints,
+            &hints,
             11.0,
             tokens::text_tertiary(colors.dark),
             Style {
@@ -349,7 +352,7 @@ fn file_list(
     }
     let area = layout.files;
     let visible = layout.file_rows();
-    let first = state.review.view.file_first;
+    let first = first_row(state.review.view.file_first, files.len(), visible);
     for (n, f) in files.iter().enumerate().skip(first).take(visible) {
         let r = [
             area[0],
@@ -560,8 +563,18 @@ fn diff(
             Row::Hunk(i) => hunk(scene, &frame, r, *i),
             Row::Line { left, right } if split => {
                 let half = r[2] * 0.5;
-                half_line(scene, &frame, [r[0], r[1], half, r[3]], *left, false);
-                half_line(scene, &frame, [r[0] + half, r[1], half, r[3]], *right, true);
+                let right_side = frame.state.review.view.right_side;
+                let ring = cursor_half(*left, *right, frame.state.review.view.cursor, right_side);
+                let (a, b) = (ring == Some(false), ring == Some(true));
+                half_line(scene, &frame, [r[0], r[1], half, r[3]], *left, false, a);
+                half_line(
+                    scene,
+                    &frame,
+                    [r[0] + half, r[1], half, r[3]],
+                    *right,
+                    true,
+                    b,
+                );
                 fill(
                     scene,
                     [r[0] + half - 0.5, r[1], 1.0, r[3]],
@@ -683,14 +696,20 @@ fn unified_line(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     );
 }
 
-fn half_line(scene: &mut UiScene, f: &Frame, r: Rect, line: Option<usize>, right: bool) {
+fn half_line(
+    scene: &mut UiScene,
+    f: &Frame,
+    r: Rect,
+    line: Option<usize>,
+    right: bool,
+    ring: bool,
+) {
     let Some(i) = line else {
         // Nothing on this side of the pair.
         fill(scene, r, tokens::tray(f.colors.dark), 0.0);
         return;
     };
-    let view = &f.state.review.view;
-    f.under(scene, r, i, view.cursor == i && view.right_side == right);
+    f.under(scene, r, i, ring);
     f.mark(scene, r, i);
     let no = f.nos[i];
     f.number(

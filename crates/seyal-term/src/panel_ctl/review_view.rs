@@ -73,10 +73,9 @@ impl App {
         self.sync();
     }
 
-    /// Scrolls so that row `at` shows.
-    fn view_show_row(&mut self, at: usize) {
+    /// Scrolls so that row `at` of `len` shows.
+    fn view_show_row(&mut self, len: usize, at: usize) {
         let visible = self.review_view_layout().visible();
-        let len = self.view_rows().len();
         let mut first = view::first_row(self.panels.review.view.first, len, visible);
         if at < first {
             first = at;
@@ -194,7 +193,7 @@ impl App {
         review.cursor = to;
         review.comment = None;
         if let Some(row) = view::row_index(&rows, to) {
-            self.view_show_row(row);
+            self.view_show_row(rows.len(), row);
         }
         self.view_announce_cursor();
     }
@@ -260,12 +259,36 @@ impl App {
         }
         // The line above the comment and the comment's first rows.
         let end = (head + 3).min(rows.len().saturating_sub(1));
-        self.view_show_row(end);
-        self.view_show_row(head.saturating_sub(2));
+        self.view_show_row(rows.len(), end);
+        self.view_show_row(rows.len(), head.saturating_sub(2));
         if let Some(c) = self.panels.review.comments.iter().find(|c| c.id == id) {
             let words = format!("{}. {}. {}", c.location(), c.anchor.label(), c.first_line());
             self.announce(words);
         }
+    }
+
+    /// Whether the cursor's line is on screen. When it is not, it is brought there and nothing
+    /// is done with it: a key never acts on a line the person cannot see.
+    fn view_cursor_seen(&mut self) -> bool {
+        let rows = self.view_rows();
+        let visible = self.review_view_layout().visible();
+        let first = view::first_row(self.panels.review.view.first, rows.len(), visible);
+        match view::row_index(&rows, self.panels.review.view.cursor) {
+            Some(row) if row >= first && row < first + visible => return true,
+            Some(row) => self.view_show_row(rows.len(), row),
+            None => {
+                // The reading changed under the cursor: it starts again at the first line.
+                let right = self.panels.review.view.right_side;
+                let line = rows.iter().find_map(|r| r.line(right));
+                self.panels.review.view.cursor = line.unwrap_or(0);
+                self.panels.review.view.anchor = None;
+                if let Some(row) = line.and_then(|line| view::row_index(&rows, line)) {
+                    self.view_show_row(rows.len(), row);
+                }
+            }
+        }
+        self.view_announce_cursor();
+        false
     }
 
     fn view_comment_form(&mut self) {
@@ -325,7 +348,11 @@ impl App {
             WinitKey::Named(NamedKey::ArrowRight) => self.view_side(true),
             WinitKey::Named(NamedKey::PageDown) => self.view_scroll(visible),
             WinitKey::Named(NamedKey::PageUp) => self.view_scroll(-visible),
-            WinitKey::Named(NamedKey::Enter) => self.view_comment_form(),
+            WinitKey::Named(NamedKey::Enter) => {
+                if self.view_cursor_seen() {
+                    self.view_comment_form();
+                }
+            }
             WinitKey::Named(NamedKey::Space) => {
                 if let Some(index) = self.view_comment() {
                     self.review_resolve(index);
@@ -350,7 +377,12 @@ impl App {
                 "]" => self.view_step_file(true),
                 "u" => self.view_mode(!self.panels.review.view.split),
                 "v" => self.review_set_since(!self.panels.review.show_since),
-                "r" => self.review_ask_undo(self.panels.review.view.cursor),
+                "r" => {
+                    if self.view_cursor_seen() {
+                        self.review_ask_undo(self.panels.review.view.cursor);
+                    }
+                }
+                "z" => self.review_undo_last(),
                 _ => {}
             },
             _ => {}
@@ -369,8 +401,18 @@ impl App {
         review.first = 0;
         review.anchor = None;
         let cursor = review.cursor;
-        if let Some(row) = view::row_index(&self.view_rows(), cursor) {
-            self.view_show_row(row);
+        if split {
+            // Side by side, a removed line is on the left and an added one on the right.
+            let (lines, _) = view::lines(&self.panels);
+            match lines.get(cursor).map(|l| l.0) {
+                Some(DiffKind::Del) => self.panels.review.view.right_side = false,
+                Some(DiffKind::Add) => self.panels.review.view.right_side = true,
+                _ => {}
+            }
+        }
+        let rows = self.view_rows();
+        if let Some(row) = view::row_index(&rows, cursor) {
+            self.view_show_row(rows.len(), row);
         }
         self.announce(if split { "Split" } else { "Unified" }.to_owned());
     }

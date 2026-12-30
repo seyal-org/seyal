@@ -1463,7 +1463,10 @@ impl PanelsState {
 
     pub(crate) fn right_shown(&self) -> bool {
         let agent = self.focused_row().is_some_and(|r| r.agent.is_some());
-        let changed = !self.changes.files.is_empty() || self.review.show_since;
+        // An empty since view keeps the panel, but only in its own repository.
+        let repo = self.focused_row().and_then(|r| r.repo.as_deref());
+        let since = self.review.show_since && repo == Some(self.review.repo.as_str());
+        let changed = !self.changes.files.is_empty() || since;
         right_visible(self.pref, agent, changed)
     }
 }

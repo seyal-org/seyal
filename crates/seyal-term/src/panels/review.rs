@@ -421,6 +421,8 @@ pub(in crate::app) struct ReviewState {
     pub show_since: bool,
     /// The params that put the last undone hunk back.
     pub undo: Option<Value>,
+    /// An undo or put-back is on its way.
+    pub reverting: bool,
     /// The wide review view.
     pub view: ViewState,
 }
@@ -490,9 +492,6 @@ impl ReviewState {
         if self.off {
             return OFF_NOTE.into();
         }
-        if self.undo.is_some() {
-            return "Change undone".into();
-        }
         let resolved = self
             .comments
             .iter()
@@ -504,7 +503,11 @@ impl ReviewState {
             .filter(|c| c.resolved.is_none() && c.anchor == Anchor::Outdated)
             .count();
         let open = self.comments.len() - resolved - outdated;
-        let mut parts = vec![format!("{open} open")];
+        let mut parts = Vec::new();
+        if self.undo.is_some() {
+            parts.push("Change undone".to_owned());
+        }
+        parts.push(format!("{open} open"));
         if outdated > 0 {
             parts.push(format!("{outdated} outdated"));
         }

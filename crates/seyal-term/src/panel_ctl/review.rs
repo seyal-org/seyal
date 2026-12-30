@@ -276,6 +276,11 @@ impl App {
         at: usize,
         anchor: Option<usize>,
     ) -> bool {
+        // Put back works with no diff left: the undone hunk may have been the only one.
+        if letter == "z" && self.panels.review.undo.is_some() {
+            self.review_undo_last();
+            return true;
+        }
         let (lines, nos) = self.panels.review_rows();
         if lines.is_empty() {
             self.panels.review.mode = ReviewMode::Normal;
@@ -397,6 +402,7 @@ impl App {
             _ => match letter {
                 "l" if keyed => self.panels.review.mode = ReviewMode::Normal,
                 "s" if keyed => self.review_send(),
+                "z" if keyed && self.panels.review.undo.is_some() => self.review_undo_last(),
                 _ => return false,
             },
         }

@@ -261,6 +261,8 @@ impl Row {
     }
 
     pub(in crate::app) fn holds(&self, line: usize) -> bool {
+        #[cfg(test)]
+        HOLDS.with(|n| n.set(n.get() + 1));
         match self {
             Self::Hunk(i) => *i == line,
             Self::Line { left, right } => *left == Some(line) || *right == Some(line),
@@ -280,6 +282,28 @@ fn orphan(state: &PanelsState) -> Option<&String> {
 /// The first row shown: the scroll, kept inside what there is.
 pub(in crate::app) fn first_row(first: usize, rows: usize, visible: usize) -> usize {
     first.min(rows.saturating_sub(visible))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a row was asked whether it holds a line.
+    pub(in crate::app) static HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The half the cursor ring is drawn on in a side-by-side row: the one holding the cursor's
+/// line, and when both hold it, the side chosen.
+pub(in crate::app) fn cursor_half(
+    left: Option<usize>,
+    right: Option<usize>,
+    cursor: usize,
+    right_side: bool,
+) -> Option<bool> {
+    match (left == Some(cursor), right == Some(cursor)) {
+        (true, true) => Some(right_side),
+        (true, false) => Some(false),
+        (false, true) => Some(true),
+        (false, false) => None,
+    }
 }
 
 /// The diff lines of the shown file (none for a file with no changes), numbered.
@@ -383,14 +407,29 @@ pub(in crate::app) fn rows(state: &PanelsState, split: bool, width: f32) -> Vec<
         }
     }
     let body = diff_part(&lines, split);
+    // The first row holding each diff line, found once: not once per row and comment.
+    let mut row_of: Vec<Option<usize>> = vec![None; lines.len()];
     for (n, row) in body.iter().enumerate() {
-        out.push(row.clone());
-        for (at, c) in &under {
-            // The first row that holds the line, so a comment is listed once.
-            let first = body.iter().position(|r| r.holds(*at));
-            if first == Some(n) {
-                comment_rows(&mut out, c, width);
-            }
+        let indices = match row {
+            Row::Hunk(i) => [Some(*i), None],
+            Row::Line { left, right } => [*left, *right],
+            _ => [None, None],
+        };
+        for i in indices.into_iter().flatten() {
+            row_of[i].get_or_insert(n);
+        }
+    }
+    let mut after: Vec<(usize, &Comment)> = under
+        .into_iter()
+        .filter_map(|(at, c)| Some((row_of[at]?, c)))
+        .collect();
+    // Stable: comments under one row keep their order.
+    after.sort_by_key(|(n, _)| *n);
+    let mut after = after.into_iter().peekable();
+    for (n, row) in body.into_iter().enumerate() {
+        out.push(row);
+        while let Some((_, c)) = after.next_if(|(at, _)| *at == n) {
+            comment_rows(&mut out, c, width);
         }
     }
     if out.is_empty() {
@@ -484,7 +523,11 @@ pub(in crate::app) fn view_hit(
     let files = files(state);
     if contains(layout.files, point) {
         let n = ((point[1] - layout.files[1]) / super::super::right::LIST_ROW) as usize;
-        let index = state.review.view.file_first + n;
+        let index = first_row(
+            state.review.view.file_first,
+            files.len(),
+            layout.file_rows(),
+        ) + n;
         return (n < layout.file_rows() && index < files.len()).then_some(ViewHit::File(index));
     }
     if layout.files[2] <= 0.0 && files.len() > 1 {

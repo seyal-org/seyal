@@ -392,7 +392,12 @@ fn an_undo_offers_put_back_and_a_working_agent_is_asked_about_by_name() {
         json!({"verified":true,"safety_checkpoint":"c","undo":undo}),
     );
     assert_eq!(app.panels.review.undo, Some(undo["params"].clone()));
-    assert_eq!(app.panels.review.status.as_deref(), Some("Change undone"));
+    assert!(
+        app.panels
+            .review
+            .summary()
+            .starts_with("Change undone \u{b7} ")
+    );
     assert!(app.panels.review_footer());
     let put = undo["params"].clone();
     reverted(
@@ -570,6 +575,207 @@ fn a_comment_reopened_after_its_send_is_unsent_until_sent_again() {
 
 fn preset_ids(app: &App) -> Value {
     app.form.as_ref().expect("the send form").preset["ids"].clone()
+}
+
+#[test]
+fn the_split_cursor_is_ringed_on_whichever_half_holds_its_line() {
+    assert_eq!(view::cursor_half(Some(4), Some(5), 5, false), Some(true));
+    assert_eq!(view::cursor_half(Some(4), Some(5), 4, true), Some(false));
+    assert_eq!(view::cursor_half(Some(6), Some(6), 6, true), Some(true));
+    assert_eq!(view::cursor_half(Some(6), Some(6), 6, false), Some(false));
+    assert_eq!(view::cursor_half(None, Some(5), 4, false), None);
+    let mut app = view_app();
+    // Unified, on an added line, then Split.
+    app.panels.review.view.cursor = 4;
+    letter(&mut app, "u");
+    assert!(app.panels.review.view.right_side);
+    letter(&mut app, "u");
+    app.panels.review.view.cursor = 2;
+    letter(&mut app, "u");
+    assert!(!app.panels.review.view.right_side);
+}
+
+#[test]
+fn a_key_never_acts_on_a_line_that_is_not_on_screen() {
+    let mut app = view_app();
+    let long = "x".repeat(2000);
+    listed(
+        &mut app,
+        json!({"comments":[{"id":7,"file":"a.rs","side":"new","line":1,"text":long,
+            "state":"current"}]}),
+    );
+    app.viewport_size = (900, 300);
+    for _ in 0..40 {
+        press(&mut app, NamedKey::PageDown);
+    }
+    for key in ["enter", "r"] {
+        app.panels.review.view.first = 1000;
+        app.panels.review.view.cursor = 0;
+        if key == "r" {
+            letter(&mut app, "r");
+        } else {
+            press(&mut app, NamedKey::Enter);
+        }
+        assert!(
+            app.form.is_none() && app.confirm.is_none(),
+            "{key} acted unseen"
+        );
+        assert!(app.panels.review.view.first < view_rows(&app).len());
+        let rows = view_rows(&app);
+        let at = view::row_index(&rows, 0).unwrap();
+        let first = app.panels.review.view.first;
+        assert!(at >= first && at < first + app.review_view_layout().visible());
+    }
+    press(&mut app, NamedKey::Enter);
+    assert!(app.form.is_some(), "seen now, so it acts");
+}
+
+#[test]
+fn opening_the_view_closes_a_retained_run_or_an_agent_view_first() {
+    for agent in [false, true] {
+        let mut app = review_app();
+        if agent {
+            app.panels.agent_changes = Some(super::super::panels::AgentChanges {
+                agent: "fixer".into(),
+                requested: true,
+                ..Default::default()
+            });
+        } else {
+            app.panels.run_evidence = Some(Default::default());
+        }
+        let ticket = app.panels.changes_request_id;
+        app.review_reread();
+        assert_eq!(app.panels.changes_request_id, ticket, "left alone");
+        assert_eq!(app.panels.changes.files.len(), 2);
+        app.review_open_view();
+        assert!(app.overlay == Overlay::ReviewView);
+        assert!(app.panels.agent_changes.is_none(), "{agent}");
+        assert!(app.panels.run_evidence.is_none(), "{agent}");
+        assert!(
+            app.panels.changes_request_id != ticket,
+            "old answers are dropped"
+        );
+    }
+}
+
+#[test]
+fn an_empty_since_view_keeps_the_panel_only_in_its_own_repository() {
+    let mut app = review_app();
+    app.panels.pref = super::super::panels::RightPref::Auto;
+    app.panels.changes.files.clear();
+    app.panels.review.show_since = true;
+    assert!(
+        !app.panels.right_shown(),
+        "the focused pane has no repository"
+    );
+    let mut rows = app.panels.rows.clone();
+    for row in rows.iter_mut().filter(|r| r.focused) {
+        row.repo = Some(REPO.into());
+    }
+    app.panels.replace_pane_rows(rows);
+    assert!(app.panels.right_shown());
+}
+
+#[test]
+fn the_rows_are_built_without_searching_them_for_every_comment() {
+    let mut app = view_app();
+    let mut diff = String::from("diff --git a/a.rs b/a.rs\n@@ -1,4000 +1,4000 @@\n");
+    for n in 0..3999 {
+        diff.push_str(&format!(" line {n}\n"));
+    }
+    app.panels.changes.diff = diff;
+    let comments: Vec<Value> = (1..=20)
+        .map(|i| {
+            json!({"id":i,"file":"a.rs","side":"new","line":i * 100,"text":"t",
+            "state":"current"})
+        })
+        .collect();
+    listed(&mut app, json!({ "comments": comments }));
+    view::HOLDS.with(|n| n.set(0));
+    let rows = view_rows(&app);
+    assert_eq!(view::HOLDS.with(std::cell::Cell::get), 0);
+    // Each comment sits right under its line.
+    let head = rows.iter().position(|r| *r == Row::Head(3)).unwrap();
+    assert!(rows[head - 1].holds(300), "{:?}", rows[head - 1]);
+    assert_eq!(
+        rows.iter().filter(|r| matches!(r, Row::Head(_))).count(),
+        20
+    );
+}
+
+#[test]
+fn z_puts_the_change_back_from_the_view_and_the_line_cursor() {
+    for wide in [true, false] {
+        let mut app = if wide { view_app() } else { review_app() };
+        app.panels.review.undo = Some(json!({"path":REPO,"file":"a.rs","tree":"f","from":"c"}));
+        if wide {
+            letter(&mut app, "z");
+        } else {
+            // With the undone hunk gone, M opens the list instead of the cursor.
+            app.panels.changes.files.clear();
+            app.panels.changes.diff.clear();
+            listed(&mut app, answer());
+            letter(&mut app, "m");
+            letter(&mut app, "z");
+        }
+        // The stand-in checkout refuses; the put-back was asked for.
+        assert!(app.panels.review.status.is_some(), "{wide}");
+        assert!(!app.panels.review.reverting, "answered");
+    }
+}
+
+#[test]
+fn one_undo_at_a_time_and_counts_stay_beside_it_until_the_next_send() {
+    let mut app = view_app();
+    app.panels.review.undo = Some(json!({"path":REPO,"file":"a.rs","tree":"f","from":"c"}));
+    app.panels.review.reverting = true;
+    app.review_undo_last();
+    assert_eq!(
+        app.panels.review.status, None,
+        "ignored while one is on its way"
+    );
+    reverted(
+        &mut app,
+        json!({"path":REPO,"file":"a.rs","hunk":"@@"}),
+        json!({"verified":true,"undo":{"action":"changes.revert_hunk","params":{"from":"c"}}}),
+    );
+    listed(&mut app, answer());
+    assert_eq!(
+        app.panels.review.summary(),
+        "Change undone \u{b7} 2 open \u{b7} 1 outdated"
+    );
+    app.panels.review.form_ticket = 9;
+    app.review_finished(Reply::Form {
+        ticket: 9,
+        repo: REPO.into(),
+        value: json!({"sent":1,"agent":"fixer"}),
+    });
+    assert_eq!(app.panels.review.undo, None);
+}
+
+#[test]
+fn an_undo_answered_after_the_checkout_changed_is_still_told() {
+    let mut app = view_app();
+    app.panels.review.reset("/nonexistent/other");
+    reverted(
+        &mut app,
+        json!({"path":REPO,"file":"a.rs","hunk":"@@"}),
+        json!({"verified":true}),
+    );
+    assert_eq!(
+        app.notices.latest().map(|n| n.text.as_str()),
+        Some("Change undone in a.rs (review-repo)")
+    );
+}
+
+#[test]
+fn a_shorter_file_list_is_not_left_scrolled_past_its_end() {
+    let mut app = view_app();
+    app.panels.review.view.file_first = 50;
+    let layout = app.review_view_layout();
+    let top = [layout.files[0], layout.files[1], layout.files[2], 30.0];
+    click(&mut app, top);
+    assert_eq!(view::shown_path(&app.panels).as_deref(), Some("a.rs"));
 }
 
 #[test]
