@@ -2,7 +2,7 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. An exact reply read exposes its provenance and availability. These additions are absent from release 2026.12.16.
+`agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. An exact reply read exposes its provenance and availability.
 
 Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
 
@@ -151,7 +151,7 @@ without a grant; close only what it opened. `agent.guide` returns the same text 
 a skill system.
 
 ## Hand-off to an agent in another folder (AGT-079)
-**Development build.** The local owner can open **Hand Off Work…** from a managed pane.
+The local owner can open **Hand Off Work…** from a managed pane.
 Term asks Core for `agent.handover.preview` with the agent name, pane, session and run ID.
 A qualified, settled task reply for that submission can supply an editable brief. An unavailable
 reply leaves it empty. The same flow works across enabled profiles without parsing refusal text

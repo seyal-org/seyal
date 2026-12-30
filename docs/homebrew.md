@@ -30,7 +30,7 @@ To upgrade:
 brew upgrade --cask seyal-org/tap/seyal@beta
 ```
 
-On builds with channel isolation, the beta installs `Seyal Beta.app` and the `seyal-beta`
+Since `v0.0.1-beta.6`, the beta installs `Seyal Beta.app` and the `seyal-beta`
 command. Earlier betas installed `Seyal.app` and `seyal` using the same paths as production.
 See the [side-by-side install guide](../website/src/content/docs/start/install.md#run-channels-side-by-side) before upgrading one of those builds.
 
@@ -61,14 +61,13 @@ Each release ZIP contains one app: `Seyal Beta.app` for isolated betas, and `Sey
 
 The release workflow builds the Apple Silicon app. Linux build and test coverage is tracked in the [platform matrix](platforms.md).
 
-New releases produced by the protected release workflow are Developer ID signed and notarized before publication. Earlier betas may be ad-hoc signed and unnotarized; consult each release’s notes. Stable publication remains subject to the provenance, SBOM, and verification gates in issue #26.
+Releases produced by the protected release workflow are Developer ID signed and notarized before publication. Betas up to `v0.0.1-beta.3` were ad-hoc signed and not notarized.
 
-For releases produced with the enhanced verification pipeline, beta and stable releases also
+Since the enhanced verification pipeline, beta and stable releases also
 include `RELEASE-VERIFICATION.json`: the exact release commit and ZIP digest, build-tool
 versions, Apple's notarization submission ID, and results of the signature, ticket and
 Gatekeeper checks on the re-extracted ZIP. Earlier releases do not have this receipt.
-It is an audit record, not a cryptographic build attestation; issue #26 also tracks signed
-provenance and independent installation qualification.
+It is an audit record, not a cryptographic build attestation. The signed provenance below is.
 
 ### Verify public release evidence
 

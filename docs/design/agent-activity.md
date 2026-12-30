@@ -13,20 +13,20 @@ terminal work and managed jobs.
 ## Sources (all observed or reported, none invented)
 - **Agents:** `agent.list`, grouped by `parent` (agents started by another agent).
 - **Subagents:** an agent's own subagents (e.g. Claude Code's Task tool) are not processes, so the
-  agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (**Not in release 2026.12.16**) (`seyalctl agent subagent
+  agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (`seyalctl agent subagent
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
   shown as a count on the agent's row, bounded per agent (64) and dropped when its session ends.
 - **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;
   (b) the foreground program of each pane (`foreground:true`): the leader of the terminal's
   foreground group when it is not the shell, not an interactive shell, not ignored, and has run
-  `activity.min_age_secs` (default 2, **Not in release 2026.12.16**) so instant commands never flicker; a pane whose own command is
+  `activity.min_age_secs` (default 2) so instant commands never flicker; a pane whose own command is
   the program counts too. A pane with an agent lists the agent instead; (c) processes of a session's tree: live descendants of the session's shell that lead their own
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
-  matching background processes in release 2026.12.16. The development branch also filters foreground
-  programs in **Activity**. The development [quit](quit-and-background.md) and
-  [pane-close](../term-keys.md) checks apply the filter only to background processes. (**Not in release 2026.12.16** applies to the development rules.) No program name is built in.
+  matching background processes and foreground
+  programs in **Activity**. The [quit](quit-and-background.md) and
+  [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built in.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process
@@ -44,8 +44,7 @@ agent lists. An alert is raised for an agent that needs a person, fails, exits, 
 the tab it shows with `alert.focus`. Core suppresses alerts for that tab even when a different pane
 has keyboard focus. The window shows a toast when `notify.channel = in_app` and lists unread finished
 turns under Done. The service sends eligible alerts when the channel is `system`.
-(**Not in release 2026.12.16** applies to the development window and notification routing.)
 
 Action feedback is a transient notice that never enters the inbox. The release jump key
 (`attention.jump`) goes to the next blocked agent.
-The development branch also visits panes with pending requests and reveals their tabs. (**Not in release 2026.12.16** applies to the added targets.)
+It also visits panes with pending requests and reveals their tabs.

@@ -9,11 +9,11 @@ It never installs, uninstalls or modifies anything outside a throwaway directory
   artifact with the new argument handling. Older builds open a window on those flags.
 
 Usage:
-  verify-release-quickstart.py --release 2026.12.16 --app /path/Seyal.app [--zip FILE --sha256 HEX]
+  verify-release-quickstart.py --release 0.0.1-beta.6 --app /path/Seyal.app [--zip FILE --sha256 HEX]
                                [--docs website/src/content/docs] [--ui] [--window]
                                [--expect-top-level-cli] [--report out.json]
-  verify-release-quickstart.py --release 2026.12.16 --docs-only [--sha256 HEX] [--docs website/src/content/docs]
-  verify-release-quickstart.py --release 2026.12.16 --self-test --sha256 HEX
+  verify-release-quickstart.py --release 0.0.1-beta.6 --docs-only [--sha256 HEX] [--docs website/src/content/docs]
+  verify-release-quickstart.py --release 0.0.1-beta.6 --self-test --sha256 HEX
 
 Modes:
   default      headless: runs `seyal-term --service` and drives it with `--ctl`.
@@ -103,7 +103,7 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
         skip("docs: install page shows the artifact SHA-256", "no --sha256 given")
     check(
         "docs: install page says checksum is not provenance",
-        "not notarization or provenance" in install and "issues/26" in install,
+        "not notarization or provenance" in install and "#verify-public-release-evidence" in install,
     )
     check(
         "docs: install page gives no launch-protection bypass",
@@ -795,7 +795,7 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--release", help="release number, e.g. 2026.12.16")
+    parser.add_argument("--release", help="release number, e.g. 0.0.1-beta.6")
     parser.add_argument("--from-docs", action="store_true",
                         help="take the release number and archive digest the pages claim (for the pull-request gate)")
     parser.add_argument("--app", type=Path, help="path to the unpacked Seyal app bundle")

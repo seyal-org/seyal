@@ -7,7 +7,7 @@ An agent can report its state from inside a Seyal-managed terminal. Use the pane
 
 ## Report state from a pane
 
-In release 2026.12.16 every agent that Seyal starts gets environment variables including `SEYAL_AGENT_NAME`, `SEYAL_AGENT_TOKEN` and `SEYAL_AGENT_REPORT`. Append one JSON line per change to the report file:
+Every agent that Seyal starts gets environment variables including `SEYAL_AGENT_NAME`, `SEYAL_AGENT_TOKEN` and `SEYAL_AGENT_REPORT`. Append one JSON line per change to the report file:
 
 ```sh
 printf '{"token":"%s","seq":%s,"state":"%s","message":"%s"}\n' \
@@ -16,7 +16,7 @@ printf '{"token":"%s","seq":%s,"state":"%s","message":"%s"}\n' \
 
 Use a rising `seq`. Report `blocked` when you need input or approval, `done` when the work finishes, and `idle` when ready for another prompt. The token identifies your agent only, so never print or log it. A runnable example is [Run two agents side by side](/agents/side-by-side/).
 
-`SEYAL_CLI` is **not** set in this release, so an example that depends on it does nothing. Without the file channel you can still call `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'` from the same machine, as yourself at the terminal.
+Seyal also sets `SEYAL_CLI` to the path of the bundled `seyalctl` when it can find it. Without the file channel you can still call `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'` from the same machine, as yourself at the terminal.
 
 Seyal accepts a state only from the agent itself or from you. A script, MCP client or scoped token that is neither the agent's own pane nor you must pass the agent's own token as `agent_token` (the value of `SEYAL_AGENT_TOKEN`), or `agent.report` is refused with `denied`. A hook written for the older behaviour, which sent no token, stops working: add `"agent_token"` to its call, or install Seyal's own hooks again with `seyal --ctl hook install <agent> --yes`.
 
@@ -24,13 +24,13 @@ Seyal shows what it observes as well as what you report. A question still visibl
 
 ## Correlate a report with a run
 
-**Development builds.** Core assigns a new `run_id` when an agent starts. The child receives it in `SEYAL_RUN`. The ID stays with the agent through a rename or a successful live handoff. A new agent with the same name gets a different ID. Use `parent_run_id` and `root_run_id` to follow its original delegation tree after a parent closes.
+Core assigns a new `run_id` when an agent starts. The child receives it in `SEYAL_RUN`. The ID stays with the agent through a rename or a successful live handoff. A new agent with the same name gets a different ID. Use `parent_run_id` and `root_run_id` to follow its original delegation tree after a parent closes.
 
 Include `run_id` with a file report or an `agent.report` call to reject a delayed report for a replaced agent. The ID grants no permissions. Keep using your private reporting channel and include the exact submission session and generation for a turn result.
 
 ## Add an agent with a profile file
 
-**Not in release 2026.12.16.** On the development branch a new agent is a data file, not a code change. Save one TOML file per agent as `agents/<id>.toml` in your Seyal config folder (next to `config.toml`; it follows `$SEYAL_CONFIG` and `$XDG_CONFIG_HOME`). The file name must match `id`. Seyal reads the folder at startup.
+A new agent is a data file, not a code change. Save one TOML file per agent as `agents/<id>.toml` in your Seyal config folder (next to `config.toml`; it follows `$SEYAL_CONFIG` and `$XDG_CONFIG_HOME`). The file name must match `id`. Seyal reads the folder at startup.
 
 ```toml
 id = "example"
@@ -67,4 +67,4 @@ Run the agent in a pane, trigger a lifecycle transition, and run `seyal --ctl ag
 
 If you want Seyal to recognize the agent without a reporter, see [detection manifests](/agents/#detection-manifests-and-labels). For scoped tool access in the other direction, see [MCP](/reference/mcp/).
 
-**Not in release 2026.12.16.** Append reports to the plain file in Seyal’s private report directory. If the path points to a link, a FIFO or a file owned by another user, Seyal closes the file channel for that agent. In-band reports and screen observation still apply. The `message` field holds status text. Seyal masks recognized secrets, strips control characters and limits it to 1000 bytes. Use `reply` on a stamped report for the turn’s answer.
+Append reports to the plain file in Seyal’s private report directory. If the path points to a link, a FIFO or a file owned by another user, Seyal closes the file channel for that agent. In-band reports and screen observation still apply. The `message` field holds status text. Seyal masks recognized secrets, strips control characters and limits it to 1000 bytes. Use `reply` on a stamped report for the turn’s answer.

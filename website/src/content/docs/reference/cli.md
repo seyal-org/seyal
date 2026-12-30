@@ -5,7 +5,7 @@ description: Discover actions, target the right Seyal runtime, and handle comman
 
 Use the CLI to inspect and control the same runtime that owns your terminal sessions. On desktop, open Seyal first and run `seyal --ctl`. With the separate [headless runtime](/reference/headless/), use `seyalctl`. If the desktop cask link is unavailable, substitute the absolute path to the bundled `seyal-term` executable for `seyal`.
 
-On the development branch, `seyal --help` describes the app’s launch modes and `seyal --version` reports its release. Both exit with status 0. An unrecognized top-level argument exits with status 2. `seyal --ctl --version` reports the CLI package version. (**Not in release 2026.12.16**)
+`seyal --help` describes the app’s launch modes and `seyal --version` reports its release. Both exit with status 0. An unrecognized top-level argument exits with status 2. `seyal --ctl --version` reports the CLI package version.
 
 ## Discover actions
 
@@ -35,12 +35,12 @@ seyal --ctl session.read '{"session":"SESSION_ID"}'
 
 Replace `SESSION_ID` with the returned ID. Choose targets from the current runtime. IDs taken from another service can refer to different sessions.
 
-Open a saved SSH profile beside a pane or in a new tab in that pane's workspace with `remote.open_session`. Pass its stable host ID from `host.list` and a live pane anchor. A saved profile's `forward_agent` value defaults to false and explicitly overrides `ForwardAgent` in SSH config for this pane; other applicable SSH config settings still apply. (**Not in release 2026.12.16**)
+Open a saved SSH profile beside a pane or in a new tab in that pane's workspace with `remote.open_session`. Pass its stable host ID from `host.list` and a live pane anchor. A saved profile's `forward_agent` value defaults to false and explicitly overrides `ForwardAgent` in SSH config for this pane; other applicable SSH config settings still apply.
 
-| Placement | Example | Availability |
-|---|---|---|
-| Split right | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"split","dir":"right"}'` | **Not in release 2026.12.16** |
-| New tab | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"new_tab"}'` | **Not in release 2026.12.16** |
+| Placement | Example |
+|---|---|
+| Split right | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"split","dir":"right"}'` |
+| New tab | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"new_tab"}'` |
 
 ## Select a named service
 
@@ -50,7 +50,7 @@ Open or attach to a named desktop service with `seyal --session work`. List runn
 seyal --ctl --session work session.list
 ```
 
-Outside Seyal, set `SEYAL_SOCKET` to select a specific service. Inside a pane, `seyalctl` uses the pane’s inherited service route and scoped token. This also works for named sessions and custom socket directories. If the pane’s service cannot be reached, the command stops. This routing is not in release 2026.12.16.
+Outside Seyal, set `SEYAL_SOCKET` to select a specific service. Inside a pane, `seyalctl` uses the pane’s inherited service route and scoped token. This also works for named sessions and custom socket directories. If the pane’s service cannot be reached, the command stops.
 
 ## Use Seyal from an agent pane
 
@@ -79,4 +79,4 @@ Some subcommands have their own exit behavior. For example, `seyal --ctl run --w
 
 To follow events from a running service, use `seyal --ctl events`. Pass a known event sequence number after `events` to resume from that point. If continuity is lost, read the current state again. See [Socket API](/reference/socket-api/) for event cursors.
 
-With `--json`, generic action connection and request errors include `error.outcome` and `error.mcp_fallback`. The value `true` indicates the local socket was unavailable before the request was sent. An authorization refusal, a socket identity failure, or an incompatible service keeps this value false. If the outcome is `unknown` or the service reports `outcome_uncertain`, look up the actual state before retrying a write. (**Not in release 2026.12.16**) See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.
+With `--json`, generic action connection and request errors include `error.outcome` and `error.mcp_fallback`. The value `true` indicates the local socket was unavailable before the request was sent. An authorization refusal, a socket identity failure, or an incompatible service keeps this value false. If the outcome is `unknown` or the service reports `outcome_uncertain`, look up the actual state before retrying a write. See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.

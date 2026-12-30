@@ -9,11 +9,11 @@ Status: **partially implemented, not qualified.** No screen-reader, zoom or cont
 - **Structured views (`view.*`)** are plain data (`json`, `table`, `diff`, `artifact`); control characters are replaced, so they are safe to read aloud or render as text.
 - **Events** (`events.poll`) allow live-region announcements without scraping the screen.
 
-## Connections surfaces (**Not in release 2026.12.16**)
+## Connections surfaces
 
-Quick Connect, the Connections view (rail, list, host panel and each page), scope pills, New Host, the Test Connection and Install Key cards, the SSH config pages, the pane chip menus and the recovery cards give the AccessKit tree a name with its state for each row and control. Nothing typed into them reaches a pane. State is in words, never colour alone: a protected host says `protected`, a host in trouble says why. The keys are in `docs/term-keys.md`. (**Not in release 2026.12.16**)
+Quick Connect, the Connections view (rail, list, host panel and each page), scope pills, New Host, the Test Connection and Install Key cards, the SSH config pages, the pane chip menus and the recovery cards give the AccessKit tree a name with its state for each row and control. Nothing typed into them reaches a pane. State is in words, never colour alone: a protected host says `protected`, a host in trouble says why. The keys are in `docs/term-keys.md`.
 
-Examples of what a node says (**Not in release 2026.12.16**):
+Examples of what a node says:
 
 - A host: `orders-db, Production, prod, protected, 2 panes open, 1 forward, favorite` (in Quick Connect the word of what Return does follows).
 - A host in trouble: `gpu-box, Lab, dev, likely no answer`.
@@ -22,7 +22,7 @@ Examples of what a node says (**Not in release 2026.12.16**):
 - A finished test is announced, for example `Test passed.` or `Test failed at sign-in.`
 - A narrow window slides the host panel without motion when reduced motion is on.
 
-Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`). No screen reader has read these surfaces, so they are **unverified** with VoiceOver, NVDA or Orca. (**Not in release 2026.12.16**)
+Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`). No screen reader has read these surfaces, so they are **unverified** with VoiceOver, NVDA or Orca.
 
 ## Verified / unverified
 | Item | Status | Evidence |
@@ -37,7 +37,7 @@ Status: the tree is checked by unit tests (`crates/seyal-term/src/cx/*_tests.rs`
 | Zoom / font scaling at large sizes | **unverified** (font size is a setting) | none |
 | Contrast / high-contrast mode | **unverified** (client reads the macOS increase-contrast preference) | none |
 | Reduced motion | setting honoured by the renderer; not visually verified | |
-| Live-region announcements for errors, approvals, questions and risky pastes. On the development branch, `ui.toasts = off` hides pop-ups and prevents automatic request cards. Risky-paste prompts and manually opened request cards still announce. (**Not in release 2026.12.16** applies to the setting.) | implemented, **unverified** with a real reader | |
+| Live-region announcements for errors, approvals, questions and risky pastes. `ui.toasts = off` hides pop-ups and prevents automatic request cards. Risky-paste prompts and manually opened request cards still announce. | implemented, **unverified** with a real reader | |
 
 ## VoiceOver runbook (for a person at a Mac; not yet run)
 

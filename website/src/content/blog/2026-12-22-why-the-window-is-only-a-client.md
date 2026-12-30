@@ -2,7 +2,8 @@
 title: Why the window is only a client
 description: A background service owns your shells, so closing the window, or upgrading the app, does not have to end the programs running in them.
 date: 2026-12-22
-checked_at: 9bdcb38be8d00e23980389336aa9deb68f428226
+updated: 2027-01-01
+checked_at: d6d7ae573f51b20cf644ba78edcc16fbfa86bc1a
 author: Seyal maintainers
 tags:
   - engineering
@@ -33,29 +34,20 @@ Fresh shells matter. When the service itself restarts, the programs that were ru
 
 Saving the layout is done carefully. One writer serves every state file: it writes a private temporary file, flushes it, renames it over the target and flushes the directory, so a crash leaves either the old file or the new one whole (`docs/recovery.md`). A truncated or malformed file is set aside under a `.corrupt-` name and never overwritten, and Seyal never deletes those files (`docs/recovery.md`).
 
-## Upgrading without ending shells
+## Updating the app
 
-An app update brings a newer window than the running service. Rather than end the shells, a new window checks the service's `workspace.create` schema. If the service still requires a name, the window asks it to hand off to the current executable on the same socket (`docs/service.md`).
+An app update brings a newer window than the running service. What happens next depends on the channel.
 
-The design, from the architecture decision record (`docs/adr/0004-live-handoff.md`):
+In a **stable** release on macOS, the service keeps running the old version until you restart it. You choose when: finish your work, choose **Quit Seyal and End All Shells**, and open Seyal again. The layout returns with fresh shells (`help/updates.md`). We preferred a plain step you control to an automatic one that can fail at a bad moment.
+
+**Beta** and development builds can also hand the running shells to a new service. The design is in the architecture decision record (`docs/adr/0004-live-handoff.md`):
 
 1. The old service stops accepting work, takes a snapshot of its sessions and starts the new binary with a private socket pair.
 2. It passes each terminal's master descriptor to the new service with `SCM_RIGHTS`. The programs keep their process IDs because they never see their controlling terminal change.
-3. The new service adopts the descriptors, rebuilds each screen from a replay and takes over the listening socket. The old service exits only after the new one answers `core.hello`.
-4. A verification step compares the snapshot with the running state: the process IDs are alive and unchanged, and the output generation is not behind. The design reports nothing as continuous without that evidence.
+3. The new service adopts the descriptors, rebuilds each screen from a replay and takes over the listening socket.
+4. A verification step compares the snapshot with the running state: the process IDs are alive and unchanged, and the output generation is not behind.
 
-As implemented, a failed step, a protocol mismatch or a running job leaves the old service serving (`docs/adr/0004-live-handoff.md`, Status). The window then does not open. It reports the reason on stderr, or in an alert when the app is launched from Finder or the Dock. The app never stops a service on its own, so nothing is cold-stopped automatically (`docs/service.md`, `help/updates.md`). A cold restart, `core.stop {restart:true}`, stays a separate, labelled fallback that a person chooses (`docs/adr/0004-live-handoff.md`).
-
-## What it does not carry
-
-Handoff is bounded, and the documents say where (`docs/adr/0004-live-handoff.md`, `docs/service.md`, `help/updates.md`):
-
-- Live process IDs and visible screens survive. Scrollback, terminal modes and the host label of remote sessions do not. Output in the instant before the old service exits can be lost.
-- Handoff is refused while jobs or saved-host SSH panes are active.
-- Services from releases 2026.12.16 and 2026.12.17 also refuse it when they have no live terminals.
-- Mixed-version live handoff is unavailable for the token store after its move to schema 2.
-
-Handoff is on the development branch only. It is **Not in release 2026.12.16**, and no public release is available today (`help/updates.md`). The ADR cites tests named `live_handoff_*` in `tests/fr_c.rs` that check the same process ID, the same screen and a new service answering input. This post did not run them again.
+Handoff has limits (`help/updates.md`). Process IDs and visible screens survive. Full scrollback and mouse mode do not, and output in the instant of the transfer can be lost. Active jobs, pending approvals, drafts and unfinished agent work can delay it. If Seyal cannot transfer every running terminal, it refuses and leaves the old service serving.
 
 ## Where to read more
 

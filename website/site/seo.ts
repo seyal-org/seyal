@@ -51,13 +51,13 @@ export const MARKETING_SEO: Readonly<Record<string, Omit<PageSeo, 'route'>>> = {
   '/features/': {
     title: 'Features',
     description:
-      'What Seyal does, with a status chip on every feature (Development build or Experimental) and a link to the docs page it comes from.',
+      'What Seyal does, which parts are still experimental, and a link to the docs page behind each feature.',
     raw: '/raw/features.md',
   },
   '/download/': {
     title: 'Download',
     description:
-      'Seyal is a native terminal for Apple Silicon Macs. Check whether a public release exists, how to verify it, or how to build from source.',
+      'Install Seyal, a native terminal for Apple Silicon Macs, with Homebrew or a ZIP. How to verify, update and uninstall it.',
     raw: '/raw/download.md',
   },
   '/security/': {

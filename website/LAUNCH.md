@@ -18,8 +18,7 @@ Between releases the public site serves the last successful deployment. Use the 
 3. In **Settings → Secrets and variables → Actions → Variables**, set `CLOUDFLARE_ACCOUNT_ID` and
    `CLOUDFLARE_PRODUCTION_PROJECT`.
 4. For automated release deployment, resolve the [public website gate](https://github.com/seyal-org/seyal/issues/8)
-   and [release gate](https://github.com/seyal-org/seyal/issues/26). The published beta.3 exception in those
-   issues does not clear a future release. Prepare the docs in `main`, set `CLOUDFLARE_PRODUCTION_READY=1`,
+   and [release gate](https://github.com/seyal-org/seyal/issues/26). Prepare the docs in `main`, set `CLOUDFLARE_PRODUCTION_READY=1`,
    run **Release Seyal** for the approved tag, and verify the production Pages deployment. Confirm TLS,
    Home, Download, docs, sitemap and `/.well-known/security.txt` on the public domain. Set
    `SECURITY_TXT_URL` for its weekly freshness check.
@@ -37,7 +36,7 @@ fix from a new release tag.
 | `BASE_PATH` | `''` on a custom domain, `/seyal` on the GitHub Pages project URL. Cloudflare deployments build at the root. |
 | `HOST_TARGET` | `generic` (default), `github-pages`, `cloudflare`, `netlify`, `vercel`, `nginx`. Chooses the emitted header and redirect files. |
 | `ANALYTICS_PROVIDER` | `none` (default, no analytics code in any bundle), `console`, `plausible`. Also `ANALYTICS_DOMAIN`, `ANALYTICS_ENDPOINT`, `ANALYTICS_WEB_VITALS_SAMPLE`. |
-| `BLOG_ENABLED` | `1` builds the blog (routes, feeds, nav, sitemap, llms.txt). Default off: the blog is not part of the launch. The code, the post and their tests stay; `make site-blog-check` runs the site with it on. A scheduled rebuild is not needed while it is off. |
+| `BLOG_ENABLED` | Default on: the blog (routes, feeds, nav, sitemap, llms.txt) is part of the public site. `0` builds without it; `make site-no-blog-check` tests that build. A post is published by the release that carries it, so set its date to the release day. |
 | `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` | Optional search engine tokens (see Search engines). |
 | `ALLOW_UNREVIEWED_LANGS` | `1` overrides the language launch gate below. Leave it unset for public builds. |
 | `SECURITY_TXT_URL` | Repository variable for the weekly freshness job in `ci-extended.yml`; unset skips it. Set it to `https://seyal.sh/.well-known/security.txt` after launch. |

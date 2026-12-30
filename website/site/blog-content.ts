@@ -37,4 +37,8 @@ let cache: BlogPost[] | undefined;
 export const blogPosts = (): BlogPost[] => (BLOG_ENABLED ? (cache ??= loadBlog()) : []);
 
 /** Last git change of the post, or its own date outside a checkout; used for `updated` in feeds. */
-export const postUpdated = (p: BlogPost): string => p.updated ?? lastCommitDate(p.file)?.slice(0, 10) ?? p.date;
+export function postUpdated(p: BlogPost): string {
+  if (p.updated) return p.updated;
+  const commit = lastCommitDate(p.file)?.slice(0, 10) ?? p.date;
+  return commit > p.date ? commit : p.date; // a post can be committed before the day it is dated
+}

@@ -7,13 +7,15 @@ import { latestIn, type DownloadState, type Release } from './releases-schema.ts
 // from website/src/content/docs/start/install.md.
 
 export const RELEASES_URL = `${REPO_URL}/releases`;
-export const ISSUE_26_URL = `${REPO_URL}/issues/26`;
+export const PROVENANCE_GUIDE = `${REPO_URL}/blob/main/docs/homebrew.md#verify-public-release-evidence`;
 export const README_BUILD_SOURCE = 'README.md';
 
 export type InstallOption = {
   readonly channel: 'beta' | 'stable';
   readonly tag: string;
   readonly releaseUrl: string;
+  /** App bundle inside the ZIP (docs/homebrew.md, Release artifacts). */
+  readonly app: 'Seyal.app' | 'Seyal Beta.app';
   readonly verify: string;
   readonly cask: string;
 };
@@ -34,6 +36,7 @@ export function installOptions(state: DownloadState, releases: readonly Release[
   if (stable) {
     out.push({
       channel: 'stable',
+      app: 'Seyal.app',
       tag: stable.tag,
       releaseUrl: releaseUrlFor(stable.tag),
       verify: VERIFY,
@@ -43,6 +46,7 @@ export function installOptions(state: DownloadState, releases: readonly Release[
   if (beta) {
     out.push({
       channel: 'beta',
+      app: 'Seyal Beta.app',
       tag: beta.tag,
       releaseUrl: releaseUrlFor(beta.tag),
       verify: VERIFY,

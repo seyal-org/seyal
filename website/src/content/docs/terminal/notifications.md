@@ -5,38 +5,32 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
-In release 2026.12.16, clicking the bell opens a pending request when one is available to review. Otherwise the bell lists waiting and finished agents across workspaces. **Cmd+J** cycles through blocked agents.
+Click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups.
 
-On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups (**Not in release 2026.12.16**).
+- **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail.
+- **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs.
+- **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**.
+- **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry.
 
-- **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail. (**Not in release 2026.12.16**)
-- **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
-- **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**. (**Not in release 2026.12.16**)
-- **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. (**Not in release 2026.12.16**)
+A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Waiting agents cannot be snoozed or cleared.
 
-A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Waiting agents cannot be snoozed or cleared. (**Not in release 2026.12.16**)
+A long list scrolls by whole entries. An empty inbox says “You're all caught up”.
 
-A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
-
-Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
+Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
 
 ![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
-*Rendered offscreen by the development build (not release 2026.12.16) at commit 3c2cfb6a8 from its test scene with synthetic agents. It shows the interface, not a live agent.*
+*Rendered offscreen at commit 3c2cfb6a8 from a test scene with synthetic agents. It shows the interface, not a live agent.*
 
 ## Receive system notifications
 
-In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless its pane is active in a focused window. This happens regardless of `notify.channel`.
+Core suppresses an agent’s alerts when a focused window shows its tab, even if another pane in that tab has keyboard focus. This applies before in-app or system delivery.
 
-On the development branch, Core suppresses an agent’s alerts when a focused window shows its tab, even if another pane in that tab has keyboard focus. This applies before in-app or system delivery. (**Not in release 2026.12.16**)
+The default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. On macOS, if no window is attached, the service sends a desktop notification for an approval, a question, or an agent failure. The service waits for the configured delay and only uses the desktop fallback while the alert is unread and no window can show it. If a window shows the alert first, the service skips the fallback. After the fallback, the item stays in the inbox when you reopen the window. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately.
 
-The development default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. On macOS, if no window is attached, the service sends a desktop notification for an approval, a question, or an agent failure. The service waits for the configured delay and only uses the desktop fallback while the alert is unread and no window can show it. If a window shows the alert first, the service skips the fallback. After the fallback, the item stays in the inbox when you reopen the window. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately. (**Not in release 2026.12.16**)
-
-When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue. (**Not in release 2026.12.16**)
+When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue.
 
 ## Answer a request or approval
-
-**Not in release 2026.12.16.** The cards below are on the development branch; the released window shows a smaller approval box.
 
 Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar and says who asked, what will change, which pane or item it touches, how risky it is, and how long is left. What the agent wrote is shown separately and is not checked by Seyal. If the card is taller than the window, scroll it with the arrow keys, **Page Up** and **Page Down**, or the wheel.
 
@@ -50,13 +44,11 @@ An action approval covers the specific action and parameters presented to you.
 
 ## Control pop-ups
 
-**Not in release 2026.12.16.**
-
 A pop-up appears only when you must act or something you asked for did not happen. A failure is titled with the action (for example **Couldn't paste**), and the same failure again is one pop-up with a count (**×5**), not five. It has no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
 Some results need no pop-up and get none. Opening a link or revealing a folder is its own confirmation, and so is the broadcast badge on each pane. Closing a pane with only an idle shell in it says nothing. Closing a pane that runs a program raises one pop-up that names it, for example “build closed · npm test keeps running for 10 s, then ends”, with **Undo**. **Edit › Reopen Closed Pane** also stays in the menu.
 
-On the development branch, the close prompt and **Undo** pop-up show the current **Reopen Closed Pane** shortcut when one is available. (**Not in release 2026.12.16**)
+The close prompt and **Undo** pop-up show the current **Reopen Closed Pane** shortcut when one is available.
 
 A short result you cannot otherwise see (**Copied**, the font size, “No agent is waiting for you”) shows as a brief hint for two seconds plus 60 milliseconds per character, at least five seconds with Reduce Motion on. It is never counted on the bell.
 
@@ -64,20 +56,18 @@ Internal timing problems that you cannot act on, such as a full input queue, are
 
 A problem in the config file or the theme stays on the status line, with the line number, for as long as it exists. It is shown once and is not repeated when the file reloads.
 
-Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Whatever you must act on is never hidden: an agent that needs input still gets its pop-up, and an approval card still opens, though neither takes keyboard focus. Requests remain available in the inbox. (**Not in release 2026.12.16**)
+Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Whatever you must act on is never hidden: an agent that needs input still gets its pop-up, and an approval card still opens, though neither takes keyboard focus. Requests remain available in the inbox.
 
 ## Confirm a paste
 
-Seyal can ask before pasting multiple lines or control characters. It skips the prompt when the receiving program has bracketed paste on or `term.paste_warning` is `"never"`. In release 2026.12.16, press **Y** to paste or **Esc** to cancel. On the development branch, the prompt has **Cancel** selected. Press **Y** or choose **Paste** to send it. (**Not in release 2026.12.16** applies to the card.)
+Seyal can ask before pasting multiple lines or control characters. It skips the prompt when the receiving program has bracketed paste on or `term.paste_warning` is `"never"`. The prompt has **Cancel** selected. Press **Y** or choose **Paste** to send it. **Esc** cancels.
 
 For scripts and headless clients, `attention.list` shows blocked agents and pending requests. Use `request.list` for request details. An agent can ask a question or offer a choice through `request.create`. It uses `approval.request` when it needs authorization for an exact runtime action. A message in an agent’s terminal is separate from either tool.
 
 ## Review activity and changes
 
-In the release, **Cmd+Option+0** opens background activity, observed changes and review diff pages.
-
-On the development branch, **Cmd+Option+0** opens or closes **Activity** in the right panel. To jump to a pane, click a row linked to that pane or select it and press **Enter**. Recent runs appear after the live activity rows, grouped by exact root and ordered parent before child. A missing parent stays labelled as not loaded. Select **More run history** to request the next bounded page; the page cursor keeps the list stable while newer runs arrive, and an error leaves the previous rows available for retry. Select a run and press **Enter** to open its retained details in the existing **Changes** surface, even when the run has no Git evidence. Press **N** for run state, lineage, task attention, activity, usage, subagents and adapter health. Press **T** for the source-labelled timeline. **Page Down** loads more events when available. Press **T** again to return to Changes. Press **V** to request the [run reply](/agents/coordination/#read-an-agents-reply). A saved prompt excerpt appears only when its turn matches and the corresponding timeline entry is available. Press **V** again to return to the current state. Press **K** for task receipts and pending approvals. Select a task or approval and press **Enter** to open its exact Core record or current approval card. Press **C** for recorded Git changes. For runs with several recorded worktrees, use **Left** or **Right** in Changes to switch worktrees. Press **E** on a selected run in Activity to copy its Markdown export to the clipboard; large exports continue through the same retained snapshot, and an incomplete export is not copied. Live Git evidence is scanned only when you press **R**; the view identifies the recorded worktree link and says when evidence may be stale or its writer was not verified. Press **Space** to pin or unpin the selected run. Press **Delete** to preview pruning; confirm the exact preview on the card to apply it. Pruning affects retained run records only, not worktrees or branches. (**Not in release 2026.12.16**)
+**Cmd+Option+0** opens or closes **Activity** in the right panel. To jump to a pane, click a row linked to that pane or select it and press **Enter**. Recent runs appear after the live activity rows, grouped by exact root and ordered parent before child. A missing parent stays labelled as not loaded. Select **More run history** to request the next bounded page; the page cursor keeps the list stable while newer runs arrive, and an error leaves the previous rows available for retry. Select a run and press **Enter** to open its retained details in the existing **Changes** surface, even when the run has no Git evidence. Press **N** for run state, lineage, task attention, activity, usage, subagents and adapter health. Press **T** for the source-labelled timeline. **Page Down** loads more events when available. Press **T** again to return to Changes. Press **V** to request the [run reply](/agents/coordination/#read-an-agents-reply). A saved prompt excerpt appears only when its turn matches and the corresponding timeline entry is available. Press **V** again to return to the current state. Press **K** for task receipts and pending approvals. Select a task or approval and press **Enter** to open its exact Core record or current approval card. Press **C** for recorded Git changes. For runs with several recorded worktrees, use **Left** or **Right** in Changes to switch worktrees. Press **E** on a selected run in Activity to copy its Markdown export to the clipboard; large exports continue through the same retained snapshot, and an incomplete export is not copied. Live Git evidence is scanned only when you press **R**; the view identifies the recorded worktree link and says when evidence may be stale or its writer was not verified. Press **Space** to pin or unpin the selected run. Press **Delete** to preview pruning; confirm the exact preview on the card to apply it. Pruning affects retained run records only, not worktrees or branches.
 
 See [how agent status works](/agents/).
 
-On macOS, the **Notifications** menu and the menu-bar icon can open the inbox (**Not in release 2026.12.16**). See [Menu bar](/terminal/menu-bar/).
+On macOS, the **Notifications** menu and the menu-bar icon can open the inbox. See [Menu bar](/terminal/menu-bar/).

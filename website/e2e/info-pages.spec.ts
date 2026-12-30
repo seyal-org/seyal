@@ -38,11 +38,11 @@ test.describe('information pages without JavaScript', () => {
     await expect(page.getByText(/brew install|SHA256SUMS|shasum/)).toHaveCount(0);
   });
 
-  test('public beta warns about first launch before the install command', async ({ page }) => {
+  test('public beta names its app and command beside the install command', async ({ page }) => {
     test.skip(!isPublic, 'no public release exists in this build');
     await page.goto('/download/');
     const beta = page.locator('section').filter({ has: page.getByRole('heading', { name: /Beta v/ }) }).first();
-    await expect(beta.getByText(/macOS blocks it on first launch/)).toBeVisible();
+    await expect(beta.getByText(/early build for feedback/)).toBeVisible();
     await expect(beta.getByText(/brew install --cask/)).toBeVisible();
   });
 

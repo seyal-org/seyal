@@ -34,9 +34,9 @@ describe('sources', () => {
 });
 
 describe('faq', () => {
-  it('has unique ids, a source for every answer and 15 questions', () => {
+  it('has unique ids, a source for every answer and 16 questions', () => {
     expect(new Set(FAQ.map((f) => f.id)).size).toBe(FAQ.length);
-    expect(FAQ).toHaveLength(15);
+    expect(FAQ).toHaveLength(16);
     for (const f of FAQ) expect(f.sources.length, f.id).toBeGreaterThan(0);
   });
   it('uses no banned word in any answer for any state', () => {
@@ -46,11 +46,11 @@ describe('faq', () => {
         expect(f.question).not.toMatch(BANNED);
       }
   });
-  it('says "not yet" about downloads only while no release is public', () => {
+  it('offers a download only while a release is public', () => {
     const f = FAQ.find((x) => x.id === 'can-i-download');
     expect(f).toBeDefined();
-    expect(answerFor(f!, 'no-public-release')).toMatch(/^Not yet/);
-    expect(answerFor(f!, 'stable')).not.toMatch(/Not yet|withdrawn/);
+    expect(answerFor(f!, 'no-public-release')).toMatch(/lists no public release/);
+    expect(answerFor(f!, 'stable')).not.toMatch(/no public release|withdrawn/);
   });
   it('keeps answers as plain text with no markup outside code spans', () => {
     for (const f of FAQ) expect(answerFor(f, 'stable').replace(/`[^`]*`/g, '')).not.toMatch(/[<>]/);

@@ -113,13 +113,13 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 |---|---|
 | Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
 
-Offscreen captures of synthetic `.example` hosts. The badge scene uses a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. Quick Connect and the Connections view are captured by `connections/capture-cx.sh` from `connections/cx/*.json`. (**Not in release 2026.12.16**)
+Offscreen captures of synthetic `.example` hosts. The badge scene uses a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. Quick Connect and the Connections view are captured by `connections/capture-cx.sh` from `connections/cx/*.json`.
 
 ## Connections (`connections/cx/`)
 
-Made by `connections/capture-cx.sh [--light] [--size WxH] [name...]`, after `cargo build --release --locked -p seyal-term` (`SEYAL_TERM=<binary>` points it at another build). With no name it runs every `cx/*.json`. Each scene has a private `HOME` and state, an `ssh` stand-in (`SEYAL_SSH`), throwaway keys and a `kubectl` stand-in, so no host or cluster is contacted. The default is 1280×720 at scale 3; the `cx-*` view scenes are 1488×846 at scale 2 (`cx-980` is 980×720, `*-narrow` and `cx-440*` are 440×720, at scale 3). These are offscreen software-renderer captures: they qualify no GPU, macOS presentation or screen reader. A scene writes the PNG that its snapshot step names into `connections/cx/`. (**Not in release 2026.12.16**)
+Made by `connections/capture-cx.sh [--light] [--size WxH] [name...]`, after `cargo build --release --locked -p seyal-term` (`SEYAL_TERM=<binary>` points it at another build). With no name it runs every `cx/*.json`. Each scene has a private `HOME` and state, an `ssh` stand-in (`SEYAL_SSH`), throwaway keys and a `kubectl` stand-in, so no host or cluster is contacted. The default is 1280×720 at scale 3; the `cx-*` view scenes are 1488×846 at scale 2 (`cx-980` is 980×720, `*-narrow` and `cx-440*` are 440×720, at scale 3). These are offscreen software-renderer captures: they qualify no GPU, macOS presentation or screen reader. A scene writes the PNG that its snapshot step names into `connections/cx/`.
 
-Fifteen of the captures are kept in the repository as a reference, and `cx/before-popover.png` shows what the two surfaces replaced; run the script for the rest. They are software-rendered on Linux, so they show layout and wording, not GPU output. (**Not in release 2026.12.16**)
+Fifteen of the captures are kept in the repository as a reference, and `cx/before-popover.png` shows what the two surfaces replaced; run the script for the rest. They are software-rendered on Linux, so they show layout and wording, not GPU output.
 
 | Surface | Scripts (`cx/<name>.json` → `cx/<name>.png`) |
 |---|---|

@@ -88,7 +88,7 @@ describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
     const feed = doc.documentElement;
     expect(feed.namespaceURI).toBe('http://www.w3.org/2005/Atom');
     for (const tag of ['title', 'id', 'updated']) expect(feed.getElementsByTagName(tag).length).toBeGreaterThan(0);
-    const entry = doc.getElementsByTagName('entry')[0];
+    const entry = [...doc.getElementsByTagName('entry')].find((e) => e.textContent?.includes('why-the-window-is-only-a-client'));
     for (const tag of ['title', 'id', 'updated', 'author', 'link']) expect(entry?.getElementsByTagName(tag).length).toBeGreaterThan(0);
     expect(entry?.getElementsByTagName('id')[0]?.textContent).toBe('https://example.org/seyal/blog/why-the-window-is-only-a-client/');
     expect(doc.querySelector('link[rel="self"]')?.getAttribute('href')).toBe('https://example.org/seyal/blog/feed.xml');
@@ -100,7 +100,7 @@ describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
   });
 });
 
-// The blog is out of the launch (site/flags.ts). These two run in both states; the blog tests above run with BLOG_ENABLED=1.
+// The blog is on by default (site/flags.ts). This runs in both states; the blog tests above are skipped with BLOG_ENABLED=0.
 describe('BLOG_ENABLED switch', () => {
   it('shows no post, no Blog link and no feed alternate when off, and all of them when on', () => {
     const labels = [...PRIMARY_NAV, ...FOOTER_NAV].map((l) => l.label);

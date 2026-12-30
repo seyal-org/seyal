@@ -6,17 +6,17 @@ Astro/Starlight site (the cutover commit). The documentation sources stay in `sr
 the app reads them at build time. Single lockfile `package-lock.json`. Telemetry is off (`NEXT_TELEMETRY_DISABLED=1` in
 every script and CI step). Launch steps and host setup are in [LAUNCH.md](LAUNCH.md).
 
-Checks from the repository root: `make docs-check` (the whole static gate, required CI job `docs`), `make site-blog-check`
-(the same with the blog on), `make site-e2e` (browsers) and `make site-quality` (Lighthouse, WebKit and Firefox smoke, visual
+Checks from the repository root: `make docs-check` (the whole static gate, required CI job `docs`), `make site-no-blog-check`
+(the same with the blog off), `make site-e2e` (browsers) and `make site-quality` (Lighthouse, WebKit and Firefox smoke, visual
 regression). Deployment: `.github/workflows/pages.yml` (see Hosting below).
 
 ## Feature switches
 
-`site/flags.ts`. `BLOG_ENABLED` (default off): the blog is out of the launch. Off, the build has no `/blog/` routes and no feeds (the
-route files are `page.blog.tsx` and `route.blog.ts`; `next.config.ts` adds those page extensions only when the switch is on), the
-post is not rendered, and Blog is missing from the title bar, footer, palette, sitemap, `llms.txt`, JSON-LD, feed alternates and
-every check. The blog code, `src/content/blog` and the tests stay. `BLOG_ENABLED=1` turns it all on (run `npm run render` after
-changing it, and use the same value for the build and for `npm run e2e`); `make site-blog-check` runs the site that way.
+`site/flags.ts`. `BLOG_ENABLED` (default on). With `BLOG_ENABLED=0` the build has no `/blog/` routes and no feeds (the route files are
+`page.blog.tsx` and `route.blog.ts`; `next.config.ts` adds those page extensions only when the switch is on), the posts are not
+rendered, and Blog is missing from the title bar, footer, palette, sitemap, `llms.txt`, JSON-LD, feed alternates and every check. Run
+`npm run render` after changing it, and use the same value for the build and for `npm run e2e`; `make site-no-blog-check` runs the site
+without the blog.
 
 ## Hosting
 
