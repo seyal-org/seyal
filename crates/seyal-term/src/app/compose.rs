@@ -1067,29 +1067,23 @@ impl App {
                     Instant::now(),
                 );
             }
-            if let (Some(window), Some(cursor)) = (
-                &window,
-                self.screen.as_ref().and_then(|screen| screen.cursor),
-            ) {
+            let cursor = self.screen.as_ref().and_then(|screen| screen.cursor);
+            let cursor = cursor.map(|cursor| {
+                let offset = self.cell_offsets[usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                    .unwrap_or_default();
+                [
+                    f64::from(f32::from(cursor.x) * self.cell.0 + offset[0]),
+                    f64::from(f32::from(cursor.y) * self.cell.1 + offset[1]),
+                    f64::from(self.cell.0.max(1.0)),
+                    f64::from(self.cell.1.max(1.0)),
+                ]
+            });
+            if let Some(window) = &window
+                && let Some([x, y, w, h]) = self.ime_area(cursor)
+            {
                 window.set_ime_cursor_area(
-                    winit::dpi::PhysicalPosition::new(
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.x) * self.cell.0 + offset[0])
-                        },
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.y) * self.cell.1 + offset[1])
-                        },
-                    ),
-                    winit::dpi::PhysicalSize::new(
-                        self.cell.0.max(1.0) as u32,
-                        self.cell.1.max(1.0) as u32,
-                    ),
+                    winit::dpi::PhysicalPosition::new(x, y),
+                    winit::dpi::PhysicalSize::new(w as u32, h as u32),
                 );
             }
             // Built only when a screen reader is attached: nothing here runs otherwise.

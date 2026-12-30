@@ -657,3 +657,50 @@ fn alt_types_nothing_on_linux_and_option_and_altgr_still_do() {
         Take::Type("@".into())
     );
 }
+
+fn inside(area: [f64; 4], rect: [f32; 4], scale: f32) -> bool {
+    let [x, y, w, h] = rect.map(|v| f64::from(v * scale));
+    area[0] >= x - 0.5
+        && area[1] >= y - 0.5
+        && area[0] + area[2] <= x + w + 1.5
+        && area[1] + area[3] <= y + h + 0.5
+}
+
+const CURSOR: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+
+#[test]
+fn the_input_methods_candidates_sit_at_the_boxs_caret_and_after_its_unfinished_text() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.scale = 2.0;
+        app.composer_text("ab");
+        let text = app.composer_parts().expect("on screen").text;
+        let area = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(inside(area, text, app.scale), "view={view} {area:?} {text:?}");
+        app.panels.review.preedit = "にほん".into();
+        let composing = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(composing[0] > area[0], "{composing:?} {area:?}");
+        app.panels.review.preedit.clear();
+        app.composer_text("\n\n");
+        assert!(app.ime_area(None).expect("also with no cursor")[1] > area[1]);
+        // The keys go back to the terminal.
+        app.composer_close();
+        assert_eq!(app.ime_area(Some(CURSOR)), Some(CURSOR), "view={view}");
+    }
+}
+
+#[test]
+fn the_input_methods_candidates_sit_at_the_sheets_caret() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text("a comment");
+        app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+        app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+        app.ime_commit("hello".into());
+        let text = app.sheet_parts().expect("up").text;
+        let area = app.ime_area(Some(CURSOR)).expect("somewhere");
+        assert!(inside(area, text, app.scale), "view={view} {area:?} {text:?}");
+        assert!(area[0] > f64::from(text[0]), "after the text");
+    }
+}

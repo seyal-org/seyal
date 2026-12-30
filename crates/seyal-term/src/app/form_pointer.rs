@@ -149,7 +149,7 @@ impl App {
         }
     }
 
-    fn form_areas(&self) -> Vec<(usize, TextArea)> {
+    pub(super) fn form_areas(&self) -> Vec<(usize, TextArea)> {
         let Some(form) = self.form.as_ref() else {
             return Vec::new();
         };
