@@ -145,6 +145,7 @@ pub const UNTARGETED: &[&str] = &[
     "capture.prune",
     "changes.begin",
     "changes.get",
+    "changes.revert_hunk",
     "checkpoint.auto",
     "checkpoint.create",
     "checkpoint.diff",

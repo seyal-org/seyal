@@ -52,7 +52,7 @@ fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
         write(&d, f, c);
     }
     git(&d, &["add", "."]);
-    git(&d, &["commit", "-qm", "init"]);
+    git(&d, &["commit", "-qm", "init", "--allow-empty"]);
     d
 }
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -179,6 +179,24 @@ fn with_cli(test: &str, body: impl FnOnce()) {
     );
 }
 
+/// Calls the served socket through the CLI holding `token`, as a program that was given it. What
+/// it printed, and whether it succeeded.
+fn with_token(sock: &Path, token: &str, action: &str, p: &Value) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", sock)
+        .env_remove("SEYAL_TOKEN")
+        .env("SEYAL_PANE_TOKEN", token)
+        .args([action, &p.to_string()])
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), said)
+}
+
 const SOURCE: &str =
     "fn main() {\n    let a = 1;\n    let b = 2;\n\n\n\n\n    let c = 3;\n    done();\n}\n";
 
@@ -292,18 +310,13 @@ fn only_the_agent_in_its_pane_marks_the_comments_sent_to_it() {
             .as_str()
             .unwrap()
             .to_string();
-        let out = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-            .env("SEYAL_SOCKET", &sock)
-            .env("SEYAL_TOKEN", token)
-            .args(["review.fixed", &params(&a).to_string()])
-            .output()
-            .unwrap();
-        let said = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(!out.status.success() && said.contains("denied"), "{said}");
+        // The token is applied: it reaches its own session and no other.
+        let (mine, said) = with_token(&sock, &token, "session.read", &json!({"session": a}));
+        assert!(mine, "{said}");
+        let (theirs, said) = with_token(&sock, &token, "session.read", &json!({"session": b}));
+        assert!(!theirs && said.contains("denied"), "{said}");
+        let (done, said) = with_token(&sock, &token, "review.fixed", &params(&a));
+        assert!(!done && said.contains("denied"), "{said}");
     }
     for bad in [json!([]), json!(["1"]), json!(vec![1; 257])] {
         assert_eq!(
@@ -624,4 +637,429 @@ fn a_mark_belongs_to_its_checkout_and_goes_with_it() {
     );
     assert_eq!(gone["complete"], true, "{gone}");
     assert!(marks(&d).is_empty());
+}
+
+// ------------------------------------------------------------------ undo one hunk
+
+/// The `@@` lines of what `changes.get` shows for `file`, and the request without one.
+fn shown(r: &Arc<Runtime>, d: &Path, file: &str) -> (Value, Vec<String>) {
+    let v = ok(r, "changes.get", json!({"path": d}));
+    let diff = v["diff"].as_str().unwrap();
+    let at = diff.find(&format!(" b/{file}\n")).unwrap_or(diff.len());
+    let hunks = diff[at..]
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.starts_with("diff --git "))
+        .filter(|l| l.starts_with("@@ "))
+        .map(String::from)
+        .collect();
+    let params = json!({"path": d, "file": file, "tree": v["tree"], "base": v["base"]});
+    (params, hunks)
+}
+fn request(r: &Arc<Runtime>, d: &Path, file: &str, n: usize) -> Value {
+    let (mut p, hunks) = shown(r, d, file);
+    p["hunk"] = json!(hunks.get(n).cloned().unwrap_or("@@ -1 +1 @@".into()));
+    p
+}
+fn bytes(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+fn checkpoints(d: &Path) -> usize {
+    git(d, &["for-each-ref", "--format=%(refname)"])
+        .lines()
+        .filter(|l| l.contains("/cp/"))
+        .count()
+}
+/// What an undo must never touch.
+fn repository_state(d: &Path) -> (String, String, String) {
+    (
+        git(d, &["rev-parse", "HEAD"]),
+        git(d, &["ls-files", "--stage"]),
+        git(d, &["for-each-ref", "refs/heads"]),
+    )
+}
+fn refused_without_a_checkpoint(r: &Arc<Runtime>, d: &Path, p: Value, expected: &str) {
+    let before = checkpoints(d);
+    assert_eq!(code(r, "changes.revert_hunk", p.clone()), expected, "{p}");
+    assert_eq!(checkpoints(d), before, "no checkpoint for a refusal: {p}");
+}
+
+#[test]
+fn one_hunk_is_undone_byte_for_byte_and_put_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Runtime::new();
+    // Far enough apart to be two hunks.
+    let source = SOURCE.replace("\n\n\n\n\n", "\n\n\n\n\n\n\n\n\n\n");
+    let d = repo("hunk", &[("src.rs", &source)]);
+    let src = d.join("src.rs");
+    write(
+        &d,
+        "src.rs",
+        &source
+            .replace("let a = 1;", "let a = 10;")
+            .replace("let c = 3;", "let c = 30;"),
+    );
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o640)).unwrap();
+    // Something staged, which the undo must leave staged.
+    write(&d, "staged.txt", "staged\n");
+    git(&d, &["add", "staged.txt"]);
+    let edited = bytes(&src);
+    let state = repository_state(&d);
+    assert_eq!(shown(&r, &d, "src.rs").1.len(), 2);
+    let first = request(&r, &d, "src.rs", 0);
+    let done = ok(&r, "changes.revert_hunk", first.clone());
+    let expected = source.replace("let c = 3;", "let c = 30;");
+    assert_eq!(bytes(&src), expected.as_bytes(), "{done}");
+    assert_eq!(done["verified"], true);
+    assert_eq!(done["file"], "src.rs");
+    assert_eq!(
+        std::fs::metadata(&src).unwrap().permissions().mode() & 0o7777,
+        0o640
+    );
+    assert_eq!(repository_state(&d), state);
+    let held = git(
+        &d,
+        &["for-each-ref", "--format=%(refname)", "--contains", "HEAD"],
+    );
+    let safety = done["safety_checkpoint"].as_str().unwrap();
+    assert!(held.contains(safety) && safety.starts_with("pre-undo-"));
+    assert_eq!(done["undo"]["action"], "changes.revert_hunk");
+    assert!(
+        std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".seyal"))
+    );
+    // The same request again: the file is not what that diff showed any more.
+    refused_without_a_checkpoint(&r, &d, first, "stale");
+
+    let back = done["undo"]["params"].clone();
+    let again = ok(&r, "changes.revert_hunk", back.clone());
+    assert_eq!(bytes(&src), edited);
+    assert_eq!(again["verified"], true);
+    assert_eq!(repository_state(&d), state);
+    // And the way back of the way back.
+    ok(&r, "changes.revert_hunk", again["undo"]["params"].clone());
+    assert_eq!(bytes(&src), expected.as_bytes());
+    write(&d, "src.rs", &format!("{expected}// later work\n"));
+    refused_without_a_checkpoint(&r, &d, back, "stale");
+    assert!(read(&src).ends_with("// later work\n"));
+}
+
+#[test]
+fn line_endings_and_a_missing_final_newline_survive() {
+    let r = Runtime::new();
+    let base = "one\r\ntwo\r\nthree\r\n4\n5\n6\n7\n8\n9\n10\nlast";
+    let d = repo(
+        "bytes",
+        &[("f.txt", base), ("a*.rs", "a\n"), ("ax.rs", "a\n")],
+    );
+    let f = d.join("f.txt");
+    let changed = "one\r\nTWO\r\nthree\r\n4\n5\n6\n7\n8\n9\n10\nLAST\n";
+    write(&d, "f.txt", changed);
+    for (n, expected) in [
+        (0, changed.replace("TWO", "two")),
+        (1, changed.replace("LAST\n", "last")),
+    ] {
+        write(&d, "f.txt", changed);
+        let done = ok(&r, "changes.revert_hunk", request(&r, &d, "f.txt", n));
+        assert_eq!(bytes(&f), expected.as_bytes(), "hunk {n}");
+        ok(&r, "changes.revert_hunk", done["undo"]["params"].clone());
+        assert_eq!(bytes(&f), changed.as_bytes(), "hunk {n} put back");
+    }
+    // Lines only added, and lines only removed.
+    for edit in [
+        format!("zero\n{base}"),
+        base.replace("7\n", ""),
+        String::new(),
+        base.replace("one\r\n", "one\n"),
+    ] {
+        write(&d, "f.txt", &edit);
+        ok(&r, "changes.revert_hunk", request(&r, &d, "f.txt", 0));
+        assert_eq!(bytes(&f), base.as_bytes(), "{edit:?}");
+    }
+    // A name that reads as a pattern is that file only.
+    write(&d, "a*.rs", "A\n");
+    write(&d, "ax.rs", "X\n");
+    let v = ok(&r, "changes.get", json!({"path": d}));
+    let p = json!({"path": d, "file": "a*.rs", "tree": v["tree"], "base": v["base"], "hunk": "@@ -1 +1 @@"});
+    ok(&r, "changes.revert_hunk", p);
+    assert_eq!(read(&d.join("a*.rs")), "a\n");
+    assert_eq!(read(&d.join("ax.rs")), "X\n");
+}
+
+#[test]
+fn what_cannot_be_undone_exactly_is_refused_and_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Runtime::new();
+    let files = [
+        ("gone.txt", "g\n"),
+        ("old.txt", "1\n2\n3\n4\n5\n"),
+        ("mode.sh", "m\n"),
+        ("bin.dat", "b\0b\n"),
+        ("link.txt", "l\n"),
+        ("sym.txt", "s\n"),
+        ("filtered.txt", "f\n"),
+        ("twice.txt", "t\n"),
+        ("crlf.txt", "c\n"),
+        ("dir/in.txt", "i\n"),
+        (".gitattributes", "filtered.txt filter=store\n"),
+    ];
+    let d = repo("exact", &[]);
+    std::fs::create_dir(d.join("dir")).unwrap();
+    for (f, body) in files {
+        write(&d, f, body);
+    }
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "files"]);
+    std::fs::remove_file(d.join("gone.txt")).unwrap();
+    git(&d, &["mv", "old.txt", "new.txt"]);
+    write(&d, "new.txt", "1\n2\n3\n4\nfive\n");
+    write(&d, "added.txt", "a\n");
+    std::fs::set_permissions(d.join("mode.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&d, "mode.sh", "M\n");
+    write(&d, "bin.dat", "b\0B\n");
+    write(&d, "link.txt", "L\n");
+    std::fs::remove_file(d.join("sym.txt")).unwrap();
+    std::os::unix::fs::symlink("link.txt", d.join("sym.txt")).unwrap();
+    write(&d, "filtered.txt", "F\n");
+    write(&d, "twice.txt", "T\n");
+    std::fs::hard_link(d.join("twice.txt"), d.join("dir/other-name")).unwrap();
+    for file in [
+        "added.txt",
+        "gone.txt",
+        "new.txt",
+        "mode.sh",
+        "bin.dat",
+        "sym.txt",
+        "filtered.txt",
+        "twice.txt",
+    ] {
+        let before = std::fs::read(d.join(file)).ok();
+        refused_without_a_checkpoint(&r, &d, request(&r, &d, file, 0), "unsupported");
+        assert_eq!(std::fs::read(d.join(file)).ok(), before, "{file}");
+    }
+    // A directory that became a link is never written through.
+    write(&d, "dir/in.txt", "I\n");
+    let through = request(&r, &d, "dir/in.txt", 0);
+    let elsewhere = common::unique_dir("exact-out");
+    std::fs::write(elsewhere.join("in.txt"), "I\n").unwrap();
+    std::fs::rename(d.join("dir"), d.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, d.join("dir")).unwrap();
+    refused_without_a_checkpoint(&r, &d, through, "unsupported");
+    assert_eq!(read(&elsewhere.join("in.txt")), "I\n");
+
+    // Line endings git converts: neither the CRLF checkout nor a result it would rewrite.
+    git(&d, &["config", "core.autocrlf", "true"]);
+    write(&d, "crlf.txt", "C\r\n");
+    refused_without_a_checkpoint(&r, &d, request(&r, &d, "crlf.txt", 0), "unsupported");
+    assert_eq!(bytes(&d.join("crlf.txt")), b"C\r\n");
+    git(&d, &["config", "--unset", "core.autocrlf"]);
+
+    // Requests that do not name one change.
+    write(&d, "link.txt", "L2\n");
+    let good = request(&r, &d, "link.txt", 0);
+    let with = |key: &str, value: Value| {
+        let mut p = good.clone();
+        p[key] = value;
+        p
+    };
+    for (p, expected) in [
+        (with("from", json!("c")), "invalid_params"),
+        (with("base", Value::Null), "invalid_params"),
+        (with("hunk", Value::Null), "invalid_params"),
+        (with("hunk", json!("first")), "invalid_params"),
+        (with("file", json!("../x")), "invalid_params"),
+        (with("hunk", json!("@@ -7 +7 @@")), "stale"),
+        (with("tree", json!("HEAD")), "stale"),
+        (with("tree", json!("0".repeat(40))), "stale"),
+        (with("tree", good["base"].clone()), "stale"),
+        (with("file", json!("dir/in.txt.none")), "not_found"),
+    ] {
+        refused_without_a_checkpoint(&r, &d, p, expected);
+    }
+    let edited = request(&r, &d, "link.txt", 0);
+    write(&d, "link.txt", "L3\n");
+    refused_without_a_checkpoint(&r, &d, edited, "stale");
+    assert_eq!(read(&d.join("link.txt")), "L3\n");
+}
+
+#[test]
+fn undo_waits_for_a_working_agent_and_is_not_an_agents_to_do() {
+    let r = Runtime::new();
+    let d = under_review("writers");
+    let src = d.join("src.rs");
+    let edited = bytes(&src);
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "w", "kind": "fake", "cwd": d, "argv": ["/bin/sh", "-c", "echo READY; sleep 120"]}),
+    );
+    wait_screen(&r, "w", "READY");
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "w", "state": "working", "seq": 1}),
+    );
+    let p = request(&r, &d, "src.rs", 0);
+    refused_without_a_checkpoint(&r, &d, p.clone(), "active_writer");
+    assert_eq!(bytes(&src), edited);
+
+    let pane = pane_of(&session_of(&r, "w"));
+    assert_eq!(
+        denied_or(&r, &pane, "changes.revert_hunk", p.clone()),
+        "denied"
+    );
+    // Even holding approve, a caller limited to some sessions reaches no repository action.
+    let mut limited = pane_of(&session_of(&r, "w"));
+    limited.scopes.push("approve".into());
+    assert_eq!(
+        denied_or(&r, &limited, "changes.revert_hunk", p.clone()),
+        "denied"
+    );
+    // And no token can be given that scope at all.
+    assert_eq!(
+        code(
+            &r,
+            "token.issue",
+            json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 120,
+                "scopes": ["read", "approve"]})
+        ),
+        "denied"
+    );
+    let sock = serve(&r, "wr-sock");
+    for extra in [
+        json!({"profile": "mcp"}),
+        json!({"scopes": ["read", "input", "control"]}),
+    ] {
+        let mut grant = json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 120});
+        grant
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut issued = ok(&r, "token.issue", grant.clone());
+        if issued["token"].is_null() {
+            // A profile is previewed first; the preview never names the action.
+            assert!(
+                !issued.to_string().contains("changes.revert_hunk"),
+                "{issued}"
+            );
+            grant["confirm"] = json!(true);
+            grant["digest"] = issued["digest"].clone();
+            issued = ok(&r, "token.issue", grant);
+        }
+        let token = issued["token"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{extra}: {issued}"))
+            .to_string();
+        // The token is applied: it may not do what only the admin scope does.
+        let (made, said) = with_token(
+            &sock,
+            &token,
+            "token.issue",
+            &json!({"label": "x", "kind": "agent", "subject": "x", "ttl_secs": 60, "scopes": ["read"]}),
+        );
+        assert!(!made && said.contains("denied"), "{extra}: {said}");
+        let (done, said) = with_token(&sock, &token, "changes.revert_hunk", &p);
+        assert!(!done && said.contains("denied"), "{extra}: {said}");
+    }
+    assert_eq!(bytes(&src), edited);
+
+    let mut p = p;
+    p["allow_active"] = json!(true);
+    let done = ok(&r, "changes.revert_hunk", p);
+    // The way back asks again.
+    let mut back = done["undo"]["params"].clone();
+    refused_without_a_checkpoint(&r, &d, back.clone(), "active_writer");
+    back["allow_active"] = json!(true);
+    ok(&r, "changes.revert_hunk", back);
+    assert_eq!(bytes(&src), edited);
+}
+
+// ------------------------------------------------------------------ the journey
+
+#[test]
+fn a_review_from_note_to_fix_to_undo_survives_a_restart() {
+    with_cli(
+        "a_review_from_note_to_fix_to_undo_survives_a_restart",
+        journey,
+    );
+}
+
+fn journey() {
+    let state = common::unique_dir("j2-state").join("layout.json");
+    let r = Runtime::with_state(Some(state.clone()));
+    let sock = serve(&r, "j2-sock");
+    let d = under_review("j2");
+    let src = d.join("src.rs");
+    let first = comment(&r, &d, "src.rs", 2, "check the overflow");
+    let second = comment(&r, &d, "src.rs", 8, "name this constant");
+    let at_send = read(&src);
+    let out = common::unique_dir("j2-out");
+    let (got, said) = (out.join("prompt"), out.join("said"));
+    // An agent that edits, then runs the command its prompt names with the ids the prompt gives.
+    let script = format!(
+        r#"export SEYAL_SOCKET='{sock}'
+IFS= read -r l; printf '%s\n' "$l" > '{got}'
+sed 's/let c = 30;/const C: u8 = 30;/' '{src}' > '{out}/new'; cat '{out}/new' > '{src}'
+ids=$(printf '%s' "$l" | sed -n 's/.*number=id: \([0-9=, ]*\)).*/\1/p' | sed 's/[0-9]*=//g')
+cmd=$(printf '%s' "$l" | sed -n "s/.*, run \(\"\$SEYAL_CLI\" review\.fixed '[^']*'\).*/\1/p" | sed "s/\[ID\]/[$ids]/")
+eval "$cmd" > '{said}' 2>&1; echo "exit $?" >> '{said}'
+echo FINISHED; sleep 120"#,
+        sock = sock.display(),
+        got = got.display(),
+        said = said.display(),
+        src = src.display(),
+        out = out.display(),
+    );
+    start(&r, "worker", &script);
+    let sent = ok(
+        &r,
+        "review.send",
+        json!({"path": d, "agent": "worker", "message": "keep it small"}),
+    );
+    assert_eq!(
+        (&sent["sent"], &sent["since"], &sent["recorded"]),
+        (&json!(2), &json!(true), &json!(true)),
+        "{sent}"
+    );
+    wait_screen(&r, "worker", "FINISHED");
+    let prompt = read(&got);
+    assert!(prompt.contains("Overall note: keep it small"), "{prompt}");
+    assert!(read(&said).contains("exit 0"), "{}\n{prompt}", read(&said));
+    for id in [&first, &second] {
+        assert_eq!(
+            one(&r, &d, id)["resolved"]["by"],
+            "agent",
+            "{}",
+            read(&said)
+        );
+    }
+
+    // Since the send shows only the agent's own edit.
+    let fixed = read(&src);
+    let changed = changed_since(&r, &d);
+    let diff = changed["diff"].as_str().unwrap();
+    assert!(diff.contains("+    const C: u8 = 30;"), "{diff}");
+    assert!(!diff.contains("-    let a = 1;"), "{diff}");
+    let hunk = diff.lines().find(|l| l.starts_with("@@ ")).unwrap();
+    let done = ok(
+        &r,
+        "changes.revert_hunk",
+        json!({"path": d, "file": "src.rs", "tree": changed["tree"], "base": changed["base"],
+            "hunk": hunk, "allow_active": true}),
+    );
+    assert_eq!(read(&src), at_send, "{done}");
+    let mut back = done["undo"]["params"].clone();
+    back["allow_active"] = json!(true);
+    ok(&r, "changes.revert_hunk", back);
+    assert_eq!(read(&src), fixed);
+
+    let marked = since(&r, &d);
+    let before = listed(&r, &d);
+    ok(&r, "agent.close", json!({"agent": "worker"}));
+    drop(r);
+    let r = Runtime::with_state(Some(state));
+    assert_eq!(listed(&r, &d), before);
+    assert_eq!(since(&r, &d), marked);
 }

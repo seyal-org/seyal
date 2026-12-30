@@ -11,6 +11,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::vcs::{git, private_ref, resolve, snapshot_tree, valid};
 
@@ -554,8 +555,9 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
 /// The one review start a checkout keeps for what a person last sent to an agent. The name is per
 /// canonical root: linked worktrees share their refs.
 pub(crate) fn sent_id(root: &Path) -> String {
-    let hash = crate::agents::sha_hex(&[&root.to_string_lossy()]);
-    format!("sent-{}", &hash[..16])
+    let hash = Sha256::digest(root.to_string_lossy().as_bytes());
+    let name: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("sent-{name}")
 }
 
 /// `{begin, at_ms}` of the last send of the checkout at `root`, when one is kept.

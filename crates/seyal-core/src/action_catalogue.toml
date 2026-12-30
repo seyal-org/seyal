@@ -1333,3 +1333,9 @@ title = "Mark Review Comments Fixed"
 description = "The agent in a pane marks the comments sent to it as fixed."
 group = "Files"
 visibility = "automation"
+
+["changes.revert_hunk"]
+title = "Undo a Change"
+description = "Undo one hunk of the changes in the working file."
+group = "Files"
+visibility = "automation"

@@ -372,6 +372,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("remote.write_file", "control frame"),
     ("review.comment", "control frame"),
     ("review.edit", "control frame"),
+    ("review.send", "control frame"),
     ("ship.commit", "control frame"),
     ("ship.pr", "control frame"),
     ("ship.merge", "control frame"),

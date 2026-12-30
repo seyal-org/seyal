@@ -1,6 +1,7 @@
 //! Worktrees, change review and checkpoints on top of the git CLI (an established tool).
 //! Checkpoints never touch the real index or branches: they are commits in the channel’s private Git refs.
 
+pub(crate) mod hunk;
 pub(crate) mod run_refs;
 pub mod worktree;
 
@@ -107,6 +108,17 @@ pub(crate) fn resolve(dir: &Path, rev: &str) -> R<String> {
         ],
         None,
     )
+}
+
+/// A name of a file inside a checkout as a caller may give it: relative, without `..`, not
+/// readable as an option, no control characters.
+pub(crate) fn file_ok(f: &str) -> bool {
+    !f.is_empty()
+        && f.len() <= 512
+        && !f.starts_with('/')
+        && !f.starts_with('-')
+        && !f.split('/').any(|c| c == ".." || c.is_empty())
+        && !f.chars().any(|c| c.is_control())
 }
 
 pub(crate) fn valid(name: &str) -> bool {

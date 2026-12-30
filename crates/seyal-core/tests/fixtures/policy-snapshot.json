@@ -129,6 +129,7 @@
     "capture.stop": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "changes.begin": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "changes.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "changes.revert_hunk": "scope=approve effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "checkpoint.auto": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.create": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.diff": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",

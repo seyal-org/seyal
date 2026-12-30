@@ -26,6 +26,7 @@ use crate::{
     redact::is_invisible,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
+    vcs::file_ok,
 };
 
 /// Comments kept, over every repository. Over it a new one is refused: nothing is evicted.
@@ -154,15 +155,6 @@ fn cp_ok(s: &str) -> bool {
         && !s.starts_with('-')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-pub(crate) fn file_ok(f: &str) -> bool {
-    !f.is_empty()
-        && f.len() <= 512
-        && !f.starts_with('/')
-        && !f.starts_with('-')
-        && !f.split('/').any(|c| c == ".." || c.is_empty())
-        && !f.chars().any(|c| c.is_control())
 }
 
 /// Bounded text without control, zero-width or bidirectional formatting characters; newlines and
