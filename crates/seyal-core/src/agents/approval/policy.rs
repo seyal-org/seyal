@@ -213,6 +213,7 @@ mod tests {
             selected_rows: None,
             auto,
             wait: None,
+            background_row: None,
             detail: None,
         }
     }

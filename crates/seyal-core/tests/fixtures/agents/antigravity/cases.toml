@@ -81,6 +81,12 @@ file = "1.6.6-idle-120.txt"
 origin = "stub-model"
 
 [[case]]
+state = "background"
+file = "account-background-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
 state = "idle"
 file = "1.6.6-plan.txt"
 origin = "stub-model"

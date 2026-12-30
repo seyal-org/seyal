@@ -99,6 +99,10 @@ const RULE: &[(&str, N)] = &[
     ("state", Leaf),
     ("contains", Leaf),
     ("last_line", Leaf),
+    (
+        "background_row",
+        T(&[("offset", Leaf), ("before", Leaf), ("after", Leaf)]),
+    ),
     ("tail", Leaf),
     ("confidence", Leaf),
     ("approve_keys", Leaf),
@@ -254,13 +258,16 @@ const TOP: &[(&str, N)] = &[
                     ("blank", Leaf),
                     ("footer_gap", Leaf),
                     ("inverted_hint", Leaf),
-                    ("boxed", T(&[
-                        ("corners", Leaf),
-                        ("side", Leaf),
-                        ("rows", Leaf),
-                        ("markless", Leaf),
-                        ("rail_labels", Leaf),
-                    ])),
+                    (
+                        "boxed",
+                        T(&[
+                            ("corners", Leaf),
+                            ("side", Leaf),
+                            ("rows", Leaf),
+                            ("markless", Leaf),
+                            ("rail_labels", Leaf),
+                        ]),
+                    ),
                 ]),
             ),
             (
@@ -317,6 +324,23 @@ const TOP: &[(&str, N)] = &[
             ("command", Leaf),
             ("messages_path", Leaf),
             ("session_path", Leaf),
+            (
+                "outcome",
+                T(&[
+                    ("event", Leaf),
+                    ("anchor_field", Leaf),
+                    ("record", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("started", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("anchor_id", Leaf),
+                    ("anchor_parent", Leaf),
+                    ("answer_id", Leaf),
+                    ("turn_id", Leaf),
+                    ("reason", Leaf),
+                    ("completed", Leaf),
+                    ("failed", Leaf),
+                    ("completed_when", T(&[("path", Leaf), ("equals", Leaf)])),
+                ]),
+            ),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
                 "text",
@@ -444,6 +468,7 @@ struct RuleDoc {
     #[serde(default)]
     auto: bool,
     wait: Option<super::manifest::HookWait>,
+    background_row: Option<super::manifest::BackgroundRow>,
     detail: Option<String>,
 }
 
@@ -766,6 +791,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             selected_rows: r.selected_rows,
             auto: r.auto,
             wait: r.wait,
+            background_row: r.background_row,
             detail: r.detail,
         })
         .collect();

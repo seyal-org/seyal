@@ -17,7 +17,7 @@ origin = "stub-model"
 event = "UserPromptSubmit"
 
 [[case]]
-state = "done"
+state = "unknown"
 file = "hook-Stop.json"
 origin = "stub-model"
 event = "Stop"
@@ -138,7 +138,7 @@ origin = "account"
 event = "Notification"
 
 [[case]]
-state = "done"
+state = "unknown"
 file = "account-hook-stop.json"
 origin = "account"
 event = "Stop"
@@ -156,7 +156,7 @@ origin = "account"
 styled = true
 
 [[case]]
-state = "idle"
+state = "background"
 file = "boxed-idle-cleared-80.cells.json"
 origin = "account"
 styled = true
@@ -172,18 +172,6 @@ state = "unknown"
 file = "boxed-draft-80.cells.json"
 origin = "account"
 styled = true
-
-[limits.failed]
-status = "partial"
-reason = "A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer."
-
-[limits.done]
-status = "partial"
-reason = "Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field."
-
-[limits.background]
-status = "partial"
-reason = "The signed-in composer footer reports a running process. Stop contains no structured task array."
 
 [actions.start]
 status = "tested"
@@ -240,3 +228,24 @@ evidence = "account-hook-permission.json"
 [actions.acp]
 status = "tested"
 evidence = "acp/signed-in-session.txt"
+
+[[case]]
+state = "done"
+file = "outcomes/completed-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/completed.jsonl"
+
+[[case]]
+state = "failed"
+file = "outcomes/model_request_rejected-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/model_request_rejected.jsonl"
+
+[[case]]
+state = "failed"
+file = "outcomes/permission_rejected-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/permission_rejected.jsonl"

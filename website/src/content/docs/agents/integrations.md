@@ -91,6 +91,8 @@ The frame is visible in the terminal. Keep it as the final output until the turn
 
 Profiles that declare `integration.plugin` install a whole file in the agent’s extension or plugin directory. Preview before confirming. Seyal keeps a backup when replacing its own earlier file and refuses to overwrite a file you changed. During uninstall, only the owned, unchanged file is removed. Event settings such as `agent.hook_post_tool` apply to generated JSON hooks. The plugin’s event selection comes from its own code. (**Not in release 2026.12.16**)
 
+**Not in release 0.0.1-beta.6.** Some settlement hooks fire after both a completed turn and a provider error. After Droid's Stop hook, Seyal checks the local transcript for the matching completed or rejected turn. Pi's extension reports the final assistant message's stop reason after the run has settled. A Stop hook without confirming evidence leaves the outcome unconfirmed.
+
 ## Verify or remove a hook
 
 Open an agent in a Seyal pane. From a second shell, use `seyal --ctl agent.list` to check the agent’s state and `source`. Release 2026.12.16 does not bundle `seyalctl`. Without a separately discoverable helper, `SEYAL_CLI` is unset and hooks that use it cannot report. Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.

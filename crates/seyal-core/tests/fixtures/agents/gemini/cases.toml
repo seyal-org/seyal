@@ -73,7 +73,8 @@ styled = true
 [[case]]
 state = "background"
 origin = "stub-model"
-file = "background120.txt"
+file = "background120.cells.json"
+styled = true
 
 [[case]]
 state = "approval"

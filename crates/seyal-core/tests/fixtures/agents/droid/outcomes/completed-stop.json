@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "tool_execution_count": 0,
+  "session_kind": "user",
+  "session_id": "fixture-session",
+  "transcript_path": "<transcript>",
+  "message_id": "fixture-anchor"
+}

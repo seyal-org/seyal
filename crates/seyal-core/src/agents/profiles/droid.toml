@@ -72,6 +72,14 @@ tail = 8
 contains = ["Invoking tools...  (Press ESC to stop)", "Enter to steer · Ctrl+Enter to queue", "? for help"]
 
 [[detect.rules]]
+id = "background-process"
+state = "idle"
+wait = "background"
+background_row = { offset = 2, before = "(", after = ") process running (press ↓ to view)" }
+tail = 5
+contains = [") process running (press ↓ to view)", "│ >", "╰──────", "? for help"]
+
+[[detect.rules]]
 id = "composer-idle"
 state = "idle"
 tail = 5
@@ -109,6 +117,7 @@ command = ["droid", "acp"]
 [integration.hooks]
 settings = [".factory", "settings.json"]
 transcript_field = "transcript_path"
+session_field = "session_id"
 
 [[integration.hooks.events]]
 event = "SessionStart"
@@ -156,12 +165,23 @@ event = "Notification"
 when = { field = "notification_type", values = ["elicitation_dialog"] }
 out = { state = "blocked", wait = "input", detail = "message" }
 
-[[integration.hooks.rules]]
-event = "Stop"
-out = { state = "idle" }
-
 [transcript]
 roots = ["~/.factory/sessions"]
+session_path = ["id"]
+
+[transcript.outcome]
+event = "Stop"
+anchor_field = "message_id"
+record = { path = ["type"], equals = "agent_turn_outcome" }
+started = { path = ["message", "hookEventName"], equals = "UserPromptSubmit" }
+anchor_id = ["id"]
+anchor_parent = ["parentId"]
+answer_id = ["answerMessageId"]
+turn_id = ["turnId"]
+reason = ["reason"]
+completed = "completed"
+failed = ["model_request_rejected", "permission_rejected"]
+completed_when = { path = ["resultKind"], equals = "text" }
 
 [transcript.select]
 path = ["message", "role"]

@@ -1,4 +1,6 @@
-use super::{Draft, Loaded, Rule, cursor_line};
+use super::{
+    Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line, redact, rule_hits, sha_hex, wrapped_rows,
+};
 use seyal_protocol::screen::{Rgb, Screen, WIDE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +27,100 @@ impl Detection {
 }
 
 impl Loaded {
+    /// Detects state for `kind` from `text` with `rules_for(kind)`: blocked outranks working
+    /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
+    /// it can be explained.
+    pub fn detect(&self, kind: &str, text: &str) -> Detection {
+        self.detect_states(kind, text, &["blocked", "working", "idle"])
+    }
+
+    fn detect_states(&self, kind: &str, text: &str, states: &[&'static str]) -> Detection {
+        self.detect_states_where(kind, text, states, |_| true)
+    }
+
+    fn detect_states_where(
+        &self,
+        kind: &str,
+        text: &str,
+        states: &[&'static str],
+        allowed: impl Fn(&Rule) -> bool,
+    ) -> Detection {
+        // Newest line first, lower-cased once; each distinct tail is joined once.
+        let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
+        let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
+        // The same tails in screen order with each row's spaces collapsed, joined at the row ends
+        // with nothing and with a space: a narrow pane wraps a marker over rows.
+        let mut joined: Vec<(usize, String, String, String)> = Vec::new();
+        for &want in states {
+            for (scope, rule) in self
+                .manifest
+                .rules_for(kind)
+                .filter(|(_, r)| r.state == want && allowed(r))
+            {
+                let n = rule.tail.min(low.len());
+                let at = match joined.iter().position(|(t, _, _, _)| *t == n) {
+                    Some(i) => i,
+                    None => {
+                        let text = low[..n].join("\n");
+                        let rows: Vec<String> =
+                            low[..n].iter().rev().map(|l| collapse(l)).collect();
+                        joined.push((n, text, rows.join(""), rows.join(" ")));
+                        joined.len() - 1
+                    }
+                };
+                let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
+                let last = last_at.map(|i| low[i].trim());
+                if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
+                    continue;
+                }
+                // The rows the rule matched on; a marker wrapped over rows is on none alone, so
+                // its rows are the ones it spans (the fingerprint then ignores what scrolls by).
+                let mut show: Vec<usize> = (0..n)
+                    .filter(|&i| {
+                        rule.contains
+                            .iter()
+                            .any(|c| low[i].contains(&c.to_lowercase()))
+                            || (!rule.last_line.is_empty() && Some(i) == last_at)
+                    })
+                    .collect();
+                for c in &rule.contains {
+                    let c = c.to_lowercase();
+                    if !low[..n].iter().any(|l| l.contains(&c))
+                        && let Some(rows) = wrapped_rows(&low, n, &collapse(&c))
+                    {
+                        show.extend(rows);
+                    }
+                }
+                show.sort_unstable_by(|a, b| b.cmp(a));
+                show.dedup();
+                let ev: Vec<String> = show
+                    .into_iter()
+                    .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
+                    .collect();
+                let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
+                let mut rule = rule.clone();
+                if rule.selected.is_some() {
+                    rule.approve_keys.clear();
+                    rule.deny_keys.clear();
+                }
+                return Detection {
+                    state: want,
+                    rule: Some(rule),
+                    scope,
+                    evidence: ev,
+                    fingerprint: fp,
+                };
+            }
+        }
+        Detection {
+            state: "unknown",
+            rule: None,
+            scope: "none",
+            evidence: vec![],
+            fingerprint: String::new(),
+        }
+    }
+
     /// Whether `screen` shows a person's unsent text on the input line of `kind`.
     pub fn draft(&self, kind: &str, screen: &Screen) -> Draft {
         super::read_draft(screen, &self.manifest.input_for(kind))
@@ -81,7 +177,20 @@ impl Loaded {
             return unknown();
         }
         let profile = self.manifest.input_for(kind);
+        let idle_at = |detected: Detection, row: Option<usize>| {
+            let allowed = |rule: &Rule| {
+                rule.background_row.as_ref().is_none_or(|spec| {
+                    row.is_some_and(|row| background_row(screen, row, last_content, spec))
+                })
+            };
+            if detected.rule.as_ref().is_some_and(|rule| !allowed(rule)) {
+                self.detect_states_where(kind, &window, &["idle"], allowed)
+            } else {
+                detected
+            }
+        };
         if let Some(editor) = super::input::rendered_composer(screen, &profile) {
+            let detected = idle_at(detected, Some(editor.upper_separator + 1));
             if detected.state != "idle" || editor.draft.0 != Draft::Absent {
                 return unknown();
             }
@@ -95,10 +204,15 @@ impl Loaded {
                 )
                 .unwrap_or(detected);
         }
-        if profile.rendered_cursor.as_ref().is_some_and(|spec| spec.boxed.is_some()) {
+        if profile
+            .rendered_cursor
+            .as_ref()
+            .is_some_and(|spec| spec.boxed.is_some())
+        {
             return unknown();
         }
         let Some(cursor) = screen.cursor else {
+            let detected = idle_at(detected, None);
             if let Some(rule) = &detected.rule
                 && rule.state == "idle"
                 && rule.last_line.is_empty()
@@ -156,6 +270,8 @@ impl Loaded {
             } else {
                 self.detect(kind, &logical_line)
             };
+        let cursor_detection = idle_at(cursor_detection, Some(cursor_start));
+        let detected = idle_at(detected, Some(cursor_start));
         let generic_anchor = !rows_below
             && !after_cursor
             && y == last_content
@@ -268,7 +384,10 @@ pub(super) fn error_banner(
             rows.next();
         }
         if let Some(prefix) = &spec.notice_id_prefix {
-            while rows.peek().is_some_and(|&i| !row_has_content(&screen.rows[i])) {
+            while rows
+                .peek()
+                .is_some_and(|&i| !row_has_content(&screen.rows[i]))
+            {
                 rows.next();
             }
             let notice = &screen.rows[rows.next()?];
@@ -276,7 +395,9 @@ pub(super) fn error_banner(
             let color = ink.next()?.fg;
             if error_colored(color)
                 || ink.any(|c| c.fg != color)
-                || rows.peek().is_none_or(|&i| !row_has_content(&screen.rows[i]))
+                || rows
+                    .peek()
+                    .is_none_or(|&i| !row_has_content(&screen.rows[i]))
                 || !row_text(notice)
                     .trim()
                     .strip_prefix(prefix)
@@ -331,9 +452,7 @@ pub(super) fn error_banner(
                 && row
                     .iter()
                     .filter(|cell| !cell.text.trim().is_empty())
-                    .all(|cell| {
-                        error_colored(cell.fg) && notice_color != Some(cell.fg)
-                    })
+                    .all(|cell| error_colored(cell.fg) && notice_color != Some(cell.fg))
         })
         .map(|row| row_text(row).trim().to_owned())
         .collect::<Vec<_>>();
@@ -348,12 +467,43 @@ fn error_colored(Rgb(red, green, blue): Rgb) -> bool {
 fn numbered_uuid(id: &str) -> bool {
     let mut parts = id.split('-');
     [8, 4, 4, 4, 12].into_iter().all(|len| {
-        parts.next().is_some_and(|part| {
-            part.len() == len && part.bytes().all(|b| b.is_ascii_hexdigit())
-        })
+        parts
+            .next()
+            .is_some_and(|part| part.len() == len && part.bytes().all(|b| b.is_ascii_hexdigit()))
     }) && parts.next().is_some_and(|part| {
         (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
     }) && parts.next().is_none()
+}
+
+fn background_row(
+    screen: &Screen,
+    composer: usize,
+    last_content: usize,
+    spec: &super::BackgroundRow,
+) -> bool {
+    let row = if spec.offset == 0 {
+        Some(last_content)
+    } else {
+        composer.checked_add_signed(isize::from(spec.offset))
+    };
+    row.and_then(|row| screen.rows.get(row)).is_some_and(|row| {
+        let line = row_text(row).to_lowercase();
+        let suffix = spec.after.to_lowercase();
+        let prefix = spec.before.to_lowercase();
+        let Some(head) = line.trim_end().strip_suffix(&suffix) else {
+            return false;
+        };
+        let digits = head.trim_end_matches(|c: char| c.is_ascii_digit());
+        let boundary = if prefix.is_empty() {
+            digits.is_empty() || digits.ends_with(char::is_whitespace)
+        } else {
+            digits.ends_with(&prefix)
+        };
+        boundary
+            && head[digits.len()..]
+                .parse::<u32>()
+                .is_ok_and(|count| count > 0)
+    })
 }
 
 fn row_text(row: &seyal_protocol::screen::Row) -> String {

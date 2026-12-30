@@ -137,6 +137,7 @@ pub(crate) struct PaneHookIdentity {
     pub transcript: Option<crate::agent::TranscriptRef>,
     /// For a file profile that binds by header, whether the file was ready at hook time.
     pub header_bound: Option<bool>,
+    pub outcome_guard: Option<crate::agents::transcript::outcome::OutcomeGuard>,
 }
 
 impl Runtime {
@@ -699,6 +700,11 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
+            if let Some(queued) = self
+                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, &h.fields, &fields, &profile)
+            {
+                return queued;
+            }
             // An unmapped event changes nothing.
             let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
                 return Ok(json!({"applied": false, "mapped": false}));
@@ -725,6 +731,7 @@ impl Runtime {
                 malformed_session,
                 transcript,
                 header_bound: None,
+                outcome_guard: None,
             });
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);

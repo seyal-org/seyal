@@ -80,9 +80,10 @@ file = "0.180.0-idle-quoted-prompt-120.txt"
 origin = "stub-model"
 
 [[case]]
-state = "idle"
+state = "background"
 file = "0.180.0-background-screen.txt"
 origin = "stub-model"
+cursor = [21, 3]
 
 [[case]]
 state = "unknown"
@@ -103,10 +104,6 @@ origin = "no-account"
 state = "input"
 file = "0.180.0-input-api-key.txt"
 origin = "no-account"
-
-[limits.background]
-status = "partial"
-reason = "The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle."
 
 [actions.start]
 status = "tested"
@@ -307,3 +304,10 @@ origin = "stub-model"
 state = "idle"
 file = "0.180.0-832-approval-settled.txt"
 origin = "stub-model"
+
+
+[[case]]
+state = "idle"
+file = "0.180.0-narrow-idle.txt"
+origin = "account"
+cursor = [7, 3]

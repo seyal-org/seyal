@@ -131,6 +131,14 @@ tail = 6
 contains = ["generating...", "esc to cancel", "────────"]
 
 [[detect.rules]]
+id = "background-task"
+state = "idle"
+wait = "background"
+background_row = { offset = 0, before = "", after = " task(s) · /tasks" }
+tail = 7
+contains = [" task(s) · /tasks", "? for shortcuts", "────────", ">"]
+
+[[detect.rules]]
 id = "composer"
 state = "idle"
 tail = 6

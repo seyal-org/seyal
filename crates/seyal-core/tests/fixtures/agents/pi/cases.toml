@@ -26,7 +26,7 @@ file = "unknown-help.txt"
 origin = "no-account"
 
 [[case]]
-state = "done"
+state = "unknown"
 file = "agent-settled.json"
 origin = "stub-model"
 event = "agent_settled"
@@ -131,10 +131,6 @@ origin = "stub-model"
 status = "none"
 reason = "Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation."
 
-[limits.done]
-status = "partial"
-reason = "The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result."
-
 [limits.background]
 status = "none"
 reason = "No stock background-task report was available from the installed CLI or its settled event."
@@ -194,3 +190,15 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 [actions.access]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[[case]]
+state = "done"
+file = "agent-settled-stop.json"
+origin = "stub-model"
+event = "agent_settled"
+
+[[case]]
+state = "failed"
+file = "agent-settled-error.json"
+origin = "stub-model"
+event = "agent_settled"

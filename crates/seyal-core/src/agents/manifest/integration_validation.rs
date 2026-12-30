@@ -235,11 +235,31 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     None
 }
 
+pub(super) fn supports_transcript_outcome(
+    hooks: Option<&HookProfile>,
+    outcome: &TranscriptOutcomeProfile,
+) -> bool {
+    hooks.is_some_and(|hooks| {
+        hooks.session_field.is_some()
+            && hooks.transcript_field.is_some()
+            && hooks
+                .events
+                .iter()
+                .any(|event| event.event == outcome.event && event.report == "hook")
+            && !hooks.rules.iter().any(|rule| rule.event == outcome.event)
+            && hooks
+                .correlation
+                .as_ref()
+                .is_none_or(|c| c.stop_event != outcome.event)
+    })
+}
+
 /// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
 /// that are absolute (or under `~/`) with no `..`.
 pub(super) fn validate_transcript(
     k: &str,
     launch: &[String],
+    hooks: Option<&HookProfile>,
     t: &TranscriptProfile,
 ) -> Option<String> {
     let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
@@ -280,6 +300,38 @@ pub(super) fn validate_transcript(
         .is_some_and(|path| !path.is_empty() && !keys(path))
     {
         return Some(format!("{k}: bad transcript.messages_path"));
+    }
+    if let Some(o) = &t.outcome
+        && (!t.command.is_empty()
+            || t.session_path.is_none()
+            || !supports_transcript_outcome(hooks, o)
+            || !plain(&o.anchor_field, false)
+            || [
+                &o.record.path,
+                &o.started.path,
+                &o.anchor_id,
+                &o.anchor_parent,
+                &o.answer_id,
+                &o.turn_id,
+                &o.reason,
+                &o.completed_when.path,
+            ]
+            .iter()
+            .any(|path| !keys(path))
+            || o.failed.is_empty()
+            || o.failed.len() > 8
+            || o.failed.contains(&o.completed)
+            || [
+                &o.record.equals,
+                &o.started.equals,
+                &o.completed,
+                &o.completed_when.equals,
+            ]
+            .into_iter()
+            .chain(&o.failed)
+            .any(|s| s.is_empty() || !when_value_ok(s)))
+    {
+        return Some(format!("{k}: invalid file transcript outcome profile"));
     }
     if !keys(&t.select.path)
         || t.select.equals.is_empty()

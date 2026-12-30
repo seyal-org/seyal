@@ -165,6 +165,14 @@ contains = ["■ we’re currently experiencing high demand"]
 # The input box. Plan mode replaces the shortcuts hint in the footer, so only the placeholder and
 # its mark are matched.
 [[detect.rules]]
+id = "background-terminal"
+state = "idle"
+wait = "background"
+background_row = { offset = -3, before = "", after = " background terminal running · /ps to view · /stop to close" }
+tail = 8
+contains = [" background terminal running · /ps to view · /stop to close", "› ask ", " to do anything"]
+
+[[detect.rules]]
 id = "composer-idle"
 state = "idle"
 tail = 8
