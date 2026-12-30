@@ -558,23 +558,30 @@ impl Browser {
         (url, title)
     }
 
-    /// The url and title, and whether the page answered; if not, the ones last read.
+    /// The URL and title, and whether the page answered; otherwise its last known place.
     fn read_place(&self, timeout: Duration) -> (String, String, bool) {
-        match self.eval_within("[location.href, document.title]", timeout) {
-            Ok(v) => {
-                // Clipped: a `data:` URL can be megabytes, and every reply carries the location.
-                let place = (
-                    clip(v[0].as_str().unwrap_or("")),
-                    clip(v[1].as_str().unwrap_or("")),
-                );
-                *self.shared.place.locked() = place.clone();
-                (place.0, place.1, true)
-            }
+        match self.fresh_place(timeout, None) {
+            Ok((url, title)) => (url, title, true),
             Err(_) => {
                 let (url, title) = self.shared.place.locked().clone();
                 (url, title, false)
             }
         }
+    }
+
+    fn fresh_place(
+        &self,
+        timeout: Duration,
+        abort: Option<&dyn Fn() -> Option<CdpError>>,
+    ) -> Result<(String, String), CdpError> {
+        let value = self.eval_unless("[location.href, document.title]", timeout, abort)?;
+        let url = value[0]
+            .as_str()
+            .ok_or_else(|| CdpError::Protocol("page did not return its URL".into()))?;
+        // A `data:` URL can be megabytes, and every reply carries the location.
+        let place = (clip(url), clip(value[1].as_str().unwrap_or("")));
+        *self.shared.place.locked() = place.clone();
+        Ok(place)
     }
 
     /// Where the page is and what happened since `before` (feed seq) and `nav` (generation).
@@ -864,6 +871,12 @@ impl Browser {
         gone: bool,
         timeout: Duration,
     ) -> Res<Value> {
+        if text.is_none()
+            && r.is_none()
+            && let Some(url) = url
+        {
+            return self.wait_url(url, gone, timeout);
+        }
         let end = Instant::now() + timeout;
         let check = || -> Res<bool> {
             let found = if let Some(t) = text {
@@ -878,8 +891,6 @@ impl Browser {
                     Ok(o) => self.on(&o, "function(){const b=this.getBoundingClientRect();return this.isConnected&&b.width>0&&b.height>0}", json!([]))? == true,
                     Err(_) => false,
                 }
-            } else if let Some(u) = url {
-                self.location().0.contains(u)
             } else {
                 return Err(("invalid_params", "give text, ref or url".into()));
             };
@@ -897,6 +908,37 @@ impl Browser {
                 ));
             }
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn wait_url(&self, wanted: &str, gone: bool, timeout: Duration) -> Res<Value> {
+        let end = Instant::now() + timeout;
+        let before = self.shared.feed.seq();
+        let abort = || self.hopeless(before);
+        loop {
+            if let Some(why) = abort() {
+                return Err(proto(why));
+            }
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err((
+                    "timeout",
+                    format!("condition not met within {} ms", timeout.as_millis()),
+                ));
+            }
+            let place = self.fresh_place(remaining.min(CALL), Some(&abort));
+            if let Some(why) = abort() {
+                return Err(proto(why));
+            }
+            if let Ok((url, title)) = place
+                && url.contains(wanted) != gone
+            {
+                return Ok(json!({"matched": true, "url": url, "title": title, "untrusted": true}));
+            }
+            // Absence is also an observation: an unanswered query cannot satisfy `gone`.
+            std::thread::sleep(
+                Duration::from_millis(100).min(end.saturating_duration_since(Instant::now())),
+            );
         }
     }
 
