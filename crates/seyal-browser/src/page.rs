@@ -913,20 +913,21 @@ impl Browser {
 
     fn wait_url(&self, wanted: &str, gone: bool, timeout: Duration) -> Res<Value> {
         let end = Instant::now() + timeout;
+        // A zero timeout has always checked the condition once without polling.
+        let mut single_check = timeout.is_zero().then_some(CALL);
         let before = self.shared.feed.seq();
         let abort = || self.hopeless(before);
         loop {
             if let Some(why) = abort() {
                 return Err(proto(why));
             }
-            let remaining = end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err((
-                    "timeout",
-                    format!("condition not met within {} ms", timeout.as_millis()),
-                ));
+            let once = single_check.take();
+            let budget =
+                once.unwrap_or_else(|| end.saturating_duration_since(Instant::now()).min(CALL));
+            if budget.is_zero() {
+                break;
             }
-            let place = self.fresh_place(remaining.min(CALL), Some(&abort));
+            let place = self.fresh_place(budget, Some(&abort));
             if let Some(why) = abort() {
                 return Err(proto(why));
             }
@@ -936,10 +937,17 @@ impl Browser {
                 return Ok(json!({"matched": true, "url": url, "title": title, "untrusted": true}));
             }
             // Absence is also an observation: an unanswered query cannot satisfy `gone`.
+            if once.is_some() {
+                break;
+            }
             std::thread::sleep(
                 Duration::from_millis(100).min(end.saturating_duration_since(Instant::now())),
             );
         }
+        Err((
+            "timeout",
+            format!("condition not met within {} ms", timeout.as_millis()),
+        ))
     }
 
     pub fn screenshot(&self, full_page: bool) -> Res<Value> {

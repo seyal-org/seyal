@@ -196,21 +196,17 @@ fn a_crashed_page_cannot_match_a_url_wait() {
 
 #[test]
 fn a_url_wait_reports_the_location_that_matched() {
-    let asked = std::sync::atomic::AtomicU64::new(0);
-    let browser = scripted(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
-        0 => place("https://example.test/"),
-        _ => Answer::Never,
-    });
-    let out = browser
-        .wait(
-            None,
-            None,
-            Some("https://example.test/"),
-            false,
-            Duration::from_millis(500),
-        )
-        .unwrap();
-    assert_eq!(out["url"], "https://example.test/");
+    for timeout in [Duration::ZERO, Duration::from_millis(500)] {
+        let asked = std::sync::atomic::AtomicU64::new(0);
+        let browser = scripted(move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+            0 => place("https://example.test/"),
+            _ => Answer::Never,
+        });
+        let out = browser
+            .wait(None, None, Some("https://example.test/"), false, timeout)
+            .unwrap();
+        assert_eq!(out["url"], "https://example.test/");
+    }
 }
 
 #[test]
